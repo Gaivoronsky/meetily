@@ -35,7 +35,7 @@ export function SetupOverviewStep() {
     {
       number: 2,
       type: 'summarization',
-      title: 'Download Summarization Engine',
+      title: 'Choose a Model for Summaries',
     },
   ];
 
@@ -46,7 +46,7 @@ export function SetupOverviewStep() {
   return (
     <OnboardingContainer
       title="Setup Overview"
-      description="Meetily requires that you download the Transcription & Summarization AI models for the software to work."
+      description="Meetily downloads a transcription model. Summaries are written by Claude Code if it is installed."
       step={2}
       totalSteps={isMac ? 4 : 3}
     >
@@ -73,8 +73,7 @@ export function SetupOverviewStep() {
                                 </button>
                                 </TooltipTrigger>
                                 <TooltipContent className="max-w-xs text-sm">
-                                You can also select external AI providers like OpenAI, Claude, or
-                                Ollama for summary generation in settings.
+                                You can choose another provider, or download a local model, in Settings &gt; Summary.
                                 </TooltipContent>
                             </Tooltip>
                             </TooltipProvider>

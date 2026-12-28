@@ -64,6 +64,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Offers to record calls (macOS) | [call_detection/](frontend/src-tauri/src/call_detection/), [CALLS.md](docs/CALLS.md) |
 | Meetings for Claude (read-only MCP server) | [claude/](frontend/src-tauri/src/claude/), [CLAUDE_CONNECTION.md](docs/CLAUDE_CONNECTION.md) |
 | Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
+| Summaries by the user's Claude Code | [claude_code.rs](frontend/src-tauri/src/summary/claude_code.rs), [CLAUDE_SUMMARIES.md](docs/CLAUDE_SUMMARIES.md) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 
 ## Verification and Privacy

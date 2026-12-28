@@ -1,5 +1,6 @@
 'use client';
 
+import { CLAUDE_CODE_MODELS } from '@/components/ClaudeCodeStatus';
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode, useRef } from 'react';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { SelectedDevices } from '@/components/DeviceSelection';
@@ -384,6 +385,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     openrouter: [],
     openai: ['gpt-4', 'gpt-4-turbo', 'gpt-3.5-turbo'],
     'builtin-ai': [],
+    'claude-code': CLAUDE_CODE_MODELS,
     'custom-openai': [],
   };
 

@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { MeetingSummary, SummaryProcessResponse } from '@/types';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -73,6 +73,13 @@ export default function PageContent({
   // Get model config from ConfigContext
   const { modelConfig, setModelConfig, isModelConfigLoading } = useConfig();
 
+  // Claude model for the summaries of this meeting until the page is left; the default stays.
+  const [claudeModel, setClaudeModel] = useState<string | null>(null);
+  const summaryModelConfig = useMemo<ModelConfig>(
+    () => claudeModel ? { ...modelConfig, provider: 'claude-code', model: claudeModel } : modelConfig,
+    [claudeModel, modelConfig],
+  );
+
   // Custom hooks
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
   const templates = useTemplates();
@@ -108,6 +115,7 @@ export default function PageContent({
       // Emit event so ConfigContext and other listeners stay in sync
       const { emit } = await import('@tauri-apps/api/event');
       await emit('model-config-updated', config);
+      setClaudeModel(null);
 
       toast.success('Model settings saved successfully');
     } catch (error) {
@@ -120,7 +128,7 @@ export default function PageContent({
     initialSummary,
     meeting,
     transcripts: meetingData.transcripts,
-    modelConfig: modelConfig,
+    modelConfig: summaryModelConfig,
     isModelConfigLoading,
     selectedTemplate: templates.selectedTemplate,
     onMeetingUpdated,
@@ -234,6 +242,8 @@ export default function PageContent({
               transcripts={meetingData.transcripts}
               modelConfig={modelConfig}
               setModelConfig={setModelConfig}
+              claudeModel={claudeModel}
+              onClaudeModelChange={setClaudeModel}
               onSaveModelConfig={handleSaveModelConfig}
               onGenerateSummary={summaryGeneration.handleGenerateSummary}
               onStopGeneration={summaryGeneration.handleStopGeneration}

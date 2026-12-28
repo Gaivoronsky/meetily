@@ -829,6 +829,7 @@ pub fn run() {
             diarization::commands::rename_meeting_speaker,
             diarization::commands::merge_meeting_speakers,
             claude::commands::get_claude_access,
+            summary::claude_code::get_claude_code_status,
             claude::commands::set_claude_access,
             claude::commands::connect_claude_desktop,
             call_detection::commands::get_call_settings,

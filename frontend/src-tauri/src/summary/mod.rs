@@ -30,6 +30,7 @@ pub struct CustomOpenAIConfig {
     pub top_p: Option<f32>,
 }
 
+pub mod claude_code;
 pub mod commands;
 pub(crate) mod language_detection;
 pub mod llm_client;
@@ -72,3 +73,12 @@ pub use template_commands::{
 pub use llm_client::LLMProvider;
 pub use processor::{chunk_text, extract_meeting_name_from_markdown, rough_token_count};
 pub use service::SummaryService;
+
+/// Provider and model for summaries until the user chooses. Nothing is downloaded for them.
+pub fn default_model() -> (&'static str, &'static str) {
+    if claude_code::find_program().is_some() {
+        return ("claude-code", claude_code::DEFAULT_MODEL);
+    }
+    let local = summary_engine::commands::get_recommended_summary_model_for_current_system();
+    ("builtin-ai", local.unwrap_or("qwen3.5:2b"))
+}

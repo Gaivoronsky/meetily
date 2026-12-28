@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { ClaudeSummarySettings } from '@/components/ClaudeSummarySettings';
 
 interface ClaudeAccess {
   enabled: boolean;
@@ -52,9 +53,11 @@ export function ClaudeSettings() {
       <div>
         <h3 className="text-lg font-semibold mb-4">Claude</h3>
         <p className="text-sm text-gray-600">
-          Ask Claude about your meetings: what was decided, who promised what, what to do next.
+          Claude can write the summaries in Meetily, and answer questions about your meetings in its own app.
         </p>
       </div>
+
+      <ClaudeSummarySettings />
 
       <div className="flex items-center justify-between gap-4 p-4 border rounded-lg">
         <div className="flex-1">

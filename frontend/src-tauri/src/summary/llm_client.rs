@@ -220,6 +220,8 @@ pub enum LLMProvider {
     OpenRouter,
     BuiltInAI,
     CustomOpenAI,
+    /// The user's own Claude Code, see `claude_code`
+    ClaudeCode,
 }
 
 impl LLMProvider {
@@ -233,6 +235,7 @@ impl LLMProvider {
             "openrouter" => Ok(Self::OpenRouter),
             "builtin-ai" | "local-llama" | "localllama" => Ok(Self::BuiltInAI),
             "custom-openai" => Ok(Self::CustomOpenAI),
+            "claude-code" => Ok(Self::ClaudeCode),
             _ => Err(format!("Unsupported LLM provider: {}", s)),
         }
     }
@@ -298,6 +301,16 @@ pub(crate) async fn generate_summary(
         .map_err(|e| e.to_string());
     }
 
+    if provider == &LLMProvider::ClaudeCode {
+        info!("LLM request to Claude Code: model={}", model_name);
+        return await_or_cancel(
+            crate::summary::claude_code::generate(model_name, system_prompt, user_prompt),
+            cancellation_token,
+        )
+        .await?
+        .map(|content| LlmCompletion { content, reasoning_stripped: false });
+    }
+
     let (api_url, mut headers) = match provider {
         LLMProvider::OpenAI => (
             "https://api.openai.com/v1/chat/completions".to_string(),
@@ -348,6 +361,7 @@ pub(crate) async fn generate_summary(
             // This case is handled earlier with early returns
             unreachable!("BuiltInAI is handled before this match statement")
         }
+        LLMProvider::ClaudeCode => unreachable!("Claude Code is handled before this match statement"),
     };
 
     // Add authorization header for non-Claude providers
@@ -988,5 +1002,6 @@ fn provider_name(provider: &LLMProvider) -> &str {
         LLMProvider::BuiltInAI => "Built-in AI",
         LLMProvider::OpenRouter => "OpenRouter",
         LLMProvider::CustomOpenAI => "Custom OpenAI",
+        LLMProvider::ClaudeCode => "Claude Code",
     }
 }

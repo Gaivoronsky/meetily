@@ -38,6 +38,8 @@ interface SummaryPanelProps {
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
   transcripts: Transcript[];
   modelConfig: ModelConfig;
+  claudeModel: string | null;
+  onClaudeModelChange: (model: string | null) => void;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
   onGenerateSummary: (customPrompt: string) => Promise<void>;
@@ -68,6 +70,8 @@ export function SummaryPanel({
   summaryStatus,
   transcripts,
   modelConfig,
+  claudeModel,
+  onClaudeModelChange,
   setModelConfig,
   onSaveModelConfig,
   onGenerateSummary,
@@ -251,6 +255,8 @@ export function SummaryPanel({
               modelConfig={modelConfig}
               setModelConfig={setModelConfig}
               onSaveModelConfig={onSaveModelConfig}
+              claudeModel={claudeModel}
+              onClaudeModelChange={onClaudeModelChange}
               onGenerateSummary={onGenerateSummary}
               onStopGeneration={onStopGeneration}
               customPrompt={customPrompt}

@@ -4,7 +4,6 @@ import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal
 import {
   Dialog,
   DialogContent,
-  DialogTrigger,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { VisuallyHidden } from "@/components/ui/visually-hidden"
@@ -16,7 +15,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Sparkles, Settings, Loader2, FileText, Check, Square } from 'lucide-react';
+import { SummaryModelMenu } from './SummaryModelMenu';
+import { Sparkles, Loader2, FileText, Check, Square } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { useState, useEffect, ReactNode } from 'react';
 
@@ -25,6 +25,8 @@ interface SummaryGeneratorButtonGroupProps {
   modelConfig: ModelConfig;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
+  claudeModel: string | null;
+  onClaudeModelChange: (model: string | null) => void;
   onGenerateSummary: (customPrompt: string) => Promise<void>;
   onStopGeneration: () => void;
   customPrompt: string;
@@ -42,6 +44,8 @@ export function SummaryGeneratorButtonGroup({
   modelConfig,
   setModelConfig,
   onSaveModelConfig,
+  claudeModel,
+  onClaudeModelChange,
   onGenerateSummary,
   onStopGeneration,
   customPrompt,
@@ -129,18 +133,13 @@ export function SummaryGeneratorButtonGroup({
 
       {languageSlot}
 
-      {/* Settings button */}
+      <SummaryModelMenu
+        defaultConfig={modelConfig}
+        claudeModel={claudeModel}
+        onClaudeModelChange={onClaudeModelChange}
+        onOpenSettings={() => setSettingsDialogOpen(true)}
+      />
       <Dialog open={settingsDialogOpen} onOpenChange={setSettingsDialogOpen}>
-        <DialogTrigger asChild>
-          <Button
-            variant="outline"
-            size="sm"
-            title="Summary Settings"
-          >
-            <Settings />
-            <span className="hidden @[40rem]:inline">AI Model</span>
-          </Button>
-        </DialogTrigger>
         <DialogContent
           aria-describedby={undefined}
         >
