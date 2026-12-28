@@ -22,12 +22,13 @@ export function TinyAsrLanguagePicker({
   return (
     <fieldset disabled={disabled} className="space-y-1">
       <legend className="sr-only">Transcription languages</legend>
+      <div className="grid grid-cols-2 gap-1">
       {options.map(({ code, name }) => {
         const isAuto = code === 'auto';
         return (
           <label
             key={code}
-            className={`flex items-center gap-2 px-3 py-2 text-sm rounded-md border border-gray-200 ${
+            className={`${isAuto ? 'col-span-2 ' : ''}flex items-center gap-2 px-3 py-2 text-sm rounded-md border border-gray-200 ${
               disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-gray-50'
             }`}
           >
@@ -41,6 +42,7 @@ export function TinyAsrLanguagePicker({
           </label>
         );
       })}
+      </div>
       <p className="text-xs text-gray-500 pt-1">
         Select every language spoken in the meeting. Only these will be recognized.
       </p>

@@ -9,6 +9,7 @@ import {
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
+import { speakersOf, textWithSpeaker } from '@/lib/speakers';
 import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 
@@ -433,7 +434,8 @@ export function useSummaryGeneration({
     }
   }, []);
 
-  const buildSummaryTranscriptPayload = useCallback((allTranscripts: Transcript[]) => {
+  const buildSummaryTranscriptPayload = useCallback(async (allTranscripts: Transcript[]) => {
+    const speakers = await speakersOf(meeting.id, allTranscripts);
     const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
       if (seconds === undefined) {
         return fallbackTimestamp;
@@ -444,11 +446,11 @@ export function useSummaryGeneration({
 
     return {
       transcriptText: allTranscripts
-        .map((transcript) => `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${transcript.text}`)
+        .map((transcript) => `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${textWithSpeaker(transcript, speakers)}`)
         .join('\n'),
       transcriptTexts: allTranscripts.map((transcript) => transcript.text),
     };
-  }, []);
+  }, [meeting.id]);
 
   const showPreflightError = useCallback((message: string) => {
     setSummaryError(message);
@@ -500,7 +502,7 @@ export function useSummaryGeneration({
     }
 
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts),
+      ...await buildSummaryTranscriptPayload(allTranscripts),
       customPrompt,
     });
   }, [
@@ -525,7 +527,7 @@ export function useSummaryGeneration({
     }
 
     await processSummary({
-      ...buildSummaryTranscriptPayload(allTranscripts),
+      ...await buildSummaryTranscriptPayload(allTranscripts),
       isRegeneration: true
     });
   }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);

@@ -34,6 +34,20 @@ fn failed(context: &str, error: impl std::fmt::Display) -> DownloadError {
     DownloadError::Failed(format!("{}: {}", context, error))
 }
 
+/// A file to download and what identifies it.
+pub(crate) struct RemoteFile<'a> {
+    pub url: &'a str,
+    pub bytes: u64,
+    pub sha256: &'a str,
+}
+
+pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(concat!("Meetily/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(30))
+        .build()
+}
+
 pub struct Installer {
     client: reqwest::Client,
     base_url: String,
@@ -41,12 +55,8 @@ pub struct Installer {
 
 impl Installer {
     pub fn new(base_url: &str) -> Result<Self, reqwest::Error> {
-        let client = reqwest::Client::builder()
-            .user_agent(concat!("Meetily/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(30))
-            .build()?;
         Ok(Self {
-            client,
+            client: http_client()?,
             base_url: base_url.trim_end_matches('/').to_string(),
         })
     }
@@ -66,7 +76,9 @@ impl Installer {
             tokio::fs::create_dir_all(dir)
                 .await
                 .map_err(|e| failed("Failed to create the models folder", e))?;
-            self.fetch(artifact, &packed, cancellation, on_bytes).await?;
+            let url = format!("{}/{}.gz", self.base_url, artifact.file);
+            let source = RemoteFile { url: &url, bytes: artifact.gz_bytes, sha256: artifact.sha256 };
+            fetch_verified(&self.client, &source, &packed, cancellation, on_bytes).await?;
             unpack(packed.clone(), unpacked.clone()).await?;
             if cancellation.is_cancelled() {
                 return Err(DownloadError::Cancelled);
@@ -81,67 +93,67 @@ impl Installer {
         let _ = tokio::fs::remove_file(&unpacked).await;
         result
     }
+}
 
-    async fn fetch(
-        &self,
-        artifact: &Artifact,
-        target: &Path,
-        cancellation: &CancellationToken,
-        on_bytes: &mut (dyn FnMut(u64) + Send),
-    ) -> Result<(), DownloadError> {
-        let url = format!("{}/{}.gz", self.base_url, artifact.file);
-        let request = self.client.get(&url).send();
-        let response = tokio::select! {
+/// Download `source` to `target` and check its size and SHA-256. On failure `target` may be left
+/// behind incomplete, so it must not be the final name.
+pub(crate) async fn fetch_verified(
+    client: &reqwest::Client,
+    source: &RemoteFile<'_>,
+    target: &Path,
+    cancellation: &CancellationToken,
+    on_bytes: &mut (dyn FnMut(u64) + Send),
+) -> Result<(), DownloadError> {
+    let request = client.get(source.url).send();
+    let response = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return Err(DownloadError::Cancelled),
+        response = tokio::time::timeout(STALL_TIMEOUT, request) => response
+            .map_err(|_| DownloadError::Failed("The download server did not respond".into()))?
+            .and_then(|response| response.error_for_status())
+            .map_err(|e| failed("Download failed", e))?,
+    };
+
+    let file = tokio::fs::File::create(target)
+        .await
+        .map_err(|e| failed("Failed to write the model", e))?;
+    let mut writer = tokio::io::BufWriter::new(file);
+    let mut stream = response.bytes_stream();
+    let mut hasher = Sha256::new();
+    let mut received = 0u64;
+
+    loop {
+        let chunk = tokio::select! {
             biased;
             _ = cancellation.cancelled() => return Err(DownloadError::Cancelled),
-            response = tokio::time::timeout(STALL_TIMEOUT, request) => response
-                .map_err(|_| DownloadError::Failed("The download server did not respond".into()))?
-                .and_then(|response| response.error_for_status())
-                .map_err(|e| failed("Download failed", e))?,
+            chunk = tokio::time::timeout(STALL_TIMEOUT, stream.next()) => chunk
+                .map_err(|_| DownloadError::Failed("The download stalled".into()))?,
         };
+        let Some(chunk) = chunk else { break };
+        let chunk = chunk.map_err(|e| failed("Download interrupted", e))?;
 
-        let file = tokio::fs::File::create(target)
-            .await
-            .map_err(|e| failed("Failed to write the model", e))?;
-        let mut writer = tokio::io::BufWriter::new(file);
-        let mut stream = response.bytes_stream();
-        let mut hasher = Sha256::new();
-        let mut received = 0u64;
-
-        loop {
-            let chunk = tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => return Err(DownloadError::Cancelled),
-                chunk = tokio::time::timeout(STALL_TIMEOUT, stream.next()) => chunk
-                    .map_err(|_| DownloadError::Failed("The download stalled".into()))?,
-            };
-            let Some(chunk) = chunk else { break };
-            let chunk = chunk.map_err(|e| failed("Download interrupted", e))?;
-
-            received += chunk.len() as u64;
-            if received > artifact.gz_bytes {
-                break;
-            }
-            hasher.update(&chunk);
-            writer
-                .write_all(&chunk)
-                .await
-                .map_err(|e| failed("Failed to write the model", e))?;
-            on_bytes(chunk.len() as u64);
+        received += chunk.len() as u64;
+        if received > source.bytes {
+            break;
         }
+        hasher.update(&chunk);
         writer
-            .flush()
+            .write_all(&chunk)
             .await
             .map_err(|e| failed("Failed to write the model", e))?;
-
-        if received != artifact.gz_bytes || format!("{:x}", hasher.finalize()) != artifact.sha256 {
-            return Err(DownloadError::Failed(format!(
-                "{} did not match its published checksum. Please try again.",
-                artifact.file
-            )));
-        }
-        Ok(())
+        on_bytes(chunk.len() as u64);
     }
+    writer
+        .flush()
+        .await
+        .map_err(|e| failed("Failed to write the model", e))?;
+
+    if received != source.bytes || format!("{:x}", hasher.finalize()) != source.sha256 {
+        return Err(DownloadError::Failed(
+            "The downloaded file did not match its published checksum. Please try again.".into(),
+        ));
+    }
+    Ok(())
 }
 
 async fn unpack(source: PathBuf, target: PathBuf) -> Result<(), DownloadError> {

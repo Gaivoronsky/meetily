@@ -9,10 +9,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { RecordingStatusBar } from "./RecordingStatusBar";
 import { motion, AnimatePresence } from "framer-motion";
 import { TranscriptSegmentData } from "@/types";
+import { type MeetingSpeaker, speakerColor, speakerName } from "@/lib/speakers";
 
 export interface VirtualizedTranscriptViewProps {
     /** Transcript segments to display */
     segments: TranscriptSegmentData[];
+    /** Names of the speakers that segments refer to */
+    speakers?: MeetingSpeaker[];
     /** Whether recording is in progress */
     isRecording?: boolean;
     /** Whether recording is paused */
@@ -63,6 +66,18 @@ function cleanStopWords(text: string): string {
     return cleanedText.replace(/\s+/g, ' ').trim();
 }
 
+/** Speaker of a segment: the color for every one, the name where the speaker changes. */
+function speakerProps(segments: TranscriptSegmentData[], index: number, speakers: MeetingSpeaker[]) {
+    const { speaker } = segments[index];
+    if (!speaker) return {};
+    return {
+        color: speakerColor(speaker),
+        speakerLabel: segments[index - 1]?.speaker === speaker ? undefined : speakerName(speaker, speakers),
+    };
+}
+
+const NO_SPEAKERS: MeetingSpeaker[] = [];
+
 // Memoized transcript segment component
 const TranscriptSegment = memo(function TranscriptSegment({
     id,
@@ -71,6 +86,8 @@ const TranscriptSegment = memo(function TranscriptSegment({
     confidence,
     isStreaming,
     showConfidence,
+    speakerLabel,
+    color,
 }: {
     id: string;
     timestamp: number;
@@ -78,6 +95,9 @@ const TranscriptSegment = memo(function TranscriptSegment({
     confidence?: number;
     isStreaming: boolean;
     showConfidence: boolean;
+    /** Set on the first segment of a speaker's remark */
+    speakerLabel?: string;
+    color?: string;
 }) {
     const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
 
@@ -96,7 +116,13 @@ const TranscriptSegment = memo(function TranscriptSegment({
                         )}
                     </TooltipContent>
                 </Tooltip>
-                <div className="flex-1">
+                <div
+                    className={color ? "flex-1 border-l-2 pl-3" : "flex-1"}
+                    style={color ? { borderColor: color } : undefined}
+                >
+                    {speakerLabel && (
+                        <p className="text-sm font-semibold" style={{ color }}>{speakerLabel}</p>
+                    )}
                     {isStreaming ? (
                         <div className="bg-gray-100 border border-gray-200 rounded-lg px-3 py-2">
                             <p className="text-base text-gray-800 leading-relaxed">{displayText}</p>
@@ -112,6 +138,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
 
 export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps> = ({
     segments,
+    speakers = NO_SPEAKERS,
     isRecording = false,
     isPaused = false,
     isProcessing = false,
@@ -296,6 +323,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         confidence={segment.confidence}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        {...speakerProps(segments, virtualRow.index, speakers)}
                                     />
                                 </div>
                             );
@@ -335,7 +363,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                 // Simple rendering for small lists (better animations)
                 <>
                     <div className="space-y-1">
-                        {segments.map((segment) => {
+                        {segments.map((segment, index) => {
                             const isStreaming = streamingSegmentId === segment.id;
 
                             return (
@@ -352,6 +380,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         confidence={segment.confidence}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        {...speakerProps(segments, index, speakers)}
                                     />
                                 </motion.div>
                             );

@@ -4,6 +4,8 @@ import { Transcript, TranscriptSegmentData } from '@/types';
 import { TranscriptView } from '@/components/TranscriptView';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
+import { SpeakerBar } from './SpeakerBar';
+import { useMeetingSpeakers } from '@/hooks/useMeetingSpeakers';
 import { useMemo } from 'react';
 
 interface TranscriptPanelProps {
@@ -61,8 +63,10 @@ export function TranscriptPanel({
       endTime: t.audio_end_time,
       text: t.text,
       confidence: t.confidence,
+      speaker: t.speaker,
     }));
   }, [transcripts, usePagination, segments]);
+  const { speakers, rename, merge } = useMeetingSpeakers(meetingId, convertedSegments, onRefetchTranscripts);
 
   return (
     <div className="flex h-full min-w-0 w-full bg-white flex-col relative @container">
@@ -78,10 +82,13 @@ export function TranscriptPanel({
         />
       </div>
 
+      <SpeakerBar speakers={speakers} onRename={rename} onMerge={merge} />
+
       {/* Transcript content - use virtualized view for better performance */}
       <div className="flex-1 overflow-hidden pb-4">
         <VirtualizedTranscriptView
           segments={convertedSegments}
+          speakers={speakers}
           isRecording={isRecording}
           isPaused={false}
           isProcessing={false}

@@ -1,0 +1,102 @@
+import React from 'react';
+import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+
+const originalCore = { ...await import('@tauri-apps/api/core') };
+afterAll(() => { mock.module('@tauri-apps/api/core', () => originalCore); });
+
+const invoke = mock(async (_command: string, _args?: unknown): Promise<unknown> => []);
+mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
+
+const { speakerColor, speakerName, speakersOf, textWithSpeaker } = await import('../../src/lib/speakers');
+const { SpeakerEditor } = await import('../../src/components/MeetingDetails/SpeakerBar');
+const { useMeetingSpeakers } = await import('../../src/hooks/useMeetingSpeakers');
+
+const anna = { key: 'spk_0', name: 'Anna', seconds: 90 };
+const second = { key: 'spk_1', name: null, seconds: 30 };
+
+beforeEach(() => {
+  invoke.mockReset();
+  invoke.mockImplementation(async () => []);
+});
+
+describe('speaker names', () => {
+  test('uses the given name or a numbered default', () => {
+    expect(speakerName('spk_0', [anna, second])).toBe('Anna');
+    expect(speakerName('spk_1', [anna, second])).toBe('Speaker 2');
+    expect(speakerName('spk_4', [])).toBe('Speaker 5');
+  });
+
+  test('gives neighbouring speakers different colors', () => {
+    const colors = Array.from({ length: 10 }, (_, i) => speakerColor(`spk_${i}`));
+    expect(new Set(colors).size).toBe(10);
+    expect(speakerColor('spk_10')).toBe(colors[0]);
+  });
+
+  test('puts the name before the text for copying and summaries', () => {
+    expect(textWithSpeaker({ text: 'Hello', speaker: 'spk_0' }, [anna])).toBe('Anna: Hello');
+    expect(textWithSpeaker({ text: 'Hello', speaker: 'spk_1' }, [anna])).toBe('Speaker 2: Hello');
+    expect(textWithSpeaker({ text: 'Hello' }, [anna])).toBe('Hello');
+  });
+
+  test('loads names only for transcripts with speakers and survives a failure', async () => {
+    expect(await speakersOf('m', [{}, { speaker: null }])).toEqual([]);
+    expect(invoke).not.toHaveBeenCalled();
+
+    invoke.mockImplementation(async () => [anna]);
+    expect(await speakersOf('m', [{ speaker: 'spk_0' }])).toEqual([anna]);
+    expect(invoke).toHaveBeenCalledWith('get_meeting_speakers', { meetingId: 'm' });
+
+    invoke.mockImplementation(async () => { throw new Error('Database unavailable'); });
+    expect(await speakersOf('m', [{ speaker: 'spk_0' }])).toEqual([]);
+  });
+});
+
+describe('editing speakers', () => {
+  test('saves a name and merges with another speaker', async () => {
+    const onRename = mock(async (_name: string) => {});
+    const onMerge = mock(async (_key: string) => {});
+    let view!: ReactTestRenderer;
+    act(() => {
+      view = create(
+        <SpeakerEditor speaker={second} speakers={[anna, second]} onRename={onRename} onMerge={onMerge} />
+      );
+    });
+    act(() => view.root.findByType('input').props.onChange({ target: { value: 'Boris' } }));
+    await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+    expect(onRename).toHaveBeenCalledWith('Boris');
+
+    const mergeButtons = view.root.findAllByType('button').filter(({ props }) => props.type === 'button');
+    expect(mergeButtons.map(({ props }) => props.children)).toEqual(['Anna']);
+    await act(async () => mergeButtons[0].props.onClick());
+    expect(onMerge).toHaveBeenCalledWith('spk_0');
+  });
+
+  test('reloads the transcript after a merge, not after a rename', async () => {
+    const onTranscriptsChanged = mock(async () => {});
+    const transcripts: unknown[] = [];
+    let hook!: ReturnType<typeof useMeetingSpeakers>;
+    const Probe = () => {
+      hook = useMeetingSpeakers('m', transcripts, onTranscriptsChanged);
+      return null;
+    };
+    invoke.mockImplementation(async (command: string) => (
+      command === 'get_meeting_speakers' ? [anna, second]
+        : command === 'rename_meeting_speaker' ? [anna, { ...second, name: 'Boris' }]
+          : [anna]
+    ));
+    await act(async () => { create(<Probe />); });
+    expect(hook.speakers).toEqual([anna, second]);
+
+    await act(async () => { await hook.rename('spk_1', 'Boris'); });
+    expect(hook.speakers[1].name).toBe('Boris');
+    expect(onTranscriptsChanged).not.toHaveBeenCalled();
+
+    await act(async () => { await hook.merge('spk_1', 'spk_0'); });
+    expect(invoke).toHaveBeenLastCalledWith('merge_meeting_speakers', {
+      meetingId: 'm', fromKey: 'spk_1', intoKey: 'spk_0',
+    });
+    expect(hook.speakers).toEqual([anna]);
+    expect(onTranscriptsChanged).toHaveBeenCalledTimes(1);
+  });
+});

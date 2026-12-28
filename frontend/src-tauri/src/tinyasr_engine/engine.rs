@@ -78,12 +78,17 @@ impl LoadedPack {
         })
     }
 
-    fn transcribe(&self, audio: &[f32], choice: &LanguageChoice, tracker: &StdMutex<LanguageTracker>) -> String {
+    fn transcribe(
+        &self,
+        audio: &[f32],
+        choice: &LanguageChoice,
+        tracker: &StdMutex<LanguageTracker>,
+    ) -> Vec<tinyasr::Word> {
         let language = match choice {
             LanguageChoice::Fixed(language) => language.clone(),
             LanguageChoice::Detect(candidates) => match self.detect(audio, candidates, tracker) {
                 Some(language) => language,
-                None => return String::new(),
+                None => return Vec::new(),
             },
         };
         let pieces = tinyasr::Transcription::new(
@@ -92,7 +97,7 @@ impl LoadedPack {
             &[language.as_str()],
             tinyasr::DEFAULT_BEAM,
         );
-        join_words(pieces.flatten())
+        pieces.flatten().collect()
     }
 
     /// Which of the `candidates` is spoken in `audio`; `None` when there is no speech.
@@ -150,6 +155,15 @@ impl TinyAsrSession {
         audio: Vec<f32>,
         language: Option<&str>,
     ) -> Result<String, TranscriptionError> {
+        Ok(join_words(self.transcribe_words(audio, language).await?.iter()))
+    }
+
+    /// Like `transcribe`, with the time of every word in seconds from the start of `audio`.
+    pub async fn transcribe_words(
+        &self,
+        audio: Vec<f32>,
+        language: Option<&str>,
+    ) -> Result<Vec<tinyasr::Word>, TranscriptionError> {
         let choice = resolve_language(self.pack.spec.languages, language)
             .map_err(|unsupported| TranscriptionError::UnsupportedLanguage(unsupported.0))?;
         let (pack, tracker) = (self.pack.clone(), self.tracker.clone());
@@ -380,7 +394,7 @@ fn lock<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Words are separated by spaces except where the language writes them together.
-fn join_words(words: impl Iterator<Item = tinyasr::Word>) -> String {
+pub fn join_words<'a>(words: impl Iterator<Item = &'a tinyasr::Word>) -> String {
     let mut text = String::new();
     for word in words {
         if !text.is_empty() && !word.join {
@@ -411,9 +425,9 @@ mod tests {
     #[test]
     fn words_are_joined_by_the_rules_of_the_language() {
         let spaced = [word("Да,", false), word("согласен.", false)];
-        assert_eq!(join_words(spaced.into_iter()), "Да, согласен.");
+        assert_eq!(join_words(spaced.iter()), "Да, согласен.");
         let together = [word("你", false), word("好", true), word("。", true)];
-        assert_eq!(join_words(together.into_iter()), "你好。");
+        assert_eq!(join_words(together.iter()), "你好。");
         assert_eq!(join_words(std::iter::empty()), "");
     }
 

@@ -1,4 +1,5 @@
 use crate::api::TranscriptSegment;
+use crate::database::repositories::speaker::MeetingSpeaker;
 use anyhow::Result;
 use log::{debug, info};
 use once_cell::sync::Lazy;
@@ -90,13 +91,19 @@ pub(crate) fn create_transcript_segments(transcripts: &[(String, f64, f64)]) -> 
                 audio_start_time: Some(start_seconds),
                 audio_end_time: Some(end_seconds),
                 duration: Some(duration),
+                speaker: None,
             }
         })
         .collect()
 }
 
-/// Write transcripts.json to a meeting folder (atomic write with temp file)
-pub(crate) fn write_transcripts_json(folder: &Path, segments: &[TranscriptSegment]) -> Result<()> {
+/// Write transcripts.json to a meeting folder (atomic write with temp file).
+/// `speakers` gives the names of the speakers that the segments refer to.
+pub(crate) fn write_transcripts_json(
+    folder: &Path,
+    segments: &[TranscriptSegment],
+    speakers: &[MeetingSpeaker],
+) -> Result<()> {
     let transcript_path = folder.join("transcripts.json");
     let temp_path = folder.join(".transcripts.json.tmp");
 
@@ -105,7 +112,7 @@ pub(crate) fn write_transcripts_json(folder: &Path, segments: &[TranscriptSegmen
         "last_updated": chrono::Utc::now().to_rfc3339(),
         "total_segments": segments.len(),
         "segments": segments.iter().enumerate().map(|(i, s)| {
-            serde_json::json!({
+            let mut segment = serde_json::json!({
                 "id": s.id,
                 "text": s.text,
                 "timestamp": s.timestamp,
@@ -113,7 +120,11 @@ pub(crate) fn write_transcripts_json(folder: &Path, segments: &[TranscriptSegmen
                 "audio_end_time": s.audio_end_time,
                 "duration": s.duration,
                 "sequence_id": i
-            })
+            });
+            if let Some(speaker) = speakers.iter().find(|speaker| s.speaker.as_ref() == Some(&speaker.key)) {
+                segment["speaker"] = speaker.label().into();
+            }
+            segment
         }).collect::<Vec<_>>()
     });
 

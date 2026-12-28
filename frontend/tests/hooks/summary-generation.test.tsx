@@ -25,11 +25,13 @@ mock.module('../../src/lib/analytics', () => ({ default: {
 } }));
 let startProcess: () => Promise<{ process_id: string }>;
 let getSummary: (meetingId: string) => Promise<SummaryProcessResponse>;
+let transcripts: Array<Record<string, unknown>>;
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
   if (command === 'api_get_meetings') return [];
   if (command === 'doodle_sync') return null;
   if (command === 'api_get_summary') return getSummary(args!.meetingId as string);
-  if (command === 'api_get_meeting_transcripts') return { transcripts: [{ text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1 };
+  if (command === 'api_get_meeting_transcripts') return { transcripts, total_count: transcripts.length };
+  if (command === 'get_meeting_speakers') return [{ key: 'spk_0', name: 'Anna', seconds: 5 }];
   if (command === 'get_ollama_models') return [{ name: 'test' }];
   if (command === 'api_process_transcript') return startProcess();
   if (command === 'api_cancel_summary') return { cancelled: true };
@@ -80,6 +82,7 @@ beforeEach(() => {
   timers.clear(); notify.mockClear(); trackCompletion.mockClear(); invoke.mockClear();
   getSummary = async () => response();
   startProcess = async () => ({ process_id: 'attempt-a' });
+  transcripts = [{ text: 'Meeting transcript', timestamp: '00:00' }];
   globalThis.setInterval = ((callback: () => Promise<void>) => {
     const id = ++nextTimer; timers.set(id, callback); return id;
   }) as typeof setInterval;
@@ -102,6 +105,22 @@ const text = () => JSON.stringify(renderer.toJSON());
 async function tick() {
   await act(async () => { for (const callback of [...timers.values()]) callback(); });
 }
+
+describe('speakers in the summary request', () => {
+  test('the summary model sees who said what', async () => {
+    transcripts = [
+      { text: 'Shall we begin?', timestamp: '', audio_start_time: 1, speaker: 'spk_0' },
+      { text: 'Yes.', timestamp: '', audio_start_time: 62, speaker: 'spk_1' },
+      { text: '(noise)', timestamp: '', audio_start_time: 70 },
+    ];
+    await show(response({ status: 'completed' }));
+    await act(async () => { await state.handleGenerateSummary(''); });
+    const request = invoke.mock.calls.find(([command]) => command === 'api_process_transcript');
+    expect(request?.[1]?.text).toBe(
+      '[00:01] Anna: Shall we begin?\n[01:02] Speaker 2: Yes.\n[01:10] (noise)'
+    );
+  });
+});
 
 describe('summary state restored when returning to a meeting', () => {
   test('repeated recovery read failures end regeneration and retain visible notes', async () => {

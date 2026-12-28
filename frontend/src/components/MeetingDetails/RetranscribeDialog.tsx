@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { RefreshCw, Globe, Loader2, AlertCircle, CheckCircle2, X, Cpu } from 'lucide-react';
+import { RefreshCw, Globe, Loader2, AlertCircle, CheckCircle2, X, Cpu, Users } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -31,8 +31,12 @@ interface RetranscribeDialogProps {
   onOpenChange: (open: boolean) => void;
   meetingId: string;
   meetingFolderPath: string | null;
+  /** Whether speaker identification is selected when the dialog opens */
+  withSpeakers?: boolean;
   onComplete?: () => void;
 }
+
+const SPEAKER_COUNTS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 interface RetranscriptionProgress {
   meeting_id: string;
@@ -58,6 +62,7 @@ export function RetranscribeDialog({
   onOpenChange,
   meetingId,
   meetingFolderPath,
+  withSpeakers = false,
   onComplete,
 }: RetranscribeDialogProps) {
   const { selectedLanguage, transcriptModelConfig } = useConfig();
@@ -65,6 +70,8 @@ export function RetranscribeDialog({
   const [progress, setProgress] = useState<RetranscriptionProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedLang, setSelectedLang] = useState(selectedLanguage || 'auto');
+  const [identifySpeakers, setIdentifySpeakers] = useState(withSpeakers);
+  const [speakerCount, setSpeakerCount] = useState('auto');
 
   // Use centralized model fetching hook
   const {
@@ -114,11 +121,13 @@ export function RetranscribeDialog({
       setProgress(null);
       setError(null);
       setSelectedLang(selectedLanguage || 'auto');
+      setIdentifySpeakers(withSpeakers);
+      setSpeakerCount('auto');
 
       // Fetch available models using centralized hook
       fetchModels();
     }
-  }, [open, selectedLanguage, transcriptModelConfig, fetchModels]);
+  }, [open, withSpeakers, selectedLanguage, transcriptModelConfig, fetchModels]);
 
   // Listen for retranscription events
   useEffect(() => {
@@ -222,6 +231,8 @@ export function RetranscribeDialog({
         language: languageToSend,
         model: selectedModelDetails?.name || null,
         provider: selectedModelDetails?.provider || null,
+        identifySpeakers,
+        speakerCount: identifySpeakers && speakerCount !== 'auto' ? Number(speakerCount) : null,
       });
     } catch (err: any) {
       setIsProcessing(false);
@@ -269,7 +280,7 @@ export function RetranscribeDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-[450px]"
+        className="sm:max-w-[450px] max-h-[90vh] flex flex-col"
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
@@ -301,7 +312,7 @@ export function RetranscribeDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
+        <div className="space-y-4 py-4 -mx-1 px-1 flex-1 min-h-0 overflow-y-auto">
           {!isProcessing && !error && (
             !isParakeetModel ? (
               <div className="space-y-3">
@@ -342,6 +353,43 @@ export function RetranscribeDialog({
                 </p>
               </div>
             )
+          )}
+
+          {!isProcessing && !error && (
+            <div className="space-y-3">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <Users className="h-4 w-4 text-muted-foreground" />
+                <span className="text-sm font-medium flex-1">Identify speakers</span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-blue-600"
+                  checked={identifySpeakers}
+                  onChange={(event) => setIdentifySpeakers(event.target.checked)}
+                />
+              </label>
+              {identifySpeakers && (
+                <>
+                  <Select value={speakerCount} onValueChange={setSpeakerCount}>
+                    <SelectTrigger className="w-full" aria-label="Number of people">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60">
+                      <SelectItem value="auto">Detect the number of people</SelectItem>
+                      {SPEAKER_COUNTS.map((count) => (
+                        <SelectItem key={count} value={String(count)}>{count} people</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    Works more accurately if you select the number of people. Runs on this device;
+                    the first use downloads 36 MB.
+                  </p>
+                </>
+              )}
+              <p className="text-xs text-muted-foreground">
+                The current transcript and speaker names will be replaced.
+              </p>
+            </div>
           )}
 
           {!isProcessing && !error && availableModels.length > 0 && (

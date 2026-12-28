@@ -666,7 +666,7 @@ async fn run_import<R: Runtime>(
     // Write transcripts.json and metadata.json to the meeting folder
     emit_progress(&app, "saving", 90, "Writing transcript files...");
 
-    if let Err(e) = write_transcripts_json(&meeting_folder, &segments) {
+    if let Err(e) = write_transcripts_json(&meeting_folder, &segments, &[]) {
         warn!("Failed to write transcripts.json: {}", e);
     }
 
@@ -1199,6 +1199,7 @@ mod tests {
                 audio_start_time: Some(0.0),
                 audio_end_time: Some(1.5),
                 duration: Some(1.5),
+                speaker: Some("spk_0".to_string()),
             },
             TranscriptSegment {
                 id: "t-2".to_string(),
@@ -1207,10 +1208,12 @@ mod tests {
                 audio_start_time: Some(2.0),
                 audio_end_time: Some(3.5),
                 duration: Some(1.5),
+                speaker: None,
             },
         ];
 
-        let result = write_transcripts_json(dir.path(), &segments);
+        let speakers = [crate::database::repositories::speaker::MeetingSpeaker { key: "spk_0".into(), name: Some("Anna".into()), seconds: 1.0 }];
+        let result = write_transcripts_json(dir.path(), &segments, &speakers);
         assert!(result.is_ok(), "write_transcripts_json failed: {:?}", result);
 
         // Verify file exists and is valid JSON
@@ -1223,6 +1226,8 @@ mod tests {
         assert_eq!(parsed["version"], "1.0");
         assert_eq!(parsed["segments"][0]["text"], "Hello world");
         assert_eq!(parsed["segments"][1]["text"], "Second segment");
+        assert_eq!(parsed["segments"][0]["speaker"], "Anna");
+        assert!(parsed["segments"][1].get("speaker").is_none());
         assert_eq!(parsed["segments"][0]["sequence_id"], 0);
         assert_eq!(parsed["segments"][1]["sequence_id"], 1);
 

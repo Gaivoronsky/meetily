@@ -52,6 +52,7 @@ pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod tinyasr_engine;
+pub mod diarization;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -683,6 +684,10 @@ pub fn run() {
                 log::error!("Failed to initialize TinyASR engine on startup: {}", e);
             }
 
+            if let Err(e) = diarization::models::set_directory(&_app.handle()) {
+                log::error!("Failed to set the speaker models directory on startup: {}", e);
+            }
+
             // Initialize ModelManager for summary engine (async, non-blocking)
             let app_handle_for_model_manager = _app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -802,6 +807,10 @@ pub fn run() {
             tinyasr_engine::commands::tinyasr_download_model,
             tinyasr_engine::commands::tinyasr_cancel_download,
             tinyasr_engine::commands::tinyasr_delete_model,
+            // Speakers of saved meetings
+            diarization::commands::get_meeting_speakers,
+            diarization::commands::rename_meeting_speaker,
+            diarization::commands::merge_meeting_speakers,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,
