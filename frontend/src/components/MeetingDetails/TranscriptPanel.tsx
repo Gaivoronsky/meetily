@@ -5,6 +5,7 @@ import { TranscriptView } from '@/components/TranscriptView';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
 import { SpeakerBar } from './SpeakerBar';
+import { SpeakerProgress } from './SpeakerProgress';
 import { useMeetingSpeakers } from '@/hooks/useMeetingSpeakers';
 import { useMemo } from 'react';
 
@@ -82,6 +83,7 @@ export function TranscriptPanel({
         />
       </div>
 
+      <SpeakerProgress meetingId={meetingId} />
       <SpeakerBar speakers={speakers} onRename={rename} onMerge={merge} />
 
       {/* Transcript content - use virtualized view for better performance */}

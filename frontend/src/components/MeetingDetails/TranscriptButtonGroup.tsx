@@ -7,6 +7,7 @@ import { Copy, FolderOpen, RefreshCw, Users } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { RetranscribeDialog } from './RetranscribeDialog';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useSpeakerJob } from '@/contexts/SpeakerQueueContext';
 
 
 interface TranscriptButtonGroupProps {
@@ -28,6 +29,7 @@ export function TranscriptButtonGroup({
   onRefetchTranscripts,
 }: TranscriptButtonGroupProps) {
   const { betaFeatures } = useConfig();
+  const waitsForSpeakers = useSpeakerJob(meetingId) !== null;
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
   const [identifySpeakers, setIdentifySpeakers] = useState(false);
 
@@ -80,6 +82,7 @@ export function TranscriptButtonGroup({
               setIdentifySpeakers(false);
               setShowRetranscribeDialog(true);
             }}
+            disabled={waitsForSpeakers}
             title="Retranscribe to enhance your recorded audio"
           >
             <RefreshCw className="@[22rem]:mr-2" size={18} />
@@ -97,6 +100,7 @@ export function TranscriptButtonGroup({
               setIdentifySpeakers(true);
               setShowRetranscribeDialog(true);
             }}
+            disabled={waitsForSpeakers}
             title="Identify who said what"
           >
             <Users className="@[30rem]:mr-2" size={18} />

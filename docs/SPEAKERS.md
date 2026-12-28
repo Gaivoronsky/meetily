@@ -12,6 +12,17 @@ Every speaker gets a color and a label above the transcript. Select the label to
 
 For an imported recording, import it first and then open it.
 
+## Automatically after a recording
+
+Turn on **Settings > Recordings > Identify Speakers After Recording**. It is off by default and needs **Save Audio Recordings**.
+
+- The meeting opens at once with the text from the recording. The text with speakers replaces it when it is ready; 17 minutes of audio took about 40 seconds on an Apple silicon Mac. **Skip** keeps the current text.
+- The number of people is always detected, so an extra speaker may need to be merged.
+- The model and languages are those of the recording. Cloud transcription providers are not supported.
+- An automatic summary waits for the speakers. If you leave the meeting page before that, the summary starts when you open the meeting again.
+- A new recording interrupts the work. It starts again after the recording, the newest meeting first.
+- If it fails, the text does not change. Work that is not finished when you quit the app is not continued; use the **Speakers** button.
+
 ## Accuracy
 
 Measured on three public [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) meetings (ES2004a, IS1009a, TS3003a; four people each, headset microphones, English) with TinyASR and the manual annotation:
@@ -35,6 +46,7 @@ Voice embeddings exist only while a recording is processed. The database stores 
 | Turns to words and segments | [assign.rs](../frontend/src-tauri/src/diarization/assign.rs) |
 | Models and checksums | [models.rs](../frontend/src-tauri/src/diarization/models.rs) |
 | Names and merging | [speaker.rs](../frontend/src-tauri/src/database/repositories/speaker.rs) |
+| Automatic work after a recording | [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), [SpeakerQueueContext.tsx](../frontend/src/contexts/SpeakerQueueContext.tsx) |
 | Interface | [SpeakerBar.tsx](../frontend/src/components/MeetingDetails/SpeakerBar.tsx), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
 
 ## Credits

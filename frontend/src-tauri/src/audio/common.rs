@@ -44,6 +44,11 @@ pub(crate) async fn unload_engine_after_batch(engine: BatchEngine) {
         log::info!("Skipping model unload after batch: recording in progress");
         return;
     }
+    // The caller's own flag is still set, so both are set only if another job is running.
+    if super::import::is_import_in_progress() && super::retranscription::is_retranscription_in_progress() {
+        log::info!("Skipping model unload after batch: another batch job is running");
+        return;
+    }
 
     match engine {
         BatchEngine::Parakeet => {

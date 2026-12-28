@@ -1,6 +1,6 @@
 "use client"
 import { useSidebar } from "@/components/Sidebar/SidebarProvider";
-import { useState, useEffect, useCallback, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { MeetingSummary, SummaryProcessResponse, Transcript } from "@/types";
 import PageContent from "./page-content";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -8,6 +8,7 @@ import Analytics from "@/lib/analytics";
 import { invoke } from "@tauri-apps/api/core";
 import { LoaderIcon } from "lucide-react";
 import { useConfig } from "@/contexts/ConfigContext";
+import { useSpeakerJob, useSpeakerQueue } from "@/contexts/SpeakerQueueContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
 import { parseSummaryContent } from "@/lib/summary-content";
 
@@ -26,6 +27,8 @@ function MeetingDetailsContent() {
   const source = searchParams.get('source'); // Check if navigated from recording
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
   const { isAutoSummary } = useConfig(); // Get auto-summary toggle state
+  const speakerQueue = useSpeakerQueue();
+  const waitsForSpeakers = useSpeakerJob(meetingId) !== null;
   const router = useRouter();
   const [meetingDetails, setMeetingDetails] = useState<MeetingDetailsResponse | null>(null);
   const [summaryResponse, setSummaryResponse] = useState<SummaryProcessResponse | null>(null);
@@ -67,8 +70,9 @@ function MeetingDetailsContent() {
   const setupAutoGeneration = useCallback(async () => {
     if (hasCheckedAutoGen) return; // Only check once
 
-    // Only auto-generate if navigated from recording
-    if (source !== 'recording') {
+    // Only auto-generate if navigated from recording, or if the summary waited for the speakers
+    const waitedForSpeakers = !!meetingId && !!speakerQueue?.takeSummaryDue(meetingId);
+    if (source !== 'recording' && !waitedForSpeakers) {
       console.log('Not from recording navigation, skipping auto-generation');
       setHasCheckedAutoGen(true);
       return;
@@ -116,7 +120,19 @@ function MeetingDetailsContent() {
     }
 
     setHasCheckedAutoGen(true);
-  }, [hasCheckedAutoGen, checkForGemmaModel, source, isAutoSummary]);
+  }, [hasCheckedAutoGen, checkForGemmaModel, source, isAutoSummary, meetingId, speakerQueue]);
+
+  // Show the transcript with speakers when it is ready
+  const waitedMeetingRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (waitsForSpeakers) {
+      waitedMeetingRef.current = meetingId;
+      return;
+    }
+    const isReady = waitedMeetingRef.current !== null && waitedMeetingRef.current === meetingId;
+    waitedMeetingRef.current = null;
+    if (isReady) void refetch();
+  }, [waitsForSpeakers, meetingId, refetch]);
 
   // Sync meeting metadata from pagination hook to meeting details state
   useEffect(() => {
@@ -230,7 +246,9 @@ function MeetingDetailsContent() {
       // 2. No summary exists
       // 3. Meeting has transcripts
       // 4. Haven't checked yet
+      // 5. The speakers are known, if they are to be identified
       if (
+        !waitsForSpeakers &&
         meetingDetails &&
         !isLoading &&
         summaryResponse?.status === 'idle' &&
@@ -245,7 +263,7 @@ function MeetingDetailsContent() {
     };
 
     checkAutoGen();
-  }, [meetingDetails, meetingSummary, summaryResponse, isLoading, hasCheckedAutoGen, setupAutoGeneration]);
+  }, [meetingDetails, meetingSummary, summaryResponse, isLoading, hasCheckedAutoGen, setupAutoGeneration, waitsForSpeakers]);
 
   if (error) {
     return (

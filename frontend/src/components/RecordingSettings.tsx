@@ -35,7 +35,11 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const [saving, setSaving] = useState(false);
   const [showRecordingNotification, setShowRecordingNotification] = useState(true);
   const { isRecording } = useRecordingState();
-  const { setSelectedDevices } = useConfig();
+  const {
+    setSelectedDevices,
+    identifySpeakersAfterRecording,
+    setIdentifySpeakersAfterRecording,
+  } = useConfig();
 
   // Load recording preferences on component mount
   useEffect(() => {
@@ -232,6 +236,24 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
           </div>
         </div>
       )}
+
+      {/* Speaker identification needs the saved audio */}
+      <div className="flex items-center justify-between gap-4 p-4 border rounded-lg">
+        <div className="flex-1">
+          <div className="font-medium">Identify Speakers After Recording</div>
+          <div className="text-sm text-gray-600">
+            {preferences.auto_save
+              ? 'When a recording stops, transcribe it again in the background and label who said what. Runs on this device; the first use downloads 36 MB.'
+              : 'Requires "Save Audio Recordings".'}
+          </div>
+        </div>
+        <Switch
+          aria-label="Identify Speakers After Recording"
+          checked={preferences.auto_save && identifySpeakersAfterRecording}
+          onCheckedChange={setIdentifySpeakersAfterRecording}
+          disabled={!preferences.auto_save}
+        />
+      </div>
 
       {/* Recording Notification Toggle */}
       <div className="flex items-center justify-between p-4 border rounded-lg">

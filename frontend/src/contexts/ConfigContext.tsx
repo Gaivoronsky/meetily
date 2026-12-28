@@ -78,6 +78,10 @@ interface ConfigContextType {
   isAutoSummary: boolean;
   toggleIsAutoSummary: (checked: boolean) => void;
 
+  // Speakers
+  identifySpeakersAfterRecording: boolean;
+  setIdentifySpeakersAfterRecording: (enabled: boolean) => void;
+
   // Provider-specific API keys
   providerApiKeys: {
     claude: string | null;
@@ -166,6 +170,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     }
     return false;
   });
+
+  const [identifySpeakersAfterRecording, setIdentifySpeakers] = useState<boolean>(() => (
+    typeof window !== 'undefined' && localStorage.getItem('identifySpeakersAfterRecording') === 'true'
+  ));
 
   // Beta features state (localStorage)
   const [betaFeatures, setBetaFeatures] = useState<BetaFeatures>(() => {
@@ -396,6 +404,11 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const setIdentifySpeakersAfterRecording = useCallback((enabled: boolean) => {
+    setIdentifySpeakers(enabled);
+    localStorage.setItem('identifySpeakersAfterRecording', enabled.toString());
+  }, []);
+
   // Toggle beta feature with localStorage persistence and analytics
   const toggleBetaFeature = useCallback((featureKey: BetaFeatureKey, enabled: boolean) => {
     setBetaFeatures(prev => {
@@ -495,6 +508,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     isModelConfigLoading,
     isAutoSummary,
     toggleIsAutoSummary,
+    identifySpeakersAfterRecording,
+    setIdentifySpeakersAfterRecording,
     providerApiKeys,
     updateProviderApiKey,
     transcriptModelConfig,
@@ -520,6 +535,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     isModelConfigLoading,
     isAutoSummary,
     toggleIsAutoSummary,
+    identifySpeakersAfterRecording,
+    setIdentifySpeakersAfterRecording,
     providerApiKeys,
     updateProviderApiKey,
     transcriptModelConfig,

@@ -7,6 +7,7 @@ const originalCore = { ...await import('@tauri-apps/api/core') };
 const originalAnalytics = { ...await import('../../src/lib/analytics') };
 const originalPreferences = { ...await import('../../src/lib/summary-language-preferences') };
 const originalToast = { ...await import('sonner') };
+const originalRecordingState = { ...await import('../../src/contexts/RecordingStateContext') };
 const originalNavigation = { ...await import('next/navigation') };
 const originalConfig = { ...await import('../../src/contexts/ConfigContext') };
 afterAll(() => {
@@ -14,17 +15,22 @@ afterAll(() => {
   mock.module('../../src/lib/analytics', () => originalAnalytics);
   mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
   mock.module('sonner', () => originalToast);
+  mock.module('../../src/contexts/RecordingStateContext', () => originalRecordingState);
   mock.module('next/navigation', () => originalNavigation);
   mock.module('../../src/contexts/ConfigContext', () => originalConfig);
 });
 
 let selectedMeeting = 'meeting-a';
+let source: string | null = null;
+let isAutoSummary = false;
 mock.module('next/navigation', () => ({
   usePathname: () => '/meeting-details', useRouter: () => ({}),
-  useSearchParams: () => new URLSearchParams({ id: selectedMeeting }),
+  useSearchParams: () => new URLSearchParams({ id: selectedMeeting, ...(source && { source }) }),
 }));
-mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingState: () => ({ isRecording: false }) }));
-mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => ({ isAutoSummary: false }) }));
+mock.module('../../src/contexts/RecordingStateContext', () => ({
+  ...originalRecordingState, useRecordingState: () => ({ isRecording: false }),
+}));
+mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => ({ isAutoSummary }) }));
 const notify = mock(() => {});
 mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify } }));
 mock.module('../../src/lib/analytics', () => ({ default: {
@@ -49,6 +55,7 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   if (command === 'api_get_summary') return { ...savedSummary, meeting_id: args!.meetingId };
   if (command === 'api_get_meeting_metadata') return readMetadata(args!.meetingId as string);
   if (command === 'api_get_meeting_transcripts') return readTranscripts(args!.meetingId as string);
+  if (command === 'api_get_model_config') return { model: 'test' };
   if (command === 'api_process_transcript') return { process_id: 'attempt-b' };
   if (command === 'api_cancel_summary') return { cancelled: true };
   throw new Error(`Unexpected command: ${command}`);
@@ -62,6 +69,7 @@ const { useMeetingData } = await import('../../src/hooks/meeting-details/useMeet
 let summaryState: ReturnType<typeof useSummaryGeneration>;
 let refresh: () => Promise<void>;
 let mounts = 0;
+let page: { transcript: string; autoSummary: boolean };
 function SummaryView(props: any) {
   const data = useMeetingData(props);
   summaryState = useSummaryGeneration({
@@ -70,13 +78,17 @@ function SummaryView(props: any) {
     selectedTemplate: 'daily_standup', setAiSummary: data.setAiSummary, updateMeetingTitle: data.updateMeetingTitle,
   });
   refresh = props.onRefetchTranscripts;
+  page = { transcript: props.segments[0]?.text, autoSummary: props.shouldAutoGenerate };
   useEffect(() => { mounts += 1; }, []);
   return <output>{props.meeting.id}:{summaryState.summaryStatus}:{JSON.stringify(data.aiSummary)}</output>;
 }
 mock.module('../../src/app/meeting-details/page-content', () => ({ default: SummaryView }));
 const { default: MeetingDetails } = await import('../../src/app/meeting-details/page');
+const { SpeakerQueueContext } = await import('../../src/contexts/SpeakerQueueContext');
+const { SpeakerQueue } = await import('../../src/lib/speakerQueue');
 
 let renderer: ReactTestRenderer | undefined;
+let queue: InstanceType<typeof SpeakerQueue>;
 const timers = new Map<number, () => Promise<void>>();
 let nextTimer = 0;
 const realSetInterval = globalThis.setInterval;
@@ -88,6 +100,10 @@ beforeEach(() => {
     value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   });
   selectedMeeting = 'meeting-a';
+  source = null;
+  isAutoSummary = false;
+  queue = new SpeakerQueue({ start: async () => {}, cancel: async () => {}, isBusy: async () => false }, () => {}, 1);
+  queue.setPaused(false);
   readMetadata = async id => metadata(id);
   readTranscripts = async () => transcriptPage;
   savedSummary = { meeting_id: selectedMeeting, status: 'pending', start: 'attempt-a', end: null, data: null, error: null, meetingName: 'Meeting A' };
@@ -107,7 +123,11 @@ afterEach(async () => {
 });
 async function show() {
   await act(async () => {
-    const view = <SidebarProvider><MeetingDetails /></SidebarProvider>;
+    const view = (
+      <SpeakerQueueContext.Provider value={queue}>
+        <SidebarProvider><MeetingDetails /></SidebarProvider>
+      </SpeakerQueueContext.Provider>
+    );
     if (renderer) renderer.update(view); else renderer = create(view);
   });
 }
@@ -178,4 +198,62 @@ describe('meeting route transcript refresh', () => {
     expect(invoke.mock.calls.find(([command]) => command === 'api_cancel_summary')?.[1]?.processId).toBe('attempt-b');
     expect(timers.size).toBe(0);
   });
+});
+
+describe('a new recording that waits for its speakers', () => {
+  const showText = (text: string) => {
+    readTranscripts = async () => ({ ...transcriptPage, transcripts: [{ ...transcriptPage.transcripts[0], text }] });
+  };
+  const finish = (error: string | null) => act(async () => { queue.handleFinished('meeting-a', error); });
+  beforeEach(() => {
+    source = 'recording';
+    isAutoSummary = true;
+    savedSummary = { ...savedSummary, status: 'idle', start: null };
+    showText('live text');
+    queue.add({
+      meetingId: 'meeting-a', title: 'Meeting A', folderPath: '/a', provider: 'tinyasr', model: 'en-ru-uk', language: null,
+    });
+  });
+
+  test('shows them when they are ready, and only then starts the automatic summary', async () => {
+    await show();
+    expect(page).toEqual({ transcript: 'live text', autoSummary: false });
+    showText('text with speakers');
+    await finish(null);
+    expect(page).toEqual({ transcript: 'text with speakers', autoSummary: true });
+  });
+
+  test('gets its summary when the speakers cannot be identified', async () => {
+    await show();
+    await finish('No audio file found');
+    expect(page).toEqual({ transcript: 'live text', autoSummary: true });
+  });
+
+  test('gets the summary on the next visit if the page was left, but only once', async () => {
+    await show();
+    const leave = async () => { await act(async () => renderer!.unmount()); renderer = undefined; };
+    await leave();
+    await finish(null);
+    source = null;
+    await show();
+    expect(page.autoSummary).toBe(true);
+    await leave();
+    await show();
+    expect(page.autoSummary).toBe(false);
+  });
+
+  test('gets no summary if automatic summaries are off', async () => {
+    isAutoSummary = false;
+    await show();
+    await finish(null);
+    expect(page.autoSummary).toBe(false);
+  });
+});
+
+test('without speaker identification the automatic summary starts at once', async () => {
+  source = 'recording';
+  isAutoSummary = true;
+  savedSummary = { ...savedSummary, status: 'idle', start: null };
+  await show();
+  expect(page.autoSummary).toBe(true);
 });
