@@ -31,7 +31,7 @@ struct Shortcut: Equatable {
   }
 
   private static let names = [
-    "Enter": "↩", "NumpadEnter": "⌤", "Backspace": "⌫", "Delete": "⌦", "Tab": "⇥", "ArrowLeft": "←", "ArrowRight": "→",
+    "Escape": "esc", "Enter": "↩", "NumpadEnter": "⌤", "Backspace": "⌫", "Delete": "⌦", "Tab": "⇥", "ArrowLeft": "←", "ArrowRight": "→",
     "ArrowUp": "↑", "ArrowDown": "↓", "Home": "↖", "End": "↘", "PageUp": "⇞", "PageDown": "⇟", "Minus": "-", "Equal": "=",
     "BracketLeft": "[", "BracketRight": "]", "Backslash": "\\", "Semicolon": ";", "Quote": "'", "Backquote": "`",
     "Comma": ",", "Period": ".", "Slash": "/", "IntlBackslash": "§",
@@ -39,7 +39,7 @@ struct Shortcut: Equatable {
 
   private static let keys: [String: Int] = {
     var keys = [
-      "Space": kVK_Space, "Enter": kVK_Return, "Backspace": kVK_Delete, "Delete": kVK_ForwardDelete, "Tab": kVK_Tab,
+      "Escape": kVK_Escape, "Space": kVK_Space, "Enter": kVK_Return, "Backspace": kVK_Delete, "Delete": kVK_ForwardDelete, "Tab": kVK_Tab,
       "ArrowLeft": kVK_LeftArrow, "ArrowRight": kVK_RightArrow, "ArrowUp": kVK_UpArrow, "ArrowDown": kVK_DownArrow,
       "Home": kVK_Home, "End": kVK_End, "PageUp": kVK_PageUp, "PageDown": kVK_PageDown, "Minus": kVK_ANSI_Minus,
       "Equal": kVK_ANSI_Equal, "BracketLeft": kVK_ANSI_LeftBracket, "BracketRight": kVK_ANSI_RightBracket,

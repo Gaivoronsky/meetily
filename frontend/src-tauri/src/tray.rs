@@ -1,9 +1,10 @@
 use crate::audio::recording_commands::StopOutcome;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{
     Emitter,
     menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
-    tray::{TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, Runtime,
 };
 
@@ -19,6 +20,47 @@ struct Microphones {
 
 static MICROPHONES: Mutex<Option<Microphones>> = Mutex::new(None);
 
+/// A click on the icon dictates, and the other mouse button opens the menu
+static CLICK_DICTATES: AtomicBool = AtomicBool::new(false);
+/// Without a place in the Dock the app lives in the menu bar
+static IS_IN_DOCK: AtomicBool = AtomicBool::new(true);
+
+pub fn let_click_dictate<R: Runtime>(app: &AppHandle<R>, is_on: bool) {
+    if CLICK_DICTATES.swap(is_on, Ordering::Relaxed) == is_on {
+        return;
+    }
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let Err(e) = tray.set_show_menu_on_left_click(!is_on) {
+            log::error!("Tray: The click was not changed: {}", e);
+        }
+    }
+}
+
+pub fn show_in_dock<R: Runtime>(app: &AppHandle<R>, is_shown: bool) {
+    if IS_IN_DOCK.swap(is_shown, Ordering::Relaxed) == is_shown {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Err(e) = app.set_dock_visibility(is_shown) {
+            log::error!("The Dock was not changed: {}", e);
+        }
+        // Tao forbids its windows to be hidden then, and Command-H and the red button would do nothing
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let window = app.get_webview_window("main");
+            let _ = app.run_on_main_thread(move || {
+                if let Some(Ok(window)) = window.map(|window| window.ns_window()) {
+                    unsafe { objc2::msg_send![window as *mut objc2::runtime::AnyObject, setCanHide: true] }
+                }
+            });
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 /// What a dot at the icon tells
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -28,6 +70,7 @@ pub enum Status {
     Done,
 }
 
+const JOIN: &str = "join_meeting";
 /// Before the ID of a mode in the ID of its menu item
 const DICTATION_MODE: &str = "dictation-mode:";
 
@@ -53,6 +96,10 @@ pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .icon(app.default_window_icon().unwrap().clone())
         .on_menu_event(|app, event| handle_menu_event(app, event.id.as_ref()))
         .on_tray_icon_event(|tray, event| {
+            let is_click = matches!(event, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. });
+            if is_click && CLICK_DICTATES.load(Ordering::Relaxed) {
+                crate::dictation::send(crate::dictation::Message::Toggle);
+            }
             // Headphones may have come since the menu was built. The pointer arrives before the click.
             if matches!(event, TrayIconEvent::Enter { .. }) {
                 let app = tray.app_handle().clone();
@@ -86,6 +133,13 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
             }
         }
         "transcribe_file" => transcribe_file(app),
+        JOIN => {
+            if let Some((_, Some(link))) = crate::calendar::for_menu() {
+                if let Err(e) = open::that_detached(link) {
+                    log::error!("Tray: The call did not open: {}", e);
+                }
+            }
+        }
         "dictations" => {
             focus_main_window(app);
             if let Err(e) = app.emit("open-dictations", ()) {
@@ -180,6 +234,7 @@ fn choose_microphone<R: Runtime>(app: &AppHandle<R>, name: Option<String>) {
             log::error!("Tray: The microphone was not changed: {}", e);
         }
         let _ = app.emit("recording-preferences-changed", ());
+        crate::dictation::send(crate::dictation::Message::MicrophoneChosen);
         read_microphones(&app).await;
         update_tray_menu_async(&app).await;
     });
@@ -433,6 +488,13 @@ fn build_menu<R: Runtime>(
     can_record: bool, // True if recording is allowed (onboarding complete OR transcription model ready)
 ) -> tauri::Result<tauri::menu::Menu<R>> {
     let mut builder = MenuBuilder::new(app);
+
+    if let Some((title, link)) = crate::calendar::for_menu() {
+        let name = if link.is_some() { format!("Join “{title}”") } else { title };
+        builder = builder
+            .item(&MenuItemBuilder::with_id(JOIN, name).enabled(link.is_some()).build(app)?)
+            .item(&PredefinedMenuItem::separator(app)?);
+    }
 
     // If recording is not allowed (during onboarding, no transcription model), show disabled message
     if !can_record {

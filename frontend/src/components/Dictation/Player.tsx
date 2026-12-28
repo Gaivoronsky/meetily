@@ -8,7 +8,7 @@ const BARS = 90;
 const SILENCE = Array<number>(BARS).fill(0);
 
 /** The sound of a dictation: its wave fills while it plays. A click on the wave goes there. */
-export function Player({ id, seconds }: { id: string; seconds: number }) {
+export function Player({ id, seconds, from = null }: { id: string; seconds: number; /** A new object plays from this second */ from?: { second: number } | null }) {
   const [peaks, setPeaks] = useState<number[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -58,17 +58,15 @@ export function Player({ id, seconds }: { id: string; seconds: number }) {
     }
   };
 
-  const toggle = async () => {
+  const play = async (second?: number) => {
     const element = audio.current;
     if (!element) return;
-    if (isPlaying) {
-      element.pause();
-      return;
-    }
     try {
       if (!url.current) await load(element);
       // The card may be closed by now
-      if (audio.current === element) await element.play();
+      if (audio.current !== element) return;
+      if (second !== undefined) element.currentTime = second;
+      await element.play();
     } catch (reason) {
       // A pause right after the start
       if (reason instanceof Error && reason.name === 'AbortError') return;
@@ -76,6 +74,10 @@ export function Player({ id, seconds }: { id: string; seconds: number }) {
       setError('This sound cannot be played.');
     }
   };
+  const toggle = () => { if (isPlaying) audio.current?.pause(); else void play(); };
+  const playRef = useRef(play);
+  playRef.current = play;
+  useEffect(() => { if (from) void playRef.current(from.second); }, [from]);
   const jump = (event: React.MouseEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     const next = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * seconds;

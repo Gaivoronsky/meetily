@@ -4,8 +4,8 @@ macOS only. Press Option+Space in any program, speak, press it again: the text a
 
 ## What happens
 
-1. The microphone of the recording settings is opened. The sound stays in memory, and the [recording window](RECORDING_WINDOW.md) shows its wave. A soft sound is played, and music and videos are paused.
-2. After the stop the sound is saved, made as loud as in a meeting and transcribed on this Mac with the model of the transcription settings.
+1. The microphone of the recording settings is opened. If none is chosen there, it is the first one with a star, otherwise the one of the system. The sound is also written to the disk every few seconds, so that it survives a crash: then it is in the history after the next start. If the microphone goes away or another one is chosen in the menu bar, the dictation goes on with the next one. The screen stays on, and the [recording window](RECORDING_WINDOW.md) shows its wave. A soft sound is played, and music and videos are paused.
+2. After the stop the sound is saved, made as loud as in a meeting and transcribed. That happens on this Mac with the model of the transcription settings, unless the mode has a [voice model of a company](#voice-models). Sounds such as “uh” are left out. Spellings of the vocabulary help Whisper and the companies to hear them.
 3. Replacements of the vocabulary are applied, and once more to what Claude writes.
 4. If the mode asks for it, Claude Code rewrites the text. If that fails or takes more than a minute, the transcribed text is used.
 5. The text is saved in the history, then pasted into the field that has the cursor now. The clipboard gets its old content back after a second. The key for sending, or Shift held at this moment, also presses Return.
@@ -22,22 +22,49 @@ A click on the wave shows the words while you speak. For that the last 20 second
 | --- | --- | --- |
 | Voice to text | no | none |
 | Message, Mail, Note | yes | none |
-| Super | yes | program and page address, selected text, copied text |
+| Super | yes | application, selected text, copied text |
 | Custom | yes, with own instructions | what is switched on |
 
 "Claude" stands here for the language model of the mode: a model of Claude Code, or the one that writes the summaries, which can run on this computer.
 
-A mode can belong to programs and sites. A site wins over its browser, a longer address over a shorter one, and the active mode is used everywhere else. Option+Shift+K goes to the next mode, before a dictation or during it. A mode can have its own shortcut.
+**Application** is the program, the title of its window, the address of the page, up to 1500 letters before the cursor, the name of the user on this Mac and the time. What was sent to the language model is in the details of each dictation.
+
+A mode can belong to programs, sites and kinds of programs, such as all mail programs. A site wins over its browser, a longer address over a shorter one, a name over a kind, and the active mode is used everywhere else. Option+Shift+K goes to the next mode, before a dictation or during it. A mode can have its own shortcut.
 
 Messages, mails and notes have a tone from casual to formal. A message also has a degree of correction. With light corrections the words stay, and with them the tone.
+
+More in a mode:
+
+- **Tell speakers apart**: the text is a transcript with “Speaker 1” and so on, see [SPEAKERS.md](SPEAKERS.md). No language model changes it.
+- **Also the sound of the Mac**: what a video or a call plays is written down with your voice. Other sound goes on then. An answer to a coding agent never has it.
+- **Translate to English**, if the transcription model is a Whisper model that can.
+
+## Voice models
+
+| Company | Model | Gets the vocabulary |
+| --- | --- | --- |
+| Deepgram | Nova-3 | yes |
+| ElevenLabs | Scribe v3 | no, it costs extra there |
+| OpenAI | GPT Transcribe | yes |
+| Groq | Whisper v3, Whisper v3 Turbo | yes |
+
+A mode that uses one sends the sound of its dictations to that company, with the key from your account there. Pauses at the start and the end are cut off before, and silence is not sent at all. After three failures, or without a key, the model on this Mac writes the text, and the history says so. The live text in the window always comes from this Mac.
+
+The keys are in the database of the app, as those for summaries. The interface only learns whether there is one.
 
 ## Drawing
 
 With "Draw on the screen" switched on, two taps on Left Shift start a dictation, and holding Left Shift draws with the mouse. After the release Meetily takes a picture of that part of the screen with the drawing on it. If the dictation ends while you draw, the drawing still belongs to it. The sound is cut at the nearest pause, and the picture stands there in the text: `[image 1]`. Texts and pictures are pasted one after another. A terminal gets the path of the file instead, which Claude Code can read. This needs the permission to record the screen. The language model does not see the pictures.
 
+## History
+
+An open dictation has its sound, the text as it was spoken, and its sentences with their times: a click plays from there. The transcription models do not tell times, so these are estimated from the pauses and the length of the sentences, and can be a second off. With speakers they are exact at each change.
+
+“Dictated” on Home opens the statistics: words, speed, days in a row, programs, and the time that was saved compared with typing. The own speed of typing can be measured there. “Copy as picture” makes a card with these numbers and no texts.
+
 ## Menu bar and links
 
-The menu has the mode, the microphone, the dictations and "Transcribe File...", which writes down a file in the active mode, into the history. Dictation works meanwhile. A dot at the icon is yellow while the microphone starts, red while something is recorded, blue while it is written and green when it is done.
+The menu has the mode, the microphone, the dictations and "Transcribe File...", which writes down a file in the active mode, into the history. Files can also be opened with Meetily in the Finder. Dictation works meanwhile. A dot at the icon is yellow while the microphone starts, red while something is recorded, blue while it is written and green when it is done.
 
 | Link | What it does |
 | --- | --- |
@@ -49,6 +76,21 @@ The menu has the mode, the microphone, the dictations and "Transcribe File...", 
 Any web page can open a link. So the links that use the microphone or change the mode work only after "Let links control dictation" was switched on in the settings. Until then they open that setting.
 
 From a shell, `open -g` keeps the program in front.
+
+## Command line
+
+Settings > General > The command “meetily” puts a small script to `~/.local/bin/meetily`.
+
+```
+meetily history 5
+meetily search budget --json
+meetily last | pbcopy
+meetily words add "my address" Example Street 1
+meetily transcribe interview.mp3
+meetily record
+```
+
+Reading works while the app is closed. `transcribe` starts the app, which writes the text in the active mode. `record`, `start`, `stop` and `mode` are the links above and need the same setting.
 
 ## Other sound
 
@@ -62,15 +104,15 @@ macOS does not tell other programs whether something plays, but it tells which p
 
 ## Privacy
 
-- The first mode, Voice to text, works without the network.
+- The first mode, Voice to text, works without the network. The sound leaves this Mac only in modes with a voice model of a company.
 - Of the vocabulary Claude gets only spellings, not what replacements write, such as an address. Of a page it gets the address without its parameters.
-- A text for a terminal comes in one line, because a line break would run it. If a language model has written it, Return is never pressed there, nor in programs for code, which may have a terminal inside. A program that is not known counts as one of them if it calls itself a tool for developers, runs scripts or opens SSH connections.
+- A text for a terminal comes in one line, because a line break would run it. If a language model has written it, or if it has the sound of the Mac, Return is never pressed there, nor in programs for code, which may have a terminal inside. A program that is not known counts as one of them if it calls itself a tool for developers, runs scripts or opens SSH connections.
 - If you go to another program while a text is inserted, the rest of it stays on the clipboard, and Return is not pressed.
 - Pictures of the screen are taken only of what was drawn on, and only with the switch on.
 - Password fields are never read. Text that a password manager marks as a secret on the clipboard is never used.
 - Dictated text is not written to the logs.
 - Text on the clipboard is marked as temporary, so clipboard managers skip it, unless the settings say otherwise.
-- The history can be deleted one by one or by age.
+- The history also keeps what the language model was asked, with the selected or copied text that it got. It can be deleted one by one, several at once or by age, always with the sound and the pictures.
 
 ## Files
 
@@ -82,8 +124,10 @@ In the data folder of the app: `dictation.json` (settings), `dictation-modes.jso
 | --- | --- |
 | Links | [links.rs](../frontend/src-tauri/src/links.rs) |
 | Start, stop, keys, notices | [controller.rs](../frontend/src-tauri/src/dictation/controller.rs) |
-| Transcription, Claude, insertion | [process.rs](../frontend/src-tauri/src/dictation/process.rs), [speech.rs](../frontend/src-tauri/src/dictation/speech.rs), [prompt.rs](../frontend/src-tauri/src/dictation/prompt.rs) |
-| Fields of other programs, clipboard, keys, sounds | `OtherApp.swift`, `DictationKeys.swift`, `Sounds.swift`, `Muffle.swift`, `Draw.swift`, `Programs.swift` in [recording-window/](../frontend/src-tauri/recording-window/) |
+| Transcription, Claude, insertion | [process.rs](../frontend/src-tauri/src/dictation/process.rs), [speech.rs](../frontend/src-tauri/src/dictation/speech.rs), [cloud.rs](../frontend/src-tauri/src/dictation/cloud.rs), [segments.rs](../frontend/src-tauri/src/dictation/segments.rs), [prompt.rs](../frontend/src-tauri/src/dictation/prompt.rs) |
+| Kinds of programs | [categories.rs](../frontend/src-tauri/src/dictation/categories.rs) |
+| Command line | [cli.rs](../frontend/src-tauri/src/cli.rs) |
+| Fields of other programs, clipboard, keys, sounds | `OtherApp.swift`, `DictationKeys.swift`, `Sounds.swift`, `Muffle.swift`, `Draw.swift`, `Microphone.swift`, `Programs.swift` in [recording-window/](../frontend/src-tauri/recording-window/) |
 | Interface | [components/Dictation/](../frontend/src/components/Dictation/), [DictationContext.tsx](../frontend/src/contexts/DictationContext.tsx), pages `/dictate` and `/vocabulary` |
 
 macOS connects the Accessibility permission with the signature of the app. A build with an ad hoc signature has to be allowed again after every update; a build signed with a certificate keeps the permission.

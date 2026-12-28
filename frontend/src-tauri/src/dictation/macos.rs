@@ -12,7 +12,10 @@ use tokio::sync::oneshot;
 extern "C" {
     fn dictation_free(text: *mut c_char);
     fn dictation_is_trusted(ask: bool) -> bool;
-    fn dictation_target() -> *mut c_char;
+    fn dictation_target(text_length: i32) -> *mut c_char;
+    fn dictation_raise_microphone(is_raised: bool);
+    fn dictation_is_lid_closed() -> bool;
+    fn dictation_user_name() -> *mut c_char;
     fn dictation_copied_text() -> *mut c_char;
     fn dictation_copy(text: *const c_char, is_transient: bool);
     fn dictation_type(text: *const c_char, is_transient: bool, presses_return: bool, on_done: extern "C" fn(bool));
@@ -57,6 +60,7 @@ pub struct Target {
     pub field: Field,
     pub url: Option<String>,
     pub selected_text: Option<String>,
+    pub window_title: Option<String>,
     pub text_before: Option<String>,
     /// The cursor is in a terminal, which can be a part of an editor
     pub is_terminal: bool,
@@ -90,7 +94,12 @@ pub fn is_trusted(ask: bool) -> bool {
 
 /// Other programs answer slowly, so not on a thread that must not wait.
 pub async fn target() -> Target {
-    let read = || take(unsafe { dictation_target() }).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+    target_with(40).await
+}
+
+/// With so many letters before the cursor
+pub async fn target_with(text_length: i32) -> Target {
+    let read = move || take(unsafe { dictation_target(text_length) }).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
     tokio::task::spawn_blocking(read).await.unwrap_or_default()
 }
 
@@ -182,6 +191,40 @@ pub fn let_draw(is_on: bool, is_dictating: bool) {
 pub async fn finish_drawing() -> Option<u32> {
     let number = tokio::task::spawn_blocking(|| unsafe { draw_finish() }).await.unwrap_or(0);
     u32::try_from(number).ok().filter(|number| *number > 0)
+}
+
+/// The microphone of the system as loud as it can be, and back
+pub fn raise_microphone(is_raised: bool) {
+    unsafe { dictation_raise_microphone(is_raised) }
+}
+
+/// The microphone of a closed MacBook is off.
+pub fn is_lid_closed() -> bool {
+    unsafe { dictation_is_lid_closed() }
+}
+
+pub fn user_name() -> Option<String> {
+    take(unsafe { dictation_user_name() }).filter(|name| !name.trim().is_empty())
+}
+
+/// While it lives, the screen does not turn off or lock itself.
+pub struct Awake(objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>);
+// Any thread may end an activity, and nothing else is done with it
+unsafe impl Send for Awake {}
+unsafe impl Sync for Awake {}
+
+impl Awake {
+    pub fn new() -> Self {
+        use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+        let options = NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled;
+        Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &NSString::from_str("Dictation")))
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        unsafe { objc2_foundation::NSProcessInfo::processInfo().endActivity(&self.0) };
+    }
 }
 
 pub fn may_take_pictures(ask: bool) -> bool {

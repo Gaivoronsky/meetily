@@ -47,8 +47,12 @@ pub struct DictationView {
     pub phase: state::Phase,
     pub title: Option<String>,
     pub message: Option<String>,
+    /// `message` is the text of a dictation, and nothing has failed
+    pub is_text: bool,
     pub started: std::time::Instant,
     pub shortcut: Option<String>,
+    /// Works in every program
+    pub cancel: Option<String>,
     pub modes: Vec<protocol::Template>,
     pub mode: String,
 }

@@ -37,6 +37,8 @@ pub(crate) use perf_trace;
 
 // Declare audio module
 pub mod agents;
+pub mod calendar;
+pub mod cli;
 pub mod analytics;
 pub mod api;
 pub mod audio;
@@ -669,6 +671,7 @@ pub fn run() {
                 show_with_theme(_app.handle());
             }
             call_detection::start(_app.handle());
+            calendar::start(_app.handle());
 
             // Initialize notification system with proper defaults
             log::info!("Initializing notification system...");
@@ -889,6 +892,15 @@ pub fn run() {
             dictation::commands::ask_for_dictation_permission,
             dictation::commands::list_dictations,
             dictation::commands::get_dictation_stats,
+            calendar::commands::get_calendar_settings,
+            calendar::commands::set_calendar_settings,
+            cli::get_command_line_tool,
+            cli::set_command_line_tool,
+            dictation::commands::get_dictation_report,
+            dictation::commands::delete_dictations,
+            dictation::commands::get_voice_models,
+            dictation::commands::set_voice_model_key,
+            dictation::commands::list_microphones,
             dictation::commands::delete_dictation,
             dictation::commands::get_dictation_audio,
             dictation::commands::get_dictation_peaks,

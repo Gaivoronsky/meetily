@@ -16,17 +16,35 @@ export interface DictationMode {
   context: { application: boolean; copied_text: boolean; selected_text: boolean };
   /** Null: as in the transcription settings */
   language: string | null;
+  /** "deepgram/nova-3" for example. Null: the model of the transcription settings, on this Mac */
+  voice_model: string | null;
   language_model: string;
   /** Bundle identifiers */
   apps: string[];
   /** Hosts */
   sites: string[];
+  /** Tell apart who speaks. The text is a transcript then, without a language model */
+  speakers: boolean;
+  /** Also write down what the computer plays */
+  system_sound: boolean;
+  /** Kinds of programs and sites */
+  categories: Category[];
+  /** One of MODE_ICONS. Null: the one of the preset */
+  icon: string | null;
   shortcut: string | null;
   /** Null: as in the settings of dictation */
   other_sound: OtherSound | null;
   auto_paste: boolean | null;
   fit_capital: boolean;
 }
+
+/** As in src-tauri/src/dictation/categories.rs */
+export const CATEGORIES = [
+  { id: 'mail', name: 'All mail programs' }, { id: 'messages', name: 'All messengers' }, { id: 'assistants', name: 'All AI chats' },
+  { id: 'writing', name: 'All text editors' }, { id: 'code', name: 'All code editors' }, { id: 'terminal', name: 'All terminals' },
+  { id: 'browser', name: 'All browsers' }, { id: 'social', name: 'All social networks' }, { id: 'design', name: 'All design programs' },
+] as const;
+export type Category = typeof CATEGORIES[number]['id'];
 
 export interface DictationModes { active: string; modes: DictationMode[] }
 
@@ -36,14 +54,20 @@ export interface DictationSettings {
   change_mode: string | null;
   /** Answers Claude Code by voice, while its card is on the screen */
   answer: string | null;
+  /** Ends a dictation without a text */
+  cancel: string | null;
   /** Ends a dictation, inserts the text and presses Return */
   send: string | null;
+  /** One more key for the same, as push_to_talk */
+  send_key: string | null;
   /** The same if Shift is held when the text is inserted */
   shift_sends: boolean;
   effects: 'off' | 'soft' | 'classic' | 'mechanical';
   volume: number;
   other_sound: OtherSound;
   auto_paste: boolean;
+  /** The window keeps the text until it is closed */
+  window_stays: boolean;
   /** Key by key, for programs that take no paste */
   types_text: boolean;
   keep_clipboard: boolean;
@@ -53,6 +77,15 @@ export interface DictationSettings {
   /** Links such as meetily://record may start and stop dictations */
   allow_links: boolean;
   keep_days: number | null;
+  /** How long the model on this Mac stays in the memory after its last use */
+  keep_model_seconds: number;
+  raises_microphone: boolean;
+  /** Names. The first one that is there is used, if none is chosen for recordings */
+  starred_microphones: string[];
+  hidden_microphones: string[];
+  /** A click on the icon in the menu bar dictates, the right button opens the menu */
+  menu_bar_dictates: boolean;
+  shows_in_dock: boolean;
 }
 
 export interface VocabularyEntry { word: string; replacement: string | null }
@@ -71,23 +104,54 @@ export interface Dictation {
   voice_ms: number;
   language_ms: number | null;
   words: number;
+  voice_model: string | null;
+  language_model: string | null;
+  /** What the language model was asked, with the context */
+  prompt: string | null;
+  /** JSON, see segmentsOf */
+  segments: string | null;
+}
+
+export interface DictationSegment {
+  /** Seconds from the start of the sound */
+  start: number;
+  end: number;
+  text: string;
+  /** "1", "2" and so on, if the mode tells speakers apart */
+  speaker: string | null;
+}
+
+/** The sentences with their times. Older dictations have none. */
+export function segmentsOf(dictation: Pick<Dictation, 'segments'>): DictationSegment[] {
+  try {
+    return JSON.parse(dictation.segments ?? '[]') as DictationSegment[];
+  } catch {
+    return [];
+  }
 }
 
 export const PRESETS: Array<{ id: Preset; name: string; description: string }> = [
   { id: 'message', name: 'Message', description: 'Removes filler words and false starts, and corrects as much as you choose.' },
-  { id: 'voice_to_text', name: 'Voice to text', description: 'Writes what you say. Nothing leaves this Mac.' },
+  { id: 'voice_to_text', name: 'Voice to text', description: 'Writes what you say, without a language model.' },
   { id: 'mail', name: 'Mail', description: 'Puts greeting, paragraphs and closing on their own lines.' },
   { id: 'note', name: 'Note', description: 'Makes short paragraphs, and a list where you count things up.' },
-  { id: 'super', name: 'Super', description: 'Fits the text to the program, and changes selected text as you say.' },
+  { id: 'super', name: 'Super', description: 'Fits the text to the program, and changes selected text as you say. It sees the program, selected and copied text, which are also kept in the history.' },
   { id: 'custom', name: 'Custom', description: 'Follows your own instructions.' },
 ];
+
+const VOICE_COMPANIES: Record<string, string> = { deepgram: 'Deepgram', elevenLabs: 'ElevenLabs', openai: 'OpenAI', groq: 'Groq' };
+/** The company that gets the sound, or null if it stays on this Mac */
+export const voiceCompany = (mode: Pick<DictationMode, 'voice_model'>): string | null => {
+  const provider = mode.voice_model?.split('/')[0];
+  return provider ? VOICE_COMPANIES[provider] ?? provider : null;
+};
 
 export const hasTone = (preset: Preset) => preset === 'message' || preset === 'mail' || preset === 'note';
 export const presetName = (preset: Preset) => PRESETS.find(({ id }) => id === preset)?.name ?? preset;
 /** Instead of a model of Claude Code: the one that writes the summaries */
 export const SUMMARY_MODEL = 'summary';
 /** Whether a language model writes the text. It is Claude, or the one for summaries. */
-export const usesModel = (mode: Pick<DictationMode, 'preset'>) => mode.preset !== 'voice_to_text';
+export const usesModel = (mode: Pick<DictationMode, 'preset' | 'speakers'>) => mode.preset !== 'voice_to_text' && !mode.speakers;
 
 const NO_CONTEXT = { application: false, copied_text: false, selected_text: false };
 const ALL_CONTEXT = { application: true, copied_text: true, selected_text: true };
@@ -109,7 +173,7 @@ export function withPreset(mode: DictationMode, preset: Preset): DictationMode {
 export function newMode(preset: Preset, id: string = crypto.randomUUID()): DictationMode {
   return withPreset({
     id, name: presetName(preset), preset, instructions: '', tone: 'neutral', polish: 'standard', context: NO_CONTEXT, language: null, language_model: 'haiku',
-    apps: [], sites: [], shortcut: null, other_sound: null, auto_paste: null, fit_capital: true,
+    voice_model: null, speakers: false, system_sound: false, icon: null, categories: [], apps: [], sites: [], shortcut: null, other_sound: null, auto_paste: null, fit_capital: true,
   }, preset);
 }
 
@@ -119,6 +183,7 @@ export function replaceMode(modes: DictationMode[], next: DictationMode): Dictat
     ...mode,
     apps: mode.apps.filter((app) => !next.apps.includes(app)),
     sites: mode.sites.filter((site) => !next.sites.includes(site)),
+    categories: mode.categories.filter((category) => !next.categories.includes(category)),
   }));
 }
 

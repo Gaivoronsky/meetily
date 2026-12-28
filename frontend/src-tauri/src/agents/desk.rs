@@ -1,4 +1,4 @@
-//! The requests of Claude Code that wait for the user, and the card that shows the first of them.
+//! The requests of agents that wait for the user, and the card that shows the first of them.
 
 use super::card::{self, CardEvent, View};
 use super::request::{output, visible_name, Decision, Matter, Request};
@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager};
 
 /// A card that has just appeared does not get what was meant for the one before it
 const TOO_NEW: Duration = Duration::from_millis(800);
-/// The session stands still while its card is open. Nobody has to answer that Claude has finished.
+/// The session stands still while its card is open. Nobody has to answer that an agent has finished.
 const FINISHED_WAITS: Duration = Duration::from_secs(5 * 60);
 const WRITE_LIMIT: Duration = Duration::from_secs(5);
 /// A request is a line of JSON, and a tool can write a whole file
@@ -52,14 +52,14 @@ pub fn start(app: &AppHandle) {
     let _ = std::fs::remove_file(&path);
     let listener = match UnixListener::bind(&path) {
         Ok(listener) => listener,
-        Err(e) => return log::error!("Claude Code cannot ask for answers: {}", e),
+        Err(e) => return log::error!("Agents cannot ask for answers: {}", e),
     };
     card::start(on_card);
     std::thread::spawn(move || {
         for hook in listener.incoming().flatten() {
             std::thread::spawn(move || {
                 if let Err(e) = attend(hook) {
-                    log::warn!("A hook of Claude Code was not understood: {}", e);
+                    log::warn!("A hook of an agent was not understood: {}", e);
                 }
             });
         }
@@ -122,7 +122,7 @@ fn change<T>(change: impl FnOnce(&mut Desk) -> T) -> T {
 fn deliver(mut hook: UnixStream, answer: &str) {
     let _ = hook.set_write_timeout(Some(WRITE_LIMIT));
     if let Err(e) = writeln!(hook, "{answer}") {
-        log::warn!("Claude Code did not get the answer: {}", e);
+        log::warn!("The agent did not get the answer: {}", e);
     }
     let _ = hook.shutdown(std::net::Shutdown::Both);
 }
@@ -147,12 +147,12 @@ pub fn set_shortcut(shortcut: Option<String>) {
 }
 
 /// The user wants to answer by voice: this request, or the one on the card. Returns it with the program of the
-/// session, for the choice of the mode.
-pub fn begin_answer(id: Option<u64>) -> Option<(u64, Option<String>)> {
+/// session, for the choice of the mode, and the name of the agent.
+pub fn begin_answer(id: Option<u64>) -> Option<(u64, Option<String>, &'static str)> {
     change(|desk| {
         let id = desk.begin(id)?;
-        let ancestors = &desk.waiting.first()?.request.ancestors;
-        Some((id, card::program_of(ancestors)))
+        let request = &desk.waiting.first()?.request;
+        Some((id, card::program_of(&request.ancestors), request.agent.name()))
     })
 }
 
@@ -213,7 +213,7 @@ impl Desk {
 
     fn decide(&mut self, id: u64, decision: Decision) {
         let Some(waiting) = self.take(id) else { return };
-        match output(&waiting.request.matter, decision) {
+        match output(waiting.request.agent, &waiting.request.matter, decision) {
             Some(output) => self.outbox.push((waiting.hook, output.to_string())),
             None => {
                 let _ = waiting.hook.shutdown(std::net::Shutdown::Both);
@@ -242,7 +242,9 @@ impl Desk {
 
     fn view(&self) -> Option<View> {
         let waiting = self.waiting.first()?;
+        let agent = waiting.request.agent.name();
         let mut view = View {
+            agent,
             id: waiting.id,
             step: waiting.answers.len(),
             folder: visible_name(&super::short_path(&waiting.request.cwd)),
@@ -254,12 +256,12 @@ impl Desk {
         match &waiting.request.matter {
             Matter::Finished { text } => {
                 view.kind = "finished";
-                view.title = "Claude Code has finished".into();
+                view.title = format!("{agent} has finished");
                 view.text = text.clone();
             }
             Matter::Permission { tool, details, grants, .. } => {
                 view.kind = "permission";
-                view.title = format!("Claude Code wants to use {}", visible_name(tool));
+                view.title = format!("{agent} wants to use {}", visible_name(tool));
                 view.text = details.clone();
                 view.grants = grants.clone();
             }
@@ -268,8 +270,8 @@ impl Desk {
                 let question = questions.get(index)?;
                 view.kind = "question";
                 view.title = match questions.len() {
-                    1 => "Claude Code asks".into(),
-                    count => format!("Claude Code asks, {} of {count}", index + 1),
+                    1 => format!("{agent} asks"),
+                    count => format!("{agent} asks, {} of {count}", index + 1),
                 };
                 view.text = question.question.clone();
                 view.options = question.options.clone();
@@ -283,6 +285,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::super::request::Question;
+    use super::super::Agent;
     use super::*;
     use serde_json::json;
 
@@ -293,7 +296,7 @@ mod tests {
     /// Returns the end of the hook
     fn open(desk: &mut Desk, id: u64, matter: Matter) -> UnixStream {
         let (hook, app) = UnixStream::pair().unwrap();
-        desk.open(id, Request { cwd: "/work/site".into(), ancestors: vec![700, 500], matter }, app);
+        desk.open(id, Request { agent: Agent::ClaudeCode, cwd: "/work/site".into(), ancestors: vec![700, 500], matter }, app);
         hook
     }
 

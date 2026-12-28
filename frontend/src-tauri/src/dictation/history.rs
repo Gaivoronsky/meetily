@@ -23,6 +23,12 @@ pub struct Dictation {
     pub voice_ms: i64,
     pub language_ms: Option<i64>,
     pub words: i64,
+    pub voice_model: Option<String>,
+    pub language_model: Option<String>,
+    /// What the language model was asked, with the context
+    pub prompt: Option<String>,
+    /// JSON, see `segments::Segment`
+    pub segments: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize, sqlx::FromRow)]
@@ -56,7 +62,8 @@ pub async fn update(pool: &SqlitePool, dictation: &Dictation) -> sqlx::Result<bo
 pub async fn save(pool: &SqlitePool, dictation: &Dictation) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT OR REPLACE INTO dictations (id, created_at, raw_text, result, error, mode_name, app_id, app_name,
-         duration_ms, voice_ms, language_ms, words) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, segments)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&dictation.id)
     .bind(&dictation.created_at)
@@ -70,6 +77,10 @@ pub async fn save(pool: &SqlitePool, dictation: &Dictation) -> sqlx::Result<()> 
     .bind(dictation.voice_ms)
     .bind(dictation.language_ms)
     .bind(dictation.words)
+    .bind(&dictation.voice_model)
+    .bind(&dictation.language_model)
+    .bind(&dictation.prompt)
+    .bind(&dictation.segments)
     .execute(pool)
     .await?;
     Ok(())
@@ -106,10 +117,50 @@ pub async fn delete_before(pool: &SqlitePool, created_at: &str) -> sqlx::Result<
     sqlx::query_scalar("DELETE FROM dictations WHERE created_at < ? RETURNING id").bind(created_at).fetch_all(pool).await
 }
 
+#[derive(Debug, PartialEq, Serialize, sqlx::FromRow)]
+pub struct Day {
+    /// Where the user is, as "2026-12-29"
+    pub day: String,
+    pub words: i64,
+    pub duration_ms: i64,
+    pub count: i64,
+}
+
+#[derive(Debug, PartialEq, Serialize, sqlx::FromRow)]
+pub struct Place {
+    pub app_id: Option<String>,
+    pub app_name: String,
+    pub words: i64,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Report {
+    pub days: Vec<Day>,
+    pub places: Vec<Place>,
+}
+
+/// Files have a name and no program. They were not dictated.
+const DICTATED: &str = "words > 0 AND (app_id IS NOT NULL OR app_name IS NULL)";
+
+pub async fn report(pool: &SqlitePool) -> sqlx::Result<Report> {
+    // Every day has its own offset from UTC
+    let days = format!(
+        "SELECT date(created_at, 'localtime') AS day, SUM(words) AS words, SUM(duration_ms) AS duration_ms, COUNT(*) AS count
+         FROM dictations WHERE {DICTATED} GROUP BY day ORDER BY day DESC"
+    );
+    let days = sqlx::query_as(&days).fetch_all(pool).await?;
+    let places = sqlx::query_as(
+        "SELECT MAX(app_id) AS app_id, app_name, SUM(words) AS words FROM dictations
+         WHERE words > 0 AND app_name IS NOT NULL AND app_id IS NOT NULL GROUP BY app_name ORDER BY words DESC LIMIT 6",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(Report { days, places })
+}
+
 pub async fn stats(pool: &SqlitePool) -> sqlx::Result<Stats> {
-    sqlx::query_as("SELECT COALESCE(SUM(words), 0) AS words, COALESCE(SUM(duration_ms), 0) AS duration_ms FROM dictations WHERE words > 0")
-        .fetch_one(pool)
-        .await
+    let query = format!("SELECT COALESCE(SUM(words), 0) AS words, COALESCE(SUM(duration_ms), 0) AS duration_ms FROM dictations WHERE {DICTATED}");
+    sqlx::query_as(&query).fetch_one(pool).await
 }
 
 #[cfg(test)]
@@ -119,7 +170,12 @@ mod tests {
     #[tokio::test]
     async fn dictations_are_kept_newest_first() {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
-        sqlx::raw_sql(include_str!("../../migrations/20261229000000_add_dictations.sql")).execute(&pool).await.unwrap();
+        for migration in [
+            include_str!("../../migrations/20261229000000_add_dictations.sql"),
+            include_str!("../../migrations/20261230000000_add_models_to_dictations.sql"),
+        ] {
+            sqlx::raw_sql(migration).execute(&pool).await.unwrap();
+        }
         let dictation = |id: &str, day: u8| Dictation {
             id: id.into(),
             created_at: format!("2026-12-{day:02}T10:00:00Z"),
@@ -133,6 +189,10 @@ mod tests {
             voice_ms: 90,
             language_ms: None,
             words: 2,
+            voice_model: Some("TinyASR".into()),
+            language_model: None,
+            prompt: None,
+            segments: None,
         };
         assert_eq!(stats(&pool).await.unwrap(), Stats { words: 0, duration_ms: 0 });
         save(&pool, &dictation("old", 1)).await.unwrap();
@@ -141,6 +201,20 @@ mod tests {
         save(&pool, &again).await.unwrap();
         assert_eq!(list(&pool, "", 10, 0).await.unwrap(), [dictation("new", 2), again]);
         assert_eq!(stats(&pool).await.unwrap(), Stats { words: 4, duration_ms: 3000 });
+        let late = Dictation { created_at: "2026-12-02T22:30:00Z".into(), app_id: Some("a".into()), app_name: Some("A".into()), ..dictation("late", 2) };
+        save(&pool, &late).await.unwrap();
+        // A file was not dictated
+        save(&pool, &Dictation { app_name: Some("talk.mp3".into()), words: 9000, ..dictation("file", 2) }).await.unwrap();
+        assert_eq!(stats(&pool).await.unwrap().words, 6);
+        let report = report(&pool).await.unwrap();
+        let day = |time: &str| chrono::DateTime::parse_from_rfc3339(time).unwrap().with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
+        let mut expected = ["2026-12-02T22:30:00Z", "2026-12-02T10:00:00Z", "2026-12-01T10:00:00Z"].map(day).to_vec();
+        expected.dedup();
+        assert_eq!(report.days.iter().map(|day| day.day.clone()).collect::<Vec<_>>(), expected);
+        assert_eq!(report.days.iter().map(|day| day.words).sum::<i64>(), 6);
+        assert!(delete(&pool, "file").await.unwrap());
+        assert_eq!(report.places, [Place { app_id: Some("a".into()), app_name: "A".into(), words: 2 }]);
+        assert!(delete(&pool, "late").await.unwrap());
         let pending = Dictation { error: Some(PENDING.into()), ..dictation("pending", 4) };
         assert!(!update(&pool, &pending).await.unwrap());
         save(&pool, &pending).await.unwrap();

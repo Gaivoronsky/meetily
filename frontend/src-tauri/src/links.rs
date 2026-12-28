@@ -16,15 +16,26 @@ enum Link {
     Mode(String),
     Settings,
     History,
+    /// A sound or a video, opened with Meetily
+    File(std::path::PathBuf),
 }
 
 impl Link {
     fn needs_permission(&self) -> bool {
-        !matches!(self, Self::Settings | Self::History)
+        // Pages cannot open files, only the user and programs of this computer
+        !matches!(self, Self::Settings | Self::History | Self::File(_))
     }
 }
 
+pub fn is_sound(extension: &str) -> bool {
+    crate::audio::constants::AUDIO_EXTENSIONS.contains(&extension.to_lowercase().as_str())
+}
+
 fn parse(url: &Url) -> Option<Link> {
+    if url.scheme() == "file" {
+        let path = url.to_file_path().ok()?;
+        return path.extension().is_some_and(|extension| is_sound(&extension.to_string_lossy())).then_some(Link::File(path));
+    }
     if url.scheme() != "meetily" {
         return None;
     }
@@ -76,6 +87,7 @@ pub fn open(app: &AppHandle, urls: &[Url]) {
             Some(Link::Mode(id)) => send(Message::ChooseMode(id)),
             Some(Link::Settings) => show(app, "open-settings", None),
             Some(Link::History) => show(app, "open-dictations", None),
+            Some(Link::File(path)) => send(Message::File(path)),
             // Without the address: it may hold anything
             None => log::warn!("An unknown link was opened"),
         }
@@ -111,6 +123,9 @@ mod tests {
         assert_eq!(read("meetily://mode?key=a%20b"), Some(Link::Mode("a b".into())));
         assert_eq!(read("meetily://settings"), Some(Link::Settings));
         assert_eq!(read("meetily://history"), Some(Link::History));
+        #[cfg(unix)]
+        assert_eq!(read("file:///tmp/a%20b.MP3"), Some(Link::File("/tmp/a b.MP3".into())));
+        assert_eq!(read("file:///etc/passwd"), None);
         for url in ["meetily://mode", "meetily://record/delete", "meetily://quit", "https://record", "meetily:record"] {
             assert_eq!(read(url), None, "{url}");
         }

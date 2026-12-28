@@ -17,6 +17,15 @@ About 15 seconds after the call ends, the card asks whether to stop. Nothing sto
 
 Closing the main window keeps Meetily running. Quit it from the menu bar icon.
 
+## Calendar
+
+In the same settings, both off until you switch them on. macOS then asks once whether Meetily may see the calendars.
+
+- **Remind me of meetings**: a card a minute before a meeting begins. **Join and Record** opens the link of the call and starts recording. Without a link the button only records. There is no card while something is being recorded.
+- **Next meeting in the menu bar**: its name stands next to the icon from 15 minutes before until it ends, and the menu joins it.
+
+Meetily reads the calendars of the Calendar app every minute, also those of Google if they are added there. All-day events, cancelled and declined ones are left out. Nothing is stored or sent. Known links: Zoom, Google Meet, Teams, Webex, Whereby, Telemost, Jitsi, FaceTime, Slack, Kontur Talk, SberJazz, Discord.
+
 ## What counts as a call
 
 macOS tells which programs use the microphone. Meetily checks this every two seconds; it does not listen, and needs no permission for it.
@@ -37,6 +46,7 @@ Meetily cannot see which site uses the microphone in a browser. Talking to a web
 | Which programs can hold a call | [apps.rs](../frontend/src-tauri/src/call_detection/apps.rs) |
 | When a call starts and ends | [detector.rs](../frontend/src-tauri/src/call_detection/detector.rs) |
 | Core Audio and answers | [macos.rs](../frontend/src-tauri/src/call_detection/macos.rs) |
+| Calendar | [calendar/](../frontend/src-tauri/src/calendar/), [Calendar.swift](../frontend/src-tauri/recording-window/Calendar.swift) |
 | The card, a native panel that does not take the focus | [card.rs](../frontend/src-tauri/src/call_detection/card.rs) |
 | Settings | [CallSettings.tsx](../frontend/src/components/CallSettings.tsx) |
 

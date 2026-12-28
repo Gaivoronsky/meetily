@@ -4,6 +4,8 @@
 <dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>This application needs access to your microphone to record meetings and what you dictate.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Meetily reminds you of the meetings in your calendars and shows the next one in the menu bar. Nothing of them is stored or sent.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

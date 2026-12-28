@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Globe, Plus, X } from 'lucide-react';
+import { Globe, LayoutGrid, Plus, X } from 'lucide-react';
 import { CLAUDE_CODE_MODELS, ClaudeCodeStatus, claudeModelName } from '@/components/ClaudeCodeStatus';
 import { ShortcutRow } from '@/components/Settings/ShortcutRow';
 import { Button } from '@/components/ui/button';
@@ -15,29 +15,42 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useDraft } from '@/hooks/useDraft';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
-import { hasTone, PRESETS, siteHost, SUMMARY_MODEL, usesModel, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
+import { CATEGORIES, hasTone, PRESETS, siteHost, SUMMARY_MODEL, usesModel, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
 import { languageNames, TinyAsrAPI } from '@/lib/tinyasr';
 import { useSummaryModelAbout } from './languageModel';
-import { PresetIcon } from './PresetIcon';
+import { IconPicker } from './IconPicker';
+import { VoiceModelRows } from './VoiceModel';
 import { ProgramIcon } from './ProgramIcon';
 
 interface Program { id: string; name: string }
 
+/** Not every stored value is a language, and `Intl` throws then */
+function languageName(code: string): string {
+  if (code === 'auto-translate') return 'Translate to English';
+  try {
+    return languageNames.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
 const WHISPER_LANGUAGES = ['en', 'ru', 'uk', 'de', 'fr', 'es', 'it', 'pt', 'pl', 'tr', 'nl', 'cs', 'sv', 'fi', 'el', 'he', 'ar', 'hi', 'zh', 'ja', 'ko', 'vi', 'id'];
 
-/** Languages that the transcription model can be told */
-function useLanguages(): string[] {
+/** Languages that the voice model can be told */
+function useLanguages(voiceModel: string | null): string[] {
   const { transcriptModelConfig: { provider, model } } = useConfig();
   const [languages, setLanguages] = useState<string[]>([]);
   useEffect(() => {
-    if (provider === 'tinyasr') {
+    if (voiceModel) {
+      setLanguages(WHISPER_LANGUAGES);
+    } else if (provider === 'tinyasr') {
       TinyAsrAPI.getAvailableModels()
         .then((models) => setLanguages(models.find(({ name }) => name === model)?.languages ?? []))
         .catch((error) => console.error('Failed to load TinyASR languages:', error));
     } else {
       setLanguages(provider === 'localWhisper' ? WHISPER_LANGUAGES : []);
     }
-  }, [provider, model]);
+  }, [provider, model, voiceModel]);
   return languages;
 }
 
@@ -62,8 +75,8 @@ function Places({ mode, others, onChange }: { mode: DictationMode; others: Dicta
 
   const site = siteHost(search);
   /** Adding it here takes it from there */
-  const usedBy = (kind: 'apps' | 'sites', place: string) => {
-    const owner = others.find((other) => other[kind].includes(place));
+  const usedBy = (kind: 'apps' | 'sites' | 'categories', place: string) => {
+    const owner = others.find((other) => (other[kind] as string[]).includes(place));
     return owner && <span className="ml-auto truncate pl-2 text-xs text-ink-muted">Used by {owner.name}</span>;
   };
   const close = () => { setIsOpen(false); setSearch(''); };
@@ -80,6 +93,11 @@ function Places({ mode, others, onChange }: { mode: DictationMode; others: Dicta
             <Globe aria-hidden="true" className="size-3.5 text-ink-muted" />
           </Chip>
         ))}
+        {CATEGORIES.filter(({ id }) => mode.categories.includes(id)).map(({ id, name }) => (
+          <Chip key={id} name={name} onRemove={() => onChange({ categories: mode.categories.filter((other) => other !== id) })}>
+            <LayoutGrid aria-hidden="true" className="size-3.5 text-ink-muted" />
+          </Chip>
+        ))}
       </ul>
       <Popover open={isOpen} onOpenChange={(open) => { setIsOpen(open); if (!open) setSearch(''); }} modal>
         <PopoverTrigger asChild><Button variant="outline"><Plus /> Add app or site</Button></PopoverTrigger>
@@ -94,6 +112,11 @@ function Places({ mode, others, onChange }: { mode: DictationMode; others: Dicta
                     <Globe /> {site} {usedBy('sites', site)}
                   </CommandItem>
                 )}
+                {CATEGORIES.filter(({ id }) => !mode.categories.includes(id)).map(({ id, name }) => (
+                  <CommandItem key={id} value={name} onSelect={() => { onChange({ categories: [...mode.categories, id] }); close(); }}>
+                    <LayoutGrid /> {name} {usedBy('categories', id)}
+                  </CommandItem>
+                ))}
                 {programs.filter(({ id }) => !mode.apps.includes(id)).map(({ id, name }) => (
                   <CommandItem key={id} value={`${name} ${id}`} onSelect={() => { onChange({ apps: [...mode.apps, id] }); close(); }}>
                     {isOpen && <ProgramIcon id={id} />} {name} {usedBy('apps', id)}
@@ -119,9 +142,9 @@ const POLISH_ABOUT: Record<Polish, string> = {
 };
 
 const CONTEXT = [
-  { id: 'application', label: 'Application', description: 'The name of the program and the address of the open page.' },
+  { id: 'application', label: 'Application', description: 'The program, its window, the address of the open page, the text before the cursor, your name and the time.' },
   { id: 'selected_text', label: 'Selected text', description: 'What is selected when you start to speak.' },
-  { id: 'copied_text', label: 'Copied text', description: 'What is on the clipboard.' },
+  { id: 'copied_text', label: 'Copied text', description: 'What is on the clipboard, also if you copy it while you speak.' },
 ] as const;
 
 interface ModeEditorProps {
@@ -132,7 +155,7 @@ interface ModeEditorProps {
 }
 
 export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps) {
-  const languages = useLanguages();
+  const languages = useLanguages(mode.voice_model);
   const change = (part: Partial<DictationMode>) => onChange({ ...mode, ...part });
   const name = useDraft(mode.name, (text) => change({ name: text }), { clean: (text) => text.trim() || mode.name });
   const instructions = useDraft(mode.instructions, (text) => change({ instructions: text }));
@@ -140,16 +163,19 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
   const hasModel = usesModel(mode);
   const isClaude = hasModel && mode.language_model !== SUMMARY_MODEL;
   const summaryModelAbout = useSummaryModelAbout();
-  const { isModelConfigSaved } = useConfig();
+  const { isModelConfigSaved, transcriptModelConfig } = useConfig();
+  /** Only Whisper can, and its fast models have not learned it */
+  const canTranslate = !mode.voice_model && transcriptModelConfig.provider === 'localWhisper' && !/turbo|\.en/.test(transcriptModelConfig.model);
   /** Then the words stay, and with them the tone */
   const isLight = mode.preset === 'message' && mode.polish === 'light';
   // The model may have been changed since
-  const isUnknownLanguage = mode.language !== null && mode.language !== 'auto' && !languages.includes(mode.language);
+  const isUnknownLanguage = mode.language !== null && mode.language !== 'auto' && !languages.includes(mode.language) && !(canTranslate && mode.language === 'auto-translate');
 
   return (
     <div className="space-y-6">
-      <SettingsGroup footer={PRESETS.find(({ id }) => id === mode.preset)?.description}>
+      <SettingsGroup footer={mode.speakers ? '“Tell speakers apart” is on: the text stays as it was said, and no language model changes it.' : PRESETS.find(({ id }) => id === mode.preset)?.description}>
         <SettingsRow label="Name" htmlFor="mode-name">
+          <IconPicker mode={mode} onChange={(icon) => change({ icon })} />
           <Input id="mode-name" value={name.text} maxLength={40} onChange={(event) => name.change(event.target.value)} onBlur={name.leave} className="w-56" />
         </SettingsRow>
         <SettingsRow label="Preset" htmlFor="mode-preset">
@@ -158,21 +184,21 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
             <SelectContent>{PRESETS.map((preset) => <SelectItem key={preset.id} value={preset.id}>{preset.name}</SelectItem>)}</SelectContent>
           </Select>
         </SettingsRow>
-        {mode.preset === 'message' && (
+        {hasModel && mode.preset === 'message' && (
           <SettingsRow label="Corrections" description={POLISH_ABOUT[mode.polish]}>
             <Tabs value={mode.polish} onValueChange={(polish) => change({ polish: polish as Polish })}>
               <TabsList aria-label="Corrections">{POLISH.map(([id, name]) => <TabsTrigger key={id} value={id}>{name}</TabsTrigger>)}</TabsList>
             </Tabs>
           </SettingsRow>
         )}
-        {hasTone(mode.preset) && (
+        {hasModel && hasTone(mode.preset) && (
           <SettingsRow label="Tone" description={TONE_ABOUT[isLight ? 'neutral' : mode.tone]}>
             <Tabs value={isLight ? 'neutral' : mode.tone} onValueChange={(tone) => change({ tone: tone as Tone })}>
               <TabsList aria-label="Tone">{TONES.map(([id, name]) => <TabsTrigger key={id} value={id} disabled={isLight}>{name}</TabsTrigger>)}</TabsList>
             </Tabs>
           </SettingsRow>
         )}
-        {mode.preset === 'custom' && (
+        {hasModel && mode.preset === 'custom' && (
           <SettingsBlock className="space-y-2">
             <label htmlFor="mode-instructions">Instructions</label>
             <Textarea
@@ -184,8 +210,11 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
         )}
       </SettingsGroup>
 
-      {mode.preset === 'custom' && (
-        <SettingsGroup title="Context" description="What the language model may see besides your words">
+      {hasModel && mode.preset === 'custom' && (
+        <SettingsGroup
+          title="Context" description="What the language model may see besides your words"
+          footer="What it has seen is also kept with the dictation in the history, until that is deleted."
+        >
           {CONTEXT.map(({ id, label, description }) => (
             <SettingsRow key={id} htmlFor={`mode-${id}`} label={label} description={description}>
               <Switch id={`mode-${id}`} checked={mode.context[id]} onCheckedChange={(checked) => change({ context: { ...mode.context, [id]: checked } })} />
@@ -201,11 +230,13 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
             <SelectContent>
               <SelectItem value="default">As in the settings</SelectItem>
               <SelectItem value="auto">Auto-detect</SelectItem>
-              {isUnknownLanguage && <SelectItem value={mode.language!}>{languageNames.of(mode.language!) ?? mode.language} (not in this model)</SelectItem>}
-              {languages.map((code) => <SelectItem key={code} value={code}>{languageNames.of(code) ?? code}</SelectItem>)}
+              {canTranslate && <SelectItem value="auto-translate">Translate to English</SelectItem>}
+              {isUnknownLanguage && <SelectItem value={mode.language!}>{languageName(mode.language!)} (not in this model)</SelectItem>}
+              {languages.map((code) => <SelectItem key={code} value={code}>{languageName(code)}</SelectItem>)}
             </SelectContent>
           </Select>
         </SettingsRow>
+        <VoiceModelRows value={mode.voice_model} onChange={(voice_model) => change({ voice_model, ...(voice_model && mode.language === 'auto-translate' && { language: null }) })} />
         {hasModel && (
           <SettingsRow label="Language model" htmlFor="mode-model" description={isClaude ? 'Haiku answers fastest.' : summaryModelAbout(mode)}>
             <Select value={mode.language_model} onValueChange={(language_model) => change({ language_model })}>
@@ -220,7 +251,7 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
         {isClaude && <SettingsBlock><ClaudeCodeStatus /></SettingsBlock>}
       </SettingsGroup>
 
-      <SettingsGroup title="Activate for apps" description="This mode is used when you dictate there">
+      <SettingsGroup title="Activate for apps" description="This mode is used when you dictate there. An app counts more than its kind, and a site more than its browser.">
         <Places mode={mode} others={others} onChange={change} />
       </SettingsGroup>
 
@@ -229,8 +260,14 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
           id="mode-shortcut" label="Shortcut" description="Starts a dictation in this mode." value={mode.shortcut} defaultValue={null}
           onChange={(shortcut) => change({ shortcut })} ownerOf={shortcutOwner} onListening={pauseAllShortcuts}
         />
-        <SettingsRow label="Other sound" htmlFor="mode-sound" description="While you speak">
-          <Select value={mode.other_sound ?? 'default'} onValueChange={(sound) => change({ other_sound: sound === 'default' ? null : sound as DictationMode['other_sound'] })}>
+        <SettingsRow label="Tell speakers apart" htmlFor="mode-speakers" description="The text becomes a transcript with “Speaker 1” and so on, without a language model. Loads a small model the first time.">
+          <Switch id="mode-speakers" checked={mode.speakers} onCheckedChange={(speakers) => change({ speakers })} />
+        </SettingsRow>
+        <SettingsRow label="Also the sound of the Mac" htmlFor="mode-system" description="Writes down what a video or a call plays, together with your voice. Needs the permission for system audio.">
+          <Switch id="mode-system" checked={mode.system_sound} onCheckedChange={(system_sound) => change({ system_sound })} />
+        </SettingsRow>
+        <SettingsRow label="Other sound" htmlFor="mode-sound" description={mode.system_sound ? 'It goes on, because it is written down.' : 'While you speak'}>
+          <Select disabled={mode.system_sound} value={mode.other_sound ?? 'default'} onValueChange={(sound) => change({ other_sound: sound === 'default' ? null : sound as DictationMode['other_sound'] })}>
             <SelectTrigger id="mode-sound" className="w-56"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="default">As in the settings</SelectItem>

@@ -63,7 +63,7 @@ fn task(mode: &Mode) -> String {
 }
 
 pub fn needs_model(mode: &Mode) -> bool {
-    mode.preset != Preset::VoiceToText
+    mode.preset != Preset::VoiceToText && !mode.speakers
 }
 
 /// The instructions and the message. `mark` is a new number for every request, so that a text on the screen cannot

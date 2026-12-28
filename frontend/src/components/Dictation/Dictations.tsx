@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Loader2, Search, X } from 'lucide-react';
+import { ListChecks, Loader2, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { EmptyState } from '@/components/Meetings/EmptyState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useDictation } from '@/contexts/DictationContext';
+import type { Dictation } from '@/lib/dictation';
 import { shortcutName } from '@/lib/shortcut';
 import { dayLabel, groupByDay } from '@/lib/time';
 import { DictationCard } from './DictationCard';
@@ -20,6 +21,11 @@ export function Dictations() {
   const { dictations, error, reload, showMore } = useDictations(query);
   const [openId, setOpenId] = useState<string | null>(null);
   const [deletedId, setDeletedId] = useState<string | null>(null);
+  /** Null while nothing is being selected */
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [areAllChosen, setAreAllChosen] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [isDeletingSelected, setIsDeletingSelected] = useState(false);
   const searchButton = useRef<HTMLButtonElement>(null);
 
   // Not for every letter
@@ -35,6 +41,35 @@ export function Dictations() {
       await invoke('delete_dictation', { id });
     } catch (reason) {
       toast.error('Could not delete the dictation', { description: String(reason) });
+    }
+    await reload();
+  };
+  const chosen = Array.from(selected ?? []);
+  // Another search shows others
+  useEffect(() => {
+    setSelected((all) => all && new Set());
+    setAreAllChosen(false);
+  }, [query]);
+  const selectAll = async () => {
+    try {
+      // Also what is not on the page yet
+      const all = showMore ? await invoke<Dictation[]>('list_dictations', { query, limit: 10_000, offset: 0 }) : dictations ?? [];
+      setSelected(new Set(areAllChosen ? [] : all.map(({ id }) => id)));
+      setAreAllChosen(!areAllChosen);
+    } catch (reason) {
+      toast.error('Could not select the dictations', { description: String(reason) });
+    }
+  };
+  const removeSelected = async () => {
+    setIsDeletingSelected(false);
+    try {
+      await invoke('delete_dictations', { ids: chosen });
+      setSelected(null);
+      setAreAllChosen(false);
+      // The button that had the focus is gone
+      heading.current?.focus();
+    } catch (reason) {
+      toast.error('Could not delete the dictations', { description: String(reason) });
     }
     await reload();
   };
@@ -80,7 +115,8 @@ export function Dictations() {
             <DictationCard
               key={dictation.id} dictation={dictation} isOpen={openId === dictation.id}
               onToggle={() => setOpenId(openId === dictation.id ? null : dictation.id)}
-              onDelete={() => setDeletedId(dictation.id)} onChanged={reload}
+              onDelete={() => setDeletedId(dictation.id)} onChanged={reload} isSelected={selected && selected.has(dictation.id)}
+              onSelect={() => { setAreAllChosen(false); setSelected((all) => { const next = new Set(all); if (!next.delete(dictation.id)) next.add(dictation.id); return next; }); }}
             />
           ))}
         </ul>
@@ -91,8 +127,19 @@ export function Dictations() {
   return (
     <section>
       <div className="flex h-7 items-center justify-between gap-3">
-        <h2 className="font-semibold">Dictations</h2>
+        <h2 ref={heading} tabIndex={-1} className="font-semibold focus:outline-none">Dictations</h2>
         <div className="flex items-center gap-1">
+          {selected && (
+            <>
+              <Button variant="ghost" onClick={selectAll}>{areAllChosen ? 'Select none' : 'Select all'}</Button>
+              <Button variant="destructive" disabled={chosen.length === 0} onClick={() => setIsDeletingSelected(true)}>Delete{chosen.length > 0 && ` ${chosen.length}`}</Button>
+            </>
+          )}
+          {(selected || (dictations?.length ?? 0) > 1) && (
+            <Button variant="ghost" size="icon" aria-pressed={selected !== null} title={selected ? 'Stop selecting' : 'Select several'} onClick={() => { setOpenId(null); setSelected(selected ? null : new Set()); setAreAllChosen(false); }}>
+              {selected ? <X /> : <ListChecks />}
+            </Button>
+          )}
           {search !== null && (
             <Input
               autoFocus aria-label="Search dictations" placeholder="Texts and programs" value={search}
@@ -116,6 +163,10 @@ export function Dictations() {
       )}
       {content}
       {showMore && <div className="mt-3 text-center"><Button variant="ghost" onClick={showMore}>Show more</Button></div>}
+      <ConfirmationModal
+        isOpen={isDeletingSelected} onCancel={() => setIsDeletingSelected(false)} onConfirm={removeSelected}
+        text={`${chosen.length === 1 ? 'One dictation' : `${chosen.length} dictations`} will be deleted with the sound. This cannot be undone.`}
+      />
       <ConfirmationModal
         isOpen={deletedId !== null} onCancel={() => setDeletedId(null)} onConfirm={remove}
         text="The text and the sound of this dictation will be deleted. This cannot be undone."

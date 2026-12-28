@@ -129,8 +129,7 @@ impl Controller {
     async fn show_levels(&mut self) {
         let (peaks, microphone_peak) = TAP.read();
         macos::show_levels(&self.wave.heights(&peaks));
-        // The microphone of the meeting is silent on purpose during a dictation
-        if self.dictation.is_none() && self.has_microphone && self.silence.update(Instant::now(), microphone_peak) {
+        if (self.dictation.is_some() || self.has_microphone) && self.silence.update(Instant::now(), microphone_peak) {
             self.show().await;
         }
     }
@@ -163,10 +162,12 @@ impl Controller {
             live_text: choices.live_text,
             phase,
             message: self.state.message(),
+            is_text: false,
             saving_failed: self.state.saving_failed(),
             elapsed,
             mic_silent: self.silence.is_silent(),
             shortcut: self.shortcut(),
+            cancel_shortcut: None,
             meeting_shortcut: self.shortcut(),
             meeting: self.meetings,
             templates: &self.templates,
@@ -209,10 +210,12 @@ impl Controller {
             live_text: choices.live_text,
             phase: dictation.phase,
             message: dictation.message.as_deref(),
+            is_text: dictation.is_text,
             saving_failed: false,
             elapsed: if dictation.phase == Phase::Recording { dictation.started.elapsed().as_secs_f64() } else { 0.0 },
-            mic_silent: false,
+            mic_silent: self.silence.is_silent(),
             shortcut: None,
+            cancel_shortcut: dictation.cancel.as_deref(),
             meeting_shortcut: self.shortcut(),
             meeting: self.meetings,
             templates: &dictation.modes,
@@ -226,6 +229,10 @@ impl Controller {
         match message {
             Message::Dictation(dictation) => {
                 if dictation != self.dictation {
+                    // The microphone of the meeting is silent on purpose during a dictation
+                    if dictation.is_some() != self.dictation.is_some() {
+                        self.silence = Silence::default();
+                    }
                     match (&self.dictation, &dictation) {
                         (None, Some(_)) => macos::show_text(""),
                         // The words of the meeting again
@@ -252,7 +259,13 @@ impl Controller {
                     crate::tray::show_status(&self.app, None);
                 }
             }
-            Message::Recording(event) => self.handle(event).await,
+            Message::Recording(event) => {
+                // The text of the last dictation has been shown long enough
+                if self.dictation.as_ref().is_some_and(|dictation| dictation.is_text) {
+                    crate::dictation::send(crate::dictation::Message::Dismiss);
+                }
+                self.handle(event).await;
+            }
             Message::AudioError(reason) => {
                 let recording = recording_commands::get_recording_state().await;
                 if recording["is_active"] == false && recording["is_paused"] == false {
@@ -326,6 +339,7 @@ impl Controller {
                 Request::Stop => return send(Message::Stop),
                 Request::Cancel => return send(Message::Cancel),
                 Request::Dismiss => return send(Message::Dismiss),
+                Request::Copy => return send(Message::CopyText),
                 Request::Template { value } => return send(Message::ChooseMode(value)),
                 Request::Start | Request::Pause | Request::Resume => return,
                 _ => {}
@@ -333,6 +347,8 @@ impl Controller {
         }
         match request {
             Request::Start => self.handle(Event::StartRequested).await,
+            // Only a dictation has a text
+            Request::Copy => {}
             Request::Stop => {
                 if matches!(self.state.phase(), Phase::Recording | Phase::Paused) {
                     crate::tray::stop_recording(&self.app);

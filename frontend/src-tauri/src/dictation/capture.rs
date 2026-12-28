@@ -1,18 +1,25 @@
-//! The microphone during a dictation. Everything stays in memory until it is transcribed.
+//! The microphone during a dictation.
 
 use crate::audio::devices::{get_device_and_config, AudioDevice};
 use crate::audio::recording_state::DeviceType;
 use crate::recording_window::levels::TAP;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
+use std::io::{Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 pub const SAMPLE_RATE: u32 = 16_000;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// A forgotten dictation ends here
 pub const LONGEST_SECONDS: usize = 30 * 60;
+
+/// The copy on the disk is at most so much behind
+const COPY_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 500 });
+const COPY_PAUSES: usize = 8;
 
 #[derive(Default)]
 struct Sound {
@@ -21,16 +28,142 @@ struct Sound {
     is_closed: bool,
 }
 
-/// Mono, as the microphone has sent it
-pub struct Recorded {
-    samples: Vec<f32>,
-    rate: u32,
+/// Mono, as the microphones have sent it: usually one, but the user can change it meanwhile
+#[derive(Default)]
+pub struct Recorded(Vec<(Vec<f32>, u32)>);
+
+impl Recorded {
+    pub fn then(mut self, next: Self) -> Self {
+        self.0.extend(next.0);
+        self
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.0.iter().map(|(samples, rate)| samples.len() as f64 / *rate as f64).sum()
+    }
+
+    /// At `SAMPLE_RATE`. Takes a while for a long dictation.
+    pub fn resampled(self) -> anyhow::Result<Vec<f32>> {
+        let mut whole = Vec::new();
+        for (samples, rate) in self.0 {
+            whole.extend(crate::audio::audio_processing::resample(&samples, rate, SAMPLE_RATE)?);
+        }
+        Ok(whole)
+    }
+}
+
+/// What the computer plays during a dictation. Dropping it ends it.
+pub struct SystemSound {
+    recorded: Arc<Mutex<Recorded>>,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
+impl SystemSound {
+    #[cfg(target_os = "macos")]
+    pub async fn start() -> anyhow::Result<Self> {
+        use crate::audio::capture::CoreAudioCapture;
+        use futures_util::StreamExt;
+        let mut stream = tokio::task::spawn_blocking(|| CoreAudioCapture::new()?.stream()).await??;
+        let recorded = Arc::new(Mutex::new(Recorded::default()));
+        let task = tauri::async_runtime::spawn({
+            let recorded = recorded.clone();
+            let started = std::time::Instant::now();
+            async move {
+                // Sample by sample, as the stream gives them
+                let mut part = Vec::with_capacity(1024);
+                while let Some(sample) = stream.next().await {
+                    part.push(sample);
+                    if part.len() == 1024 {
+                        let mut recorded = recorded.lock().unwrap_or_else(|e| e.into_inner());
+                        recorded.add(&part, stream.sample_rate(), started.elapsed().as_secs_f64());
+                        part.clear();
+                    }
+                }
+            }
+        });
+        Ok(Self { recorded, task })
+    }
+
+    pub fn finish(self) -> Recorded {
+        std::mem::take(&mut self.recorded.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+impl Drop for SystemSound {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 impl Recorded {
-    /// At `SAMPLE_RATE`. Takes a while for a long dictation.
-    pub fn resampled(self) -> anyhow::Result<Vec<f32>> {
-        crate::audio::audio_processing::resample(&self.samples, self.rate, SAMPLE_RATE)
+    /// Some devices send nothing while nothing plays, and another device can have another rate. What comes after
+    /// that still belongs to its own time: `elapsed` seconds after the start.
+    fn add(&mut self, part: &[f32], rate: u32, elapsed: f64) {
+        let known = self.seconds();
+        if known >= LONGEST_SECONDS as f64 || rate == 0 {
+            return;
+        }
+        if self.0.last().is_none_or(|(_, last)| *last != rate) {
+            self.0.push((Vec::new(), rate));
+        }
+        let Some((samples, _)) = self.0.last_mut() else { return };
+        let missing = elapsed - known - part.len() as f64 / rate as f64;
+        if missing > 0.5 {
+            samples.resize(samples.len() + (missing * rate as f64).round() as usize, 0.0);
+        }
+        samples.extend_from_slice(part);
+    }
+}
+
+/// Two sounds at the same time
+pub fn mix(mut one: Vec<f32>, other: Vec<f32>) -> Vec<f32> {
+    if one.len() < other.len() {
+        return mix(other, one);
+    }
+    one.iter_mut().zip(other).for_each(|(sample, other)| *sample = (*sample + other).clamp(-1.0, 1.0));
+    one
+}
+
+/// How the files begin whose dictation did not end
+pub const UNFINISHED: &str = "unfinished-";
+
+/// The sound on the disk while it is still recorded: it survives a crash. Dropping this deletes it.
+pub struct SafeCopy(PathBuf);
+
+impl SafeCopy {
+    /// Keeps the file, because the dictation is nowhere else.
+    pub fn leave(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for SafeCopy {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_file(&self.0) {
+            log::warn!("A copy of a dictation was not deleted: {}", e);
+        }
+    }
+}
+
+/// Adds to a WAV file what is new, until the dictation is over.
+fn write_copy(mut file: std::fs::File, sound: &Mutex<Sound>, rate: u32) -> std::io::Result<()> {
+    let mut written = 0;
+    file.write_all(&super::wav_header(rate, 0))?;
+    loop {
+        for _ in 0..COPY_PAUSES {
+            std::thread::sleep(COPY_PAUSE);
+            if sound.lock().unwrap_or_else(|e| e.into_inner()).is_closed {
+                return Ok(());
+            }
+        }
+        let fresh = sound.lock().unwrap_or_else(|e| e.into_inner()).samples.get(written..).unwrap_or_default().to_vec();
+        let bytes: Vec<u8> = fresh.iter().flat_map(|sample| super::to_i16(*sample).to_le_bytes()).collect();
+        file.write_all(&bytes)?;
+        written += fresh.len();
+        // The header says how much is there
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(&super::wav_header(rate, written as u32 * 2))?;
+        file.seek(SeekFrom::End(0))?;
     }
 }
 
@@ -121,6 +254,21 @@ impl Capture {
         self.sound.lock().unwrap_or_else(|e| e.into_inner()).samples.len() as f64 / self.rate as f64
     }
 
+    /// `None` if the disk does not take it: the dictation goes on without a copy.
+    pub fn keep_safe(&self, folder: &Path) -> Option<SafeCopy> {
+        let path = folder.join(format!("{UNFINISHED}{}.wav", uuid::Uuid::new_v4()));
+        let file = std::fs::create_dir_all(folder).and_then(|_| std::fs::File::create(&path));
+        let file = file.inspect_err(|e| log::error!("There is no copy of the running dictation: {}", e)).ok()?;
+        let copy = SafeCopy(path);
+        let (sound, rate) = (self.sound.clone(), self.rate);
+        std::thread::spawn(move || {
+            if let Err(e) = write_copy(file, &sound, rate) {
+                log::error!("The copy of the running dictation is not complete: {}", e);
+            }
+        });
+        Some(copy)
+    }
+
     pub fn listener(&self) -> Listener {
         Listener { sound: self.sound.clone(), rate: self.rate, next: 0, recent: Vec::new() }
     }
@@ -129,7 +277,7 @@ impl Capture {
     pub fn finish(mut self) -> Recorded {
         self.close();
         let samples = std::mem::take(&mut self.sound.lock().unwrap_or_else(|e| e.into_inner()).samples);
-        Recorded { samples, rate: self.rate }
+        Recorded(vec![(samples, self.rate)])
     }
 
     fn close(&mut self) {
@@ -218,6 +366,40 @@ mod tests {
         assert!(listener.recent(3).unwrap().iter().all(|sample| *sample == 0.3));
         sound.lock().unwrap().is_closed = true;
         assert!(listener.recent(3).is_none());
+    }
+
+    #[test]
+    fn a_running_dictation_is_on_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = Arc::new(Mutex::new(Sound { samples: vec![0.5; 800], is_closed: false }));
+        let capture = Capture { id: 1, sound: sound.clone(), rate: 8000, stop: None, thread: None };
+        let copy = capture.keep_safe(dir.path()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        sound.lock().unwrap().samples.extend(vec![-0.5; 800]);
+        std::thread::sleep(Duration::from_millis(300));
+        let read = crate::audio::decoder::decode_audio_file(&copy.0).unwrap();
+        assert_eq!((read.sample_rate, read.samples.len()), (8000, 1600));
+        assert!((read.samples[100] - 0.5).abs() < 0.001 && (read.samples[1500] + 0.5).abs() < 0.001);
+        drop(copy);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        let whole = capture.finish().then(Recorded(vec![(vec![0.1; 16_000], 16_000)]));
+        assert!((whole.seconds() - 1.2).abs() < 0.001);
+        // The resampler drops its last milliseconds, and a dictation ends with more silence than that
+        assert!((whole.resampled().unwrap().len() as i64 - 19_200).abs() < 1000);
+    }
+
+    #[test]
+    fn the_sound_of_the_computer_keeps_its_time() {
+        let mut recorded = Recorded::default();
+        recorded.add(&[1.0; 100], 1000, 0.1);
+        recorded.add(&[1.0; 100], 1000, 0.2);
+        // Nothing has played for two seconds, and then another device
+        recorded.add(&[1.0; 100], 1000, 2.3);
+        recorded.add(&[1.0; 200], 2000, 2.4);
+        assert_eq!(recorded.0.iter().map(|(samples, rate)| (samples.len(), *rate)).collect::<Vec<_>>(), [(2300, 1000), (200, 2000)]);
+        assert_eq!((recorded.0[0].0[2199], recorded.0[0].0[2200]), (0.0, 1.0));
+        assert_eq!(mix(vec![0.5], vec![0.2, 0.9]), [0.7, 0.9]);
+        assert_eq!(mix(vec![0.8, 0.0], vec![0.8]), [1.0, 0.0]);
     }
 
     #[test]

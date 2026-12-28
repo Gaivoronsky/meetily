@@ -17,25 +17,34 @@ private struct NamedShortcut: Decodable, Hashable {
 }
 
 /// A modifier on its own or a button of the mouse. Other programs get it too. Needs the Accessibility permission.
+/// "MetaRight*2" is a modifier that is pressed twice, one soon after the other.
 private final class LoneKey {
   /// The flag of the modifier, and the bit of its right key (NX_DEVICERCMDKEYMASK and its neighbours)
   private static let modifiers: [String: (flag: NSEvent.ModifierFlags, bit: UInt)] = [
     "MetaRight": (.command, 0x10), "AltRight": (.option, 0x40), "ControlRight": (.control, 0x2000),
-    "Fn": (.function, NSEvent.ModifierFlags.function.rawValue),
+    "Fn": (.function, NSEvent.ModifierFlags.function.rawValue), "ShiftRight": (.shift, 0x4),
   ]
   private static let buttons = ["Mouse3": 2, "Mouse4": 3, "Mouse5": 4]
 
   private var monitors: [Any] = []
   private var isDown = false
+  private let needsTwo: Bool
+  /// When the first of two presses was
+  private var first = -1.0
+  /// The second press is the one that counts, and its release
+  private var isSecond = false
+  private static let pause = 0.4
   private let report: (KeyEvent) -> Void
 
-  init?(_ keys: String, report: @escaping (KeyEvent) -> Void) {
+  init?(_ name: String, report: @escaping (KeyEvent) -> Void) {
+    let keys = name.hasSuffix("*2") ? String(name.dropLast(2)) : name
+    needsTwo = keys != name
     self.report = report
     if let modifier = Self.modifiers[keys] {
       watch([.flagsChanged, .keyDown]) { [unowned self] event in
         if event.type == .keyDown {
           // Not the paste of the last dictation
-          if isDown && event.cgEvent?.getIntegerValueField(.eventSourceUserData) != Keyboard.ownMark { report(.mixed) }
+          if event.cgEvent?.getIntegerValueField(.eventSourceUserData) != Keyboard.ownMark { mix() }
           return
         }
         // Read anew from every event, so that a missed one cannot leave the key pressed for ever
@@ -43,8 +52,8 @@ private final class LoneKey {
         let isPressed = event.modifierFlags.rawValue & modifier.bit != 0
         if isPressed != isDown {
           if !isPressed || others.isEmpty { change(isPressed, isPressed ? .down : .up) }
-        } else if isDown && !others.isEmpty {
-          report(.mixed)
+        } else if !others.isEmpty {
+          mix()
         }
       }
     } else if let button = Self.buttons[keys] {
@@ -58,7 +67,22 @@ private final class LoneKey {
 
   private func change(_ isDown: Bool, _ event: KeyEvent) {
     self.isDown = isDown
-    report(event)
+    guard needsTwo else { return report(event) }
+    let now = ProcessInfo.processInfo.systemUptime
+    if isDown {
+      isSecond = now - first < Self.pause
+      first = isSecond ? -1 : now
+      if isSecond { report(.down) }
+    } else if isSecond {
+      isSecond = false
+      report(.up)
+    }
+  }
+
+  /// Another key was pressed
+  private func mix() {
+    first = -1
+    if isDown && (!needsTwo || isSecond) { report(.mixed) }
   }
 
   private func watch(_ events: NSEvent.EventTypeMask, _ handle: @escaping (NSEvent) -> Void) {

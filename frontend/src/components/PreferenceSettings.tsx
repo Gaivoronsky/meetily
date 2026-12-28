@@ -1,15 +1,17 @@
 "use client"
 
-import { useEffect, useState, useRef } from "react"
+import { useContext, useEffect, useState, useRef } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { toast } from "sonner"
 import { FolderRow } from "@/components/Settings/FolderRow"
+import { CommandLineTool } from "@/components/Settings/CommandLineTool"
 import { ThemePicker } from "@/components/Settings/ThemePicker"
 import { SettingsGroup, SettingsLoading, SettingsRow } from "@/components/ui/settings-group"
 import { Switch } from "@/components/ui/switch"
 import Analytics from "@/lib/analytics"
 import AnalyticsConsentSwitch from "./AnalyticsConsentSwitch"
 import { useConfig } from "@/contexts/ConfigContext"
+import { DictationContext } from "@/contexts/DictationContext"
 
 export function PreferenceSettings() {
   const {
@@ -20,6 +22,8 @@ export function PreferenceSettings() {
     updateNotificationSettings
   } = useConfig();
 
+  // Its settings also say how the app shows itself on macOS
+  const dictation = useContext(DictationContext);
   const [isLoadRequested, setIsLoadRequested] = useState(false);
   const isLoading = !isLoadRequested || isLoadingPreferences;
   const hasTrackedViewRef = useRef(false);
@@ -105,6 +109,14 @@ export function PreferenceSettings() {
             disabled={!notifications}
           />
         </SettingsRow>
+        {dictation?.overview?.supported && (
+          <SettingsRow htmlFor="shows-in-dock" label="Show in the Dock" description="Otherwise Meetily lives only in the menu bar.">
+            <Switch
+              id="shows-in-dock" checked={dictation.overview.settings.shows_in_dock}
+              onCheckedChange={(shows_in_dock) => dictation.changeSettings({ shows_in_dock })}
+            />
+          </SettingsRow>
+        )}
       </SettingsGroup>
 
       <SettingsGroup title="Files">
@@ -124,6 +136,8 @@ export function PreferenceSettings() {
           onOpen={() => handleOpenFolder('models')}
         />
       </SettingsGroup>
+
+      {dictation?.overview?.supported && <CommandLineTool />}
 
       <AnalyticsConsentSwitch />
     </div>

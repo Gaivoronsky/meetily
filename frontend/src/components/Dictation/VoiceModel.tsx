@@ -1,0 +1,104 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SettingsError, SettingsRow } from '@/components/ui/settings-group';
+import { voiceCompany } from '@/lib/dictation';
+
+interface VoiceModels {
+  models: Array<{ id: string; company: string; name: string }>;
+  /** The companies whose key is stored, as the first part of the ID */
+  with_key: string[];
+}
+
+interface VoiceModelRowsProps {
+  value: string | null;
+  onChange: (model: string | null) => void;
+}
+
+/** Which model writes down the sound: the one on this Mac, or one of a company with the user's own key. */
+export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
+  const [known, setKnown] = useState<VoiceModels | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [key, setKey] = useState('');
+  const [isChanging, setIsChanging] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const change = useRef<HTMLButtonElement>(null);
+  /** What gets the focus when the rows have changed. Only after the user has done something here. */
+  const focusNext = useRef<'field' | 'change' | null>(null);
+  const load = useCallback(async () => {
+    try {
+      setKnown(await invoke<VoiceModels>('get_voice_models'));
+      setError(null);
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const next = focusNext.current === 'field' ? field.current : focusNext.current === 'change' ? change.current : null;
+    if (!next) return;
+    next.focus();
+    focusNext.current = null;
+  });
+
+  // Also while the models are not known: the sound goes there anyway
+  const company = voiceCompany({ voice_model: value });
+  const provider = value?.split('/')[0] ?? '';
+  const hasKey = known === null || known.with_key.includes(provider);
+  const store = async (next: string) => {
+    try {
+      await invoke('set_voice_model_key', { provider, key: next });
+      setKey('');
+      setIsChanging(false);
+      focusNext.current = next ? 'change' : 'field';
+    } catch (reason) {
+      toast.error('Could not save the key', { description: String(reason) });
+    }
+    await load();
+  };
+  const stop = () => {
+    setKey('');
+    setIsChanging(false);
+    focusNext.current = 'change';
+  };
+
+  return (
+    <>
+      <SettingsRow
+        label="Voice model" htmlFor="mode-voice"
+        description={company ? `The sound is sent to ${company}. If it does not answer, this Mac writes the text.` : 'The one of Settings > Transcription. The sound stays on this Mac.'}
+      >
+        <Select value={value ?? 'local'} onValueChange={(id) => { setIsChanging(false); setKey(''); focusNext.current = 'field'; onChange(id === 'local' ? null : id); }}>
+          <SelectTrigger id="mode-voice" className="w-56"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="local">On this Mac</SelectItem>
+            {value && !known?.models.some(({ id }) => id === value) && <SelectItem value={value}>{company} {value.split('/')[1]}</SelectItem>}
+            {known?.models.map((model) => <SelectItem key={model.id} value={model.id}>{model.company} {model.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </SettingsRow>
+      {error !== null && <SettingsError message="The voice models could not be loaded" error={error} onRetry={load} />}
+      {company && known && (!hasKey || isChanging ? (
+        <form
+          onSubmit={(event) => { event.preventDefault(); if (key.trim()) void store(key); }}
+          // The dialog or the page would take it too
+          onKeyDown={(event) => { if (event.key === 'Escape' && isChanging) { event.stopPropagation(); stop(); } }}
+        >
+          <SettingsRow label={`Key for ${company}`} htmlFor="voice-key" description="From your account there. It pays for the use.">
+            <Input ref={field} id="voice-key" type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} className="w-44" />
+            {isChanging && <Button type="button" variant="ghost" onClick={stop}>Cancel</Button>}
+            <Button type="submit" variant="outline" disabled={!key.trim()}>Save</Button>
+          </SettingsRow>
+        </form>
+      ) : (
+        <SettingsRow label={`Key for ${company}`} description="Saved on this Mac.">
+          <Button variant="ghost" onClick={() => store('')}>Remove</Button>
+          <Button ref={change} variant="outline" onClick={() => { setIsChanging(true); focusNext.current = 'field'; }}>Change</Button>
+        </SettingsRow>
+      ))}
+    </>
+  );
+}

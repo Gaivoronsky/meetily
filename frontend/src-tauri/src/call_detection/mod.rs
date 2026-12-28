@@ -15,7 +15,7 @@ mod macos;
 mod settings;
 
 #[cfg(target_os = "macos")]
-pub use macos::start;
+pub use macos::{remind, start};
 
 #[cfg(not(target_os = "macos"))]
 pub fn start(_app: &tauri::AppHandle) {}

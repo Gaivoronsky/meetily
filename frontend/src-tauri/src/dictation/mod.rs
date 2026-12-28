@@ -3,6 +3,9 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 mod capture;
+mod categories;
+pub mod cli;
+mod cloud;
 pub mod commands;
 #[cfg(target_os = "macos")]
 mod controller;
@@ -15,6 +18,7 @@ mod pictures;
 #[cfg(target_os = "macos")]
 mod process;
 mod prompt;
+mod segments;
 mod settings;
 mod speech;
 mod store;
@@ -38,10 +42,14 @@ pub enum Message {
     /// Nothing if a dictation runs already
     Start,
     Stop,
-    /// The device has gone. What was said until then is still good.
+    /// The device has gone
     MicrophoneLost(u64),
+    /// The user has chosen another one
+    MicrophoneChosen,
     Cancel,
     Dismiss,
+    /// The text that the window shows
+    CopyText,
     /// Left Shift was tapped twice
     DrawStart,
     /// Something was drawn, and the user began it `age` seconds ago. Its picture follows.
@@ -59,7 +67,8 @@ pub enum Message {
     Reload,
     /// The settings wait for new keys
     PauseShortcuts(bool),
-    Done(Outcome),
+    /// How it ended, and the text
+    Done(Outcome, String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +94,36 @@ pub enum Outcome {
     /// The text of a file is in the history
     FileWritten(String),
 }
+
+/// 16-bit WAV, 16 kHz mono
+fn wav(samples: &[f32]) -> Vec<u8> {
+    let mut wav = wav_header(capture::SAMPLE_RATE, samples.len() as u32 * 2).to_vec();
+    wav.reserve(samples.len() * 2);
+    samples.iter().for_each(|sample| wav.extend_from_slice(&to_i16(*sample).to_le_bytes()));
+    wav
+}
+
+fn to_i16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
+}
+
+/// `size` is the number of bytes after it
+fn wav_header(rate: u32, size: u32) -> [u8; 44] {
+    let mut header = [0; 44];
+    let fields: [&[u8]; 13] = [
+        b"RIFF", &(36 + size).to_le_bytes(), b"WAVE", b"fmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes(),
+        &rate.to_le_bytes(), &(rate * 2).to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &size.to_le_bytes(),
+    ];
+    header.copy_from_slice(&fields.concat());
+    header
+}
+
+/// Beginnings of the bundle identifiers of terminals, in small letters
+const TERMINALS: &[&str] = &[
+    "com.apple.terminal", "com.googlecode.iterm2", "dev.warp", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
+    "org.alacritty", "io.alacritty", "com.github.wez", "co.zeit.hyper", "org.tabby", "com.termius", "com.raphaelamorim.rio",
+    "dev.commandline.waveterm", "com.panic.prompt", "com.vandyke.securecrt",
+];
 
 static CONTROLLER: OnceLock<UnboundedSender<Message>> = OnceLock::new();
 static LISTENING: AtomicBool = AtomicBool::new(false);

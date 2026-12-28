@@ -1,6 +1,9 @@
 //! Turns the sound of a dictation into text with the model that also transcribes meetings.
 
 use super::capture::SAMPLE_RATE;
+use super::modes::Mode;
+use super::segments::{self, Segment, Spoken};
+use super::{cloud, text};
 use crate::audio::common::split_segment_at_silence;
 use crate::audio::transcription::engine::{
     get_or_init_transcription_engine, validate_transcription_model_ready, TranscriptionEngine,
@@ -37,39 +40,107 @@ pub async fn prepare<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     validate_transcription_model_ready(app).await
 }
 
-/// Empty if nothing was said.
-pub async fn transcribe<R: Runtime>(app: &AppHandle<R>, samples: Vec<f32>, language: Option<String>) -> Result<String, String> {
-    let pieces = tokio::task::spawn_blocking(move || pieces(&louder(samples)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+/// What a voice model has written
+#[derive(Debug, Default)]
+pub struct Written {
+    pub text: String,
+    pub model: String,
+    /// Why it was not the wanted model
+    pub note: Option<String>,
+    pub segments: Vec<Segment>,
+}
+
+/// With the voice model of the mode. If its company does not answer, a model on this computer writes it.
+pub async fn write_down<R: Runtime>(app: &AppHandle<R>, samples: Vec<f32>, mode: &Mode, words: &[String]) -> Result<Written, String> {
+    let Some(model) = mode.voice_model.as_deref().and_then(cloud::Model::find) else {
+        return transcribe(app, samples, mode.language.clone(), words).await;
+    };
+    let failure = match in_cloud(app, model, samples.clone(), mode, words).await {
+        Ok((text, segments)) => return Ok(Written { text, model: format!("{} {}", model.company, model.name), note: None, segments }),
+        Err(e) => e,
+    };
+    log::warn!("A dictation is written on this computer instead: {}", failure);
+    match transcribe(app, samples, mode.language.clone(), words).await {
+        Ok(written) => Ok(Written { note: Some(format!("{failure} A model on this Mac has written it.")), ..written }),
+        Err(e) => {
+            log::error!("There is no model on this computer either: {}", e);
+            Err(failure)
+        }
+    }
+}
+
+async fn in_cloud<R: Runtime>(app: &AppHandle<R>, model: cloud::Model, samples: Vec<f32>, mode: &Mode, words: &[String]) -> Result<(String, Vec<Segment>), String> {
+    let state = app.try_state::<crate::state::AppState>().ok_or("Finish the setup of Meetily first.")?;
+    let pieces = pieces_of(samples, cloud::LONGEST_PIECE).await?;
+    let language = mode.language.clone().or_else(crate::get_language_preference_internal);
+    let mut texts = Vec::new();
+    for piece in pieces {
+        let text = cloud::transcribe(state.db_manager.pool(), model, &piece.samples, cloud::single_language(language.as_deref()), words).await?;
+        texts.push((if model.is_whisper() { text::without_inventions(&text) } else { text }, piece.speech));
+    }
+    Ok(join(texts))
+}
+
+async fn pieces_of(samples: Vec<f32>, longest: usize) -> Result<Vec<Piece>, String> {
+    let pieces = tokio::task::spawn_blocking(move || pieces(&louder(samples), longest));
+    pieces.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+/// The whole text, and when its sentences were said
+fn join(texts: Vec<(String, Vec<(f64, f64)>)>) -> (String, Vec<Segment>) {
+    let texts: Vec<_> = texts.into_iter().map(|(text, speech)| (text::without_fillers(&text), speech)).filter(|(text, _)| !text.is_empty()).collect();
+    let segments = texts.iter().flat_map(|(text, speech)| segments::by_sentence(&Spoken { text, speech: speech.clone() })).collect();
+    (texts.into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" "), segments)
+}
+
+/// Only the text, for the live view
+pub async fn preview<R: Runtime>(app: &AppHandle<R>, samples: Vec<f32>, language: Option<String>) -> Result<String, String> {
+    transcribe(app, samples, language, &[]).await.map(|written| written.text)
+}
+
+/// The text is empty if nothing was said.
+async fn transcribe<R: Runtime>(
+    app: &AppHandle<R>,
+    samples: Vec<f32>,
+    language: Option<String>,
+    words: &[String],
+) -> Result<Written, String> {
+    let pieces = pieces_of(samples, LONGEST_PIECE).await?;
     if pieces.is_empty() {
-        return Ok(String::new());
+        return Ok(Default::default());
     }
     prepare(app).await?;
     let engine = get_or_init_transcription_engine(app).await?;
     let language = language.or_else(crate::get_language_preference_internal);
+    let before = (!words.is_empty()).then(|| cloud::whisper_prompt(words));
     let mut texts = Vec::new();
     for piece in pieces {
+        let Piece { samples: piece, speech } = piece;
         let text = match &engine {
             TranscriptionEngine::Whisper(engine) => {
-                engine.transcribe_audio(piece, language.clone()).await.map_err(|e| e.to_string())?
+                let text = engine.transcribe_audio_after(piece, language.clone(), before.as_deref()).await.map_err(|e| e.to_string())?;
+                text::without_inventions(&text)
             }
             TranscriptionEngine::Parakeet(engine) => engine.transcribe_audio(piece).await.map_err(|e| e.to_string())?,
             TranscriptionEngine::Provider(provider) => {
                 provider.transcribe(piece, language.clone()).await.map_err(|e| e.to_string())?.text
             }
         };
-        texts.push(text.trim().to_string());
+        texts.push((text, speech));
     }
     // A long file takes a while
     note_use();
-    texts.retain(|text| !text.is_empty());
-    Ok(texts.join(" "))
+    let model = match &engine {
+        TranscriptionEngine::Whisper(engine) => format!("Whisper {}", engine.get_current_model().await.unwrap_or_default()),
+        TranscriptionEngine::Parakeet(engine) => format!("Parakeet {}", engine.get_current_model().await.unwrap_or_default()),
+        TranscriptionEngine::Provider(provider) => provider.provider_name().to_string(),
+    };
+    let (text, segments) = join(texts);
+    Ok(Written { text, model: model.trim().to_string(), note: None, segments })
 }
 
 /// Quiet speech is as loud as in a meeting, whose sound is evened out too. Otherwise nothing is recognized in it.
-fn louder(mut samples: Vec<f32>) -> Vec<f32> {
+pub fn louder(mut samples: Vec<f32>) -> Vec<f32> {
     const WANTED: f32 = 0.5;
     const MOST: f32 = 30.0;
     /// Below this it is only the noise of the microphone
@@ -86,8 +157,15 @@ fn louder(mut samples: Vec<f32>) -> Vec<f32> {
     samples
 }
 
+/// A part of the sound that a model takes at once
+struct Piece {
+    samples: Vec<f32>,
+    /// Where something is said, in seconds from the start of the whole sound
+    speech: Vec<(f64, f64)>,
+}
+
 /// Everything from the first to the last word: pauses in between help the models.
-fn pieces(samples: &[f32]) -> anyhow::Result<Vec<Vec<f32>>> {
+fn pieces(samples: &[f32], longest: usize) -> anyhow::Result<Vec<Piece>> {
     let speech = get_speech_chunks(samples, 2000)?;
     let (Some(first), Some(last)) = (speech.first(), speech.last()) else { return Ok(Vec::new()) };
     let (start_ms, end_ms) = ((first.start_timestamp_ms - MARGIN_MS).max(0.0), last.end_timestamp_ms + MARGIN_MS);
@@ -98,7 +176,12 @@ fn pieces(samples: &[f32]) -> anyhow::Result<Vec<Vec<f32>>> {
         end_timestamp_ms: end_ms,
         confidence: 1.0,
     };
-    Ok(split_segment_at_silence(&whole, LONGEST_PIECE).into_iter().map(|piece| piece.samples).collect())
+    let inside = |from: f64, to: f64| {
+        let parts = speech.iter().map(|part| (part.start_timestamp_ms.max(from) / 1000.0, part.end_timestamp_ms.min(to) / 1000.0));
+        parts.filter(|(start, end)| end > start).collect()
+    };
+    let pieces = split_segment_at_silence(&whole, longest).into_iter();
+    Ok(pieces.map(|piece| Piece { speech: inside(piece.start_timestamp_ms, piece.end_timestamp_ms), samples: piece.samples }).collect())
 }
 
 #[cfg(test)]
@@ -121,7 +204,7 @@ mod tests {
 
     #[test]
     fn silence_has_no_pieces() {
-        assert!(pieces(&vec![0.0; 3 * SAMPLE_RATE as usize]).unwrap().is_empty());
-        assert!(pieces(&[]).unwrap().is_empty());
+        assert!(pieces(&vec![0.0; 3 * SAMPLE_RATE as usize], LONGEST_PIECE).unwrap().is_empty());
+        assert!(pieces(&[], LONGEST_PIECE).unwrap().is_empty());
     }
 }

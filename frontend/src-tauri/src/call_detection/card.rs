@@ -16,6 +16,8 @@ const WIDTH: f64 = 340.0;
 
 #[derive(Debug, Clone)]
 pub enum Card {
+    /// A meeting in the calendar begins. It may have a link to the call.
+    Upcoming(CallApp, Option<String>),
     Offer(CallApp),
     Starting(CallApp),
     Recording(CallApp),
@@ -40,13 +42,14 @@ const ANSWERS: [Answer; 5] = [Answer::Record, Answer::Stop, Answer::Dismiss, Ans
 impl Card {
     pub fn call(&self) -> &CallApp {
         match self {
-            Self::Offer(call) | Self::Starting(call) | Self::Recording(call) | Self::Ended(call) | Self::Failed(call, _) => call,
+            Self::Upcoming(call, _) | Self::Offer(call) | Self::Starting(call) | Self::Recording(call) | Self::Ended(call) | Self::Failed(call, _) => call,
         }
     }
 
     fn texts(&self) -> (String, &str) {
         let app = &self.call().name;
         match self {
+            Self::Upcoming(..) => (app.clone(), "It begins now. Record it with Meetily?"),
             Self::Offer(_) => (format!("Call in {}", app), "Record and transcribe it with Meetily?"),
             Self::Starting(_) => ("Starting to record...".into(), "Meetily"),
             Self::Recording(_) => ("Recording".into(), "Stop it from the Meetily icon in the menu bar."),
@@ -59,6 +62,10 @@ impl Card {
     fn buttons(&self) -> Vec<(String, Answer)> {
         let button = |title: &str, answer| (title.to_string(), answer);
         match self {
+            Self::Upcoming(_, link) => vec![
+                button("Not Now", Answer::Dismiss),
+                button(if link.is_some() { "Join and Record" } else { "Record" }, Answer::Record),
+            ],
             Self::Offer(call) => vec![
                 (format!("Never for {}", call.name), Answer::Never),
                 button("Not Now", Answer::Dismiss),

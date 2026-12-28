@@ -152,7 +152,7 @@ final class OtherSound {
     fade = Fade(device: name, isUp: isUp, timer: timer)
   }
 
-  private static func device(_ name: String) -> AudioDeviceID? {
+  static func device(_ name: String) -> AudioDeviceID? {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioHardwarePropertyTranslateUIDToDevice, mScope: kAudioObjectPropertyScopeGlobal,
       mElement: kAudioObjectPropertyElementMain)
@@ -306,6 +306,7 @@ public func dictationPauseMedia(_ isPaused: Bool, _ delay: Double) {
 @_cdecl("dictation_restore_sound_now")
 public func dictationRestoreSoundNow() {
   OtherSound.shared.restore(isFaded: false)
+  InputVolume.shared.restore()
   Media.shared.resume(looks: 0)
   Muffle.shared.end()
 }

@@ -1,5 +1,6 @@
 //! What happens to dictated text: the modes, and which one belongs to a program or a site.
 
+use super::categories::{self, Category};
 use super::store;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -56,6 +57,12 @@ pub struct ContextChoice {
     pub selected_text: bool,
 }
 
+impl ContextChoice {
+    pub fn any(self) -> bool {
+        self.application || self.copied_text || self.selected_text
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OtherSound {
@@ -82,12 +89,22 @@ pub struct Mode {
     pub context: ContextChoice,
     /// `None`: the language of the transcription settings
     pub language: Option<String>,
+    /// One of `cloud::MODELS`. `None`: the model of the transcription settings, on this computer
+    pub voice_model: Option<String>,
     /// Model of Claude Code, or `SUMMARY_MODEL`
     pub language_model: String,
     /// Bundle identifiers
     pub apps: Vec<String>,
     /// Hosts, for example "mail.google.com"
     pub sites: Vec<String>,
+    /// Tell apart who speaks. The text is a transcript then, without a language model.
+    pub speakers: bool,
+    /// Also write down what the computer plays
+    pub system_sound: bool,
+    /// Kinds of programs and sites
+    pub categories: Vec<Category>,
+    /// Name of a picture. `None`: the one of the preset
+    pub icon: Option<String>,
     pub shortcut: Option<String>,
     /// `None`: as in the settings
     pub other_sound: Option<OtherSound>,
@@ -107,9 +124,14 @@ impl Default for Mode {
             polish: Polish::default(),
             context: ContextChoice::default(),
             language: None,
+            voice_model: None,
             language_model: "haiku".to_string(),
             apps: Vec::new(),
             sites: Vec::new(),
+            speakers: false,
+            system_sound: false,
+            categories: Vec::new(),
+            icon: None,
             shortcut: None,
             other_sound: None,
             auto_paste: None,
@@ -159,7 +181,8 @@ impl Modes {
         self.modes.iter().find(|mode| mode.id == self.active).unwrap_or(&self.modes[0])
     }
 
-    /// A site is more exact than its browser, and both are more exact than the active mode.
+    /// A site is more exact than its browser, a name is more exact than a kind, and all of them are more exact than
+    /// the active mode.
     pub fn choose(&self, app: Option<&str>, url: Option<&str>) -> &Mode {
         let host = url.and_then(host);
         let by_site = host.as_deref().and_then(|host| {
@@ -168,7 +191,15 @@ impl Modes {
         });
         by_site
             .or_else(|| self.modes.iter().find(|mode| app.is_some_and(|app| mode.apps.iter().any(|own| own == app))))
+            .or_else(|| self.of_kind(host.as_deref().and_then(categories::of_site)))
+            .or_else(|| self.of_kind(app.and_then(categories::of_app)))
             .unwrap_or_else(|| self.active())
+    }
+}
+
+impl Modes {
+    fn of_kind(&self, category: Option<Category>) -> Option<&Mode> {
+        category.and_then(|category| self.modes.iter().find(|mode| mode.categories.contains(&category)))
     }
 }
 
@@ -218,6 +249,15 @@ mod tests {
         assert_eq!(chosen(chrome, Some("https://www.google.com/search?q=mail.google.com")), "search");
         assert_eq!(chosen(chrome, Some("https://notgoogle.com")), "browser");
         assert_eq!(chosen(chrome, Some("https://google.com@example.com/")), "browser");
+        // Kinds come after names
+        let mut modes = modes.clone();
+        modes.modes.push(Mode { id: "kinds".into(), categories: vec![Category::Mail, Category::Messages, Category::Browser], ..Default::default() });
+        let chosen = |app, url| modes.choose(app, url).id.as_str();
+        assert_eq!(chosen(Some("com.apple.mail"), None), "mail");
+        assert_eq!(chosen(Some("com.tinyspeck.slackmacgap"), None), "kinds");
+        assert_eq!(chosen(Some("com.apple.Safari"), Some("https://web.telegram.org/a/")), "kinds");
+        assert_eq!(chosen(Some("com.apple.Safari"), Some("https://example.com")), "kinds");
+        assert_eq!(chosen(Some("com.figma.Desktop"), None), "default");
     }
 
     #[test]

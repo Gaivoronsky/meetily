@@ -671,6 +671,16 @@ impl WhisperEngine {
         audio_data: Vec<f32>,
         language: Option<String>,
     ) -> Result<String> {
+        self.transcribe_audio_after(audio_data, language, None).await
+    }
+
+    /// `text_before` tells the model spellings that may occur.
+    pub async fn transcribe_audio_after(
+        &self,
+        audio_data: Vec<f32>,
+        language: Option<String>,
+        text_before: Option<&str>,
+    ) -> Result<String> {
         let ctx_lock = self.current_context.read().await;
         let ctx = ctx_lock
             .as_ref()
@@ -694,6 +704,9 @@ impl WhisperEngine {
         params.set_suppress_blank(true);
         params.set_suppress_non_speech_tokens(true);
         params.set_temperature(0.3);
+        if let Some(text) = text_before {
+            params.set_initial_prompt(text);
+        }
         params.set_max_initial_ts(1.0);
         params.set_entropy_thold(2.4);
         params.set_logprob_thold(-1.0);

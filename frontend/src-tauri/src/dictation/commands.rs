@@ -5,7 +5,8 @@ use super::modes::Modes;
 use super::pictures;
 use super::settings::Settings;
 use super::vocabulary::Vocabulary;
-use super::{send, Message};
+use super::{cloud, send, Message};
+use crate::database::repositories::setting::SettingsRepository;
 use crate::state::AppState;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -96,6 +97,58 @@ pub async fn pause_dictation_shortcuts(paused: bool) {
 #[command]
 pub async fn toggle_dictation() {
     send(Message::Toggle);
+}
+
+#[derive(Serialize)]
+pub struct VoiceModels {
+    models: Vec<cloud::Model>,
+    /// Companies whose key is known. The keys never leave Rust.
+    with_key: Vec<&'static str>,
+}
+
+/// The voice models of other companies
+#[command]
+pub async fn get_voice_models(state: State<'_, AppState>) -> Result<VoiceModels, String> {
+    Ok(VoiceModels { models: cloud::MODELS.to_vec(), with_key: cloud::providers_with_key(state.db_manager.pool()).await })
+}
+
+/// An empty key forgets the one before.
+#[command]
+pub async fn set_voice_model_key(state: State<'_, AppState>, provider: String, key: String) -> Result<(), String> {
+    if !cloud::MODELS.iter().any(|model| model.id.split('/').next() == Some(provider.as_str())) {
+        return Err("There is no such company.".to_string());
+    }
+    SettingsRepository::save_transcript_api_key(state.db_manager.pool(), &provider, key.trim()).await.map_err(message)
+}
+
+/// The microphones that are there, for the choice of the best ones
+#[command]
+pub async fn list_microphones() -> Vec<String> {
+    let names = tokio::task::spawn_blocking(|| {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        cpal::default_host().input_devices().map(|devices| devices.filter_map(|device| device.name().ok()).collect()).unwrap_or_default()
+    });
+    names.await.unwrap_or_default()
+}
+
+/// Several at once. Returns how many there were.
+#[command]
+pub async fn delete_dictations<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, ids: Vec<String>) -> Result<usize, String> {
+    ids.iter().try_for_each(|id| check_id(id))?;
+    let dir = data_dir(&app)?;
+    let mut count = 0;
+    for id in &ids {
+        count += usize::from(history::delete(state.db_manager.pool(), id).await.map_err(message)?);
+        remove_files(&dir, id);
+    }
+    let _ = app.emit("dictations-changed", ());
+    Ok(count)
+}
+
+/// Words and time of each day, newest first, and the programs with the most words
+#[command]
+pub async fn get_dictation_report(state: State<'_, AppState>) -> Result<history::Report, String> {
+    history::report(state.db_manager.pool()).await.map_err(message)
 }
 
 /// macOS asks the user itself, but only once. After that its settings page is the way.
@@ -263,7 +316,7 @@ pub async fn process_dictation_again(app: AppHandle, id: String, mode_id: String
 }
 
 /// The sound and the pictures
-fn remove_files(data_dir: &std::path::Path, id: &str) {
+pub fn remove_files(data_dir: &std::path::Path, id: &str) {
     let files = pictures::all_files(data_dir, id);
     for path in files.into_iter().chain([history::audio_path(data_dir, id)]) {
         if let Err(e) = std::fs::remove_file(path) {

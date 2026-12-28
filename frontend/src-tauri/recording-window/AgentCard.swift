@@ -1,4 +1,4 @@
-// A card at the upper right corner: Claude Code has finished, asks or needs a permission, and the user answers here.
+// A card at the upper right corner: a coding agent has finished, asks or needs a permission, and the user answers here.
 import AppKit
 import SwiftUI
 
@@ -9,6 +9,7 @@ struct AgentState: Decodable, Equatable {
   }
 
   var id = 0
+  var agent = "Claude Code"
   /// Which of several questions
   var step = 0
   var kind = ""
@@ -151,7 +152,7 @@ final class AgentCard {
     let size = CGSize(width: Self.width + 2 * Self.margin, height: 640)
     let panel = AgentPanel(
       contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.title = "Claude Code"
+    panel.title = "Coding agent"
     panel.level = .statusBar
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     panel.isReleasedWhenClosed = false
@@ -209,7 +210,7 @@ struct AgentView: View {
   private var header: some View {
     HStack(spacing: 10) {
       Image(systemName: state.kind == "permission" ? "lock.shield" : state.kind == "question" ? "questionmark.bubble" : "checkmark.circle")
-        .font(.system(size: 17)).foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.34)).frame(width: 22)
+        .font(.system(size: 17)).foregroundStyle(state.agent == "Claude Code" ? Color(red: 0.85, green: 0.47, blue: 0.34) : .white.opacity(0.85)).frame(width: 22)
         .contentTransition(.opacity)
       VStack(alignment: .leading, spacing: 1) {
         Text(state.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.95))
@@ -317,7 +318,7 @@ struct AgentView: View {
       if state.isAnswering {
         Image(systemName: "waveform").font(.system(size: 12)).foregroundStyle(.white.opacity(0.7)).padding(.leading, 12)
           .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !isMotionReduced)
-        Text("Your dictation goes to Claude Code").font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
+        Text("Your dictation goes to \(state.agent)").font(.system(size: 13)).foregroundStyle(.white.opacity(0.7))
         Spacer(minLength: 0)
       } else {
         TextField("", text: $model.typed, prompt: Text(prompt).foregroundStyle(.white.opacity(0.45)), axis: .vertical)

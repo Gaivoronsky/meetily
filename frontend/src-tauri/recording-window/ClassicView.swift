@@ -83,6 +83,13 @@ struct ClassicView: View {
           .transition(.blurred)
       } else if isAsking {
         message(isDictation ? "Discard this dictation?" : "Discard this recording?", isDictation ? "What you said will be lost." : "Its files go to the Trash.").transition(.blurred)
+      } else if state.phase == .failed && state.isText {
+        ScrollView {
+          Text(state.message ?? "").font(.system(size: 13)).foregroundStyle(.white.opacity(0.92)).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: 390, height: 60).padding(.top, 12)
+        .transition(.blurred)
       } else if state.phase == .failed {
         message(state.title ?? (state.savingFailed ? "The meeting was not saved" : "The recording did not start"), state.message ?? "Open Meetily to see why.").transition(.blurred)
       } else if state.phase == .idle {
@@ -196,10 +203,15 @@ struct ClassicView: View {
     .animation(.easeOut(duration: 0.15), value: warning?.text)
   }
 
+  private var cancelKeys: [String] {
+    guard isDictation, let shortcut = state.cancelShortcut else { return ["esc"] }
+    return Shortcut(shortcut)?.caps ?? ["esc"]
+  }
+
   @ViewBuilder private var actions: some View {
     if isAsking {
       Action(title: "Discard", color: Color(red: 1, green: 0.45, blue: 0.4), strength: 0.9) { model.discard() }
-      Action(title: isDictation ? "Keep talking" : "Keep recording", keys: ["esc"]) { model.cancel() }
+      Action(title: isDictation ? "Keep talking" : "Keep recording", keys: cancelKeys) { model.cancel() }
     } else if model.isChoosingTemplate {
       Action(title: "Back", keys: ["esc"]) { model.cancel() }
     } else {
@@ -214,8 +226,11 @@ struct ClassicView: View {
         }
         .transition(.opacity)
       }
+      if state.phase == .failed && state.isText {
+        Action(title: "Copy") { model.send("copy") }
+      }
       let isRecording = isRunning || state.phase == .starting
-      Action(title: isRecording ? "Cancel" : "Close", keys: ["esc"], areKeysDim: !model.isPointerInside) {
+      Action(title: isRecording ? "Cancel" : "Close", keys: isRecording ? cancelKeys : ["esc"], areKeysDim: !model.isPointerInside) {
         if state.phase == .processing || state.phase == .idle { Controller.shared.close() } else { model.cancel() }
       }
       .opacity(state.phase == .starting || state.phase == .processing ? 0.6 : 1)

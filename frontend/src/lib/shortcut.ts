@@ -22,7 +22,7 @@ const FUNCTION_KEY = /^F([1-9]|1\d|20)$/;
 
 /** The recording window knows the same keys: src-tauri/recording-window/HotKey.swift */
 const KEY_NAMES: Record<string, string> = {
-  Space: 'Space', Enter: '↩', Tab: '⇥', Backspace: '⌫', Delete: '⌦',
+  Escape: 'esc', Space: 'Space', Enter: '↩', Tab: '⇥', Backspace: '⌫', Delete: '⌦',
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Home: '↖', End: '↘', PageUp: '⇞', PageDown: '⇟',
   Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'",
   Backquote: '`', IntlBackslash: '§', Comma: ',', Period: '.', Slash: '/',

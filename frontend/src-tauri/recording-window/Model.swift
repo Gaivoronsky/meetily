@@ -33,12 +33,16 @@ struct WindowState: Decodable, Equatable {
   var phase = Phase.idle
   /// Why a recording failed or has no sound, or what is being processed
   var message: String?
+  /// `message` is the text of a dictation, and nothing has failed
+  var isText = false
   /// The recording was made, but its meeting could not be saved
   var savingFailed = false
   /// Seconds without pauses
   var elapsed = 0.0
   var micSilent = false
   var shortcut: String?
+  /// Ends a dictation without a text, in every program
+  var cancelShortcut: String?
   /// Of meetings, also while a dictation is shown
   var meetingShortcut: String?
   /// Counts the meetings, so that the closed window of one does not hide the next

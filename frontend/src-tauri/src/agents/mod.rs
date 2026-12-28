@@ -1,8 +1,8 @@
-//! Answers to Claude Code by voice. When it finishes, asks something or needs a permission while the user is in
+//! Answers to coding agents by voice. When one finishes, asks something or needs a permission while the user is in
 //! another program, a card appears, and what the user says goes back into the same session.
 //!
-//! Claude Code runs `meetily --agent-hook <data directory>` as a hook and waits for it. The hook talks to the app
-//! through a socket and prints what the app answers. Without the app it ends at once, and Claude Code goes on as
+//! The agent runs `meetily --agent-hook <data directory> <agent>` as a hook and waits for it. The hook talks to the
+//! app through a socket and prints what the app answers. Without the app it ends at once, and the agent goes on as
 //! if there was no hook. Design: docs/AGENTS_BY_VOICE.md
 
 #[cfg(target_os = "macos")]
@@ -15,17 +15,54 @@ mod hook;
 mod install;
 mod request;
 
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// First argument that starts the hook instead of the app.
 pub const HOOK_FLAG: &str = "--agent-hook";
 
-/// Never fails: Claude Code must not suffer from a hook that has a problem.
-pub fn run_hook(data_dir: &Path) {
+/// The programs that can be answered
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Agent {
+    #[default]
+    ClaudeCode,
+    Codex,
+    Cursor,
+}
+
+impl Agent {
+    pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Cursor];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Cursor => "Cursor",
+        }
+    }
+
+    /// As in the arguments of the hook
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+            Self::Codex => "codex",
+            Self::Cursor => "cursor",
+        }
+    }
+
+    pub fn find(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|agent| agent.id() == id)
+    }
+}
+
+/// Never fails: an agent must not suffer from a hook that has a problem. The first hooks had no name of an agent.
+pub fn run_hook(data_dir: &Path, agent: Option<&str>) {
+    let Some(agent) = agent.map_or(Some(Agent::ClaudeCode), Agent::find) else { return };
     #[cfg(unix)]
-    hook::run(data_dir);
+    hook::run(data_dir, agent);
     #[cfg(not(unix))]
-    let _ = data_dir;
+    let _ = (data_dir, agent);
 }
 
 #[cfg(target_os = "macos")]

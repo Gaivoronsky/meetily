@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { AudioLines, Mic } from 'lucide-react';
+import { Statistics } from '@/components/Dictation/Statistics';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useDictation } from '@/contexts/DictationContext';
 import { useSettings } from '@/contexts/SettingsContext';
@@ -99,6 +100,7 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
   const week = thisWeek(cards ?? []);
   const { overview } = useDictation();
   const stats = useDictationStats();
+  const [hasStatistics, setHasStatistics] = useState(false);
   const shortcut = overview?.supported ? overview.settings.shortcut : null;
 
   return (
@@ -130,9 +132,9 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
         <AudioLines aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="truncate">{engine} <span className="text-ink-muted">{language}</span></span>
       </Column>
-      <Column label={stats ? 'Dictated' : 'This week'}>
+      <Column label={stats ? 'Dictated' : 'This week'} title={stats ? `${stats.words.toLocaleString('en-US')} words, ${speed(stats)} words per minute` : undefined} onClick={stats ? () => setHasStatistics(true) : undefined}>
         {stats ? (
-          <span className="truncate" title={`${stats.words.toLocaleString('en-US')} words, ${speed(stats)} words per minute`}>
+          <span className="truncate">
             {stats.words.toLocaleString('en-US')} <span className="text-ink-muted">words</span>
             <span className="ml-3 hidden lg:inline">{speed(stats)} <span className="text-ink-muted">WPM</span></span>
           </span>
@@ -143,6 +145,7 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
           </span>
         )}
       </Column>
+      <Statistics isOpen={hasStatistics} onClose={() => setHasStatistics(false)} />
     </div>
   );
 }

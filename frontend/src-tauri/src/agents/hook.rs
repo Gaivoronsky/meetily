@@ -1,6 +1,7 @@
-//! The program that Claude Code runs and waits for.
+//! The program that an agent runs and waits for.
 
 use super::request::{Input, Request};
+use super::Agent;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -10,14 +11,14 @@ use std::time::Duration;
 const PATIENCE: Duration = Duration::from_secs(29 * 60);
 const LONGEST_INPUT: u64 = 16 * 1024 * 1024;
 
-pub fn run(data_dir: &Path) {
-    // Errors are of no use to Claude or to the user of the terminal
-    if let Some(answer) = ask(data_dir) {
+pub fn run(data_dir: &Path, agent: Agent) {
+    // Errors are of no use to the agent or to the user of the terminal
+    if let Some(answer) = ask(data_dir, agent) {
         println!("{answer}");
     }
 }
 
-fn ask(data_dir: &Path) -> Option<String> {
+fn ask(data_dir: &Path, agent: Agent) -> Option<String> {
     // Nobody sits in front of `claude -p` and of the programs that use it
     if std::env::var("CLAUDE_CODE_SESSION_ATTENDED").is_ok_and(|attended| attended == "0") {
         return None;
@@ -25,7 +26,7 @@ fn ask(data_dir: &Path) -> Option<String> {
     let mut stdin = String::new();
     std::io::stdin().take(LONGEST_INPUT).read_to_string(&mut stdin).ok()?;
     let input: Input = serde_json::from_str(&stdin).ok()?;
-    let cwd = input.cwd.clone();
+    let cwd = input.folder();
     let matter = input.matter()?;
     // Before the list of processes, which takes longer: usually the app is not open
     let mut app = UnixStream::connect(super::socket_path(data_dir)).ok()?;
@@ -37,7 +38,7 @@ fn ask(data_dir: &Path) -> Option<String> {
     if ancestors.iter().any(|(_, command)| is_unattended(command)) {
         return None;
     }
-    let request = Request { cwd, ancestors: ancestors.into_iter().map(|(pid, _)| pid).collect(), matter };
+    let request = Request { agent, cwd, ancestors: ancestors.into_iter().map(|(pid, _)| pid).collect(), matter };
     writeln!(app, "{}", serde_json::to_string(&request).ok()?).ok()?;
     app.set_read_timeout(Some(PATIENCE)).ok()?;
     let mut answer = String::new();
@@ -105,11 +106,14 @@ fn ancestors(processes: &[Process], pid: i32) -> Vec<(i32, String)> {
     found
 }
 
-/// `claude -p`, whatever else stands there
+/// `claude -p` or `codex exec`, whatever else stands there
 fn is_unattended(command: &str) -> bool {
     let mut words = command.split_whitespace();
-    let is_claude = words.next().is_some_and(|program| program.rsplit('/').next() == Some("claude"));
-    is_claude && words.any(|word| word == "-p" || word == "--print")
+    match words.next().and_then(|program| program.rsplit('/').next()) {
+        Some("claude" | "cursor-agent") => words.any(|word| word == "-p" || word == "--print"),
+        Some("codex") => words.any(|word| word == "exec" || word == "e" || word == "review"),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -141,6 +145,7 @@ mod tests {
         assert!(is_unattended("/Users/me/.local/bin/claude --output-format json --print"));
         assert!(!is_unattended("claude --model opus"));
         assert!(!is_unattended("cp -p a b"));
+        assert!(is_unattended("/opt/bin/codex exec fix") && !is_unattended("codex --model x") && is_unattended("cursor-agent -p fix"));
         assert!(!is_unattended("vim claude -p"));
     }
 }

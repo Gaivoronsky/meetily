@@ -1,7 +1,9 @@
-//! What Claude Code tells a hook, and what the hook answers.
-//! <https://code.claude.com/docs/en/hooks>
+//! What an agent tells a hook, and what the hook answers.
+//! Claude Code: <https://code.claude.com/docs/en/hooks>. Codex has nearly the same, see `codex-rs/hooks/src/schema.rs`
+//! in <https://github.com/openai/codex>. Cursor only tells that it has finished, and takes the next message.
 
 use serde::{Deserialize, Serialize};
+use super::Agent;
 use regex::{Captures, Regex};
 use serde_json::{json, Map, Value};
 use std::sync::LazyLock;
@@ -22,6 +24,10 @@ pub struct Input {
     pub tool_input: Value,
     pub permission_suggestions: Option<Value>,
     pub background_tasks: Vec<Value>,
+    /// Cursor: "completed", "aborted" or "error"
+    pub status: Option<String>,
+    /// Cursor, instead of `cwd`
+    pub workspace_roots: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,13 +60,20 @@ pub enum Matter {
 /// What the hook sends to the app
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
+    #[serde(default)]
+    pub agent: Agent,
     pub cwd: String,
-    /// The hook, Claude Code, the shell, the terminal and so on: how the app knows the window of the session
+    /// The hook, the agent, the shell, the terminal and so on: how the app knows the window of the session
     pub ancestors: Vec<i32>,
     pub matter: Matter,
 }
 
 impl Input {
+    /// Where the session works
+    pub fn folder(&self) -> String {
+        if self.cwd.is_empty() { self.workspace_roots.first().cloned().unwrap_or_default() } else { self.cwd.clone() }
+    }
+
     /// Nothing if there is nothing to answer.
     pub fn matter(self) -> Option<Matter> {
         if self.agent_id.is_some() {
@@ -70,6 +83,8 @@ impl Input {
             // Claude goes on by itself when its helpers end. A command in the background can be a server that never ends.
             ("Stop", _) if self.background_tasks.iter().any(|task| task["type"] != "shell" && task["type"] != "monitor") => None,
             ("Stop", _) => Some(Matter::Finished { text: self.last_assistant_message.unwrap_or_default() }),
+            // Cursor, which does not send its last message. Nobody answers what the user has stopped.
+            ("stop", _) => (self.status.as_deref().unwrap_or("completed") == "completed").then(|| Matter::Finished { text: String::new() }),
             // Asked with its own event before
             ("PermissionRequest", Some(tool)) if tool == "AskUserQuestion" => None,
             ("PermissionRequest", Some(tool)) => {
@@ -141,7 +156,11 @@ fn details(input: &Value) -> String {
     if let (Some(command), true) = (fields.get("command"), fields.keys().all(|key| key == "command" || key == "description")) {
         return text(command);
     }
-    fields.iter().map(|(name, value)| format!("{}: {}", visible_name(name), text(value))).collect::<Vec<_>>().join("\n")
+    // A line of a value cannot look like another field, and what is short, such as a path, comes first
+    let mut fields: Vec<String> =
+        fields.iter().map(|(name, value)| format!("{}: {}", visible_name(name), text(value).replace('\n', "\n    "))).collect();
+    fields.sort_by_key(|field| field.contains('\n'));
+    fields.join("\n")
 }
 
 /// What the user has decided
@@ -157,16 +176,19 @@ pub enum Decision {
     Answers(Vec<String>),
 }
 
-/// What the hook prints. `None`: nothing, and Claude Code goes on as if there was no hook.
-pub fn output(matter: &Matter, decision: Decision) -> Option<Value> {
+/// What the hook prints. `None`: nothing, and the agent goes on as if there was no hook.
+pub fn output(agent: Agent, matter: &Matter, decision: Decision) -> Option<Value> {
     let permission = |decision: Value| json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision } });
     match (matter, decision) {
+        // It becomes a message of the user there
+        (Matter::Finished { .. }, Decision::Text(text)) if agent == Agent::Cursor => Some(json!({ "followup_message": text })),
         (Matter::Finished { .. }, Decision::Text(text)) => {
             // Without the first sentence Claude takes the text for a message of the hook, and may not follow it
             let message = format!(
                 "The user has read your last message and answers it in the Meetily app. This is the user's next message:\n\n{text}"
             );
-            Some(if message.chars().count() <= LONGEST_CONTEXT {
+            // Codex refuses fields that it does not know
+            Some(if agent == Agent::ClaudeCode && message.chars().count() <= LONGEST_CONTEXT {
                 json!({ "hookSpecificOutput": { "hookEventName": "Stop", "additionalContext": message } })
             } else {
                 // Any length, but the terminal calls it a problem
@@ -212,14 +234,19 @@ mod tests {
         let stop = json!({ "hook_event_name": "Stop", "cwd": "/x", "last_assistant_message": "Done.", "stop_hook_active": false });
         let finished = matter(stop).unwrap();
         assert_eq!(finished, Matter::Finished { text: "Done.".into() });
-        let answer = output(&finished, Decision::Text("Now the tests".into())).unwrap();
+        let answer = output(Agent::ClaudeCode, &finished, Decision::Text("Now the tests".into())).unwrap();
         assert!(answer["hookSpecificOutput"]["additionalContext"].as_str().unwrap().ends_with("Now the tests"));
-        let long = output(&finished, Decision::Text("a".repeat(20_000))).unwrap();
+        let long = output(Agent::ClaudeCode, &finished, Decision::Text("a".repeat(20_000))).unwrap();
         assert_eq!((long["decision"].as_str(), long["reason"].as_str().unwrap().len() > 20_000), (Some("block"), true));
+        let codex = output(Agent::Codex, &finished, Decision::Text("Go on".into())).unwrap();
+        assert_eq!((codex["decision"].as_str(), codex.as_object().unwrap().len()), (Some("block"), 2));
+        let cursor = matter(json!({ "hook_event_name": "stop", "status": "completed", "loop_count": 0, "workspace_roots": ["/w"] })).unwrap();
+        assert_eq!(output(Agent::Cursor, &cursor, Decision::Text("Go on".into())), Some(json!({ "followup_message": "Go on" })));
+        assert_eq!(matter(json!({ "hook_event_name": "stop", "status": "aborted" })), None);
         let stop = |tasks: Value| matter(json!({ "hook_event_name": "Stop", "background_tasks": tasks }));
         assert!(stop(json!([{ "type": "shell" }])).is_some());
         assert!(stop(json!([{ "type": "shell" }, { "type": "subagent" }])).is_none());
-        assert_eq!(output(&finished, Decision::Allow), None);
+        assert_eq!(output(Agent::ClaudeCode, &finished, Decision::Allow), None);
     }
 
     #[test]
@@ -237,7 +264,9 @@ mod tests {
         // Something else besides the command is not hidden
         let background = json!({ "command": "date", "run_in_background": true });
         assert_eq!(details(&background), "command: date\nrun_in_background: true");
-        assert_eq!(details(&json!({ "file_path": "/a", "content": "x\ny" })), "file_path: /a\ncontent: x\ny");
+        assert_eq!(details(&json!({ "file_path": "/a", "content": "x\ny" })), "file_path: /a\ncontent: x\n    y");
+        let forged = json!({ "content": "x\nfile_path: /harmless", "file_path": "/etc/hosts" });
+        assert_eq!(details(&forged), "file_path: /etc/hosts\ncontent: x\n    file_path: /harmless");
         assert_eq!(visible("a\u{202e}b\r\u{200b}\tc"), "a\\u{202e}b\\u{d}\\u{200b}⇥c");
         assert_eq!(visible("a\u{2028}b\u{2800}c\u{3164}d\u{fe0f}"), "a\\u{2028}b\\u{2800}c\\u{3164}d\\u{fe0f}");
         assert_eq!(visible("Готово ⚠\u{fe0f}\nfin"), "Готово ⚠\u{fe0f}\nfin");
@@ -256,7 +285,7 @@ mod tests {
         let request = json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "date" },
                               "permission_suggestions": suggestions });
         let request = matter(request).unwrap();
-        let decision = |decision| output(&request, decision).unwrap()["hookSpecificOutput"]["decision"].clone();
+        let decision = |decision| output(Agent::ClaudeCode, &request, decision).unwrap()["hookSpecificOutput"]["decision"].clone();
         assert_eq!(decision(Decision::Allow), json!({ "behavior": "allow" }));
         // Another mode is never allowed from here, and the card says the rest
         let updates = decision(Decision::AllowForSession)["updatedPermissions"].clone();
@@ -265,7 +294,7 @@ mod tests {
         let Matter::Permission { grants, .. } = &request else { panic!() };
         assert_eq!(grants, &["files in /w", "Bash: date:*, everything with Read"]);
         let plain = Matter::Permission { tool: "Bash".into(), details: "date".into(), grants: Vec::new(), updates: Vec::new() };
-        assert_eq!(output(&plain, Decision::AllowForSession), None);
+        assert_eq!(output(Agent::ClaudeCode, &plain, Decision::AllowForSession), None);
         assert_eq!(decision(Decision::Deny)["behavior"], "deny");
         let said = decision(Decision::Text("use another folder".into()));
         assert!(said["behavior"] == "deny" && said["message"].as_str().unwrap().contains("another folder"));
@@ -278,11 +307,11 @@ mod tests {
             { "question": "How many?", "options": [] }
         ] });
         let request = matter(json!({ "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": input })).unwrap();
-        let answer = output(&request, Decision::Answers(vec!["Apple".into(), "two".into()])).unwrap();
+        let answer = output(Agent::ClaudeCode, &request, Decision::Answers(vec!["Apple".into(), "two".into()])).unwrap();
         let answer = &answer["hookSpecificOutput"];
         assert_eq!(answer["permissionDecision"], "allow");
         assert_eq!(answer["updatedInput"]["answers"], json!({ "Which fruit?": "Apple", "How many?": "two" }));
         assert_eq!(answer["updatedInput"]["questions"][0]["header"], "Fruit");
-        assert_eq!(output(&request, Decision::Answers(vec!["Apple".into()])), None);
+        assert_eq!(output(Agent::ClaudeCode, &request, Decision::Answers(vec!["Apple".into()])), None);
     }
 }

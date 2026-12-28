@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter};
 
 const INTERVAL: Duration = Duration::from_secs(2);
 /// An offer without an answer disappears.
+const REMINDER_SHOWN: Duration = Duration::from_secs(3 * 60);
 const OFFER_TIMEOUT: Duration = Duration::from_secs(60);
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -216,6 +217,25 @@ fn ask(app: &AppHandle, question: Card) {
         if card::hide_if_shown(&app, shown) {
             with_detector(Detector::answered);
         }
+    });
+}
+
+/// A meeting in the calendar begins. Joining opens its link in the browser or in the app of the call.
+pub fn remind(app: &AppHandle, title: String, link: Option<String>) {
+    let calendar = CallApp { id: "com.apple.iCal".to_string(), name: title, messenger: false };
+    let (answering_app, call, address) = (app.clone(), calendar.clone(), link.clone());
+    let shown = card::show(app, Card::Upcoming(calendar, link), move |answer| {
+        if let (Answer::Record, Some(address)) = (answer, &address) {
+            if let Err(e) = open::that_detached(address) {
+                log::error!("The call did not open: {}", e);
+            }
+        }
+        answered(&answering_app, &call, answer);
+    });
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(REMINDER_SHOWN).await;
+        card::hide_if_shown(&app, shown);
     });
 }
 

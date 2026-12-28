@@ -141,6 +141,11 @@ final class Controller {
   private var mini: FloatingPanel?
   private var toggleKey: HotKey?
   private var toggleShortcut: String?
+  private struct Combination: Equatable {
+    let key: UInt32
+    let modifiers: UInt32
+  }
+  private var escapes: [Combination] = []
   private var escapeKeys: [HotKey] = []
   private var watching: Set<AnyCancellable> = []
   /// The user closed the window of this recording, or opened it without one
@@ -221,10 +226,20 @@ final class Controller {
     let isDictating = state.kind == .dictation && (state.phase.isRunning || state.phase == .starting)
     let isNeeded = !isMenuOpen && (isDictating || isPointerInside && (state.phase != .idle || isOpenIdle))
     // The keys of the dictation may still be held. Not Option and Command together: that is Force Quit.
-    let combinations = !isNeeded ? [] : isDictating ? [0, optionKey, cmdKey, controlKey, shiftKey, optionKey | shiftKey, optionKey | controlKey] : [0]
-    if combinations.count == escapeKeys.count { return }
+    var wanted: [Combination] = []
+    if isNeeded && !isDictating { wanted = [Combination(key: 53, modifiers: 0)] }
+    if isNeeded && isDictating, let cancel = state.cancelShortcut.flatMap(Shortcut.init) {
+      wanted = [Combination(key: cancel.key, modifiers: cancel.modifiers)]
+      if cancel.modifiers == 0 {
+        wanted += [optionKey, cmdKey, controlKey, shiftKey, optionKey | shiftKey, optionKey | controlKey].map { Combination(key: cancel.key, modifiers: UInt32($0)) }
+      }
+    }
+    // Over the window Esc always works
+    if isNeeded && isPointerInside && !wanted.contains(where: { $0.key == 53 }) { wanted.append(Combination(key: 53, modifiers: 0)) }
+    if wanted == escapes { return }
+    escapes = wanted
     escapeKeys = []
-    escapeKeys = combinations.compactMap { HotKey(key: 53, modifiers: UInt32($0)) { Controller.shared.escape() } }
+    escapeKeys = wanted.compactMap { HotKey(key: $0.key, modifiers: $0.modifiers) { Controller.shared.escape() } }
   }
 
   private func escape() {

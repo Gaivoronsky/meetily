@@ -6,24 +6,37 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDictation } from '@/contexts/DictationContext';
-import { dictationText, hasPictures, PENDING, timeAgo, type Dictation } from '@/lib/dictation';
+import { dictationText, hasPictures, PENDING, segmentsOf, timeAgo, type Dictation } from '@/lib/dictation';
+import { formatDuration } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { Pictures } from './Pictures';
 import { Player } from './Player';
-import { PresetIcon } from './PresetIcon';
+import { useLanguageModelName } from './languageModel';
+import { ModeIcon } from './PresetIcon';
 import { ProgramIcon } from './ProgramIcon';
 
 const seconds = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 function Details({ dictation }: { dictation: Dictation }) {
-  const { created_at, mode_name, duration_ms, voice_ms, language_ms, words } = dictation;
+  const { created_at, mode_name, duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt } = dictation;
+  const modelName = useLanguageModelName();
+  const [isCopied, setIsCopied] = useState(false);
+  const copyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt ?? '');
+      setIsCopied(true);
+      setTimeout(() => setIsCopied(false), 1500);
+    } catch (reason) {
+      toast.error('Could not copy the request', { description: String(reason) });
+    }
+  };
   const spent = voice_ms + (language_ms ?? 0);
   const facts = [
     ['Recorded', new Date(created_at).toLocaleString()],
     ['Mode', mode_name],
     ['Words', String(words)],
-    ['Transcription', seconds(voice_ms)],
-    ...(language_ms === null ? [] : [['Language model', seconds(language_ms)]]),
+    ['Transcription', [voice_model, seconds(voice_ms)].filter(Boolean).join(', ')],
+    ...(language_ms === null ? [] : [['Language model', [language_model && modelName(language_model), seconds(language_ms)].filter(Boolean).join(', ')]]),
     ['Finished in', `${seconds(spent)} for ${seconds(duration_ms)} of sound`],
   ];
   return (
@@ -38,6 +51,15 @@ function Details({ dictation }: { dictation: Dictation }) {
           <span className="bg-clay-500" style={{ flexGrow: language_ms }} />
         </div>
       )}
+      {prompt && (
+        <details className="pt-1">
+          <summary className="w-fit rounded-sm text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">What the language model was asked</summary>
+          <div className="relative mt-2 rounded-md border border-line bg-control">
+            <pre className="selectable max-h-60 overflow-y-auto whitespace-pre-wrap break-words py-2 pl-3 pr-10 font-sans">{prompt}</pre>
+            <Button variant="ghost" size="icon" title="Copy the request" onClick={copyPrompt} className="absolute right-2 top-1">{isCopied ? <Check className="text-ok-ink" /> : <Copy />}</Button>
+          </div>
+        </details>
+      )}
     </div>
   );
 }
@@ -48,12 +70,16 @@ interface DictationCardProps {
   onToggle: () => void;
   onDelete: () => void;
   onChanged: (dictation: Dictation) => void;
+  /** Null while no dictations are being selected */
+  isSelected: boolean | null;
+  onSelect: () => void;
 }
 
 /** A dictation in the history. A click opens it below its text: sound, unprocessed text, details. */
-export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged }: DictationCardProps) {
+export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged, isSelected, onSelect }: DictationCardProps) {
   const { overview } = useDictation();
-  const [view, setView] = useState<'result' | 'raw'>('result');
+  const [view, setView] = useState<'result' | 'raw' | 'segments'>('result');
+  const [from, setFrom] = useState<{ second: number } | null>(null);
   const [hasDetails, setHasDetails] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
@@ -62,6 +88,8 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
   const wasOpen = useRef(isOpen);
   useEffect(() => {
     const isChanged = wasOpen.current !== isOpen;
+    // Otherwise the next opening would play it again
+    if (!isOpen) setFrom(null);
     wasOpen.current = isOpen;
     if (isChanged && (document.activeElement === document.body || !document.activeElement)) button.current?.focus({ preventScroll: true });
   }, [isOpen]);
@@ -69,6 +97,7 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
   const text = isOpen && view === 'raw' ? raw_text : dictationText(dictation);
 
   const isPending = error === PENDING;
+  const segments = isOpen ? segmentsOf(dictation) : [];
   const shownText = text || (isPending ? 'Writing...' : error ? 'Not transcribed' : 'No voice found');
 
   const copy = async () => {
@@ -92,6 +121,20 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
     }
   };
 
+  if (isSelected !== null) {
+    return (
+      <li className={cn('relative flex items-start gap-3 rounded-card border bg-card px-4 py-2.5 hover:bg-raised', isSelected ? 'border-brand-bright' : 'border-line')}>
+        <input
+          type="checkbox" checked={isSelected} onChange={onSelect} aria-label={shownText}
+          className="mt-0.5 size-4 shrink-0 accent-brand-bright after:absolute after:inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <span className="min-w-0">
+          <span className={cn('line-clamp-2 [overflow-wrap:anywhere]', !text && 'italic text-ink-muted')}>{shownText}</span>
+          <span className="mt-1 block text-ctl text-ink-muted">{[app_name, timeAgo(new Date(created_at))].filter(Boolean).join(' · ')}</span>
+        </span>
+      </li>
+    );
+  }
   return (
     <li className={cn('group relative rounded-card border border-line bg-card px-4 py-2.5', !isOpen && 'hover:bg-raised')}>
       {isOpen ? (
@@ -127,13 +170,30 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
             <div className="pt-3">
               {error && !isPending && <p className="selectable mb-2 text-ctl text-warn-ink">{result === null && raw_text ? `Written as spoken: ${error}` : error}</p>}
               {hasPictures(dictation) && <Pictures id={id} />}
-              <Player id={id} seconds={duration_ms / 1000} />
+              <Player id={id} seconds={duration_ms / 1000} from={from} />
+              {view === 'segments' && (
+                <ol className="mt-2 max-h-72 overflow-y-auto">
+                  {segments.map(({ start, text: said, speaker }, index) => (
+                    <li key={index}>
+                      <button
+                        type="button" title="Play from here" onClick={() => setFrom({ second: start })}
+                        className="flex w-full gap-3 rounded-sm px-1 py-1 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span className="shrink-0 text-ctl tabular-nums leading-[1.45rem] text-ink-muted">{formatDuration(start)}</span>
+                        {speaker && <span className="shrink-0 font-medium">Speaker {speaker}</span>}
+                        <span className="[overflow-wrap:anywhere]">{said}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              )}
               <div className="mt-2 flex items-center gap-1">
-                {result !== null && (
+                {(result !== null || segments.length > 1) && (
                   <Tabs value={view} onValueChange={(next) => setView(next as typeof view)}>
                     <TabsList aria-label="Text">
-                      <TabsTrigger value="result">{mode_name}</TabsTrigger>
-                      <TabsTrigger value="raw">As spoken</TabsTrigger>
+                      <TabsTrigger value="result">{result !== null ? mode_name : 'Text'}</TabsTrigger>
+                      {result !== null && <TabsTrigger value="raw">As spoken</TabsTrigger>}
+                      {segments.length > 1 && <TabsTrigger value="segments">{segments.some(({ speaker }) => speaker) ? 'Speakers' : 'Segments'}</TabsTrigger>}
                     </TabsList>
                   </Tabs>
                 )}
@@ -148,7 +208,7 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
                     <DropdownMenuLabel>Process again</DropdownMenuLabel>
                     {overview?.modes.modes.map((mode) => (
                       <DropdownMenuItem key={mode.id} onSelect={() => again(mode.id)}>
-                        <PresetIcon preset={mode.preset} /> <span className="flex-1">{mode.name}</span>
+                        <ModeIcon mode={mode} /> <span className="flex-1">{mode.name}</span>
                         {mode.name === mode_name && <Check className="text-brand-ink" />}
                       </DropdownMenuItem>
                     ))}

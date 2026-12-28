@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { AudioBackendSelector } from '@/components/AudioBackendSelector';
 import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
+import { CalendarSettings } from '@/components/CalendarSettings';
 import { CallSettings } from '@/components/CallSettings';
 import { RecordingWindowSettings } from '@/components/RecordingWindowSettings';
 import { FolderRow } from '@/components/Settings/FolderRow';
@@ -229,6 +230,7 @@ export function RecordingSettings() {
       </SettingsGroup>
 
       <CallSettings />
+      <CalendarSettings />
       <AudioBackendSelector disabled={isRecording} />
     </div>
   );

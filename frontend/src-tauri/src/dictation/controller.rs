@@ -1,8 +1,8 @@
 //! Starts and ends dictations and tells the window about them.
 
-use super::capture::{Capture, Listener, LONGEST_SECONDS};
+use super::capture::{Capture, Listener, Recorded, SafeCopy, SystemSound, LONGEST_SECONDS};
 use super::key::{Key, Wish};
-use super::macos::{self, Shortcut, Target};
+use super::macos::{self, Awake, Shortcut, Target};
 use super::modes::{Mode, Modes};
 use super::pictures::{Picture, Shot};
 use super::process::{self, Job};
@@ -14,7 +14,7 @@ use crate::recording_window::state::Phase;
 use crate::recording_window::{show_dictation, DictationView};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -24,9 +24,9 @@ use tokio::sync::oneshot;
 const MICROPHONE_LOST: &str = "The microphone was disconnected";
 /// The last word is still on its way when the user lets go
 const TAIL: Duration = Duration::from_millis(200);
-/// The next dictation is faster with a loaded model
-const MODEL_KEPT: Duration = Duration::from_secs(5 * 60);
 const NOTICE_SHOWN: Duration = Duration::from_secs(5);
+/// Until the user closes it, but not for ever
+const TEXT_SHOWN: Duration = Duration::from_secs(30 * 60);
 const LIVE_INTERVAL: Duration = Duration::from_millis(500);
 /// More than the window shows, so that its first words do not change any more
 const LIVE_SECONDS: usize = 20;
@@ -34,6 +34,7 @@ const TOGGLE: &str = "toggle";
 const TALK: &str = "talk";
 const NEXT_MODE: &str = "next-mode";
 const SEND: &str = "send";
+const SEND_KEY: &str = "send-key";
 const ANSWER: &str = "answer";
 const MODE: &str = "mode:";
 /// The start sound is heard before everything else gets quiet
@@ -69,9 +70,11 @@ pub fn start(app: &AppHandle) {
     controller.reload();
     // Meetily may have crashed during a dictation
     macos::restore_other_sound();
+    macos::raise_microphone(false);
     let (app, dir, keep_days) = (app.clone(), controller.data_dir.clone(), controller.settings.keep_days);
     tauri::async_runtime::spawn(async move {
         if let Some(state) = app.try_state::<crate::state::AppState>() {
+            process::recover(&app, &dir).await;
             if let Err(e) = super::history::end_pending(state.db_manager.pool()).await {
                 log::error!("Unfinished dictations are not marked: {}", e);
             }
@@ -90,12 +93,12 @@ async fn process_all(app: AppHandle, mut jobs: UnboundedReceiver<Job>) {
             let app = app.clone();
             async move { process::run(&app, job).await }
         });
-        let outcome = written.await.unwrap_or_else(|_| {
+        let (outcome, text) = written.await.unwrap_or_else(|_| {
             end_answer(reply_to);
-            Outcome::Failed("Something went wrong. The sound is in the history.".into())
+            (Outcome::Failed("Something went wrong. The sound is in the history.".into()), String::new())
         });
         PROCESSING.fetch_sub(1, Ordering::Relaxed);
-        send(Message::Done(outcome));
+        send(Message::Done(outcome, text));
         // Meetily can run for weeks
         if let (Some(state), Ok(dir)) = (app.try_state::<crate::state::AppState>(), app.path().app_data_dir()) {
             super::commands::remove_old(&app, state.db_manager.pool(), &dir, keep_days).await;
@@ -112,15 +115,19 @@ async fn process_files(app: AppHandle, mut files: UnboundedReceiver<(PathBuf, Mo
         });
         let outcome = written.await.unwrap_or_else(|_| Outcome::Failed("The file could not be written down.".into()));
         IN_BACKGROUND.fetch_sub(1, Ordering::Relaxed);
-        send(Message::Done(outcome));
+        send(Message::Done(outcome, String::new()));
     }
 }
+
+/// The setting, for the task below
+static KEEP_MODEL_SECONDS: AtomicU64 = AtomicU64::new(300);
 
 /// Gives the memory of the model back some time after its last use.
 async fn unload_unused_model(app: AppHandle) {
     loop {
-        tokio::time::sleep(Duration::from_secs(60)).await;
-        if !super::is_busy() && speech::is_unused_for(MODEL_KEPT) {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        // The next dictation is faster with a loaded model
+        if !super::is_busy() && speech::is_unused_for(Duration::from_secs(KEEP_MODEL_SECONDS.load(Ordering::Relaxed))) {
             crate::audio::recording_commands::unload_model_after_dictation(&app).await;
         }
     }
@@ -150,7 +157,7 @@ async fn write_live(app: AppHandle, mut listener: Listener, language: Option<Str
         });
         let Ok((back, Some(recent))) = heard.await else { return };
         listener = back;
-        match speech::transcribe(&app, recent, language.clone()).await {
+        match speech::preview(&app, recent, language.clone()).await {
             Ok(text) => crate::recording_window::show_dictation_text(text),
             Err(_) => return,
         }
@@ -159,6 +166,13 @@ async fn write_live(app: AppHandle, mut listener: Listener, language: Option<Str
 
 struct Running {
     capture: Capture,
+    /// From the microphones before
+    earlier: Recorded,
+    /// What the computer plays, if the mode wants it
+    system: Option<SystemSound>,
+    /// All of the microphone on the disk
+    copies: Vec<SafeCopy>,
+    awake: Awake,
     started: Instant,
     target: Target,
     copied_text: Option<String>,
@@ -169,9 +183,18 @@ struct Running {
     shots: Vec<Shot>,
 }
 
+impl Running {
+    /// How much was said
+    fn seconds(&self) -> f64 {
+        self.earlier.seconds() + self.capture.seconds()
+    }
+}
+
 struct Notice {
     title: String,
     message: String,
+    /// `message` is the text of a dictation
+    is_text: bool,
     lasts: Duration,
     /// From when it is seen: until then the window may show a dictation
     until: Option<Instant>,
@@ -226,6 +249,9 @@ impl Controller {
             Err(e) => log::error!("The modes of dictation are not readable: {}", e),
         }
         crate::agents::set_shortcut(self.settings.answer.clone());
+        KEEP_MODEL_SECONDS.store(self.settings.keep_model_seconds, Ordering::Relaxed);
+        crate::tray::let_click_dictate(&self.app, self.settings.menu_bar_dictates);
+        crate::tray::show_in_dock(&self.app, self.settings.shows_in_dock);
         self.listen_to_keys();
     }
 
@@ -236,8 +262,8 @@ impl Controller {
             let general = [(TOGGLE, &self.settings.shortcut), (TALK, &self.settings.push_to_talk), (NEXT_MODE, &self.settings.change_mode)];
             let own = names.iter().map(String::as_str).zip(self.modes.modes.iter().map(|mode| &mode.shortcut));
             // Only while it means something, so that it can be a key that other programs use
-            let sending = (SEND, &self.settings.send);
-            let sending = self.dictation.is_some().then_some(sending);
+            let sending = [(SEND, &self.settings.send), (SEND_KEY, &self.settings.send_key)];
+            let sending = sending.into_iter().filter(|_| self.dictation.is_some());
             // Only while there is something to answer, or an answer to end
             let is_answering = self.dictation.as_ref().is_some_and(|running| running.reply_to.is_some());
             let answering = (self.has_card || is_answering).then_some((ANSWER, &self.settings.answer));
@@ -255,10 +281,10 @@ impl Controller {
         match message {
             Message::Key { name, event, .. } if name == NEXT_MODE => {
                 if event == KeyEvent::Down {
-                    self.next_mode();
+                    self.next_mode().await;
                 }
             }
-            Message::Key { name, event, .. } if name == SEND => {
+            Message::Key { name, event, .. } if name == SEND || name == SEND_KEY => {
                 if event == KeyEvent::Down {
                     self.stop(true).await;
                 }
@@ -292,7 +318,7 @@ impl Controller {
             Message::Drawn { number, age } => {
                 if let Some(running) = &mut self.dictation {
                     let (sender, picture) = oneshot::channel();
-                    running.shots.push(Shot { at: (running.capture.seconds() - age).max(0.0), picture });
+                    running.shots.push(Shot { at: (running.seconds() - age).max(0.0), picture });
                     self.pictures.insert(number, sender);
                 }
             }
@@ -312,14 +338,17 @@ impl Controller {
                 }
             }
             Message::MicrophoneLost(id) => {
-                if self.dictation.as_ref().is_some_and(|running| running.capture.id == id) {
+                if self.dictation.as_ref().is_some_and(|running| running.capture.id == id) && !self.change_microphone().await {
                     self.stop(false).await;
                     self.notify(MICROPHONE_LOST, "Only what you said before is written.".into());
                 }
             }
+            Message::MicrophoneChosen => {
+                self.change_microphone().await;
+            }
             Message::Cancel => self.cancel(),
             Message::Dismiss => self.notice = None,
-            Message::ChooseMode(id) => self.choose(&id),
+            Message::ChooseMode(id) => self.choose(&id).await,
             Message::Reload => {
                 self.reload();
                 crate::tray::update_tray_menu(&self.app);
@@ -328,7 +357,12 @@ impl Controller {
                 self.are_shortcuts_paused = paused;
                 self.listen_to_keys();
             }
-            Message::Done(outcome) => self.tell(outcome),
+            Message::Done(outcome, text) => self.tell(outcome, text).await,
+            Message::CopyText => {
+                if let Some(notice) = self.notice.take().filter(|notice| notice.is_text) {
+                    macos::copy(&notice.message, !self.settings.clipboard_history);
+                }
+            }
         }
     }
 
@@ -376,6 +410,7 @@ impl Controller {
             end_answer(running.reply_to);
         }
         self.listen_to_keys();
+        macos::raise_microphone(false);
         macos::restore_other_sound();
     }
 
@@ -385,40 +420,55 @@ impl Controller {
     }
 
     /// For this dictation, or for the next one
-    fn next_mode(&mut self) {
+    async fn next_mode(&mut self) {
         let current = self.dictation.as_ref().map_or(&self.modes.active().id, |running| &running.mode.id);
         let index = self.modes.modes.iter().position(|mode| &mode.id == current).map_or(0, |index| index + 1);
         let next = self.modes.modes[index % self.modes.modes.len()].clone();
-        self.choose(&next.id);
+        self.choose(&next.id).await;
         if self.dictation.is_none() {
             let lasts = Duration::from_millis(1800);
-            self.notice = Some(Notice { title: next.name, message: "Mode of the next dictation".into(), lasts, until: None });
+            self.notice = Some(Notice { title: next.name, message: "Mode of the next dictation".into(), is_text: false, lasts, until: None });
         }
     }
 
     /// By hand, so it also stays for the next dictations
-    fn choose(&mut self, id: &str) {
+    async fn choose(&mut self, id: &str) {
         let Some(mode) = self.modes.modes.iter().find(|mode| mode.id == id).cloned() else { return };
         self.modes.active = mode.id.clone();
         if let Err(e) = Modes::activate(&self.data_dir, id) {
             log::error!("The mode is not remembered: {}", e);
         }
+        let wants_system = mode.system_sound && self.dictation.as_ref().is_none_or(|running| running.reply_to.is_none());
         if let Some(running) = &mut self.dictation {
             running.mode = mode;
+            if !wants_system {
+                // What the others have said does not belong to this mode, and must not go to its company
+                running.system = None;
+            }
+        }
+        if wants_system && self.dictation.as_ref().is_some_and(|running| running.system.is_none()) {
+            macos::restore_other_sound();
+            let system = self.system_sound().await;
+            if let Some(running) = &mut self.dictation {
+                running.system = system;
+            }
         }
         use tauri::Emitter;
         let _ = self.app.emit("dictation-changed", ());
         crate::tray::update_tray_menu(&self.app);
     }
 
-    /// `reply`: for Claude Code, and the program of its session
-    async fn begin(&mut self, mode: Option<String>, reply: Option<(u64, Option<String>)>) {
+    /// `reply`: for an agent, with the program of its session and its name
+    async fn begin(&mut self, mode: Option<String>, reply: Option<(u64, Option<String>, &'static str)>) {
         self.notice = None;
         // From the first word on, nothing of it belongs to a meeting that is being recorded
         LISTENING.store(true, Ordering::Relaxed);
         self.show(Some(Phase::Starting));
         let started = Instant::now();
-        let device = self.microphone().await;
+        let (device, is_default) = match self.microphone().await {
+            Ok((device, is_default)) => (Ok(device), is_default),
+            Err(e) => (Err(e), false),
+        };
         let (capture, target) = tokio::join!(
             async {
                 match device {
@@ -429,7 +479,7 @@ impl Controller {
             macos::target(),
         );
         let (reply_to, target) = match reply {
-            Some((id, app_id)) => (Some(id), Target { app_id, app_name: Some("Claude Code".into()), ..Default::default() }),
+            Some((id, app_id, agent)) => (Some(id), Target { app_id, app_name: Some(agent.into()), ..Default::default() }),
             None => (None, target),
         };
         let capture = match capture {
@@ -444,15 +494,34 @@ impl Controller {
         let chosen = mode.and_then(|id| self.modes.modes.iter().find(|mode| mode.id == id));
         let mode = chosen.unwrap_or_else(|| self.modes.choose(target.app_id.as_deref(), target.url.as_deref())).clone();
         let copied_text = if mode.context.copied_text { macos::copied_text() } else { None };
+        if self.settings.raises_microphone && is_default {
+            macos::raise_microphone(true);
+        }
         macos::play_effect(&self.settings, true);
         // In a call the others must still be heard
-        if !crate::audio::recording_commands::is_recording().await {
+        // Only the user answers an agent, not what a video or a call says
+        let system = if mode.system_sound && reply_to.is_none() { self.system_sound().await } else { None };
+        if system.is_none() && !crate::audio::recording_commands::is_recording().await {
             let wanted = mode.other_sound.unwrap_or(self.settings.other_sound);
             macos::quiet_other_sound(wanted, BEFORE_QUIET);
         }
         tauri::async_runtime::spawn(write_live(self.app.clone(), capture.listener(), mode.language.clone()));
-        self.dictation = Some(Running { capture, started, target, copied_text, mode, reply_to, shots: Vec::new() });
+        let copies = capture.keep_safe(&self.data_dir.join("dictations")).into_iter().collect();
+        self.dictation = Some(Running {
+            capture, earlier: Recorded::default(), system, copies, awake: Awake::new(), started, target, copied_text, mode, reply_to, shots: Vec::new(),
+        });
         self.listen_to_keys();
+    }
+
+    /// Without it the dictation has only the voice.
+    async fn system_sound(&mut self) -> Option<SystemSound> {
+        match SystemSound::start().await {
+            Ok(system) => Some(system),
+            Err(e) => {
+                log::error!("The sound of the computer is not recorded: {}", e);
+                None
+            }
+        }
     }
 
     fn write_file(&mut self, path: PathBuf) {
@@ -460,38 +529,78 @@ impl Controller {
         let _ = self.files.send((path, self.modes.active().clone()));
     }
 
-    async fn microphone(&self) -> anyhow::Result<AudioDevice> {
+    /// Goes on with the microphone that is the right one now. Returns false if there is none.
+    async fn change_microphone(&mut self) -> bool {
+        if self.dictation.is_none() {
+            return true;
+        }
+        let started = match self.microphone().await {
+            Ok((device, _)) => Capture::start(&device).await,
+            Err(e) => Err(e),
+        };
+        let capture = match started {
+            Ok(capture) => capture,
+            Err(e) => {
+                log::error!("The dictation does not go on with another microphone: {}", e);
+                return false;
+            }
+        };
+        let Some(running) = &mut self.dictation else { return true };
+        running.copies.extend(capture.keep_safe(&self.data_dir.join("dictations")));
+        tauri::async_runtime::spawn(write_live(self.app.clone(), capture.listener(), running.mode.language.clone()));
+        let last = std::mem::replace(&mut running.capture, capture);
+        match tokio::task::spawn_blocking(move || last.finish()).await {
+            Ok(recorded) => running.earlier = std::mem::take(&mut running.earlier).then(recorded),
+            Err(e) => log::error!("The sound of the last microphone is lost: {}", e),
+        }
+        true
+    }
+
+    /// The microphone, and whether it is the one of the system
+    async fn microphone(&self) -> anyhow::Result<(AudioDevice, bool)> {
+        use cpal::traits::{DeviceTrait, HostTrait};
         let preferences = crate::audio::recording_preferences::load_recording_preferences(&self.app).await?;
         let wanted = preferences.preferred_mic_device.and_then(|id| device_from_id(&id, DeviceType::Input).ok());
-        let is_there = |device: &AudioDevice| {
-            use cpal::traits::{DeviceTrait, HostTrait};
-            cpal::default_host()
-                .input_devices()
-                .is_ok_and(|mut devices| devices.any(|found| found.name().is_ok_and(|name| name == device.name)))
-        };
-        wanted.filter(is_there).map_or_else(default_input_device, Ok)
+        let there: Vec<String> =
+            cpal::default_host().input_devices().map(|devices| devices.filter_map(|device| device.name().ok()).collect()).unwrap_or_default();
+        if let Some(wanted) = wanted.filter(|wanted| there.contains(&wanted.name)) {
+            return Ok((wanted, false));
+        }
+        let of_system = default_input_device();
+        let chosen = self.settings.microphone(&there, of_system.as_ref().ok().map(|device| device.name.as_str()));
+        match chosen {
+            Some(name) => Ok((AudioDevice::new(name.clone(), DeviceType::Input), false)),
+            None => Ok((of_system?, true)),
+        }
     }
 
     async fn stop(&mut self, sends: bool) {
-        let Some(Running { capture, target, copied_text, mode, reply_to, mut shots, .. }) = self.dictation.take() else { return };
+        let Some(running) = self.dictation.take() else { return };
+        let said = running.seconds();
+        let Running { capture, earlier, system, copies, target, copied_text, mode, reply_to, mut shots, awake, .. } = running;
+        drop(awake);
+        // What was copied while the user spoke
+        let copied_text = if mode.context.copied_text { macos::copied_text().or(copied_text) } else { None };
         if let Some(number) = macos::finish_drawing().await {
             let (sender, picture) = oneshot::channel();
-            shots.push(Shot { at: capture.seconds(), picture });
+            shots.push(Shot { at: said, picture });
             self.pictures.insert(number, sender);
         }
         self.show(Some(Phase::Processing));
         self.listen_to_keys();
         tokio::time::sleep(TAIL).await;
+        let system = system.filter(|_| mode.system_sound && reply_to.is_none()).map(SystemSound::finish);
         // Closing waits for the device
-        let recorded = tokio::task::spawn_blocking(move || capture.finish()).await;
+        let recorded = tokio::task::spawn_blocking(move || earlier.then(capture.finish())).await;
         LISTENING.store(false, Ordering::Relaxed);
+        macos::raise_microphone(false);
         macos::restore_other_sound();
         macos::play_effect(&self.settings, false);
         match recorded {
             Ok(recorded) => {
                 PROCESSING.fetch_add(1, Ordering::Relaxed);
                 // Saved at once, also while an earlier dictation is still being written
-                let saved = tauri::async_runtime::spawn(process::keep(self.app.clone(), recorded, mode.name.clone(), target.clone()));
+                let saved = tauri::async_runtime::spawn(process::keep(self.app.clone(), recorded, system, copies, mode.name.clone(), target.clone()));
                 let _ = self.jobs.send(Job { saved, mode, target, copied_text, settings: self.settings.clone(), sends, reply_to, shots });
             }
             Err(e) => {
@@ -502,7 +611,14 @@ impl Controller {
         }
     }
 
-    fn tell(&mut self, outcome: Outcome) {
+    async fn tell(&mut self, outcome: Outcome, text: String) {
+        let has_text = matches!(outcome, Outcome::Inserted | Outcome::MaybeInserted { .. } | Outcome::Copied { needs_permission: false });
+        // In a meeting the window belongs to the meeting
+        let is_wanted = self.settings.window_stays && has_text && !text.is_empty();
+        if is_wanted && !crate::audio::recording_commands::is_recording().await {
+            self.notice = Some(Notice { title: String::new(), message: text, is_text: true, lasts: TEXT_SHOWN, until: None });
+            return;
+        }
         match outcome {
             Outcome::Inserted => {}
             Outcome::MaybeInserted { is_copied } => self.notify(
@@ -517,6 +633,9 @@ impl Controller {
                 "To insert text, allow Meetily in System Settings, Privacy & Security, Accessibility.".into(),
             ),
             Outcome::Interrupted => self.notify("You went to another program", "Press ⌘V where you want the rest of the text.".into()),
+            Outcome::NoSpeech if macos::is_lid_closed() => {
+                self.notify("No voice found", "The Mac is closed, and its own microphone is off then.".into())
+            }
             Outcome::NoSpeech => self.notify("No voice found", "Nothing was said, or the microphone is too quiet.".into()),
             Outcome::FileWritten(name) => self.notify("The file is written down", format!("{name} is in the dictations.")),
             Outcome::Failed(reason) => self.notify("Dictation failed", reason),
@@ -524,7 +643,7 @@ impl Controller {
     }
 
     fn notify(&mut self, title: &str, message: String) {
-        self.notice = Some(Notice { title: title.to_string(), message, lasts: NOTICE_SHOWN, until: None });
+        self.notice = Some(Notice { title: title.to_string(), message, is_text: false, lasts: NOTICE_SHOWN, until: None });
     }
 
     /// `phase` is what happens while the controller itself waits
@@ -546,8 +665,10 @@ impl Controller {
             phase,
             title: notice.map(|notice| notice.title.clone()),
             message: notice.map(|notice| notice.message.clone()),
+            is_text: notice.is_some_and(|notice| notice.is_text),
             started: running.map_or_else(Instant::now, |running| running.started),
             shortcut: self.settings.shortcut.clone(),
+            cancel: self.settings.cancel.clone(),
             modes: self.modes.modes.iter().map(|mode| Template { id: mode.id.clone(), name: mode.name.clone() }).collect(),
             mode: running.map_or(&self.modes.active().id, |running| &running.mode.id).clone(),
         }));

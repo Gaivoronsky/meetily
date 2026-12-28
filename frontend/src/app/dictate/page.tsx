@@ -2,6 +2,7 @@
 
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeft, Plus } from 'lucide-react';
 import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { ModeEditor } from '@/components/Dictation/ModeEditor';
@@ -13,9 +14,26 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { PageHeader } from '@/components/ui/page-header';
 import { SettingsLoading } from '@/components/ui/settings-group';
+import { Textarea } from '@/components/ui/textarea';
 import { useDictation } from '@/contexts/DictationContext';
 import { newMode, PRESETS, replaceMode, type DictationMode, type Preset } from '@/lib/dictation';
 import { shortcutName } from '@/lib/shortcut';
+
+/** A place for the first dictation. Nothing that is written here is kept. */
+function TryIt({ shortcut }: { shortcut: string | null }) {
+  const [hasWords, setHasWords] = useState(true);
+  useEffect(() => {
+    invoke<{ words: number }>('get_dictation_stats').then(({ words }) => setHasWords(words > 0)).catch(() => {});
+  }, []);
+  // It goes when the page is opened again after the first dictation
+  if (hasWords || !shortcut) return null;
+  return (
+    <div className="space-y-2 rounded-card border border-line bg-card p-4">
+      <label htmlFor="try-dictation" className="block">Try it: click into the field, press {shortcutName(shortcut)} and speak. Press it again when you are done.</label>
+      <Textarea id="try-dictation" rows={3} placeholder="Your words appear here" />
+    </div>
+  );
+}
 
 function Dictate() {
   const { overview, error, reload, changeModes } = useDictation();
@@ -63,6 +81,7 @@ function Dictate() {
     content = (
       <div className="space-y-4">
         <PermissionCard />
+        <TryIt shortcut={overview.settings.shortcut} />
         <ModeList modes={overview.modes} onOpen={setOpenId} onChange={changeModes} onDelete={setDeleted} />
         {change_mode && overview.modes.modes.length > 1 && (
           <p className="text-center text-ctl text-ink-muted">{shortcutName(change_mode)} switches to the next mode, also while you speak.</p>

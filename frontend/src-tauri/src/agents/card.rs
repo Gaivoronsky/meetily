@@ -9,6 +9,8 @@ use std::sync::{mpsc, OnceLock};
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub id: u64,
+    /// Its name
+    pub agent: &'static str,
     /// Which of several questions
     pub step: usize,
     /// "finished", "permission" or "question"

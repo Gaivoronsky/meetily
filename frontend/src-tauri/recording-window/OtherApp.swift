@@ -16,6 +16,7 @@ struct Target: Encodable {
   var field = Field.unknown
   var url: String?
   var selectedText: String?
+  var windowTitle: String?
   /// The end of the text before the cursor
   var textBefore: String?
   /// The cursor is in a terminal, which can be a part of an editor
@@ -24,7 +25,7 @@ struct Target: Encodable {
   var isForCode = false
 
   /// Call it off the main thread: the other program may answer slowly.
-  static func current() -> Target {
+  static func current(textLength: Int) -> Target {
     var target = Target()
     guard let app = NSWorkspace.shared.frontmostApplication else { return target }
     target.appId = app.bundleIdentifier
@@ -51,7 +52,8 @@ struct Target: Encodable {
     if target.field == .secure { return target }
     target.url = focused.pageAddress ?? element.element(kAXFocusedWindowAttribute)?.string(kAXDocumentAttribute)
     target.selectedText = focused.string(kAXSelectedTextAttribute).flatMap { $0.isEmpty ? nil : $0 }
-    target.textBefore = focused.textBefore(40)
+    target.textBefore = focused.textBefore(textLength)
+    target.windowTitle = element.element(kAXFocusedWindowAttribute)?.string(kAXTitleAttribute)
     let names = [kAXDescriptionAttribute, kAXTitleAttribute, kAXRoleDescriptionAttribute, kAXIdentifierAttribute, "AXDOMIdentifier"]
     let classes = (focused.value("AXDOMClassList") as? [String] ?? []).joined(separator: " ")
     target.isTerminal = (names.compactMap(focused.string) + [classes]).contains { name in
@@ -62,9 +64,6 @@ struct Target: Encodable {
 
   /// By what the program tells about itself: its category, and that it runs scripts or opens connections to a shell
   private static func isForCode(_ app: NSRunningApplication) -> Bool {
-    // They call themselves tools for developers, but what is written there is a message
-    let chats = ["com.anthropic.claudefordesktop", "com.openai.chat"]
-    if app.bundleIdentifier.map(chats.contains) == true { return false }
     guard let place = app.bundleURL?.standardizedFileURL, let about = Bundle(url: place)?.infoDictionary else { return true }
     if about["LSApplicationCategoryType"] as? String == "public.app-category.developer-tools" { return true }
     let documents = about["CFBundleDocumentTypes"] as? [[String: Any]] ?? []
@@ -277,9 +276,9 @@ public func dictationIsTrusted(_ ask: Bool) -> Bool {
   AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: ask] as CFDictionary)
 }
 
-/// A `Target` as JSON. Not on the main thread.
+/// A `Target` as JSON, with so many letters before the cursor. Not on the main thread.
 @_cdecl("dictation_target")
-public func dictationTarget() -> UnsafeMutablePointer<CChar>? { json(Target.current()) }
+public func dictationTarget(_ textLength: Int32) -> UnsafeMutablePointer<CChar>? { json(Target.current(textLength: Int(textLength))) }
 
 /// Not on the main thread. The text on the clipboard, unless a password manager has marked it as a secret
 @_cdecl("dictation_copied_text")

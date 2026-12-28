@@ -16,6 +16,7 @@ let model: { provider: string; model: string; whisperModel: string; apiKey: stri
 const invoke = mock(async (command: string, _args?: unknown): Promise<unknown> => {
   if (command === fail) throw 'Disk is full';
   if (command === 'api_get_model_config') return model;
+  if (command === 'get_agent_status') return [];
   return command === 'get_claude_access' ? { enabled: false, claude_code_command: 'claude mcp add meetily' } : null;
 });
 const emit = mock(async (_event: string, _payload?: unknown) => {});

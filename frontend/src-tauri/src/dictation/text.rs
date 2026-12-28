@@ -1,5 +1,8 @@
 //! Fits dictated text to the place where it is inserted.
 
+use regex::Regex;
+use std::sync::LazyLock;
+
 /// Changes only the start: a space after a finished sentence, a small letter in the middle of one.
 /// `before` is the end of the text before the cursor, if the program tells it.
 pub fn fit(text: &str, before: Option<&str>, fit_capital: bool) -> String {
@@ -24,6 +27,88 @@ fn lower_first(text: &str) -> String {
         Some(first) if is_plain && !is_i => first.to_lowercase().chain(letters).collect(),
         _ => text.to_string(),
     }
+}
+
+/// Sounds that are no words. "Um" is one in German and Portuguese.
+static FILLER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:u+h+m*|um|umm+|e+rm+|э{2,}м*|э+м+)\b").expect("a valid pattern"));
+
+/// Whether words of English stand there, and none of the languages in which "um" is a word
+fn is_english(text: &str) -> bool {
+    const ENGLISH: [&str; 24] = [
+        "the", "and", "is", "are", "of", "that", "it", "we", "you", "this", "have", "with", "for", "but", "not", "what", "my", "your", "they",
+        "there", "be", "to", "i", "i'm",
+    ];
+    const OTHERS: [&str; 26] = [
+        "und", "ich", "nicht", "der", "das", "ist", "zu", "wir", "es", "sie", "mit", "den", "auf", "dich", "dann", "ein", "que", "não", "uma",
+        "dois", "por", "para", "com", "os", "é", "eu",
+    ];
+    let text = text.to_lowercase();
+    let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|word| !word.is_empty());
+    let has = |list: &[&str]| words.clone().any(|word| list.contains(&word));
+    let is_english = has(&ENGLISH) && !has(&OTHERS);
+    words.next().is_some() && is_english
+}
+
+/// Without "uh", "эээ" and the like
+pub fn without_fillers(text: &str) -> String {
+    let has_um = is_english(text);
+    let mut kept = String::with_capacity(text.len());
+    let mut from = 0;
+    let mut starts_sentence = false;
+    let keep = |kept: &mut String, part: &str, starts_sentence: bool| {
+        let part = if starts_sentence { upper_first(part) } else { part.to_string() };
+        // The comma before the sound has nothing to divide any more
+        if part.starts_with(['.', '!', '?', '…']) {
+            kept.truncate(kept.trim_end_matches([',', ' ']).len());
+        }
+        kept.push_str(&part);
+    };
+    for found in FILLER.find_iter(text) {
+        let (before, after) = (&text[..found.start()], &text[found.end()..]);
+        let is_part = before.ends_with(['-', '\'', '’', '.']) || after.starts_with(['-', '\'', '’']);
+        let is_name = found.as_str().chars().all(char::is_uppercase);
+        // In English a comma follows it
+        let is_word = found.as_str().eq_ignore_ascii_case("um") && !(has_um && (after.starts_with([',', '…']) || after.starts_with("...")));
+        if is_part || is_name || is_word {
+            continue;
+        }
+        keep(&mut kept, &text[from..found.start()], starts_sentence);
+        let written = kept.trim_end();
+        starts_sentence = written.is_empty() || written.ends_with(['.', '!', '?', '…', '\n']);
+        let marks: &[char] = if starts_sentence { &[',', '.', '…', ' '] } else { &[',', '…', ' '] };
+        let rest = after.strip_prefix("...").unwrap_or(after).trim_start_matches(marks);
+        from = text.len() - rest.len();
+        if rest.starts_with(['.', '!', '?', '\n']) {
+            kept.truncate(kept.trim_end_matches(' ').len());
+        }
+    }
+    keep(&mut kept, &text[from..], starts_sentence);
+    kept.trim().to_string()
+}
+
+fn upper_first(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
+/// Whisper has learned from subtitles, and writes their credits when it hears nothing.
+pub fn without_inventions(text: &str) -> String {
+    const WHOLE: [&str; 9] = [
+        "thank you for watching", "thanks for watching", "thank you for watching and see you next time", "please subscribe to my channel",
+        "продолжение следует", "спасибо за просмотр", "подписывайтесь на канал", "ставьте лайки и подписывайтесь на канал", "you",
+    ];
+    const CREDITS: [&str; 6] = ["dimatorzok", "amara.org", "субтитры создавал", "субтитры сделал", "субтитры делал", "редактор субтитров"];
+    let plain = text.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    if WHOLE.contains(&plain.as_str()) {
+        return String::new();
+    }
+    // Usually the last sentence, in the silence after the words
+    let sentences = super::segments::sentences(text).into_iter();
+    let real = sentences.filter(|sentence| {
+        let sentence = sentence.to_lowercase();
+        !CREDITS.iter().any(|credit| sentence.contains(credit))
+    });
+    real.collect::<Vec<_>>().join(" ")
 }
 
 /// Without control characters, which a terminal would obey
@@ -69,6 +154,40 @@ mod tests {
     fn a_terminal_gets_no_commands() {
         assert_eq!(printable("a\u{1b}[31mb\r\n\tc\u{7}"), "a[31mb\n\tc");
         assert_eq!(one_line("ls -la\n\n\trm x \n"), "ls -la rm x");
+    }
+
+    #[test]
+    fn sounds_are_no_words() {
+        for (said, written) in [
+            ("Um, so we start.", "So we start."),
+            ("I think, uh, we should go.", "I think, we should go."),
+            ("I uh think so.", "I think so."),
+            ("Yes, uh. And no.", "Yes. And no."),
+            ("Uh... what now?", "What now?"),
+            ("Эээ, давайте начнём, эм, завтра.", "Давайте начнём, завтра."),
+            ("Done. Uhm, next one.", "Done. Next one."),
+            ("Uh-huh, that's right.", "Uh-huh, that's right."),
+            ("Er kam, um zu helfen.", "Er kam, um zu helfen."),
+            ("Um homem e uma mulher.", "Um homem e uma mulher."),
+            ("Um, dois, três.", "Um, dois, três."),
+            ("Só um, por favor.", "Só um, por favor."),
+            ("Vendemos um, o azul.", "Vendemos um, o azul."),
+            ("Ich ziehe um, sobald es geht.", "Ich ziehe um, sobald es geht."),
+            ("Schau dich um, dann komm.", "Schau dich um, dann komm."),
+            ("The UM, in Michigan.", "The UM, in Michigan."),
+            ("Uh.", ""),
+            ("Nothing here.", "Nothing here."),
+        ] {
+            assert_eq!(without_fillers(said), written, "{said}");
+        }
+    }
+
+    #[test]
+    fn credits_of_subtitles_were_not_said() {
+        assert_eq!(without_inventions(" Thanks for watching! "), "");
+        assert_eq!(without_inventions("Субтитры сделал DimaTorzok"), "");
+        assert_eq!(without_inventions("Привет, давай созвонимся завтра в три часа. Субтитры создавал DimaTorzok"), "Привет, давай созвонимся завтра в три часа.");
+        assert_eq!(without_inventions("Tell them thanks for watching the kids."), "Tell them thanks for watching the kids.");
     }
 
     #[test]
