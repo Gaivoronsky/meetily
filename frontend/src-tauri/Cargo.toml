@@ -112,6 +112,11 @@ tinyasr = "=0.1.0"
 flate2 = "1.1"   # Model files are published gzipped
 sha2 = "0.10"    # Model checksums
 
+# Meetings for Claude (MCP server)
+rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
+rust-stemmers = "2.0"
+zip = { version = "2.2", default-features = false }
+
 # Async
 tokio = { version = "1.32.0", features = ["full", "tracing"] }
 tokio-util = "0.7"  # Utilities for tokio including CancellationToken

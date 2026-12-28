@@ -39,6 +39,7 @@ pub(crate) use perf_trace;
 pub mod analytics;
 pub mod api;
 pub mod audio;
+pub mod claude;
 pub mod config;
 pub mod console_utils;
 pub mod database;
@@ -811,6 +812,9 @@ pub fn run() {
             diarization::commands::get_meeting_speakers,
             diarization::commands::rename_meeting_speaker,
             diarization::commands::merge_meeting_speakers,
+            claude::commands::get_claude_access,
+            claude::commands::set_claude_access,
+            claude::commands::connect_claude_desktop,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,

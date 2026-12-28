@@ -1,0 +1,253 @@
+//! Read-only access to the meetings for the MCP server.
+
+use crate::database::repositories::speaker::MeetingSpeaker;
+use anyhow::{anyhow, Context, Result};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
+use sqlx::ConnectOptions;
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Duration;
+
+/// Lines of a meeting in the order they were said; the search relies on the same order.
+pub const LINE_ORDER: &str = "t.audio_start_time, t.rowid";
+
+pub struct Meeting {
+    pub id: String,
+    pub title: String,
+    pub started: Option<DateTime<Local>>,
+    pub seconds: f64,
+    pub speakers: Vec<MeetingSpeaker>,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Line {
+    pub text: String,
+    pub start: Option<f64>,
+    pub speaker: Option<String>,
+}
+
+/// Days in local time, both included.
+#[derive(Default, Clone, Copy)]
+pub struct Period {
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+}
+
+impl Period {
+    pub fn parse(from: Option<&str>, to: Option<&str>) -> Result<Self> {
+        let day = |value: Option<&str>| {
+            value
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(|value| {
+                    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                        .map_err(|_| anyhow!("\"{}\" is not a date like 2026-12-31", value))
+                })
+                .transpose()
+        };
+        Ok(Self { from: day(from)?, to: day(to)? })
+    }
+
+    fn contains(&self, meeting: &Meeting) -> bool {
+        if self.from.is_none() && self.to.is_none() {
+            return true;
+        }
+        meeting.started.is_some_and(|started| {
+            let day = started.date_naive();
+            self.from.map_or(true, |from| day >= from) && self.to.map_or(true, |to| day <= to)
+        })
+    }
+}
+
+/// Opened for every request, so that the app can replace or close its database at any time.
+/// Not opened with SQLite's read-only mode: that fails while the app is closed, because the
+/// database uses a write-ahead log. `query_only` makes SQLite refuse every change instead.
+pub async fn open(data_dir: &Path) -> Result<SqliteConnection> {
+    let file = data_dir.join("meeting_minutes.sqlite");
+    if !file.exists() {
+        return Err(anyhow!("There are no meetings in Meetily yet."));
+    }
+    SqliteConnectOptions::new()
+        .filename(file)
+        .create_if_missing(false)
+        .busy_timeout(Duration::from_secs(5))
+        .pragma("query_only", "ON")
+        .connect()
+        .await
+        .context("Could not open the Meetily database")
+}
+
+fn parse_time(value: &str) -> Option<DateTime<Local>> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|time| time.with_timezone(&Local))
+        .or_else(|_| {
+            NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f")
+                .map(|time| time.and_utc().with_timezone(&Local))
+        })
+        .ok()
+}
+
+/// Meetings of a period, newest first.
+pub async fn list(connection: &mut SqliteConnection, period: Period) -> Result<Vec<Meeting>> {
+    let rows: Vec<(String, String, String, f64)> = sqlx::query_as(
+        "SELECT m.id, m.title, m.created_at,
+                COALESCE(MAX(COALESCE(t.audio_end_time, t.audio_start_time)), 0.0)
+         FROM meetings m LEFT JOIN transcripts t ON t.meeting_id = m.id
+         GROUP BY m.id",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let speaker_rows: Vec<(String, String, Option<String>, f64)> = sqlx::query_as(
+        "SELECT t.meeting_id, t.speaker, s.display_name, COALESCE(SUM(t.duration), 0.0)
+         FROM transcripts t
+         LEFT JOIN meeting_speakers s ON s.meeting_id = t.meeting_id AND s.speaker_key = t.speaker
+         WHERE t.speaker IS NOT NULL
+         GROUP BY t.meeting_id, t.speaker
+         ORDER BY MIN(t.audio_start_time)",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut speakers: HashMap<String, Vec<MeetingSpeaker>> = HashMap::new();
+    for (meeting_id, key, name, seconds) in speaker_rows {
+        speakers.entry(meeting_id).or_default().push(MeetingSpeaker { key, name, seconds });
+    }
+
+    let mut meetings: Vec<Meeting> = rows
+        .into_iter()
+        .map(|(id, title, created_at, seconds)| Meeting {
+            started: parse_time(&created_at),
+            speakers: speakers.remove(&id).unwrap_or_default(),
+            id,
+            title,
+            seconds,
+        })
+        .filter(|meeting| period.contains(meeting))
+        .collect();
+    meetings.sort_by(|a, b| b.started.cmp(&a.started));
+    Ok(meetings)
+}
+
+pub async fn lines(connection: &mut SqliteConnection, meeting_id: &str) -> Result<Vec<Line>> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT t.transcript AS text, t.audio_start_time AS start, t.speaker
+         FROM transcripts t WHERE t.meeting_id = ? ORDER BY {}",
+        LINE_ORDER
+    ))
+    .bind(meeting_id)
+    .fetch_all(connection)
+    .await?)
+}
+
+impl Meeting {
+    pub fn speaker_label(&self, key: Option<&str>) -> Option<String> {
+        self.speakers.iter().find(|speaker| Some(speaker.key.as_str()) == key).map(MeetingSpeaker::label)
+    }
+
+    /// "2026-12-28 14:00 | Planning | 17 min | Anna, Speaker 2 | id: ..."
+    pub fn describe(&self) -> String {
+        let mut parts = vec![
+            self.started.map_or("unknown date".to_string(), |time| time.format("%Y-%m-%d %H:%M").to_string()),
+            self.title.trim().to_string(),
+            format!("{} min", (self.seconds / 60.0).ceil() as u64),
+        ];
+        if !self.speakers.is_empty() {
+            parts.push(self.speakers.iter().map(MeetingSpeaker::label).collect::<Vec<_>>().join(", "));
+        }
+        parts.push(format!("id: {}", self.id));
+        parts.join(" | ")
+    }
+
+    /// "[05:12] Anna: text"
+    pub fn format_line(&self, line: &Line) -> String {
+        let time = line.start.map_or(String::new(), |start| format!("[{}] ", format_time(start)));
+        match self.speaker_label(line.speaker.as_deref()) {
+            Some(label) => format!("{}{}: {}", time, label, line.text.trim()),
+            None => format!("{}{}", time, line.text.trim()),
+        }
+    }
+}
+
+fn format_time(seconds: f64) -> String {
+    let seconds = seconds.max(0.0) as u64;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{}:{:02}:{:02}", hours, minutes, seconds)
+    } else {
+        format!("{:02}:{:02}", minutes, seconds)
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// A database with two meetings, as the app creates it.
+    pub async fn sample() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = SqliteConnectOptions::new()
+            .filename(dir.path().join("meeting_minutes.sqlite"))
+            .create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .connect()
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&mut db).await.unwrap();
+        for (id, title, created_at) in [
+            ("old", "Планирование релиза", "2026-11-02T09:00:00Z"),
+            ("new", "Budget review", "2026-12-20 12:00:00"),
+        ] {
+            sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES (?, ?, ?, '')")
+                .bind(id).bind(title).bind(created_at).execute(&mut db).await.unwrap();
+        }
+        for (i, (meeting, start, speaker, text)) in [
+            ("old", 5.0, Some("spk_0"), "Давайте обсудим сроки релиза."),
+            ("old", 65.0, Some("spk_1"), "Я думаю, что мы не успеем к пятнице."),
+            ("old", 70.0, Some("spk_0"), "Тогда переносим релиз на понедельник, это решение."),
+            ("old", 3700.0, None, "Всем спасибо, и ещё про отпуска поговорим потом."),
+            ("new", 3.0, Some("spk_0"), "The marketing budget is too high."),
+            ("new", 9.0, Some("spk_0"), "We decided to cut it by 20 percent."),
+        ].into_iter().enumerate() {
+            sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker) VALUES (?, ?, ?, '', ?, ?, 5, ?)")
+                .bind(i.to_string()).bind(meeting).bind(text).bind(start).bind(start + 5.0).bind(speaker)
+                .execute(&mut db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO meeting_speakers VALUES ('old', 'spk_0', 'Анна')").execute(&mut db).await.unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn meetings_are_described_newest_first_with_speaker_names() {
+        let dir = sample().await;
+        let mut db = open(dir.path()).await.unwrap();
+        let meetings = list(&mut db, Period::default()).await.unwrap();
+        assert_eq!(meetings.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["new", "old"]);
+        assert!(meetings[1].describe().contains("| Планирование релиза | 62 min | Анна, Speaker 2 | id: old"));
+
+        let lines = lines(&mut db, "old").await.unwrap();
+        assert_eq!(meetings[1].format_line(&lines[1]), "[01:05] Speaker 2: Я думаю, что мы не успеем к пятнице.");
+        assert_eq!(meetings[1].format_line(&lines[3]), "[1:01:40] Всем спасибо, и ещё про отпуска поговорим потом.");
+    }
+
+    #[tokio::test]
+    async fn periods_include_both_days() {
+        let dir = sample().await;
+        let mut db = open(dir.path()).await.unwrap();
+        let day = parse_time("2026-11-02T09:00:00Z").unwrap().format("%Y-%m-%d").to_string();
+        let found = list(&mut db, Period::parse(Some(&day), Some(&day)).unwrap()).await.unwrap();
+        assert_eq!(found.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["old"]);
+        assert_eq!(list(&mut db, Period::parse(Some("2026-12-01"), None).unwrap()).await.unwrap().len(), 1);
+        assert!(Period::parse(Some("last week"), None).is_err());
+    }
+
+    #[tokio::test]
+    async fn nothing_can_be_changed() {
+        let dir = sample().await;
+        let mut db = open(dir.path()).await.unwrap();
+        for change in ["DELETE FROM meetings", "UPDATE transcripts SET transcript = ''", "DROP TABLE transcripts"] {
+            let error = sqlx::query(change).execute(&mut db).await.unwrap_err().to_string();
+            assert!(error.contains("readonly"), "{}: {}", change, error);
+        }
+        assert!(open(&dir.path().join("missing")).await.is_err());
+    }
+}

@@ -61,6 +61,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |
 | TinyASR models, languages, and inference (GPL dependency) | [tinyasr_engine/](frontend/src-tauri/src/tinyasr_engine/), [TINYASR.md](docs/TINYASR.md) |
 | Speakers of saved meetings | [diarization/](frontend/src-tauri/src/diarization/), [SPEAKERS.md](docs/SPEAKERS.md) |
+| Meetings for Claude (read-only MCP server) | [claude/](frontend/src-tauri/src/claude/), [CLAUDE_CONNECTION.md](docs/CLAUDE_CONNECTION.md) |
 | Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 
