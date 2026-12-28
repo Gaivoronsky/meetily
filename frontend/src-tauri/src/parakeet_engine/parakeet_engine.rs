@@ -90,6 +90,10 @@ struct ArtifactSpec {
     sha256: &'static str,
 }
 
+/// Written into a model directory once its files matched their checksums, and removed before
+/// a download changes them. Without it, files of the right size still have to be checked.
+const VERIFIED_MARKER: &str = ".verified";
+
 struct ModelSpec {
     name: &'static str,
     size_mb: u32,
@@ -338,14 +342,31 @@ impl ParakeetEngine {
 
     async fn discover_models_from_specs(&self, specs: &[ModelSpec]) -> Result<Vec<ModelInfo>> {
         loop {
-            let revision = self.active_downloads.lock().await.revision;
+            let (revision, downloading) = {
+                let active_downloads = self.active_downloads.lock().await;
+                let downloading: Vec<String> =
+                    active_downloads.downloads.keys().cloned().collect();
+                (active_downloads.revision, downloading)
+            };
+            let mut newly_verified = Vec::new();
             let mut models = Vec::with_capacity(specs.len());
             let mut validation_errors = Vec::new();
 
             for spec in specs {
                 let model_path = self.models_dir.join(spec.name);
                 let status = if model_path.exists() {
-                    match Self::validate_model_directory(&model_path, spec.artifacts) {
+                    let mut check = Self::validate_model_directory(&model_path, spec.artifacts);
+                    // A running download checks its own files when it finishes.
+                    if check.is_ok()
+                        && !Self::is_marked_verified(&model_path, spec.artifacts)
+                        && !downloading.iter().any(|name| name == spec.name)
+                    {
+                        check = Self::verify_checksums(&model_path, spec.artifacts).await;
+                        if check.is_ok() {
+                            newly_verified.push((model_path.clone(), spec.artifacts));
+                        }
+                    }
+                    match check {
                         Ok(()) => ModelStatus::Available,
                         Err(error) => {
                             let file_size = spec
@@ -388,6 +409,10 @@ impl ParakeetEngine {
             if active_downloads.revision != revision {
                 continue;
             }
+            // No download has started since the check, so it still describes these files.
+            for (model_path, artifacts) in newly_verified {
+                Self::mark_verified(&model_path, artifacts);
+            }
 
             validation_errors.retain(|(model_name, _)| {
                 !active_downloads.downloads.contains_key(*model_name)
@@ -429,6 +454,26 @@ impl ParakeetEngine {
         }
 
         Ok(())
+    }
+
+    fn verified_marker_content(artifacts: &[ArtifactSpec]) -> String {
+        artifacts
+            .iter()
+            .map(|artifact| format!("{}  {}\n", artifact.sha256, artifact.filename))
+            .collect()
+    }
+
+    fn is_marked_verified(model_dir: &Path, artifacts: &[ArtifactSpec]) -> bool {
+        std::fs::read_to_string(model_dir.join(VERIFIED_MARKER))
+            .is_ok_and(|content| content == Self::verified_marker_content(artifacts))
+    }
+
+    fn mark_verified(model_dir: &Path, artifacts: &[ArtifactSpec]) {
+        let marker = model_dir.join(VERIFIED_MARKER);
+        if let Err(error) = std::fs::write(marker, Self::verified_marker_content(artifacts)) {
+            // The model was checked and is usable; it will only be checked again next time.
+            log::warn!("Failed to record the Parakeet model check: {}", error);
+        }
     }
 
     /// Check downloaded files against their published checksums. A file that does not match is
@@ -884,6 +929,12 @@ impl ParakeetEngine {
         fs::create_dir_all(model_dir)
             .await
             .map_err(|error| anyhow!("Failed to create model directory: {}", error))?;
+        match fs::remove_file(model_dir.join(VERIFIED_MARKER)).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(anyhow!("Failed to reset the model check: {}", error));
+            }
+            _ => {}
+        }
 
         let client = reqwest::Client::builder()
             .user_agent(concat!("Meetily/", env!("CARGO_PKG_VERSION")))
@@ -1169,7 +1220,10 @@ impl ParakeetEngine {
                 Ok(()) => Self::verify_checksums(model_dir, artifacts).await,
                 Err(error) => Err(error),
             }
-            .map(|()| final_progress);
+            .map(|()| {
+                Self::mark_verified(model_dir, artifacts);
+                final_progress
+            });
         }
 
         #[cfg(test)]
@@ -1748,6 +1802,63 @@ mod tests {
             .expect("retry downloads the genuine artifact");
         server.await.expect("join retry server");
         assert!(matches!(test_model_status(&engine).await, ModelStatus::Available));
+    }
+
+    async fn seed_model(model_dir: &Path, decoder: &[u8]) {
+        fs::create_dir_all(model_dir).await.expect("create model directory");
+        let contents: [&[u8]; 4] = [b"ABCD", decoder, b"NO", b"V"];
+        for (artifact, content) in SMALL_ARTIFACTS.iter().zip(contents) {
+            fs::write(model_dir.join(artifact.filename), content)
+                .await
+                .expect("seed artifact");
+        }
+    }
+
+    /// The app can be closed, or a transfer can fail, after the last byte but before the check.
+    #[tokio::test]
+    async fn complete_but_unverified_files_are_checked_before_they_are_available() {
+        let (_temp_dir, engine, model_dir) = test_engine().await;
+        seed_model(&model_dir, b"BAD").await;
+        let models = engine.discover_models_from_specs(SMALL_MODEL_SPECS).await.unwrap();
+        assert!(!matches!(models[0].status, ModelStatus::Available), "{:?}", models[0].status);
+        assert!(!model_dir.join("decoder.bin").exists());
+
+        seed_model(&model_dir, b"XYZ").await;
+        let models = engine.discover_models_from_specs(SMALL_MODEL_SPECS).await.unwrap();
+        assert!(matches!(models[0].status, ModelStatus::Available), "{:?}", models[0].status);
+    }
+
+    #[tokio::test]
+    async fn an_earlier_check_does_not_vouch_for_files_downloaded_later() {
+        let (_temp_dir, engine, model_dir) = test_engine().await;
+        seed_model(&model_dir, b"XYZ").await;
+        engine.discover_models_from_specs(SMALL_MODEL_SPECS).await.unwrap();
+
+        // The decoder is downloaded again, and that download never reaches its check.
+        fs::remove_file(model_dir.join("decoder.bin")).await.unwrap();
+        let (base_url, server) = serve_requests(vec![response(
+            "decoder.bin",
+            None,
+            "503 Service Unavailable",
+            b"",
+            None,
+        )])
+        .await;
+        engine
+            .download_model_detailed_from_source(
+                TEST_MODEL_NAME,
+                &model_dir,
+                &base_url,
+                SMALL_ARTIFACTS,
+                None,
+            )
+            .await
+            .expect_err("the server is unavailable");
+        server.await.expect("join unavailable server");
+        fs::write(model_dir.join("decoder.bin"), b"BAD").await.unwrap();
+
+        let models = engine.discover_models_from_specs(SMALL_MODEL_SPECS).await.unwrap();
+        assert!(!matches!(models[0].status, ModelStatus::Available), "{:?}", models[0].status);
     }
 
     #[tokio::test]
