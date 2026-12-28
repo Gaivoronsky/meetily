@@ -1,10 +1,35 @@
 use crate::audio::recording_commands::StopOutcome;
+use std::sync::Mutex;
 use tauri::{
     Emitter,
-    menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem},
-    tray::TrayIconBuilder,
+    menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
+    tray::{TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, Runtime,
 };
+
+/// Before the ID of a microphone in the ID of its menu item. Nothing after it is the default of the system.
+const MICROPHONE: &str = "microphone:";
+
+/// The microphones for the menu, which is built where nothing may wait
+#[derive(Clone, PartialEq)]
+struct Microphones {
+    names: Vec<String>,
+    chosen: Option<String>,
+}
+
+static MICROPHONES: Mutex<Option<Microphones>> = Mutex::new(None);
+
+/// What a dot at the icon tells
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Waiting,
+    Recording,
+    Processing,
+    Done,
+}
+
+/// Before the ID of a mode in the ID of its menu item
+const DICTATION_MODE: &str = "dictation-mode:";
 
 #[derive(Debug, Clone)]
 pub enum RecordingState {
@@ -27,6 +52,17 @@ pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .tooltip("Meetily")
         .icon(app.default_window_icon().unwrap().clone())
         .on_menu_event(|app, event| handle_menu_event(app, event.id.as_ref()))
+        .on_tray_icon_event(|tray, event| {
+            // Headphones may have come since the menu was built. The pointer arrives before the click.
+            if matches!(event, TrayIconEvent::Enter { .. }) {
+                let app = tray.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if read_microphones(&app).await {
+                        update_tray_menu_async(&app).await;
+                    }
+                });
+            }
+        })
         .build(app)?;
 
     // Update tray menu with actual recording state after creation
@@ -49,8 +85,22 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
                 log::error!("Tray: Failed to open the settings: {}", e);
             }
         }
+        "transcribe_file" => transcribe_file(app),
+        "dictations" => {
+            focus_main_window(app);
+            if let Err(e) = app.emit("open-dictations", ()) {
+                log::error!("Tray: Failed to open the dictations: {}", e);
+            }
+        }
+        "toggle_dictation" => crate::dictation::send(crate::dictation::Message::Toggle),
         "quit" => app.exit(0),
-        _ => {}
+        id => {
+            if let Some(mode) = id.strip_prefix(DICTATION_MODE) {
+                crate::dictation::send(crate::dictation::Message::ChooseMode(mode.to_string()));
+            } else if let Some(name) = id.strip_prefix(MICROPHONE) {
+                choose_microphone(app, (!name.is_empty()).then(|| name.to_string()));
+            }
+        }
     }
 }
 fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
@@ -76,6 +126,98 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
             }
         }
     });
+}
+
+/// Any sound or video, written down in the active mode of dictation
+fn transcribe_file<R: Runtime>(app: &AppHandle<R>) {
+    use tauri_plugin_dialog::DialogExt;
+    focus_main_window(app);
+    app.dialog().file().add_filter("Audio and video", crate::audio::constants::AUDIO_EXTENSIONS).pick_file(|file| {
+        if let Some(path) = file.and_then(|file| file.into_path().ok()) {
+            crate::dictation::send(crate::dictation::Message::File(path));
+        }
+    });
+}
+
+/// Returns whether the menu has to change.
+async fn read_microphones<R: Runtime>(app: &AppHandle<R>) -> bool {
+    // On Linux the recorder knows its microphones by other names
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let names = tokio::task::spawn_blocking(|| {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let devices = cpal::default_host().input_devices().ok()?;
+        Some(devices.filter_map(|device| device.name().ok()).collect::<Vec<_>>())
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    let chosen = match crate::audio::recording_preferences::load_recording_preferences(app).await {
+        Ok(preferences) => preferences.preferred_mic_device,
+        Err(_) => return false,
+    };
+    let now = Some(Microphones { names, chosen });
+    let mut known = MICROPHONES.lock().unwrap_or_else(|e| e.into_inner());
+    let is_new = *known != now;
+    *known = now;
+    is_new
+}
+
+/// For the next recordings and dictations
+fn choose_microphone<R: Runtime>(app: &AppHandle<R>, name: Option<String>) {
+    use crate::audio::recording_preferences::{load_recording_preferences, save_recording_preferences};
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let saved = async {
+            let mut preferences = load_recording_preferences(&app).await?;
+            preferences.device_selection_version[0] = 1;
+            preferences.preferred_mic_device = name;
+            save_recording_preferences(&app, &preferences).await
+        };
+        if let Err(e) = saved.await {
+            log::error!("Tray: The microphone was not changed: {}", e);
+        }
+        let _ = app.emit("recording-preferences-changed", ());
+        read_microphones(&app).await;
+        update_tray_menu_async(&app).await;
+    });
+}
+
+/// Draws a dot at the icon, or takes it away.
+pub fn show_status<R: Runtime>(app: &AppHandle<R>, status: Option<Status>) {
+    let (Some(tray), Some(icon)) = (app.tray_by_id("main-tray"), app.default_window_icon()) else { return };
+    let (width, height) = (icon.width(), icon.height());
+    let mut pixels = icon.rgba().to_vec();
+    if let Some(status) = status {
+        let color = match status {
+            Status::Waiting => [255, 204, 0],
+            Status::Recording => [255, 69, 58],
+            Status::Processing => [10, 132, 255],
+            Status::Done => [48, 209, 88],
+        };
+        draw_dot(&mut pixels, width, height, color);
+    }
+    if let Err(e) = tray.set_icon(Some(tauri::image::Image::new_owned(pixels, width, height))) {
+        log::error!("Tray: Failed to change the icon: {}", e);
+    }
+}
+
+/// In the lower right corner, with a gap around it, so that it stands out from the icon
+fn draw_dot(pixels: &mut [u8], width: u32, height: u32, [red, green, blue]: [u8; 3]) {
+    let radius = width.min(height) as f32 * 0.23;
+    let gap = radius * 1.3;
+    let (x0, y0) = (width as f32 - gap, height as f32 - gap);
+    for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((index as u32 % width) as f32 + 0.5, (index as u32 / width) as f32 + 0.5);
+        let distance = ((x - x0).powi(2) + (y - y0).powi(2)).sqrt();
+        if distance <= radius {
+            pixel.copy_from_slice(&[red, green, blue, 255]);
+        } else if distance <= gap {
+            pixel[3] = 0;
+        }
+    }
 }
 
 fn pause_recording_handler<R: Runtime>(app: &AppHandle<R>) {
@@ -269,6 +411,10 @@ pub async fn update_tray_menu_async<R: Runtime>(app: &AppHandle<R>) {
     let can_record = check_can_record(app).await;
     log::info!("Tray: can_record: {}", can_record);
 
+    if MICROPHONES.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+        read_microphones(app).await;
+    }
+
     if let Ok(menu) = build_menu(app, recording_state, can_record) {
         if let Some(tray) = app.tray_by_id("main-tray") {
             let result = tray.set_menu(Some(menu));
@@ -349,6 +495,36 @@ fn build_menu<R: Runtime>(
         }
     }
 
+    if can_record {
+        if let Some(modes) = crate::dictation::modes_for_menu(app) {
+            builder = builder.item(&MenuItemBuilder::with_id("toggle_dictation", "Start or Stop Dictation").build(app)?);
+            // One mode is no choice
+            if modes.len() > 1 {
+                let mut submenu = SubmenuBuilder::new(app, "Dictation Mode");
+                for (id, name, is_active) in modes {
+                    let item = CheckMenuItemBuilder::with_id(format!("{DICTATION_MODE}{id}"), name).checked(is_active);
+                    submenu = submenu.item(&item.build(app)?);
+                }
+                builder = builder.item(&submenu.build()?);
+            }
+            builder = builder
+                .item(&MenuItemBuilder::with_id("transcribe_file", "Transcribe File...").build(app)?)
+                .item(&MenuItemBuilder::with_id("dictations", "Dictations").build(app)?);
+        }
+        // A copy: every item waits for the main thread, which may want the same lock
+        let microphones = MICROPHONES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(microphones) = microphones {
+            let mut submenu = SubmenuBuilder::new(app, "Microphone");
+            let item = |id: &str, name: &str, is_chosen| CheckMenuItemBuilder::with_id(id, name).checked(is_chosen).build(app);
+            submenu = submenu.item(&item(MICROPHONE, "System Default", microphones.chosen.is_none())?);
+            for name in &microphones.names {
+                let is_chosen = microphones.chosen.as_ref() == Some(name);
+                submenu = submenu.item(&item(&format!("{MICROPHONE}{name}"), name, is_chosen)?);
+            }
+            builder = builder.item(&PredefinedMenuItem::separator(app)?).item(&submenu.build()?);
+        }
+    }
+
     builder
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&MenuItemBuilder::with_id("open_window", "Open Main Window").build(app)?)
@@ -382,5 +558,22 @@ pub(crate) fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
         }
     } else {
         log::warn!("Could not find main window");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dot_covers_only_its_corner() {
+        let mut pixels = [9u8, 9, 9, 255].repeat(32 * 32);
+        draw_dot(&mut pixels, 32, 32, [1, 2, 3]);
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&pixels[(y * 32 + x) * 4..][..4]).unwrap();
+        assert_eq!(at(0, 0), [9, 9, 9, 255]);
+        assert_eq!(at(16, 8), [9, 9, 9, 255]);
+        assert_eq!(at(22, 22), [1, 2, 3, 255]);
+        // The gap
+        assert_eq!(at(22, 14)[3], 0);
     }
 }

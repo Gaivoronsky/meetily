@@ -20,7 +20,13 @@ struct Place: Decodable, Equatable {
   let y: Double
 }
 
+enum Kind: String, Decodable { case meeting, dictation }
+
 struct WindowState: Decodable, Equatable {
+  /// A dictation has modes where a meeting has templates
+  var kind = Kind.meeting
+  /// Instead of the usual title of a failure
+  var title: String?
   var style = Style.classic
   var keepOnScreen = false
   var liveText = false
@@ -33,6 +39,10 @@ struct WindowState: Decodable, Equatable {
   var elapsed = 0.0
   var micSilent = false
   var shortcut: String?
+  /// Of meetings, also while a dictation is shown
+  var meetingShortcut: String?
+  /// Counts the meetings, so that the closed window of one does not hide the next
+  var meeting = 0
   var templates: [Template] = []
   var template = ""
   var classicPosition: Place?
@@ -68,6 +78,11 @@ final class Model: ObservableObject {
     startedAt = Date().addingTimeInterval(-next.elapsed)
     startedUptime = uptime - next.elapsed
     let isNewPhase = next.phase != state.phase
+    if next.kind != state.kind {
+      // The question was about the other one
+      isAskingToDiscard = false
+      isChoosingTemplate = false
+    }
     if isNewPhase { phaseSince = uptime }
     state = next
     if !isRunning { isAskingToDiscard = false }
@@ -83,7 +98,7 @@ final class Model: ObservableObject {
   }
 
   func send(_ type: String, _ values: [String: Any] = [:]) {
-    let event = values.merging(["type": type]) { $1 }
+    let event = values.merging(["type": type, "kind": state.kind.rawValue]) { $1 }
     guard let json = try? JSONSerialization.data(withJSONObject: event) else { return }
     onEvent(String(decoding: json, as: UTF8.self))
   }
@@ -107,6 +122,8 @@ final class Model: ObservableObject {
   func discard() { send("cancel") }
 
   func toggle() {
+    // The shortcut belongs to the meeting behind the dictation, and only Rust knows how that is
+    if state.kind == .dictation { return send("toggleMeeting") }
     switch state.phase {
     case .idle, .failed: send("start")
     case .recording, .paused: send("stop")

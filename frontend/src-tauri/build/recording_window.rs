@@ -34,7 +34,7 @@ pub fn build() {
 
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=recording_window");
-    for framework in ["AppKit", "SwiftUI", "Carbon", "QuartzCore"] {
+    for framework in ["AppKit", "SwiftUI", "Carbon", "QuartzCore", "CoreAudio", "AudioToolbox"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
     for path in runtime_paths(&target) {

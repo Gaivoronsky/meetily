@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import SwiftUI
 
@@ -140,10 +141,14 @@ final class Controller {
   private var mini: FloatingPanel?
   private var toggleKey: HotKey?
   private var toggleShortcut: String?
-  private var escapeKey: HotKey?
+  private var escapeKeys: [HotKey] = []
   private var watching: Set<AnyCancellable> = []
   /// The user closed the window of this recording, or opened it without one
-  private var isClosed = false
+  private var closed: Set<Kind> = []
+  private var isClosed: Bool {
+    get { closed.contains(model.state.kind) }
+    set { if newValue { closed.insert(model.state.kind) } else { closed.remove(model.state.kind) } }
+  }
   private var isMenuOpen = false
   /// Before the last state arrived
   private var wasAsking = false
@@ -170,17 +175,20 @@ final class Controller {
     var last = model.state
     last.elapsed = model.elapsed
     wasAsking = model.isAskingToDiscard
+    if state.meeting != last.meeting { closed.remove(.meeting) }
     if state.phase != last.phase {
-      if state.phase == .starting || last.phase == .idle { isClosed = false }
+      let isNewDictation = state.kind == .dictation && last.kind != .dictation
+      // The end of a dictation does not bring back the window of a meeting
+      if state.phase == .starting || isNewDictation || last.phase == .idle && last.kind == state.kind { closed.remove(state.kind) }
       if state.phase != .idle { isOpenIdle = false }
     }
     model.apply(state)
-    if state.shortcut != toggleShortcut {
-      toggleShortcut = state.shortcut
+    if state.meetingShortcut != toggleShortcut {
+      toggleShortcut = state.meetingShortcut
       toggleKey = nil
-      if let shortcut = state.shortcut.flatMap(Shortcut.init) {
+      if let shortcut = state.meetingShortcut.flatMap(Shortcut.init) {
         toggleKey = HotKey(key: shortcut.key, modifiers: shortcut.modifiers) { Controller.shared.toggle() }
-        if toggleKey == nil { NSLog("Recording window: macOS refused the shortcut %@", state.shortcut ?? "") }
+        if toggleKey == nil { NSLog("Recording window: macOS refused the shortcut %@", state.meetingShortcut ?? "") }
       }
     }
     refresh(from: last)
@@ -191,7 +199,9 @@ final class Controller {
     let isActive = state.phase != .idle
     // What needs words needs the big window
     let needsWords = state.phase == .failed || model.isAskingToDiscard
-    let wantsClassic = isActive ? !isClosed && (state.style == .classic || needsWords && state.style == .mini) : isOpenIdle
+    // Without a window nobody would know that the text was only copied
+    let hasNoOtherWindow = state.style == .mini || state.kind == .dictation
+    let wantsClassic = isActive ? !isClosed && (state.style == .classic || needsWords && hasNoOtherWindow) : isOpenIdle
     let wantsMini = !wantsClassic && (isActive ? !isClosed && state.style == .mini : state.keepOnScreen && state.style != .none)
     takeEscape(model.isPointerInside)
     let isExchange = wantsClassic && stage.isMiniShown || wantsMini && stage.isClassicShown
@@ -204,11 +214,17 @@ final class Controller {
     }
   }
 
-  /// Esc belongs to the other programs, unless the pointer is here and there is something to end.
+  /// Esc belongs to the other programs, unless the pointer is here and there is something to end. A dictation
+  /// is short, and its keys are pressed in the other program, so there Esc works everywhere.
   private func takeEscape(_ isPointerInside: Bool) {
-    let isNeeded = isPointerInside && !isMenuOpen && (model.state.phase != .idle || isOpenIdle)
-    if isNeeded == (escapeKey != nil) { return }
-    escapeKey = isNeeded ? HotKey(key: 53) { Controller.shared.escape() } : nil
+    let state = model.state
+    let isDictating = state.kind == .dictation && (state.phase.isRunning || state.phase == .starting)
+    let isNeeded = !isMenuOpen && (isDictating || isPointerInside && (state.phase != .idle || isOpenIdle))
+    // The keys of the dictation may still be held. Not Option and Command together: that is Force Quit.
+    let combinations = !isNeeded ? [] : isDictating ? [0, optionKey, cmdKey, controlKey, shiftKey, optionKey | shiftKey, optionKey | controlKey] : [0]
+    if combinations.count == escapeKeys.count { return }
+    escapeKeys = []
+    escapeKeys = combinations.compactMap { HotKey(key: 53, modifiers: UInt32($0)) { Controller.shared.escape() } }
   }
 
   private func escape() {

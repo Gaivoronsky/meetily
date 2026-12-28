@@ -22,20 +22,25 @@ interface ShortcutRowProps {
   description: React.ReactNode;
   /** As in lib/shortcut.ts, or null for no shortcut */
   value: string | null;
-  defaultValue: string;
+  /** Null if there is none at first */
+  defaultValue: string | null;
   onChange: (value: string | null) => void;
+  /** What else in Meetily already has these keys */
+  ownerOf?: (shortcut: string) => string | null;
   /** While the field listens, the current shortcut must not do its work */
   onListening: (isListening: boolean) => void;
 }
 
 /** A settings row with a field that takes the next pressed keys as the shortcut. */
-export function ShortcutRow({ id, label, description, value, defaultValue, onChange, onListening }: ShortcutRowProps) {
+export function ShortcutRow({ id, label, description, value, defaultValue, onChange, ownerOf, onListening }: ShortcutRowProps) {
   const [isListening, setIsListening] = useState(false);
   const [held, setHeld] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const field = useRef<HTMLButtonElement>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const ownerOfRef = useRef(ownerOf);
+  ownerOfRef.current = ownerOf;
   const onListeningRef = useRef(onListening);
   onListeningRef.current = onListening;
 
@@ -53,8 +58,9 @@ export function ShortcutRow({ id, label, description, value, defaultValue, onCha
         return;
       }
       const pressed = readShortcut(event);
-      setProblem(pressed && 'problem' in pressed ? pressed.problem : null);
-      if (pressed && 'shortcut' in pressed) {
+      const owner = pressed && 'shortcut' in pressed ? ownerOfRef.current?.(pressed.shortcut) : null;
+      setProblem(pressed && 'problem' in pressed ? pressed.problem : owner ? `Already used by ${owner}.` : null);
+      if (pressed && 'shortcut' in pressed && !owner) {
         setIsListening(false);
         onChangeRef.current(pressed.shortcut);
       }
@@ -95,7 +101,7 @@ export function ShortcutRow({ id, label, description, value, defaultValue, onCha
         ? <span role="status" className={problem ? 'text-warn-ink' : undefined}>{problem ?? 'Press the new keys. Esc stops.'}</span>
         : description}
     >
-      {!isListening && value !== defaultValue && (
+      {!isListening && defaultValue && value !== defaultValue && !ownerOf?.(defaultValue) && (
         <Button
           variant="ghost" size="icon" onClick={() => set(defaultValue)}
           title={`Use ${shortcutName(defaultValue)} again`} aria-label={`Use ${shortcutName(defaultValue)} again`}

@@ -40,6 +40,7 @@ pub mod analytics;
 pub mod api;
 pub mod audio;
 pub mod call_detection;
+pub mod dictation;
 pub mod recording_window;
 pub mod claude;
 pub mod config;
@@ -54,6 +55,8 @@ pub mod anthropic;
 pub mod groq;
 pub mod meeting_cards;
 pub mod meeting_chat;
+#[cfg(target_os = "macos")]
+mod links;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod tinyasr_engine;
@@ -744,6 +747,9 @@ pub fn run() {
 
             // After the templates: the window offers them
             recording_window::start(_app.handle());
+            dictation::start(_app.handle());
+            #[cfg(target_os = "macos")]
+            links::ready(_app.handle());
 
             Ok(())
         })
@@ -855,6 +861,22 @@ pub fn run() {
             recording_window::commands::set_recording_window_settings,
             recording_window::commands::set_recording_window_phase,
             recording_window::commands::pause_recording_shortcut,
+            dictation::commands::get_dictation_overview,
+            dictation::commands::set_dictation_settings,
+            dictation::commands::set_dictation_modes,
+            dictation::commands::set_dictation_vocabulary,
+            dictation::commands::pause_dictation_shortcuts,
+            dictation::commands::toggle_dictation,
+            dictation::commands::ask_for_dictation_permission,
+            dictation::commands::list_dictations,
+            dictation::commands::get_dictation_stats,
+            dictation::commands::delete_dictation,
+            dictation::commands::get_dictation_audio,
+            dictation::commands::get_dictation_peaks,
+            dictation::commands::process_dictation_again,
+            dictation::commands::list_programs,
+            dictation::commands::get_program_icon,
+            dictation::commands::play_dictation_sound,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,
@@ -1026,8 +1048,11 @@ pub fn run() {
                 tauri::RunEvent::Reopen { .. } => {
                     tray::focus_main_window(_app_handle);
                 }
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Opened { urls } => links::open(_app_handle, &urls),
                 tauri::RunEvent::Exit => {
                     log::info!("Application exiting, cleaning up resources...");
+                    dictation::restore_sound();
                     tauri::async_runtime::block_on(async {
                         // Clean up database connection and checkpoint WAL
                         if let Some(app_state) = _app_handle.try_state::<state::AppState>() {

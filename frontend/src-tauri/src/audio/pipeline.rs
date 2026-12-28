@@ -746,6 +746,11 @@ impl AudioCapture {
             }
         }
 
+        // What is dictated into another program does not belong to the meeting
+        if matches!(self.device_type, DeviceType::Microphone) && crate::dictation::is_listening() {
+            mono_data.fill(0.0);
+        }
+
         // The recording window draws the sound as the devices send it
         crate::recording_window::levels::TAP.copy(&self.device_type, &mono_data);
 

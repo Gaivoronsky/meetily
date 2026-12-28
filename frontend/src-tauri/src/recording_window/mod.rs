@@ -10,10 +10,11 @@ pub(crate) mod levels;
 #[cfg(target_os = "macos")]
 mod macos;
 mod phrases;
-mod protocol;
+pub(crate) mod protocol;
 mod settings;
-mod state;
+pub(crate) mod state;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -31,7 +32,40 @@ enum Message {
     Transcript { sequence_id: u64, text: String },
     Settings(settings::Settings),
     PauseShortcut(bool),
-    Request(protocol::Request),
+    Request(protocol::Asked),
+    /// `None` when the window is free again
+    Dictation(Option<DictationView>),
+    /// What was said in the running dictation until now
+    DictationText(String),
+    /// The menu bar has shown long enough that something is done
+    DoneShown,
+}
+
+/// A dictation in the window. It covers a meeting that is recorded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DictationView {
+    pub phase: state::Phase,
+    pub title: Option<String>,
+    pub message: Option<String>,
+    pub started: std::time::Instant,
+    pub shortcut: Option<String>,
+    pub modes: Vec<protocol::Template>,
+    pub mode: String,
+}
+
+static LIVE_TEXT: AtomicBool = AtomicBool::new(false);
+
+/// The window shows words instead of the wave.
+pub fn wants_live_text() -> bool {
+    LIVE_TEXT.load(Ordering::Relaxed)
+}
+
+pub fn show_dictation_text(text: String) {
+    send(Message::DictationText(text));
+}
+
+pub fn show_dictation(view: Option<DictationView>) {
+    send(Message::Dictation(view));
 }
 
 static CONTROLLER: OnceLock<UnboundedSender<Message>> = OnceLock::new();

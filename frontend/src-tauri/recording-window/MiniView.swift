@@ -56,7 +56,8 @@ struct MiniView: View {
   }
 
   private var status: String {
-    switch state.phase {
+    if state.kind == .dictation { return state.phase == .processing ? "The dictation is being written" : "Dictating" }
+    return switch state.phase {
     case .idle, .failed: "Meetily does not record"
     case .starting: "The recording starts"
     case .recording: state.micSilent ? "Recording, the microphone is silent" : "Recording"

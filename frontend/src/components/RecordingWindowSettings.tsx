@@ -1,19 +1,12 @@
 import React from 'react';
 import { EyeOff } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
 import { ShortcutRow } from '@/components/Settings/ShortcutRow';
 import { SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
 import { useRecordingWindow, type RecordingWindowSettings as Settings } from '@/contexts/RecordingWindowContext';
-import { DEFAULT_SHORTCUT, shortcutName } from '@/lib/shortcut';
+import { DEFAULT_SHORTCUT } from '@/lib/shortcut';
+import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
 import { cn } from '@/lib/utils';
-
-/** Superwhisper records with it, unless the user has changed it there */
-const SUPERWHISPER_SHORTCUT = 'alt+Space';
-
-function pauseShortcut(paused: boolean) {
-  invoke('pause_recording_shortcut', { paused }).catch((error) => console.error('Failed to pause the shortcut:', error));
-}
 
 function Wave({ heights }: { heights: number[] }) {
   return (
@@ -75,6 +68,7 @@ function StylePicker({ value, onChange }: { value: Settings['style']; onChange: 
 
 /** The window over all programs that shows and controls a recording. */
 export function RecordingWindowSettings() {
+  const ownerOf = useShortcutOwner('recording');
   const { settings, error, reload, change } = useRecordingWindow();
 
   if (!settings) {
@@ -120,17 +114,13 @@ export function RecordingWindowSettings() {
       <ShortcutRow
         id="recording-shortcut"
         label="Start and stop from any app"
-        description={settings.shortcut === SUPERWHISPER_SHORTCUT
-          ? (
-            <span className="text-warn-ink">
-              {`Superwhisper uses ${shortcutName(SUPERWHISPER_SHORTCUT)} too. Choose other keys here or there.`}
-            </span>
-          )
+        description={ownerOf(settings.shortcut ?? '')
+          ? <span className="text-warn-ink">{`Already used by ${ownerOf(settings.shortcut ?? '')}. Choose other keys.`}</span>
           : 'Also works while Meetily is hidden.'}
         value={settings.shortcut}
         defaultValue={DEFAULT_SHORTCUT}
         onChange={(shortcut) => change({ shortcut })}
-        onListening={pauseShortcut}
+        ownerOf={ownerOf} onListening={pauseAllShortcuts}
       />
     </SettingsGroup>
   );

@@ -75,27 +75,33 @@ struct Shortcut: Equatable {
 /// A key that works in every program while this object lives. It needs no permission.
 final class HotKey {
   private static var actions: [UInt32: () -> Void] = [:]
+  private static var releases: [UInt32: () -> Void] = [:]
   private static var nextId: UInt32 = 1
   private static let signature = OSType(0x4D54_4C59)  // MTLY
   private static let handler: Void = {
-    var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    var kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+    }
     InstallEventHandler(
       GetApplicationEventTarget(),
       { _, event, _ in
         var id = EventHotKeyID()
         let size = MemoryLayout<EventHotKeyID>.size
         GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, size, nil, &id)
-        guard id.signature == HotKey.signature, let action = HotKey.actions[id.id] else { return OSStatus(eventNotHandledErr) }
+        let isPressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+        guard id.signature == HotKey.signature, let action = (isPressed ? HotKey.actions : HotKey.releases)[id.id] else {
+          return OSStatus(eventNotHandledErr)
+        }
         action()
         return noErr
-      }, 1, &pressed, nil, nil)
+      }, kinds.count, &kinds, nil, nil)
   }()
 
   private let id: UInt32
   private var reference: EventHotKeyRef?
 
   /// Nil if macOS refuses the combination
-  init?(key: UInt32, modifiers: UInt32 = 0, action: @escaping () -> Void) {
+  init?(key: UInt32, modifiers: UInt32 = 0, released: (() -> Void)? = nil, action: @escaping () -> Void) {
     _ = Self.handler
     id = Self.nextId
     Self.nextId += 1
@@ -103,10 +109,12 @@ final class HotKey {
       key, modifiers, EventHotKeyID(signature: Self.signature, id: id), GetApplicationEventTarget(), 0, &reference)
     guard status == noErr else { return nil }
     Self.actions[id] = action
+    Self.releases[id] = released
   }
 
   deinit {
     if let reference { UnregisterEventHotKey(reference) }
     Self.actions[id] = nil
+    Self.releases[id] = nil
   }
 }

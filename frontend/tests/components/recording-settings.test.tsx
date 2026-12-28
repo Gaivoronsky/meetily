@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const originals = await Promise.all([
-  '@tauri-apps/api/core', '@tauri-apps/plugin-store', '../../src/contexts/ConfigContext',
+  '@tauri-apps/api/core', '@tauri-apps/api/event', '@tauri-apps/plugin-store', '../../src/contexts/ConfigContext',
   '../../src/contexts/RecordingStateContext', '../../src/lib/analytics', '../../src/components/DeviceSelection',
   '../../src/components/CallSettings', '../../src/components/RecordingWindowSettings', '../../src/components/AudioBackendSelector', 'sonner',
 ].map(async (path) => [path, { ...await import(path) }] as const));
@@ -29,7 +29,14 @@ const invoke = mock(async (command: string, args?: { preferences: Record<string,
 const setSelectedDevices = mock((_devices: unknown) => {});
 const showError = mock((_title: string, _options?: unknown) => {});
 const DeviceSelection = (_props: { onDeviceChange: (devices: unknown) => void }) => null;
+const events = new Map<string, () => void>();
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
+mock.module('@tauri-apps/api/event', () => ({
+  listen: async (name: string, handler: () => void) => {
+    events.set(name, handler);
+    return () => { events.delete(name); };
+  },
+}));
 mock.module('@tauri-apps/plugin-store', () => ({ Store: { load: async () => ({ get: async () => true }) } }));
 mock.module('../../src/contexts/ConfigContext', () => ({
   useConfig: () => ({ setSelectedDevices, identifySpeakersAfterRecording: true, setIdentifySpeakersAfterRecording: () => {} }),
@@ -113,4 +120,11 @@ test('preferences that could not be loaded are not shown as defaults and can be 
   await act(async () => { retry.props.onClick(); });
   expect(checked('save-audio')).toBe(true);
   expect(JSON.stringify(view.toJSON())).not.toContain('Store is unavailable');
+});
+
+test('a microphone chosen in the menu bar is not set back by another switch', async () => {
+  stored = { ...stored, preferred_mic_device: 'AirPods' };
+  await act(async () => { events.get('recording-preferences-changed')!(); });
+  await saveAudio(false);
+  expect(stored).toMatchObject({ preferred_mic_device: 'AirPods', auto_save: false });
 });

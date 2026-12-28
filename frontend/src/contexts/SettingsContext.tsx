@@ -3,7 +3,7 @@ import { usePathname } from 'next/navigation';
 import { listen } from '@tauri-apps/api/event';
 
 export type SettingsSection =
-  | 'general' | 'recording' | 'transcription' | 'summary' | 'claude' | 'beta' | 'about';
+  | 'general' | 'dictation' | 'recording' | 'transcription' | 'summary' | 'claude' | 'beta' | 'about';
 
 interface SettingsContextType {
   /** The open section, or null while the settings are closed */

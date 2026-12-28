@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { AudioBackendSelector } from '@/components/AudioBackendSelector';
 import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
 import { CallSettings } from '@/components/CallSettings';
@@ -42,7 +43,12 @@ export function RecordingSettings() {
       setError(String(error));
     }
   }, []);
-  useEffect(() => { void loadPreferences(); }, [loadPreferences]);
+  useEffect(() => {
+    void loadPreferences();
+    // The menu bar changes the microphone too
+    const listening = listen('recording-preferences-changed', () => loadPreferences());
+    return () => { void listening.then((stop) => stop()); };
+  }, [loadPreferences]);
 
   // Load recording notification preference
   useEffect(() => {

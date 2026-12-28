@@ -1,10 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { invoke } from '@tauri-apps/api/core';
-import { AudioLines, FlaskConical, Info, Mic, SlidersHorizontal, Sparkles, X, type LucideIcon } from 'lucide-react';
+import { AudioLines, FlaskConical, Info, MessageSquareText, Mic, SlidersHorizontal, Sparkles, X, type LucideIcon } from 'lucide-react';
 import { About } from '@/components/About';
 import { BetaSettings } from '@/components/BetaSettings';
 import { ClaudeSettings } from '@/components/ClaudeSettings';
+import { DictationSettings } from '@/components/DictationSettings';
 import { Listener } from '@/components/Listener';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
@@ -20,6 +21,7 @@ import { cn } from '@/lib/utils';
 const SECTIONS: Array<Array<{ id: SettingsSection; label: string; icon: LucideIcon | null }>> = [
   [
     { id: 'general', label: 'General', icon: SlidersHorizontal },
+    { id: 'dictation', label: 'Dictation', icon: MessageSquareText },
     { id: 'recording', label: 'Recording', icon: Mic },
   ],
   [
@@ -59,6 +61,7 @@ function Transcription() {
 function SectionContent({ section }: { section: SettingsSection }) {
   switch (section) {
     case 'general': return <PreferenceSettings />;
+    case 'dictation': return <DictationSettings />;
     case 'recording': return <RecordingSettings />;
     case 'transcription': return <Transcription />;
     case 'summary': return <SummaryModelSettings />;

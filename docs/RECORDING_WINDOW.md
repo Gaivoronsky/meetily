@@ -21,6 +21,8 @@ If the microphone stays silent for 10 seconds, the window says so.
 
 ### Discard a recording
 
+The window also shows [dictations](DICTATION.md). A dictation during a meeting covers its controls until the text is written. The shortcut of the recording works meanwhile, and Esc discards the dictation from every program.
+
 **Cancel** discards the recording: at once in the first 30 seconds, later after a question. **Esc** does the same, but only while the pointer is over the window. Everywhere else Esc belongs to the program that you use. During the transcription Esc only closes the window.
 
 The folder with the transcript, and with the audio if it is saved, goes to the Trash. Meetily itself keeps nothing: there is no meeting, and nothing is offered for recovery.

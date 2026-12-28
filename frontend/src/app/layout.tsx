@@ -27,6 +27,7 @@ import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
 import { SettingsProvider } from '@/contexts/SettingsContext'
+import { DictationProvider } from '@/contexts/DictationContext'
 import { RecordingWindowProvider } from '@/contexts/RecordingWindowContext'
 import { SettingsDialog } from '@/components/Settings/SettingsDialog'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
@@ -258,6 +259,7 @@ export default function RootLayout({
                             <ImportDialogProvider onOpen={handleOpenImportDialog}>
                             <SettingsProvider>
                             <RecordingWindowProvider>
+                            <DictationProvider>
                               {/* Nothing until the backend answers, so that the main app does not flash before the setup */}
                               {showOnboarding && <OnboardingFlow onComplete={handleOnboardingComplete} />}
                               {showOnboarding === false && (
@@ -277,6 +279,7 @@ export default function RootLayout({
                                 handleImportDialogClose={handleImportDialogClose}
                                 importFile={importFile}
                               />
+                            </DictationProvider>
                             </RecordingWindowProvider>
                             </SettingsProvider>
                             </ImportDialogProvider>

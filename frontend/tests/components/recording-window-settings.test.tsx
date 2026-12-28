@@ -41,6 +41,7 @@ mock.module('@tauri-apps/api/event', () => ({
   },
 }));
 mock.module('sonner', () => ({ ...originals[2], toast: { error: showError } }));
+const { DictationContext } = await import('../../src/contexts/DictationContext');
 const { RecordingWindowProvider } = await import('../../src/contexts/RecordingWindowContext');
 const { RecordingWindowSettings } = await import('../../src/components/RecordingWindowSettings');
 
@@ -185,9 +186,22 @@ test('a shortcut can be removed, and the default comes back', async () => {
   expect(stored.shortcut).toBe('alt+shift+KeyR');
 });
 
-test('only the keys of Superwhisper bring the warning', async () => {
-  expect(text()).not.toContain('Superwhisper');
+test('keys that dictation has are not taken', async () => {
+  const overview = { supported: true, modes: { modes: [{ id: 'a', name: 'Mail', shortcut: 'alt+KeyM' }] }, settings: { shortcut: 'alt+Space', change_mode: null } };
+  await act(async () => { view.unmount(); });
+  await act(async () => {
+    view = create(
+      <DictationContext.Provider value={{ overview } as any}>
+        <RecordingWindowProvider><RecordingWindowSettings /></RecordingWindowProvider>
+      </DictationContext.Provider>,
+    );
+  });
   await listen();
   await key('Space', ' ', { altKey: true });
-  expect(text()).toContain('Superwhisper uses Option+Space');
+  expect(text()).toContain('Already used by dictation');
+  await key('KeyM', 'm', { altKey: true });
+  expect(text()).toContain('Already used by the mode “Mail”');
+  expect(saved).not.toHaveBeenCalled();
+  await key('KeyJ', 'j', { altKey: true });
+  expect(stored.shortcut).toBe('alt+KeyJ');
 });

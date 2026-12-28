@@ -39,6 +39,8 @@ struct ClassicView: View {
 
   private var state: WindowState { stage.classicFarewell ?? model.state }
   private var isRunning: Bool { state.phase.isRunning }
+  private var isDictation: Bool { state.kind == .dictation }
+  private var chooserName: String { isDictation ? "Mode" : "Template of the summary" }
   private var isAsking: Bool { stage.classicFarewell == nil ? model.isAskingToDiscard : stage.wasAsking }
   private var keys: [String] { state.shortcut.flatMap(Shortcut.init)?.caps ?? [] }
 
@@ -80,9 +82,9 @@ struct ClassicView: View {
           .frame(height: Self.listHeight(state.templates.count))
           .transition(.blurred)
       } else if isAsking {
-        message("Discard this recording?", "Its files go to the Trash.").transition(.blurred)
+        message(isDictation ? "Discard this dictation?" : "Discard this recording?", isDictation ? "What you said will be lost." : "Its files go to the Trash.").transition(.blurred)
       } else if state.phase == .failed {
-        message(state.savingFailed ? "The meeting was not saved" : "The recording did not start", state.message ?? "Open Meetily to see why.").transition(.blurred)
+        message(state.title ?? (state.savingFailed ? "The meeting was not saved" : "The recording did not start"), state.message ?? "Open Meetily to see why.").transition(.blurred)
       } else if state.phase == .idle {
         HStack(spacing: 4) {
           Text("Start recording").font(.system(size: 13)).foregroundStyle(.white.opacity(0.9)).padding(.trailing, 4)
@@ -171,9 +173,14 @@ struct ClassicView: View {
         BarIcon(isOpen: model.isChoosingTemplate) { model.isChoosingTemplate.toggle() }
           .disabled(state.templates.isEmpty || isAsking)
           .opacity(state.phase == .starting || state.phase == .processing ? 0.6 : 1)
-          .help("Template of the summary")
-          .accessibilityLabel("Template of the summary")
-        if isRunning && !model.isChoosingTemplate {
+          .help(chooserName)
+          .accessibilityLabel(chooserName)
+        if isDictation && !model.isChoosingTemplate && state.phase != .failed {
+          Text(state.templates.first { $0.id == state.template }?.name ?? "")
+            .font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1).padding(.leading, 2)
+            .contentTransition(.opacity)
+            .onTapGesture { model.isChoosingTemplate = true }
+        } else if isRunning && !model.isChoosingTemplate {
           Clock(model: model, last: stage.classicFarewell?.elapsed)
             .font(.system(size: 13))
             .foregroundStyle(state.phase == .paused ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.55)))
@@ -192,14 +199,16 @@ struct ClassicView: View {
   @ViewBuilder private var actions: some View {
     if isAsking {
       Action(title: "Discard", color: Color(red: 1, green: 0.45, blue: 0.4), strength: 0.9) { model.discard() }
-      Action(title: "Keep recording", keys: ["esc"]) { model.cancel() }
+      Action(title: isDictation ? "Keep talking" : "Keep recording", keys: ["esc"]) { model.cancel() }
     } else if model.isChoosingTemplate {
       Action(title: "Back", keys: ["esc"]) { model.cancel() }
     } else {
       if isRunning {
         Group {
-          Action(title: state.phase == .paused ? "Resume" : "Pause") {
-            model.send(state.phase == .paused ? "resume" : "pause")
+          if !isDictation {
+            Action(title: state.phase == .paused ? "Resume" : "Pause") {
+              model.send(state.phase == .paused ? "resume" : "pause")
+            }
           }
           Action(title: "Stop", keys: keys) { model.send("stop") }
         }

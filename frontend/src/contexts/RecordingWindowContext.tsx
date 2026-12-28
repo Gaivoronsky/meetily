@@ -23,7 +23,7 @@ interface RecordingWindowContextType {
   change: (choice: Partial<Omit<RecordingWindowSettings, 'supported'>>) => Promise<void>;
 }
 
-const RecordingWindowContext = createContext<RecordingWindowContextType | null>(null);
+export const RecordingWindowContext = createContext<RecordingWindowContextType | null>(null);
 
 export function useRecordingWindow(): RecordingWindowContextType {
   const context = useContext(RecordingWindowContext);

@@ -4,27 +4,43 @@ use super::settings::{Position, Style};
 use super::state::Phase;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Template {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Meeting,
+    Dictation,
 }
 
 /// Everything the window shows, except the wave and the text
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View<'a> {
+    /// A dictation has modes where a meeting has templates
+    pub kind: Kind,
     pub style: Style,
     pub keep_on_screen: bool,
     pub live_text: bool,
     pub phase: Phase,
+    /// Instead of the usual title of a failure
+    pub title: Option<&'a str>,
     pub message: Option<&'a str>,
     /// The failure is not about the start
     pub saving_failed: bool,
     /// Seconds without pauses. The window counts on.
     pub elapsed: f64,
     pub mic_silent: bool,
+    /// Shown at the button
     pub shortcut: Option<&'a str>,
+    /// Works whatever the window shows
+    pub meeting_shortcut: Option<&'a str>,
+    /// Counts the meetings
+    pub meeting: u32,
     pub templates: &'a [Template],
     pub template: &'a str,
     pub classic_position: Option<Position>,
@@ -37,6 +53,8 @@ pub struct View<'a> {
 pub enum Request {
     Start,
     Stop,
+    /// The shortcut of meetings while a dictation is shown
+    ToggleMeeting,
     Pause,
     Resume,
     Cancel,
@@ -49,6 +67,14 @@ pub enum Request {
     Position { style: Style, x: f64, y: f64 },
 }
 
+/// A request and what the window showed then. It may have changed on the way.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Asked {
+    pub kind: Kind,
+    #[serde(flatten)]
+    pub request: Request,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +83,8 @@ mod tests {
     #[test]
     fn the_state_has_the_agreed_shape() {
         let view = View {
+            kind: Kind::Meeting,
+            title: None,
             style: Style::Classic,
             keep_on_screen: false,
             live_text: false,
@@ -66,15 +94,18 @@ mod tests {
             elapsed: 12.5,
             mic_silent: false,
             shortcut: Some("alt+shift+KeyR"),
+            meeting_shortcut: Some("alt+shift+KeyR"),
+            meeting: 2,
             templates: &[Template { id: "standard_meeting".into(), name: "Standard Meeting".into() }],
             template: "standard_meeting",
             classic_position: Some(Position { x: 0.5, y: 0.1 }),
             mini_position: None,
         };
         let agreed = json!({
-            "style": "classic", "keepOnScreen": false, "liveText": false,
+            "kind": "meeting", "title": null, "style": "classic", "keepOnScreen": false, "liveText": false,
             "phase": "recording", "message": null, "savingFailed": false, "elapsed": 12.5,
             "micSilent": false, "shortcut": "alt+shift+KeyR",
+            "meetingShortcut": "alt+shift+KeyR", "meeting": 2,
             "templates": [{ "id": "standard_meeting", "name": "Standard Meeting" }], "template": "standard_meeting",
             "classicPosition": { "x": 0.5, "y": 0.1 }, "miniPosition": null
         });
@@ -87,6 +118,7 @@ mod tests {
         for (name, request) in [
             ("start", Request::Start),
             ("stop", Request::Stop),
+            ("toggleMeeting", Request::ToggleMeeting),
             ("pause", Request::Pause),
             ("resume", Request::Resume),
             ("cancel", Request::Cancel),
@@ -102,6 +134,10 @@ mod tests {
         assert_eq!(
             read(r#"{"type":"position","style":"mini","x":0.5,"y":0.95}"#),
             Request::Position { style: Style::Mini, x: 0.5, y: 0.95 }
+        );
+        assert_eq!(
+            serde_json::from_str::<Asked>(r#"{"type":"position","style":"mini","x":0,"y":1,"kind":"dictation"}"#).unwrap(),
+            Asked { kind: Kind::Dictation, request: Request::Position { style: Style::Mini, x: 0.0, y: 1.0 } }
         );
         // The pill sticks to the edges, and Swift writes 1.0 as 1
         assert_eq!(

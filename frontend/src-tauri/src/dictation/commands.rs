@@ -1,0 +1,271 @@
+//! Tauri commands of dictation.
+
+use super::history::{self, Dictation, Stats};
+use super::modes::Modes;
+use super::settings::Settings;
+use super::vocabulary::Vocabulary;
+use super::{send, Message};
+use crate::state::AppState;
+use serde::Serialize;
+use std::path::PathBuf;
+use tauri::{command, AppHandle, Emitter, Manager, Runtime, State};
+
+/// Tells every open page to load the dictation state again
+const CHANGED: &str = "dictation-changed";
+
+fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    app.path().app_data_dir().map_err(|e| format!("Application data is unavailable: {}", e))
+}
+
+fn message(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+#[derive(Serialize)]
+pub struct Overview {
+    supported: bool,
+    /// macOS lets Meetily insert text
+    trusted: bool,
+    settings: Settings,
+    modes: Modes,
+    vocabulary: Vocabulary,
+}
+
+#[command]
+pub async fn get_dictation_overview<R: Runtime>(app: AppHandle<R>) -> Result<Overview, String> {
+    let dir = data_dir(&app)?;
+    #[cfg(target_os = "macos")]
+    let trusted = super::macos::is_trusted(false);
+    #[cfg(not(target_os = "macos"))]
+    let trusted = false;
+    Ok(Overview {
+        supported: cfg!(target_os = "macos"),
+        trusted,
+        settings: Settings::load(&dir).map_err(message)?,
+        modes: Modes::load(&dir).map_err(message)?,
+        vocabulary: Vocabulary::load(&dir).map_err(message)?,
+    })
+}
+
+fn changed<R: Runtime>(app: &AppHandle<R>) {
+    send(Message::Reload);
+    let _ = app.emit(CHANGED, ());
+}
+
+#[command]
+pub async fn set_dictation_settings<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    settings.save(&dir).map_err(message)?;
+    changed(&app);
+    // A shorter time counts at once, as the settings say before
+    remove_old(&app, state.db_manager.pool(), &dir, settings.keep_days).await;
+    Ok(())
+}
+
+#[command]
+pub async fn set_dictation_modes<R: Runtime>(app: AppHandle<R>, modes: Modes) -> Result<(), String> {
+    if modes.modes.is_empty() {
+        return Err("The last mode cannot be deleted.".to_string());
+    }
+    modes.save(&data_dir(&app)?).map_err(message)?;
+    changed(&app);
+    Ok(())
+}
+
+#[command]
+pub async fn set_dictation_vocabulary<R: Runtime>(app: AppHandle<R>, vocabulary: Vocabulary) -> Result<(), String> {
+    vocabulary.save(&data_dir(&app)?).map_err(message)?;
+    changed(&app);
+    Ok(())
+}
+
+/// The settings wait for new keys. The current shortcuts must not take them.
+#[command]
+pub async fn pause_dictation_shortcuts(paused: bool) {
+    send(Message::PauseShortcuts(paused));
+}
+
+#[command]
+pub async fn toggle_dictation() {
+    send(Message::Toggle);
+}
+
+/// macOS asks the user itself, but only once. After that its settings page is the way.
+#[command]
+pub async fn ask_for_dictation_permission() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let trusted = super::macos::is_trusted(true);
+        if !trusted {
+            let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+            if let Err(e) = std::process::Command::new("open").arg(page).spawn() {
+                log::error!("Failed to open the system settings: {}", e);
+            }
+        }
+        trusted
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+#[command]
+pub async fn list_dictations(
+    state: State<'_, AppState>,
+    query: String,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<Dictation>, String> {
+    history::list(state.db_manager.pool(), &query, limit.clamp(1, 10_000), offset.max(0)).await.map_err(message)
+}
+
+#[command]
+pub async fn get_dictation_stats(state: State<'_, AppState>) -> Result<Stats, String> {
+    history::stats(state.db_manager.pool()).await.map_err(message)
+}
+
+#[derive(Serialize)]
+pub struct Program {
+    id: String,
+    name: String,
+}
+
+/// The installed programs, for the choice of a mode by program
+#[command]
+pub async fn list_programs() -> Vec<Program> {
+    #[cfg(target_os = "macos")]
+    {
+        let programs = tokio::task::spawn_blocking(super::macos::programs).await.unwrap_or_default();
+        programs.into_iter().map(|program| Program { id: program.id, name: program.name }).collect()
+    }
+    #[cfg(not(target_os = "macos"))]
+    Vec::new()
+}
+
+/// A PNG in base64, or nothing if the program is not installed any more
+#[command]
+pub async fn get_program_icon(id: String) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return tokio::task::spawn_blocking(move || super::macos::program_icon(&id)).await.ok().flatten();
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = id;
+        None
+    }
+}
+
+#[command]
+pub async fn play_dictation_sound(settings: Settings) {
+    #[cfg(target_os = "macos")]
+    super::macos::play_effect(&settings, true);
+    #[cfg(not(target_os = "macos"))]
+    let _ = settings;
+}
+
+/// The ID becomes a file name.
+fn check_id(id: &str) -> Result<(), String> {
+    uuid::Uuid::parse_str(id).map(|_| ()).map_err(|_| "There is no such dictation.".to_string())
+}
+
+#[command]
+pub async fn delete_dictation<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    check_id(&id)?;
+    history::delete(state.db_manager.pool(), &id).await.map_err(message)?;
+    remove_audio(&history::audio_path(&data_dir(&app)?, &id));
+    let _ = app.emit("dictations-changed", ());
+    Ok(())
+}
+
+/// WAV
+#[command]
+pub async fn get_dictation_audio<R: Runtime>(app: AppHandle<R>, id: String) -> Result<tauri::ipc::Response, String> {
+    check_id(&id)?;
+    let path = history::audio_path(&data_dir(&app)?, &id);
+    let audio = tokio::fs::read(path).await.map_err(|_| "The sound of this dictation is gone.".to_string())?;
+    Ok(tauri::ipc::Response::new(audio))
+}
+
+/// The loudest moment of each part of the sound, 0 to 1, for its wave
+#[command]
+pub async fn get_dictation_peaks<R: Runtime>(app: AppHandle<R>, id: String, bars: usize) -> Result<Vec<f32>, String> {
+    check_id(&id)?;
+    let path = history::audio_path(&data_dir(&app)?, &id);
+    let read = tokio::task::spawn_blocking(move || std::fs::read(path).map(|wav| wav_peaks(&wav, bars.clamp(1, 1000))));
+    read.await.map_err(message)?.map_err(|_| "The sound of this dictation is gone.".to_string())
+}
+
+/// Of a 16-bit WAV with the header that `process::save_wav` writes
+fn wav_peaks(wav: &[u8], bars: usize) -> Vec<f32> {
+    let samples = wav.get(44..).unwrap_or_default();
+    let size = (samples.len() / 2).div_ceil(bars).max(1) * 2;
+    let mut peaks: Vec<f32> = samples
+        .chunks(size)
+        .map(|part| part.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap_or(0) as f32)
+        .collect();
+    peaks.resize(bars, 0.0);
+    let loudest = peaks.iter().copied().fold(1.0, f32::max);
+    peaks.iter().map(|peak| peak / loudest).collect()
+}
+
+/// The saved sound once more, in any mode. The text only goes into the history.
+#[command]
+pub async fn process_dictation_again(app: AppHandle, id: String, mode_id: String) -> Result<Dictation, String> {
+    check_id(&id)?;
+    #[cfg(target_os = "macos")]
+    {
+        let modes = Modes::load(&data_dir(&app)?).map_err(message)?;
+        let mode = modes.modes.into_iter().find(|mode| mode.id == mode_id).ok_or("This mode does not exist any more.")?;
+        super::process::again(&app, &id, mode).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, mode_id);
+        Err("Dictation needs macOS.".to_string())
+    }
+}
+
+fn remove_audio(path: &std::path::Path) {
+    if let Err(e) = std::fs::remove_file(path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            log::error!("The sound of a dictation was not deleted: {}", e);
+        }
+    }
+}
+
+/// Delete what is older than the user wants to keep.
+pub async fn remove_old<R: Runtime>(app: &AppHandle<R>, pool: &sqlx::SqlitePool, data_dir: &std::path::Path, keep_days: Option<u32>) {
+    let Some(days) = keep_days.filter(|days| *days > 0) else { return };
+    let limit = (chrono::Utc::now() - chrono::Duration::days(days as i64)).to_rfc3339();
+    match history::delete_before(pool, &limit).await {
+        Ok(ids) if ids.is_empty() => {}
+        Ok(ids) => {
+            ids.iter().for_each(|id| remove_audio(&history::audio_path(data_dir, id)));
+            let _ = app.emit("dictations-changed", ());
+        }
+        Err(e) => log::error!("Old dictations were not deleted: {}", e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wave_of_a_sound() {
+        let mut wav = vec![0; 44];
+        [100i16, -200, 0, 50].iter().for_each(|sample| wav.extend_from_slice(&sample.to_le_bytes()));
+        assert_eq!(wav_peaks(&wav, 2), [1.0, 0.25]);
+        assert_eq!(wav_peaks(&wav[..44], 2), [0.0, 0.0]);
+        assert_eq!(wav_peaks(&[], 2), [0.0, 0.0]);
+        assert_eq!(wav_peaks(&wav, 6), [0.5, 1.0, 0.0, 0.25, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn an_id_cannot_lead_to_other_files() {
+        assert!(check_id("../../meeting_minutes").is_err() && check_id("").is_err());
+        assert!(check_id(&uuid::Uuid::new_v4().to_string()).is_ok());
+    }
+}

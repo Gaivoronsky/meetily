@@ -2,16 +2,20 @@
 
 use super::levels::{self, Silence, Wave, TAP};
 use super::macos;
-use super::phrases::Phrases;
-use super::protocol::{Request, Template, View};
+use super::phrases::{last_words, Phrases};
+use super::protocol::{Kind, Request, Template, View};
 use super::settings::{self, Position, Settings, Style};
 use super::state::{Action, Event, Phase, WindowState};
-use super::{send, Message, CONTROLLER};
+use super::{send, DictationView, Message, CONTROLLER, LIVE_TEXT};
+use crate::tray::Status;
 use crate::audio::recording_commands::{self, StopOutcome, TranscriptUpdate};
-use std::time::Instant;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Listener};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use tokio::time::MissedTickBehavior;
+
+const DONE_SHOWN: Duration = Duration::from_millis(2500);
 
 /// Call it on the main thread.
 pub fn start(app: &AppHandle) {
@@ -31,6 +35,9 @@ pub fn start(app: &AppHandle) {
         has_microphone: false,
         phrases: Phrases::default(),
         templates: templates(),
+        dictation: None,
+        status: None,
+        meetings: 0,
     };
     tauri::async_runtime::spawn(controller.run(receiver));
 }
@@ -82,6 +89,10 @@ struct Controller {
     has_microphone: bool,
     phrases: Phrases,
     templates: Vec<Template>,
+    dictation: Option<DictationView>,
+    /// In the menu bar
+    status: Option<Status>,
+    meetings: u32,
 }
 
 impl Controller {
@@ -106,23 +117,35 @@ impl Controller {
         }
     }
 
+    fn shortcut(&self) -> Option<&str> {
+        self.settings.choices.shortcut.as_deref().filter(|_| !self.shortcut_paused)
+    }
+
     fn needs_levels(&self) -> bool {
-        self.state.phase() == Phase::Recording && self.settings.choices.style != Style::None
+        let phase = self.dictation.as_ref().map_or(self.state.phase(), |dictation| dictation.phase);
+        phase == Phase::Recording && self.settings.choices.style != Style::None
     }
 
     async fn show_levels(&mut self) {
         let (peaks, microphone_peak) = TAP.read();
         macos::show_levels(&self.wave.heights(&peaks));
-        if self.has_microphone && self.silence.update(Instant::now(), microphone_peak) {
+        // The microphone of the meeting is silent on purpose during a dictation
+        if self.dictation.is_none() && self.has_microphone && self.silence.update(Instant::now(), microphone_peak) {
             self.show().await;
         }
     }
 
     /// Send the whole state to the window.
     async fn show(&mut self) {
+        self.show_status();
+        let choices = &self.settings.choices;
+        LIVE_TEXT.store(choices.live_text && choices.style == Style::Classic, Ordering::Relaxed);
         TAP.want(self.needs_levels());
         if !self.needs_levels() {
             self.silence = Silence::default();
+        }
+        if let Some(dictation) = &self.dictation {
+            return self.show_dictation(dictation);
         }
         let phase = self.state.phase();
         let elapsed = match phase {
@@ -133,6 +156,8 @@ impl Controller {
         };
         let choices = &self.settings.choices;
         macos::update(&View {
+            kind: Kind::Meeting,
+            title: None,
             style: choices.style,
             keep_on_screen: choices.keep_on_screen,
             live_text: choices.live_text,
@@ -141,7 +166,9 @@ impl Controller {
             saving_failed: self.state.saving_failed(),
             elapsed,
             mic_silent: self.silence.is_silent(),
-            shortcut: choices.shortcut.as_deref().filter(|_| !self.shortcut_paused),
+            shortcut: self.shortcut(),
+            meeting_shortcut: self.shortcut(),
+            meeting: self.meetings,
             templates: &self.templates,
             template: &choices.template,
             classic_position: self.settings.classic_position,
@@ -149,8 +176,82 @@ impl Controller {
         });
     }
 
+    /// A dot at the icon in the menu bar
+    fn show_status(&mut self) {
+        let phase = self.dictation.as_ref().map_or(self.state.phase(), |dictation| dictation.phase);
+        let status = match phase {
+            Phase::Starting | Phase::Paused => Some(Status::Waiting),
+            Phase::Recording => Some(Status::Recording),
+            Phase::Processing => Some(Status::Processing),
+            Phase::Idle if matches!(self.status, Some(Status::Processing | Status::Done)) => Some(Status::Done),
+            Phase::Idle | Phase::Failed => None,
+        };
+        if status == self.status {
+            return;
+        }
+        self.status = status;
+        crate::tray::show_status(&self.app, status);
+        if status == Some(Status::Done) {
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(DONE_SHOWN).await;
+                send(Message::DoneShown);
+            });
+        }
+    }
+
+    fn show_dictation(&self, dictation: &DictationView) {
+        let choices = &self.settings.choices;
+        macos::update(&View {
+            kind: Kind::Dictation,
+            title: dictation.title.as_deref(),
+            style: choices.style,
+            keep_on_screen: choices.keep_on_screen,
+            live_text: choices.live_text,
+            phase: dictation.phase,
+            message: dictation.message.as_deref(),
+            saving_failed: false,
+            elapsed: if dictation.phase == Phase::Recording { dictation.started.elapsed().as_secs_f64() } else { 0.0 },
+            mic_silent: false,
+            shortcut: None,
+            meeting_shortcut: self.shortcut(),
+            meeting: self.meetings,
+            templates: &dictation.modes,
+            template: &dictation.mode,
+            classic_position: self.settings.classic_position,
+            mini_position: self.settings.mini_position,
+        });
+    }
+
     async fn receive(&mut self, message: Message) {
         match message {
+            Message::Dictation(dictation) => {
+                if dictation != self.dictation {
+                    match (&self.dictation, &dictation) {
+                        (None, Some(_)) => macos::show_text(""),
+                        // The words of the meeting again
+                        (Some(_), None) => macos::show_text(&self.phrases.text()),
+                        _ => {}
+                    }
+                    let is_next = dictation.as_ref().is_some_and(|dictation| dictation.phase == Phase::Starting);
+                    if is_next {
+                        macos::show_text("");
+                    }
+                    self.dictation = dictation;
+                    self.show().await;
+                }
+            }
+            Message::DictationText(text) => {
+                // It may come after the end
+                if self.dictation.as_ref().is_some_and(|dictation| dictation.phase == Phase::Recording) {
+                    macos::show_text(last_words(&text));
+                }
+            }
+            Message::DoneShown => {
+                if self.status == Some(Status::Done) {
+                    self.status = None;
+                    crate::tray::show_status(&self.app, None);
+                }
+            }
             Message::Recording(event) => self.handle(event).await,
             Message::AudioError(reason) => {
                 let recording = recording_commands::get_recording_state().await;
@@ -158,7 +259,12 @@ impl Controller {
                     self.handle(Event::CaptureEnded(reason)).await;
                 }
             }
-            Message::Transcript { sequence_id, text } => macos::show_text(&self.phrases.add(sequence_id, &text)),
+            Message::Transcript { sequence_id, text } => {
+                let text = self.phrases.add(sequence_id, &text);
+                if self.dictation.is_none() {
+                    macos::show_text(&text);
+                }
+            }
             Message::Settings(settings) => {
                 // The window knows where it was moved
                 let changed = settings.choices != self.settings.choices;
@@ -171,7 +277,21 @@ impl Controller {
                 self.shortcut_paused = paused;
                 self.show().await;
             }
-            Message::Request(request) => self.answer(request).await,
+            Message::Request(asked) => {
+                // A click on a dictation that has just ended must not stop the meeting behind it
+                let shown = if self.dictation.is_some() { Kind::Dictation } else { Kind::Meeting };
+                let is_about_place = matches!(
+                    asked.request,
+                    Request::Position { .. }
+                        | Request::Style { .. }
+                        | Request::OpenSettings
+                        | Request::OpenMeetings
+                        | Request::ToggleMeeting
+                );
+                if asked.kind == shown || is_about_place {
+                    self.answer(asked.request).await;
+                }
+            }
         }
     }
 
@@ -186,7 +306,11 @@ impl Controller {
             Event::Started => self.has_microphone = recording_commands::has_microphone(),
             _ => {}
         }
+        let was_starting = self.state.phase() == Phase::Starting;
         let action = self.state.handle(Instant::now(), event);
+        if self.state.phase() == Phase::Starting && !was_starting {
+            self.meetings += 1;
+        }
         self.show().await;
         match action {
             Some(Action::Start) => self.emit("start-recording-requested", ()),
@@ -196,6 +320,17 @@ impl Controller {
     }
 
     async fn answer(&mut self, request: Request) {
+        if self.dictation.is_some() {
+            use crate::dictation::{send, Message};
+            match request {
+                Request::Stop => return send(Message::Stop),
+                Request::Cancel => return send(Message::Cancel),
+                Request::Dismiss => return send(Message::Dismiss),
+                Request::Template { value } => return send(Message::ChooseMode(value)),
+                Request::Start | Request::Pause | Request::Resume => return,
+                _ => {}
+            }
+        }
         match request {
             Request::Start => self.handle(Event::StartRequested).await,
             Request::Stop => {
@@ -203,6 +338,11 @@ impl Controller {
                     crate::tray::stop_recording(&self.app);
                 }
             }
+            Request::ToggleMeeting => match self.state.phase() {
+                Phase::Recording | Phase::Paused => crate::tray::stop_recording(&self.app),
+                Phase::Idle | Phase::Failed | Phase::Processing => self.handle(Event::StartRequested).await,
+                Phase::Starting => {}
+            },
             Request::Pause => {
                 let app = self.app.clone();
                 tauri::async_runtime::spawn(async move {

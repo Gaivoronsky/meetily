@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { AudioLines, Mic } from 'lucide-react';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useDictation } from '@/contexts/DictationContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import type { MeetingCard } from '@/hooks/useMeetingCards';
 import { cachedDeviceLabel } from '@/lib/audioDevices';
+import { shortcutKeycaps } from '@/lib/shortcut';
 import { meetingLength, thisWeek } from '@/lib/time';
 import { languageForModel, selectedLanguages, TinyAsrAPI } from '@/lib/tinyasr';
 
@@ -60,6 +64,25 @@ function Column({ label, title, onClick, children }: ColumnProps) {
   );
 }
 
+interface DictationStats { words: number; duration_ms: number }
+
+/** Words per minute */
+const speed = ({ words, duration_ms }: DictationStats) => Math.round(words / Math.max(duration_ms / 60_000, 1 / 60));
+
+/** Words of all dictations, and how fast they were spoken. Null before the first one. */
+function useDictationStats(): DictationStats | null {
+  const [stats, setStats] = useState<DictationStats | null>(null);
+  useEffect(() => {
+    const load = () => invoke<DictationStats>('get_dictation_stats')
+      .then((next) => setStats(next.words > 0 ? next : null))
+      .catch((error) => console.error('Failed to load the statistics of dictation:', error));
+    void load();
+    const listening = listen('dictations-changed', load);
+    return () => { void listening.then((stop) => stop()); };
+  }, []);
+  return stats;
+}
+
 interface HomeSummaryProps {
   cards: MeetingCard[] | null;
   hasMicrophone: boolean;
@@ -74,9 +97,26 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
   const microphone = selectedDevices.micDevice ? cachedDeviceLabel(selectedDevices.micDevice) : 'Default microphone';
   const hasLanguages = transcriptModelConfig.provider === 'localWhisper' || transcriptModelConfig.provider === 'tinyasr';
   const week = thisWeek(cards ?? []);
+  const { overview } = useDictation();
+  const stats = useDictationStats();
+  const shortcut = overview?.supported ? overview.settings.shortcut : null;
 
   return (
-    <div className="grid grid-cols-3 overflow-hidden rounded-b-sm rounded-t-card border border-line bg-card">
+    <div className="grid auto-cols-fr grid-flow-col overflow-hidden rounded-b-sm rounded-t-card border border-line bg-card">
+      {overview?.supported && (
+        <Column label="Dictate" title="Shortcuts of dictation" onClick={() => openSettings('dictation')}>
+          {shortcut ? (
+            <>
+              Press
+              <span className="flex gap-0.5">
+                {shortcutKeycaps(shortcut).map((key) => (
+                  <kbd key={key} className="rounded-sm bg-raised px-1.5 py-px font-sans text-ctl font-medium shadow-[inset_0_1px_0_rgba(255,255,255,.11)]">{key}</kbd>
+                ))}
+              </span>
+            </>
+          ) : <span className="text-ink-muted">Choose a shortcut</span>}
+        </Column>
+      )}
       <Column label="Microphone" title={microphone} onClick={() => openSettings('recording')}>
         <Mic aria-hidden="true" className="size-3.5 shrink-0" />
         {hasMicrophone
@@ -90,8 +130,13 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
         <AudioLines aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="truncate">{engine} <span className="text-ink-muted">{language}</span></span>
       </Column>
-      <Column label="This week">
-        {cards === null ? <span className="text-ink-muted">—</span> : (
+      <Column label={stats ? 'Dictated' : 'This week'}>
+        {stats ? (
+          <span className="truncate" title={`${stats.words.toLocaleString('en-US')} words, ${speed(stats)} words per minute`}>
+            {stats.words.toLocaleString('en-US')} <span className="text-ink-muted">words</span>
+            <span className="ml-3 hidden lg:inline">{speed(stats)} <span className="text-ink-muted">WPM</span></span>
+          </span>
+        ) : cards === null ? <span className="text-ink-muted">—</span> : (
           <span className="truncate">
             {week.count} <span className="text-ink-muted">{week.count === 1 ? 'meeting' : 'meetings'}</span>
             {week.count > 0 && <span className="ml-3">{meetingLength(week.seconds)}</span>}

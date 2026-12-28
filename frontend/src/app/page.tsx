@@ -17,6 +17,8 @@ import Analytics from '@/lib/analytics';
 import { HomeSummary } from './_components/HomeSummary';
 import { RecentMeetings } from './_components/RecentMeetings';
 import { SavingProgress } from './_components/SavingProgress';
+import { Dictations } from '@/components/Dictation/Dictations';
+import { PermissionCard } from '@/components/Dictation/PermissionCard';
 import { SettingsModals } from './_components/SettingsModal';
 import { TranscriptPanel } from './_components/TranscriptPanel';
 import { UnsavedTranscript } from './_components/UnsavedTranscript';
@@ -283,7 +285,9 @@ export default function Home() {
                 </div>
               )}
               <UnsavedTranscript />
+              <PermissionCard />
               <RecentMeetings {...meetingCards} />
+              <Dictations />
             </div>
           )}
         </div>

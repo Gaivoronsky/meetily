@@ -3,9 +3,10 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { CircleHelp, Home, NotebookText, Settings } from 'lucide-react';
+import { BookA, CircleHelp, Home, MessageSquareText, NotebookText, Settings } from 'lucide-react';
 import Logo from '@/components/Logo';
 import { IconTile } from '@/components/ui/icon-tile';
+import { useDictation } from '@/contexts/DictationContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { cn } from '@/lib/utils';
 import { RecordingIndicator } from './RecordingIndicator';
@@ -21,6 +22,8 @@ export default function Sidebar() {
   const pathname = usePathname();
   const { doodlePath, doodleDate } = useSidebar();
   const { section, openSettings } = useSettings();
+  // Until it is known, as on a Mac: nothing moves then
+  const hasDictation = useDictation().overview?.supported !== false;
 
   const page = (href: string, label: string, icon: React.ReactNode, isActive = pathname === href) => (
     <Link href={href} aria-current={isActive ? 'page' : undefined} className={item(isActive)}>{icon}{label}</Link>
@@ -32,10 +35,12 @@ export default function Sidebar() {
       className="flex w-[200px] shrink-0 flex-col border-r border-line bg-sidebar px-3 pb-3 pt-4 macos:pt-[54px]"
     >
       <nav aria-label="Main">
-        {page('/', 'Home', <IconTile icon={Home} color="orange" />)}
+        {page('/', 'Home', <IconTile icon={Home} color="orange" />, pathname === '/' || pathname === '/dictations')}
         <div className="h-2.5" />
+        {hasDictation && page('/dictate', 'Dictate', <IconTile icon={MessageSquareText} color="blue" />)}
         {page('/meetings', 'Meetings', <IconTile icon={NotebookText} color="blue" />,
           pathname === '/meetings' || pathname === '/meeting-details')}
+        {hasDictation && page('/vocabulary', 'Vocabulary', <IconTile icon={BookA} color="blue" />)}
       </nav>
 
       <div className="flex-1" />

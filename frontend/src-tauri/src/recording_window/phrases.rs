@@ -15,12 +15,16 @@ impl Phrases {
         while self.0.values().skip(1).map(|phrase| phrase.chars().count() + 1).sum::<usize>() > LETTERS {
             self.0.pop_first();
         }
+        self.text()
+    }
+
+    pub fn text(&self) -> String {
         let phrases: Vec<&str> = self.0.values().map(String::as_str).collect();
         last_words(&phrases.join(" ")).to_string()
     }
 }
 
-fn last_words(text: &str) -> &str {
+pub fn last_words(text: &str) -> &str {
     let excess = text.chars().count().saturating_sub(LETTERS);
     let Some((start, _)) = text.char_indices().nth(excess).filter(|_| excess > 0) else { return text };
     let (before, end) = text.split_at(start);

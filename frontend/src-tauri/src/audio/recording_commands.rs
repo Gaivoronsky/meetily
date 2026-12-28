@@ -1235,7 +1235,22 @@ fn remove_transcript_listener<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Free the memory of the speech recognition after a recording
+/// Give the memory back some time after the last dictation.
+pub(crate) async fn unload_model_after_dictation<R: Runtime>(app: &AppHandle<R>) {
+    let _lifecycle = super::common::acquire_engine_lifecycle_lock().await;
+    let is_needed = is_recording().await
+        || super::import::is_import_in_progress()
+        || super::retranscription::is_retranscription_in_progress();
+    if !is_needed {
+        unload_transcription_model(app).await;
+    }
+}
+
 async fn unload_transcription_model<R: Runtime>(app: &AppHandle<R>) {
+    if crate::dictation::is_busy() {
+        info!("The transcription model stays: a dictation needs it");
+        return;
+    }
     // Determine which provider was used and unload the appropriate model (with timeout)
     let config = match tokio::time::timeout(
         tokio::time::Duration::from_secs(30), // 30 seconds max for DB operation

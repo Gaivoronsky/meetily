@@ -21,16 +21,23 @@ export function RecordingRequestListener() {
     closeSettings();
     router.push('/meetings');
   };
+  const openDictations = () => {
+    closeSettings();
+    router.push('/dictations');
+  };
   // Refs, so that no request is missed while the handlers change.
   const startRef = useRef(start);
   startRef.current = start;
   const openMeetingsRef = useRef(openMeetings);
   openMeetingsRef.current = openMeetings;
+  const openDictationsRef = useRef(openDictations);
+  openDictationsRef.current = openDictations;
 
   useEffect(() => {
     const listening = [
       listen('start-recording-requested', () => startRef.current()),
       listen('open-meetings', () => openMeetingsRef.current()),
+      listen('open-dictations', () => openDictationsRef.current()),
     ];
     return () => { listening.forEach((unlisten) => { void unlisten.then((stop) => stop()); }); };
   }, []);

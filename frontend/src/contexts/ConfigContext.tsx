@@ -6,6 +6,7 @@ import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { SelectedDevices } from '@/components/DeviceSelection';
 import { configService, ModelConfig } from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
@@ -359,10 +360,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
 
   // Load device preferences on mount
   useEffect(() => {
-    const loadDevicePreferences = async () => {
+    const loadDevicePreferences = async (isChanged: boolean) => {
       try {
         const prefs = await configService.getRecordingPreferences();
-        if (prefs && (prefs.preferred_mic_device || prefs.preferred_system_device)) {
+        if (prefs && (isChanged || prefs.preferred_mic_device || prefs.preferred_system_device)) {
           setSelectedDevices({
             micDevice: prefs.preferred_mic_device,
             systemDevice: prefs.preferred_system_device
@@ -374,7 +375,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         toast.error('Could not load saved recording devices', { description: String(error) });
       }
     };
-    loadDevicePreferences();
+    loadDevicePreferences(false);
+    // The menu bar changes the microphone too
+    const listening = listen('recording-preferences-changed', () => loadDevicePreferences(true));
+    return () => { void listening.then((stop) => stop()); };
   }, []);
 
   // Calculate model options based on available models

@@ -64,14 +64,44 @@ struct Words {
   mutating func become(_ text: String) {
     isRightToLeft = Word.isRightToLeft(text) ?? isRightToLeft
     let next = Word.parts(text)
-    let old = all.map(\.text), new = next.map(\.text)
-    var kept = min(old.count, new.count)
-    while kept > 0 && Array(old.suffix(kept)) != Array(new.prefix(kept)) { kept -= 1 }
-    all = Array(all.suffix(kept))
-    for part in next.dropFirst(kept) {
-      all.append(Word(id: nextId, text: part.text, isGlued: part.isGlued))
-      nextId += 1
+    let known = Self.common(all.map { Self.core($0.text) }, next.map { Self.core($0.text) })
+    all = next.enumerated().map { index, part in
+      let id = known[index].map { all[$0].id } ?? nextId
+      if known[index] == nil { nextId += 1 }
+      return Word(id: id, text: part.text, isGlued: part.isGlued)
     }
+  }
+
+  /// "everyone..." becomes "everyone." when more is heard, and stays the same word.
+  private static func core(_ word: String) -> String {
+    let core = word.lowercased().trimmingCharacters(in: .punctuationCharacters)
+    return core.isEmpty ? word : core
+  }
+
+  /// Which old word each new one is: the longest common subsequence. A text without much in common is
+  /// another one, and none of its words may fly across the window.
+  static func common(_ old: [String], _ new: [String]) -> [Int?] {
+    var lengths = Array(repeating: Array(repeating: 0, count: new.count + 1), count: old.count + 1)
+    for i in old.indices.reversed() {
+      for j in new.indices.reversed() {
+        lengths[i][j] = old[i] == new[j] ? lengths[i + 1][j + 1] + 1 : max(lengths[i + 1][j], lengths[i][j + 1])
+      }
+    }
+    var found = [Int?](repeating: nil, count: new.count)
+    guard lengths[0][0] * 2 >= min(old.count, new.count) else { return found }
+    var i = 0, j = 0
+    while i < old.count && j < new.count {
+      if old[i] == new[j] {
+        found[j] = i
+        i += 1
+        j += 1
+      } else if lengths[i + 1][j] >= lengths[i][j + 1] {
+        i += 1
+      } else {
+        j += 1
+      }
+    }
+    return found
   }
 }
 
