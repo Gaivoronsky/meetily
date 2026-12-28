@@ -71,8 +71,9 @@ pub enum ModelStatus {
     /// Model file is corrupted and needs redownload
     Corrupted { file_size: u64, expected_min_size: u64 },
 
-    /// Error occurred with the model
-    Error(String),
+    /// Error occurred with the model. Not `Error(String)`: an internally tagged enum cannot be
+    /// serialized with it, and the whole list of models would fail.
+    Error { error: String },
 }
 
 /// Model information for UI display
@@ -261,7 +262,7 @@ impl ModelManager {
                             model_def.name,
                             e
                         );
-                        ModelStatus::Error(format!("Failed to read metadata: {}", e))
+                        ModelStatus::Error { error: format!("Failed to read metadata: {}", e) }
                     }
                 }
             } else {
@@ -601,7 +602,7 @@ impl ModelManager {
                     {
                         let mut models = self.available_models.write().await;
                         if let Some(model_info) = models.get_mut(model_name) {
-                            model_info.status = ModelStatus::Error("Download timeout - No data received for 30 seconds".to_string());
+                            model_info.status = ModelStatus::Error { error: "Download timeout - No data received for 30 seconds".to_string() };
                         }
                     }
 
@@ -637,7 +638,7 @@ impl ModelManager {
                             {
                                 let mut models = self.available_models.write().await;
                                 if let Some(model_info) = models.get_mut(model_name) {
-                                    model_info.status = ModelStatus::Error(error_msg.to_string());
+                                    model_info.status = ModelStatus::Error { error: error_msg.to_string() };
                                 }
                             }
 
@@ -740,7 +741,7 @@ impl ModelManager {
             {
                 let mut models = self.available_models.write().await;
                 if let Some(model_info) = models.get_mut(model_name) {
-                    model_info.status = ModelStatus::Error(format!("Validation failed: {}", e));
+                    model_info.status = ModelStatus::Error { error: format!("Validation failed: {}", e) };
                 }
             }
 
@@ -847,5 +848,19 @@ impl ModelManager {
     /// Get models directory path
     pub fn get_models_directory(&self) -> PathBuf {
         self.models_dir.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_download_can_be_sent_to_the_interface() {
+        let status = ModelStatus::Error { error: "Connection failed".to_string() };
+        assert_eq!(
+            serde_json::to_value(status).unwrap(),
+            serde_json::json!({ "type": "error", "error": "Connection failed" })
+        );
     }
 }
