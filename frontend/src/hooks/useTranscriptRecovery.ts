@@ -5,6 +5,7 @@
  * Provides functionality to detect, preview, and recover meetings from IndexedDB.
  */
 
+import { saveRecordingNotes } from '@/lib/recordingNotes';
 import { useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { indexedDBService, MeetingMetadata, StoredTranscript } from '@/services/indexedDBService';
@@ -191,6 +192,12 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         toast.warning('Could not apply default summary language', {
           description: 'The recovered meeting was saved, but the default summary language was not applied.',
         });
+      }
+
+      try {
+        await saveRecordingNotes(savedMeetingId);
+      } catch (error) {
+        console.warn('The notes were not added to the recovered meeting:', error);
       }
 
       // 7. Mark as saved in IndexedDB

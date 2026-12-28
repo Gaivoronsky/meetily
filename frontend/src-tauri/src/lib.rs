@@ -39,6 +39,8 @@ pub(crate) use perf_trace;
 pub mod agents;
 pub mod calendar;
 pub mod cli;
+pub mod export;
+pub mod meeting_notes;
 pub mod analytics;
 pub mod api;
 pub mod audio;
@@ -970,6 +972,9 @@ pub fn run() {
             api::api_save_transcript_config,
             api::api_get_transcript_api_key,
             api::api_delete_meeting,
+            audio::join::join_meetings,
+            export::save_meeting_file,
+            export::share_meeting,
             api::api_get_meeting,
             api::api_get_meeting_metadata,
             api::api_get_meeting_transcripts,
@@ -993,6 +998,10 @@ pub fn run() {
             summary::commands::api_save_meeting_detected_summary_language,
             summary::commands::api_detect_transcript_summary_language,
             summary::commands::api_cancel_summary,
+            summary::commands::get_summary_versions,
+            summary::commands::restore_summary_version,
+            meeting_notes::get_meeting_notes,
+            meeting_notes::save_meeting_notes,
             // Template commands
             summary::template_commands::api_list_templates,
             summary::template_commands::api_get_template_details,

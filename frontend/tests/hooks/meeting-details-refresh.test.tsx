@@ -99,7 +99,9 @@ let nextTimer = 0;
 const realSetInterval = globalThis.setInterval;
 const realClearInterval = globalThis.clearInterval;
 const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 beforeEach(() => {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
     value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
@@ -126,6 +128,8 @@ afterEach(async () => {
   globalThis.clearInterval = realClearInterval;
   if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
   else Reflect.deleteProperty(globalThis, 'document');
+  if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+  else Reflect.deleteProperty(globalThis, 'window');
 });
 async function show() {
   await act(async () => {
@@ -299,4 +303,13 @@ test('without speaker identification the automatic summary starts at once', asyn
   savedSummary = { ...savedSummary, status: 'idle', start: null };
   await show();
   expect(page.autoSummary).toBe(true);
+});
+
+test('a meeting that got a new part is loaded again while it is open', async () => {
+  await show();
+  expect(mounts).toBe(1);
+  readTranscripts = async () => ({ ...transcriptPage, transcripts: [{ ...(transcriptPage as any).transcripts[0], text: 'Both parts' }] });
+  await act(async () => { window.dispatchEvent(new Event('meeting-continued')); });
+  expect(mounts).toBe(2);
+  expect(page.transcript).toBe('Both parts');
 });

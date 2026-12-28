@@ -140,7 +140,9 @@ struct ClassicView: View {
   private var templates: some View {
     VStack(spacing: 4) {
       ForEach(state.templates) { template in
-        TemplateRow(name: template.name, isChosen: template.id == state.template, isFirst: template == state.templates.first) {
+        TemplateRow(
+          name: template.name, isChosen: template.id == state.template, isFirst: template == state.templates.first, isMarked: template.id == (state.choosing ?? model.markedTemplate)
+        ) {
           model.choose(template)
         }
       }
@@ -242,6 +244,8 @@ struct TemplateRow: View {
   let name: String
   let isChosen: Bool
   let isFirst: Bool
+  /// By the keys
+  let isMarked: Bool
   let action: () -> Void
   @State private var isHovered = false
 
@@ -256,7 +260,7 @@ struct TemplateRow: View {
       .padding(.horizontal, 14)
       .frame(height: 36)
       .background(
-        isHovered ? AnyShapeStyle(.white.opacity(0.08)) : AnyShapeStyle(.black.opacity(0.22)),
+        isMarked ? AnyShapeStyle(.white.opacity(0.18)) : isHovered ? AnyShapeStyle(.white.opacity(0.08)) : AnyShapeStyle(.black.opacity(0.22)),
         in: UnevenRoundedRectangle(
           topLeadingRadius: isFirst ? 17 : 8, bottomLeadingRadius: 8, bottomTrailingRadius: 8,
           topTrailingRadius: isFirst ? 17 : 8, style: .continuous))

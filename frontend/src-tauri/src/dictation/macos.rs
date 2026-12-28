@@ -37,6 +37,7 @@ extern "C" {
     fn dictation_pause_media(is_paused: bool, delay: f64);
     fn dictation_muffle(is_on: bool, delay: f64);
     fn dictation_is_shift_down() -> bool;
+    fn dictation_are_modifiers_down() -> bool;
     fn dictation_programs() -> *mut c_char;
     fn dictation_program_icon(id: *const c_char) -> *mut c_char;
 }
@@ -233,6 +234,11 @@ pub fn may_take_pictures(ask: bool) -> bool {
 
 pub fn is_shift_down() -> bool {
     unsafe { dictation_is_shift_down() }
+}
+
+/// Command, Option, Control or Shift
+pub fn are_modifiers_down() -> bool {
+    unsafe { dictation_are_modifiers_down() }
 }
 
 pub fn play_effect(settings: &Settings, is_start: bool) {

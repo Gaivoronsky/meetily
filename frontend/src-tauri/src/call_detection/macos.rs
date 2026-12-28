@@ -173,6 +173,15 @@ pub fn start(app: &AppHandle) {
             let recording = crate::audio::recording_commands::is_recording().await;
             let active = autoreleasepool(|_| activity(&settings));
             match with_detector(|detector| detector.update(Instant::now(), &active, recording)) {
+                Some(Event::Offer(call)) if settings.automatic => {
+                    log::info!("Recording a call in {}", call.name);
+                    with_detector(Detector::answered);
+                    record(&app, &call);
+                }
+                Some(Event::Ended(call)) if settings.automatic => {
+                    log::info!("The recorded call in {} has ended, the recording stops soon", call.name);
+                    stop_soon(&app, call);
+                }
                 Some(Event::Offer(call)) => {
                     log::info!("Offering to record a call in {}", call.name);
                     ask(&app, Card::Offer(call));
@@ -216,6 +225,24 @@ fn ask(app: &AppHandle, question: Card) {
         tokio::time::sleep(OFFER_TIMEOUT).await;
         if card::hide_if_shown(&app, shown) {
             with_detector(Detector::answered);
+        }
+    });
+}
+
+/// Stops the recording after a countdown, unless the user wants to go on or the call does.
+fn stop_soon(app: &AppHandle, call: CallApp) {
+    let (answering_app, answered_call) = (app.clone(), call.clone());
+    let shown = card::show(app, Card::Stopping(call), move |answer| answered(&answering_app, &answered_call, answer));
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for left in (1..=card::SECONDS_TO_STOP).rev() {
+            card::tell(&app, shown, card::stopping_in(left));
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        // Not if it was answered or withdrawn meanwhile
+        if card::hide_if_shown(&app, shown) {
+            with_detector(Detector::answered);
+            crate::tray::stop_recording(&app);
         }
     });
 }

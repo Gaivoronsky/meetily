@@ -22,6 +22,39 @@ export function findMeetings(cards: MeetingCard[], query: string, matches: Map<s
   return cards.filter(({ id, title }) => matches.has(id) || title.toLowerCase().includes(wanted));
 }
 
+/** An empty text means everything */
+export interface MeetingFilter {
+  /** Not older than this many days */
+  days: string;
+  length: string;
+  /** Name that the user has given */
+  speaker: string;
+}
+
+export const NO_FILTER: MeetingFilter = { days: '', length: '', speaker: '' };
+export const isFiltering = ({ days, length, speaker }: MeetingFilter) => !!(days || length || speaker);
+
+const LENGTHS: Record<string, (minutes: number) => boolean> = {
+  short: (minutes) => minutes <= 15,
+  middle: (minutes) => minutes > 15 && minutes <= 60,
+  long: (minutes) => minutes > 60,
+};
+
+export function filterMeetings(cards: MeetingCard[], { days, length, speaker }: MeetingFilter, now = Date.now()): MeetingCard[] {
+  const oldest = now - Number(days) * 24 * 60 * 60 * 1000;
+  return cards.filter(({ started, seconds, speakers }) => (
+    (!days || (started !== null && Date.parse(started) >= oldest))
+    && (!length || LENGTHS[length](seconds / 60))
+    && (!speaker || speakers.some(({ name }) => name === speaker))
+  ));
+}
+
+/** Everybody with a name, in alphabetical order. "Speaker 1" is someone else in every meeting. */
+export function speakerNames(cards: MeetingCard[]): string[] {
+  const names = new Set(cards.flatMap(({ speakers }) => speakers.flatMap(({ name }) => name ?? [])));
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
 /** Pieces of the text. Every second one is the query, as it is written in the text. */
 export function splitByQuery(text: string, query: string): string[] {
   if (!query) return [text];

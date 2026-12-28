@@ -139,6 +139,13 @@ pub async fn lines(connection: &mut SqliteConnection, meeting_id: &str) -> Resul
     .await?)
 }
 
+/// As it is shown now, in Markdown. The formats of old versions have none.
+pub async fn summary(connection: &mut SqliteConnection, meeting_id: &str) -> Result<Option<String>> {
+    let result: Option<Option<String>> = sqlx::query_scalar("SELECT result FROM summary_processes WHERE meeting_id = ?").bind(meeting_id).fetch_optional(connection).await?;
+    let result: Option<serde_json::Value> = result.flatten().and_then(|result| serde_json::from_str(&result).ok());
+    Ok(result.and_then(|result| Some(result["markdown"].as_str()?.trim().to_string())).filter(|text| !text.is_empty()))
+}
+
 impl Meeting {
     pub fn speaker_label(&self, key: Option<&str>) -> Option<String> {
         self.speakers.iter().find(|speaker| Some(speaker.key.as_str()) == key).map(MeetingSpeaker::label)

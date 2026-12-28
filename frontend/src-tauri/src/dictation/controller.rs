@@ -60,6 +60,7 @@ pub fn start(app: &AppHandle) {
         key: Key::default(),
         are_shortcuts_paused: false,
         has_card: false,
+        choosing: None,
         dictation: None,
         pictures: HashMap::new(),
         notice: None,
@@ -209,6 +210,8 @@ struct Controller {
     are_shortcuts_paused: bool,
     /// Claude Code waits for an answer
     has_card: bool,
+    /// The mode that is marked in the list, while the keys for the next one are held
+    choosing: Option<String>,
     dictation: Option<Running>,
     /// Dictations that wait for these pictures of the screen
     pictures: HashMap<u32, oneshot::Sender<Picture>>,
@@ -349,6 +352,8 @@ impl Controller {
             Message::Cancel => self.cancel(),
             Message::Dismiss => self.notice = None,
             Message::ChooseMode(id) => self.choose(&id).await,
+            Message::ModeKeysUp => self.finish_choosing().await,
+            Message::StopChoosing => self.choosing = None,
             Message::Reload => {
                 self.reload();
                 crate::tray::update_tray_menu(&self.app);
@@ -419,20 +424,45 @@ impl Controller {
         self.dictation.as_ref().is_some_and(|running| at.saturating_duration_since(running.started) < Duration::from_secs(1))
     }
 
-    /// For this dictation, or for the next one
+    /// For this dictation, or for the next one. While the modifiers of the shortcut are held, each press goes one
+    /// further in the list, and their release chooses.
     async fn next_mode(&mut self) {
         let current = self.dictation.as_ref().map_or(&self.modes.active().id, |running| &running.mode.id);
+        let current = self.choosing.as_ref().unwrap_or(current);
         let index = self.modes.modes.iter().position(|mode| &mode.id == current).map_or(0, |index| index + 1);
-        let next = self.modes.modes[index % self.modes.modes.len()].clone();
-        self.choose(&next.id).await;
-        if self.dictation.is_none() {
-            let lasts = Duration::from_millis(1800);
-            self.notice = Some(Notice { title: next.name, message: "Mode of the next dictation".into(), is_text: false, lasts, until: None });
+        let next = self.modes.modes[index % self.modes.modes.len()].id.clone();
+        let is_first = self.choosing.replace(next).is_none();
+        let has_modifiers = self.settings.change_mode.as_ref().is_some_and(|keys| keys.contains('+'));
+        if !has_modifiers {
+            self.finish_choosing().await;
+            // Without the list nothing else tells what was chosen
+            if self.dictation.is_none() {
+                let title = self.modes.active().name.clone();
+                let lasts = Duration::from_millis(1800);
+                self.notice = Some(Notice { title, message: "Mode of the next dictation".into(), is_text: false, lasts, until: None });
+            }
+            return;
         }
+        if is_first {
+            self.notice = None;
+            tauri::async_runtime::spawn(async {
+                while macos::are_modifiers_down() {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                send(Message::ModeKeysUp);
+            });
+        }
+    }
+
+    async fn finish_choosing(&mut self) {
+        let Some(id) = self.choosing.take() else { return };
+        self.choose(&id).await;
     }
 
     /// By hand, so it also stays for the next dictations
     async fn choose(&mut self, id: &str) {
+        // A click in the list ends the choice with the keys
+        self.choosing = None;
         let Some(mode) = self.modes.modes.iter().find(|mode| mode.id == id).cloned() else { return };
         self.modes.active = mode.id.clone();
         if let Err(e) = Modes::activate(&self.data_dir, id) {
@@ -460,6 +490,7 @@ impl Controller {
 
     /// `reply`: for an agent, with the program of its session and its name
     async fn begin(&mut self, mode: Option<String>, reply: Option<(u64, Option<String>, &'static str)>) {
+        self.finish_choosing().await;
         self.notice = None;
         // From the first word on, nothing of it belongs to a meeting that is being recorded
         LISTENING.store(true, Ordering::Relaxed);
@@ -575,6 +606,8 @@ impl Controller {
     }
 
     async fn stop(&mut self, sends: bool) {
+        // The keys can still be down, for example those that are held to talk
+        self.finish_choosing().await;
         let Some(running) = self.dictation.take() else { return };
         let said = running.seconds();
         let Running { capture, earlier, system, copies, target, copied_text, mode, reply_to, mut shots, awake, .. } = running;
@@ -655,6 +688,8 @@ impl Controller {
         let running = self.dictation.as_ref();
         let phase = match (phase, running, PROCESSING.load(Ordering::Relaxed), &self.notice) {
             (Some(phase), ..) => phase,
+            // The list needs a window
+            (None, None, 0, None) if self.choosing.is_some() => Phase::Failed,
             (None, Some(_), ..) => Phase::Recording,
             (None, None, 1.., _) => Phase::Processing,
             (None, None, 0, Some(_)) => Phase::Failed,
@@ -670,6 +705,7 @@ impl Controller {
             shortcut: self.settings.shortcut.clone(),
             cancel: self.settings.cancel.clone(),
             modes: self.modes.modes.iter().map(|mode| Template { id: mode.id.clone(), name: mode.name.clone() }).collect(),
+            choosing: self.choosing.clone(),
             mode: running.map_or(&self.modes.active().id, |running| &running.mode.id).clone(),
         }));
     }

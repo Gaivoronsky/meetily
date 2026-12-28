@@ -1,6 +1,6 @@
 use crate::database::repositories::{
     meeting::MeetingsRepository,
-    summary::SummaryProcessesRepository, transcript_chunk::TranscriptChunksRepository,
+    summary::{SummaryProcessesRepository, SummaryVersion}, transcript_chunk::TranscriptChunksRepository,
 };
 use crate::state::AppState;
 use crate::summary::metadata::{
@@ -483,7 +483,7 @@ pub async fn api_process_transcript<R: Runtime>(
     );
 
     let pool = state.db_manager.pool().clone();
-    let final_prompt = custom_prompt.unwrap_or_else(|| "".to_string());
+    let final_prompt = crate::meeting_notes::add_to_context(&pool, &m_id, custom_prompt.unwrap_or_default()).await;
     let final_template_id = template_id.unwrap_or_else(|| "daily_standup".to_string());
 
     // Normalise empty / whitespace-only to None so "" and null behave identically
@@ -548,6 +548,20 @@ pub async fn api_process_transcript<R: Runtime>(
         message: "Summary generation started".to_string(),
         process_id: started_at.to_rfc3339_opts(SecondsFormat::Nanos, true),
     })
+}
+
+/// Earlier summaries of a meeting, newest first
+#[tauri::command]
+pub async fn get_summary_versions(state: tauri::State<'_, AppState>, meeting_id: String) -> Result<Vec<SummaryVersion>, String> {
+    SummaryProcessesRepository::versions(state.db_manager.pool(), &meeting_id).await.map_err(|e| e.to_string())
+}
+
+/// Shows an earlier summary again. The one of now becomes an earlier one. Returns what the page shows.
+#[tauri::command]
+pub async fn restore_summary_version(state: tauri::State<'_, AppState>, meeting_id: String, id: i64) -> Result<serde_json::Value, String> {
+    let restored = SummaryProcessesRepository::restore_version(state.db_manager.pool(), &meeting_id, id).await.map_err(|e| e.to_string())?;
+    let result = restored.ok_or("This summary cannot be restored now")?;
+    serde_json::from_str(&result).map(redact_flagged_reasoning).map_err(|e| e.to_string())
 }
 
 /// Cancels an ongoing summary generation process

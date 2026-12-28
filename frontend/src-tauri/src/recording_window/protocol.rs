@@ -47,6 +47,8 @@ pub struct View<'a> {
     pub meeting: u32,
     pub templates: &'a [Template],
     pub template: &'a str,
+    /// The list is open, and this one is marked, because the keys for the next one are held
+    pub choosing: Option<&'a str>,
     pub classic_position: Option<Position>,
     pub mini_position: Option<Position>,
 }
@@ -67,6 +69,8 @@ pub enum Request {
     Dismiss,
     /// The text that the window shows
     Copy,
+    /// Esc in the list that the keys have opened
+    StopChoosing,
     Style { value: Style },
     LiveText { value: bool },
     Template { value: String },
@@ -106,6 +110,7 @@ mod tests {
             meeting: 2,
             templates: &[Template { id: "standard_meeting".into(), name: "Standard Meeting".into() }],
             template: "standard_meeting",
+            choosing: None,
             classic_position: Some(Position { x: 0.5, y: 0.1 }),
             mini_position: None,
         };
@@ -114,7 +119,7 @@ mod tests {
             "phase": "recording", "message": null, "isText": false, "savingFailed": false, "elapsed": 12.5,
             "micSilent": false, "shortcut": "alt+shift+KeyR", "cancelShortcut": null,
             "meetingShortcut": "alt+shift+KeyR", "meeting": 2,
-            "templates": [{ "id": "standard_meeting", "name": "Standard Meeting" }], "template": "standard_meeting",
+            "templates": [{ "id": "standard_meeting", "name": "Standard Meeting" }], "template": "standard_meeting", "choosing": null,
             "classicPosition": { "x": 0.5, "y": 0.1 }, "miniPosition": null
         });
         assert_eq!(serde_json::to_value(view).unwrap(), agreed);
@@ -134,6 +139,7 @@ mod tests {
             ("openMeetings", Request::OpenMeetings),
             ("dismiss", Request::Dismiss),
             ("copy", Request::Copy),
+            ("stopChoosing", Request::StopChoosing),
         ] {
             assert_eq!(read(&format!(r#"{{"type":"{name}"}}"#)), request);
         }

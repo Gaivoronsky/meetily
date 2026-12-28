@@ -147,6 +147,7 @@ final class Controller {
   }
   private var escapes: [Combination] = []
   private var escapeKeys: [HotKey] = []
+  private var listKeys: [HotKey] = []
   private var watching: Set<AnyCancellable> = []
   /// The user closed the window of this recording, or opened it without one
   private var closed: Set<Kind> = []
@@ -165,9 +166,12 @@ final class Controller {
   private init() {
     model.$isPointerInside.removeDuplicates().sink { [weak self] in self?.takeEscape($0) }.store(in: &watching)
     model.$isChoosingTemplate.removeDuplicates().dropFirst().sink { [weak self] isOpen in
+      self?.model.markedTemplate = nil
       self?.makeRoom(isOpen)
       self?.followShadow()
     }.store(in: &watching)
+    model.$isChoosingTemplate.combineLatest(model.$isPointerInside).map { $0 && $1 }.removeDuplicates()
+      .sink { [weak self] in self?.takeListKeys($0) }.store(in: &watching)
     NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
       .sink { [weak self] _ in self?.placeAgain() }.store(in: &watching)
     // The question needs the big window
@@ -203,7 +207,7 @@ final class Controller {
     let state = model.state
     let isActive = state.phase != .idle
     // What needs words needs the big window
-    let needsWords = state.phase == .failed || model.isAskingToDiscard
+    let needsWords = state.phase == .failed || model.isAskingToDiscard || state.choosing != nil
     // Without a window nobody would know that the text was only copied
     let hasNoOtherWindow = state.style == .mini || state.kind == .dictation
     let wantsClassic = isActive ? !isClosed && (state.style == .classic || needsWords && hasNoOtherWindow) : isOpenIdle
@@ -224,11 +228,11 @@ final class Controller {
   private func takeEscape(_ isPointerInside: Bool) {
     let state = model.state
     let isDictating = state.kind == .dictation && (state.phase.isRunning || state.phase == .starting)
-    let isNeeded = !isMenuOpen && (isDictating || isPointerInside && (state.phase != .idle || isOpenIdle))
+    let isNeeded = !isMenuOpen && (isDictating || state.choosing != nil || isPointerInside && (state.phase != .idle || isOpenIdle))
     // The keys of the dictation may still be held. Not Option and Command together: that is Force Quit.
     var wanted: [Combination] = []
-    if isNeeded && !isDictating { wanted = [Combination(key: 53, modifiers: 0)] }
-    if isNeeded && isDictating, let cancel = state.cancelShortcut.flatMap(Shortcut.init) {
+    if isNeeded && !isDictating && state.choosing == nil { wanted = [Combination(key: 53, modifiers: 0)] }
+    if isNeeded && (isDictating || state.choosing != nil), let cancel = state.cancelShortcut.flatMap(Shortcut.init) {
       wanted = [Combination(key: cancel.key, modifiers: cancel.modifiers)]
       if cancel.modifiers == 0 {
         wanted += [optionKey, cmdKey, controlKey, shiftKey, optionKey | shiftKey, optionKey | controlKey].map { Combination(key: cancel.key, modifiers: UInt32($0)) }
@@ -240,6 +244,19 @@ final class Controller {
     escapes = wanted
     escapeKeys = []
     escapeKeys = wanted.compactMap { HotKey(key: $0.key, modifiers: $0.modifiers) { Controller.shared.escape() } }
+  }
+
+  /// Arrows, Return and numbers belong to the list that a click has opened, but only with the pointer over it, like Esc:
+  /// otherwise they would be missing where the user types. With held keys it is Rust that chooses.
+  private func takeListKeys(_ isWanted: Bool) {
+    listKeys = []
+    guard isWanted, model.state.choosing == nil else { return }
+    let actions: [(Int, () -> Void)] = [
+      (kVK_DownArrow, { [model] in model.mark(1) }), (kVK_UpArrow, { [model] in model.mark(-1) }), (kVK_Return, { [model] in model.chooseMarked() }),
+    ]
+    let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+    let numbers = digits.enumerated().map { index, key in (key, { [model] in model.chooseMarked(index) }) }
+    listKeys = (actions + numbers).compactMap { HotKey(key: UInt32($0.0), action: $0.1) }
   }
 
   private func escape() {
@@ -258,7 +275,7 @@ final class Controller {
 
   /// Only the window: the recording is saved all the same
   func close() {
-    if model.isChoosingTemplate { return model.isChoosingTemplate = false }
+    if model.isChoosingTemplate { return model.cancel() }
     isClosed = true
     isOpenIdle = false
     refresh()
@@ -279,6 +296,8 @@ final class Controller {
     fadeIn(panel)
     stage.classicFarewell = nil
     stage.isClassicShown = true
+    // The keys open the list together with the window
+    if model.isChoosingTemplate { makeRoom(true) }
   }
 
   private func hideClassic(_ farewell: WindowState?) {

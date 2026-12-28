@@ -4,16 +4,20 @@ Meetily can stay in the background and offer to record when a call starts. It wo
 
 ## Use
 
-1. Open **Settings > Recording** and turn on **Offer to record calls**. It is off by default.
+1. Open **Settings > Recording** and choose what happens **When a call starts**: nothing, which is the default, an offer, or a recording.
 2. Turn on **Open Meetily at login** if Meetily should always be ready. It starts without a window, with an icon in the menu bar.
 
-When a call starts, a card appears in the corner of the screen, also over a full-screen call:
+With **Offer to record**, a card appears in the corner of the screen, also over a full-screen call:
 
 - **Record** starts recording with your usual devices and model. The main window does not open.
 - **Not Now** hides the card until the next call. Without an answer it disappears after a minute.
 - **Never for ...** stops offers for that app. Undo it in the same settings.
 
-About 15 seconds after the call ends, the card asks whether to stop. Nothing stops by itself. After that everything works as with any other recording, including [speakers](SPEAKERS.md).
+About 15 seconds after the call ends, the card asks whether to stop. Nothing stops by itself.
+
+With **Record**, every call is recorded at once, and a card says so. About 15 seconds after the call ends, another card counts down from 9 and then stops the recording, unless you choose **Keep Recording** or the call goes on. Calls in apps with **Never for ...** are left out. Tell the others that you record: in many countries that is required.
+
+After that everything works as with any other recording, including [speakers](SPEAKERS.md).
 
 Closing the main window keeps Meetily running. Quit it from the menu bar icon.
 
@@ -24,7 +28,7 @@ In the same settings, both off until you switch them on. macOS then asks once wh
 - **Remind me of meetings**: a card a minute before a meeting begins. **Join and Record** opens the link of the call and starts recording. Without a link the button only records. There is no card while something is being recorded.
 - **Next meeting in the menu bar**: its name stands next to the icon from 15 minutes before until it ends, and the menu joins it.
 
-Meetily reads the calendars of the Calendar app every minute, also those of Google if they are added there. All-day events, cancelled and declined ones are left out. Nothing is stored or sent. Known links: Zoom, Google Meet, Teams, Webex, Whereby, Telemost, Jitsi, FaceTime, Slack, Kontur Talk, SberJazz, Discord.
+Meetily reads the calendars of the Calendar app every minute, also those of Google if they are added there. All-day events, cancelled and declined ones are left out. Nothing is stored or sent. The card and the menu name the site that the link opens. Only addresses of meetings count, not other pages of these sites. Known links: Zoom, Google Meet, Teams, Webex, Whereby, Telemost, Jitsi, FaceTime, Slack, Kontur Talk, SberJazz, Discord.
 
 ## What counts as a call
 

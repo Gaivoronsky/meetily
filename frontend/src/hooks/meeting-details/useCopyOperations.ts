@@ -7,6 +7,26 @@ import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 import { speakersOf, textWithSpeaker } from '@/lib/speakers';
 
+// Format timestamps as recording-relative [MM:SS] instead of wall-clock time
+const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
+  if (seconds === undefined) {
+    // For old transcripts without audio_start_time, use wall-clock time
+    return fallbackTimestamp;
+  }
+  const totalSecs = Math.floor(seconds);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return `[${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}]`;
+};
+
+async function loadAllTranscripts(meetingId: string): Promise<Transcript[]> {
+  const read = (limit: number) => invokeTauri<{ transcripts: Transcript[]; total_count: number }>(
+    'api_get_meeting_transcripts', { meetingId, limit, offset: 0 }
+  );
+  const { total_count } = await read(1);
+  return total_count === 0 ? [] : (await read(total_count)).transcripts;
+}
+
 interface UseCopyOperationsProps {
   meeting: any;
   transcripts: Transcript[];
@@ -26,37 +46,28 @@ export function useCopyOperations({
   // Helper function to fetch ALL transcripts for copying (not just paginated data)
   const fetchAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
     try {
-      console.log('📊 Fetching all transcripts for copying:', meetingId);
-
-      // First, get total count by fetching first page
-      const firstPage = await invokeTauri('api_get_meeting_transcripts', {
-        meetingId,
-        limit: 1,
-        offset: 0,
-      }) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
-
-      const totalCount = firstPage.total_count;
-      console.log(`📊 Total transcripts in database: ${totalCount}`);
-
-      if (totalCount === 0) {
-        return [];
-      }
-
-      // Fetch all transcripts in one call
-      const allData = await invokeTauri('api_get_meeting_transcripts', {
-        meetingId,
-        limit: totalCount,
-        offset: 0,
-      }) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
-
-      console.log(`✅ Fetched ${allData.transcripts.length} transcripts from database for copying`);
-      return allData.transcripts;
+      return await loadAllTranscripts(meetingId);
     } catch (error) {
       console.error('❌ Error fetching all transcripts:', error);
       toast.error('Failed to fetch transcripts for copying');
       return [];
     }
   }, []);
+
+  /** The summary as it is on the page, also with changes that are not saved yet */
+  const readSummary = useCallback(async (): Promise<string> => {
+    const edited = await blockNoteSummaryRef.current?.getMarkdown?.();
+    if (edited) return edited;
+    if (aiSummary && typeof aiSummary.markdown === 'string' && aiSummary.markdown) return aiSummary.markdown;
+    // Older summaries have sections
+    return Object.entries(aiSummary ?? {})
+      .filter(([key]) => !['markdown', 'summary_json', '_section_order', 'MeetingName'].includes(key))
+      .map(([, section]) => (section && typeof section === 'object' && 'title' in section && 'blocks' in section
+        ? `## ${section.title}\n\n${section.blocks.map((block: any) => `- ${block.content}`).join('\n')}`
+        : ''))
+      .filter((section) => section.trim())
+      .join('\n\n');
+  }, [aiSummary, blockNoteSummaryRef]);
 
   // Copy transcript to clipboard
   const handleCopyTranscript = useCallback(async () => {
@@ -72,18 +83,6 @@ export function useCopyOperations({
     }
 
     console.log(`✅ Copying ${allTranscripts.length} transcripts to clipboard`);
-
-    // Format timestamps as recording-relative [MM:SS] instead of wall-clock time
-    const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
-      if (seconds === undefined) {
-        // For old transcripts without audio_start_time, use wall-clock time
-        return fallbackTimestamp;
-      }
-      const totalSecs = Math.floor(seconds);
-      const mins = Math.floor(totalSecs / 60);
-      const secs = totalSecs % 60;
-      return `[${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}]`;
-    };
 
     const header = `# Transcript of the Meeting: ${meeting.id} - ${meetingTitle ?? meeting.title}\n\n`;
     const date = `## Date: ${new Date(meeting.created_at).toLocaleDateString()}\n\n`;
@@ -114,47 +113,7 @@ export function useCopyOperations({
       return;
     }
     try {
-      let summaryMarkdown = '';
-
-      console.log('🔍 Copy Summary - Starting...');
-
-      // Try to get markdown from BlockNote editor first
-      if (blockNoteSummaryRef.current?.getMarkdown) {
-        console.log('📝 Trying to get markdown from ref...');
-        summaryMarkdown = await blockNoteSummaryRef.current.getMarkdown();
-        console.log('📝 Got markdown from ref, length:', summaryMarkdown.length);
-      }
-
-      // Fallback: Check if aiSummary has markdown property
-      if (!summaryMarkdown && aiSummary && typeof aiSummary.markdown === 'string') {
-        console.log('📝 Using markdown from aiSummary');
-        summaryMarkdown = aiSummary.markdown;
-        console.log('📝 Markdown from aiSummary, length:', summaryMarkdown.length);
-      }
-
-      // Fallback: Check for legacy format
-      if (!summaryMarkdown && aiSummary) {
-        console.log('📝 Converting legacy format to markdown');
-        const sections = Object.entries(aiSummary)
-          .filter(([key]) => {
-            // Skip non-section keys
-            return key !== 'markdown' && key !== 'summary_json' && key !== '_section_order' && key !== 'MeetingName';
-          })
-          .map(([, section]) => {
-            if (section && typeof section === 'object' && 'title' in section && 'blocks' in section) {
-              const sectionTitle = `## ${section.title}\n\n`;
-              const sectionContent = section.blocks
-                .map((block: any) => `- ${block.content}`)
-                .join('\n');
-              return sectionTitle + sectionContent;
-            }
-            return '';
-          })
-          .filter(s => s.trim())
-          .join('\n\n');
-        summaryMarkdown = sections;
-        console.log('📝 Converted legacy format, length:', summaryMarkdown.length);
-      }
+      const summaryMarkdown = await readSummary();
 
       // If still no summary content, show message
       if (!summaryMarkdown.trim()) {
@@ -194,9 +153,30 @@ export function useCopyOperations({
       console.error('❌ Failed to copy summary:', error);
       toast.error("Failed to copy summary");
     }
-  }, [aiSummary, meetingTitle, meeting, blockNoteSummaryRef]);
+  }, [aiSummary, meetingTitle, meeting, readSummary]);
+
+  /** Summary and transcript in a file: for a dialog of the system, or for its menu of programs to share with */
+  const handleExport = useCallback(async (command: 'share_meeting' | 'save_meeting_file') => {
+    try {
+      // Not a file without the transcript, if it cannot be read
+      const all = await loadAllTranscripts(meeting.id);
+      const speakers = await speakersOf(meeting.id, all);
+      const summary = (await readSummary()).trim();
+      const parts = [
+        `# ${meetingTitle}`,
+        new Date(meeting.created_at).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }),
+        summary && `## Summary\n\n${summary}`,
+        all.length > 0 && `## Transcript\n\n${all.map((line) => `${formatTime(line.audio_start_time, line.timestamp)} ${textWithSpeaker(line, speakers)}`).join('\n\n')}`,
+      ];
+      const saved = await invokeTauri<string | null>(command, { title: meetingTitle, text: `${parts.filter(Boolean).join('\n\n')}\n` });
+      if (saved) toast.success('Saved', { description: saved });
+    } catch (error) {
+      toast.error('Could not export the meeting', { description: String(error) });
+    }
+  }, [readSummary, meeting, meetingTitle]);
 
   return {
+    handleExport,
     handleCopyTranscript,
     handleCopySummary,
   };

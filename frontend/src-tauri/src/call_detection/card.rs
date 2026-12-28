@@ -13,6 +13,11 @@ use tauri::AppHandle;
 
 const MARGIN: f64 = 16.0;
 const WIDTH: f64 = 340.0;
+pub const SECONDS_TO_STOP: u32 = 9;
+
+pub fn stopping_in(seconds: u32) -> String {
+    format!("The recording stops in {} {}.", seconds, if seconds == 1 { "second" } else { "seconds" })
+}
 
 #[derive(Debug, Clone)]
 pub enum Card {
@@ -22,6 +27,8 @@ pub enum Card {
     Starting(CallApp),
     Recording(CallApp),
     Ended(CallApp),
+    /// The recording stops by itself
+    Stopping(CallApp),
     /// With the reason
     Failed(CallApp, String),
 }
@@ -42,19 +49,21 @@ const ANSWERS: [Answer; 5] = [Answer::Record, Answer::Stop, Answer::Dismiss, Ans
 impl Card {
     pub fn call(&self) -> &CallApp {
         match self {
-            Self::Upcoming(call, _) | Self::Offer(call) | Self::Starting(call) | Self::Recording(call) | Self::Ended(call) | Self::Failed(call, _) => call,
+            Self::Upcoming(call, _) | Self::Offer(call) | Self::Starting(call) | Self::Recording(call) | Self::Ended(call) | Self::Stopping(call) | Self::Failed(call, _) => call,
         }
     }
 
-    fn texts(&self) -> (String, &str) {
+    fn texts(&self) -> (String, String) {
         let app = &self.call().name;
         match self {
-            Self::Upcoming(..) => (app.clone(), "It begins now. Record it with Meetily?"),
-            Self::Offer(_) => (format!("Call in {}", app), "Record and transcribe it with Meetily?"),
-            Self::Starting(_) => ("Starting to record...".into(), "Meetily"),
-            Self::Recording(_) => ("Recording".into(), "Stop it from the Meetily icon in the menu bar."),
-            Self::Ended(_) => (format!("The call in {} has ended", app), "Meetily is still recording."),
-            Self::Failed(_, reason) => ("The recording did not start".into(), reason),
+            Self::Upcoming(_, Some(link)) => (app.clone(), format!("It begins now at {}. Record it with Meetily?", crate::calendar::Meeting::site(link))),
+            Self::Upcoming(_, None) => (app.clone(), "It begins now. Record it with Meetily?".into()),
+            Self::Offer(_) => (format!("Call in {}", app), "Record and transcribe it with Meetily?".into()),
+            Self::Starting(_) => ("Starting to record...".into(), "Meetily".into()),
+            Self::Recording(_) => ("Recording".into(), "Stop it from the Meetily icon in the menu bar.".into()),
+            Self::Ended(_) => (format!("The call in {} has ended", app), "Meetily is still recording.".into()),
+            Self::Stopping(_) => (format!("The call in {} has ended", app), stopping_in(SECONDS_TO_STOP)),
+            Self::Failed(_, reason) => ("The recording did not start".into(), reason.clone()),
         }
     }
 
@@ -72,6 +81,7 @@ impl Card {
                 button("Record", Answer::Record),
             ],
             Self::Ended(_) => vec![button("Keep Recording", Answer::Dismiss), button("Stop and Save", Answer::Stop)],
+            Self::Stopping(_) => vec![button("Keep Recording", Answer::Dismiss), button("Stop Now", Answer::Stop)],
             Self::Failed(..) => vec![button("Close", Answer::Dismiss), button("Open Meetily", Answer::Open)],
             Self::Starting(_) | Self::Recording(_) => Vec::new(),
         }
@@ -109,6 +119,7 @@ impl ClickTarget {
 struct Shown {
     number: u64,
     panel: Retained<NSPanel>,
+    subtitle: Retained<NSTextField>,
     /// Buttons do not keep their target.
     _target: Retained<ClickTarget>,
 }
@@ -131,9 +142,9 @@ pub fn show(app: &AppHandle, card: Card, on_answer: impl Fn(Answer) + Send + 'st
         }
         let Some(mtm) = MainThreadMarker::new() else { return };
         let target = ClickTarget::new(mtm, Box::new(on_answer));
-        let panel = build(mtm, &card, &target);
+        let (panel, subtitle) = build(mtm, &card, &target);
         panel.orderFrontRegardless();
-        replace(Some(Shown { number, panel, _target: target }));
+        replace(Some(Shown { number, panel, subtitle, _target: target }));
     });
     number
 }
@@ -144,6 +155,17 @@ pub fn hide(app: &AppHandle) {
         if SHOWN_NUMBER.load(Ordering::SeqCst) == 0 {
             replace(None);
         }
+    });
+}
+
+/// Changes the second line of a card, as long as it is shown.
+pub fn tell(app: &AppHandle, number: u64, text: String) {
+    let _ = app.run_on_main_thread(move || {
+        SHOWN.with_borrow(|shown| {
+            if let Some(shown) = shown.as_ref().filter(|shown| shown.number == number) {
+                shown.subtitle.setStringValue(&NSString::from_str(&text));
+            }
+        })
     });
 }
 
@@ -188,13 +210,13 @@ fn app_icon(id: &str) -> Option<Retained<NSImage>> {
     Some(workspace.iconForFile(&path))
 }
 
-fn build(mtm: MainThreadMarker, card: &Card, target: &ClickTarget) -> Retained<NSPanel> {
+fn build(mtm: MainThreadMarker, card: &Card, target: &ClickTarget) -> (Retained<NSPanel>, Retained<NSTextField>) {
     let (horizontal, vertical) =
         (NSUserInterfaceLayoutOrientation::Horizontal, NSUserInterfaceLayoutOrientation::Vertical);
 
     let (title, subtitle) = card.texts();
     let title = label(mtm, &title, &NSFont::boldSystemFontOfSize(13.0), &NSColor::labelColor());
-    let subtitle = label(mtm, subtitle, &NSFont::systemFontOfSize(12.0), &NSColor::secondaryLabelColor());
+    let subtitle = label(mtm, &subtitle, &NSFont::systemFontOfSize(12.0), &NSColor::secondaryLabelColor());
     let texts = stack(mtm, &[&title, &subtitle], vertical, 2.0);
     texts.setAlignment(NSLayoutAttribute::Leading);
 
@@ -274,7 +296,7 @@ fn build(mtm: MainThreadMarker, card: &Card, target: &ClickTarget) -> Retained<N
     panel.setHasShadow(true);
     panel.setMovableByWindowBackground(true);
     panel.setContentView(Some(&background));
-    panel
+    (panel, subtitle)
 }
 
 /// Color the suggested button. A standard one would stay gray, because the panel is never active.

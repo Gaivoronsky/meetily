@@ -172,6 +172,7 @@ impl Controller {
             meeting: self.meetings,
             templates: &self.templates,
             template: &choices.template,
+            choosing: None,
             classic_position: self.settings.classic_position,
             mini_position: self.settings.mini_position,
         });
@@ -220,6 +221,7 @@ impl Controller {
             meeting: self.meetings,
             templates: &dictation.modes,
             template: &dictation.mode,
+            choosing: dictation.choosing.as_deref(),
             classic_position: self.settings.classic_position,
             mini_position: self.settings.mini_position,
         });
@@ -340,6 +342,7 @@ impl Controller {
                 Request::Cancel => return send(Message::Cancel),
                 Request::Dismiss => return send(Message::Dismiss),
                 Request::Copy => return send(Message::CopyText),
+                Request::StopChoosing => return send(Message::StopChoosing),
                 Request::Template { value } => return send(Message::ChooseMode(value)),
                 Request::Start | Request::Pause | Request::Resume => return,
                 _ => {}
@@ -347,8 +350,8 @@ impl Controller {
         }
         match request {
             Request::Start => self.handle(Event::StartRequested).await,
-            // Only a dictation has a text
-            Request::Copy => {}
+            // Only a dictation has a text and modes
+            Request::Copy | Request::StopChoosing => {}
             Request::Stop => {
                 if matches!(self.state.phase(), Phase::Recording | Phase::Paused) {
                     crate::tray::stop_recording(&self.app);

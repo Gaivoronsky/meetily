@@ -12,10 +12,11 @@ import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryToolbar } from '@/components/MeetingDetails/SummaryToolbar';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
 import { ChatPanel } from '@/components/MeetingDetails/ChatPanel';
+import { NotesPanel } from '@/components/MeetingDetails/NotesPanel';
 import { CLAUDE_CODE_MODELS } from '@/components/ClaudeCodeStatus';
 import { MeetingDetailsSplitView, type MeetingDetailsTab } from '@/components/MeetingDetails/MeetingDetailsSplitView';
 import { ModelConfig } from '@/components/ModelSettingsModal';
-import { hasVisibleSummaryContent } from '@/lib/summary-content';
+import { hasVisibleSummaryContent, parseSummaryContent } from '@/lib/summary-content';
 
 // Custom hooks
 import { useMeetingData } from '@/hooks/meeting-details/useMeetingData';
@@ -249,6 +250,7 @@ export default function PageContent({
           folderPath={meeting.folder_path}
           hasTranscript={totalCount > 0}
           onCopyTranscript={copyTranscript}
+          onExport={copyOperations.handleExport}
           onOpenFolder={meetingOperations.handleOpenMeetingFolder}
           onRefetchTranscripts={onRefetchTranscripts}
         />
@@ -299,6 +301,8 @@ export default function PageContent({
             isSaving={meetingData.isSaving}
             onSave={meetingData.saveAllChanges}
             onCopy={copyOperations.handleCopySummary}
+            summaryVersion={meetingData.summaryVersion}
+            onRestore={(summary) => meetingData.setAiSummary(parseSummaryContent(summary))}
           />
         }
         summary={
@@ -328,6 +332,7 @@ export default function PageContent({
             isOpen={activeTab === 'chat'}
           />
         }
+        notes={<NotesPanel meetingId={meeting.id} />}
         transcriptToolbar={
           <Button
             variant="ghost"

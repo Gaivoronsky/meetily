@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import { SummaryContextField } from './SummaryContextField';
 import { SummaryLanguageMenu } from './SummaryLanguageMenu';
 import { SummaryModelMenu } from './SummaryModelMenu';
+import { SummaryVersionsMenu } from './SummaryVersionsMenu';
 import { ToolbarLabel } from './ToolbarLabel';
 
 interface SummaryToolbarProps {
@@ -49,6 +50,9 @@ interface SummaryToolbarProps {
   isSaving: boolean;
   onSave: () => Promise<void>;
   onCopy: () => Promise<void>;
+  /** Counts the summaries that were shown */
+  summaryVersion: number;
+  onRestore: (summary: unknown) => void;
 }
 
 /** Everything about the summary, in the same row as the tabs. */
@@ -76,6 +80,8 @@ export function SummaryToolbar({
   isSaving,
   onSave,
   onCopy,
+  summaryVersion,
+  onRestore,
 }: SummaryToolbarProps) {
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
 
@@ -116,6 +122,7 @@ export function SummaryToolbar({
           <Copy />
         </Button>
       )}
+      {canEdit && <SummaryVersionsMenu meetingId={meetingId} revision={summaryVersion} isDirty={isDirty} onRestore={onRestore} />}
 
       {hasTranscript && (
         <>

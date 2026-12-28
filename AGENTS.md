@@ -61,6 +61,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |
 | TinyASR models, languages, and inference (GPL dependency) | [tinyasr_engine/](frontend/src-tauri/src/tinyasr_engine/), [TINYASR.md](docs/TINYASR.md) |
 | Speakers of saved meetings | [diarization/](frontend/src-tauri/src/diarization/), [SPEAKERS.md](docs/SPEAKERS.md) |
+| Continuing, sharing, notes and earlier summaries of finished meetings | [join.rs](frontend/src-tauri/src/audio/join.rs), [export.rs](frontend/src-tauri/src/export.rs), [MEETINGS.md](docs/MEETINGS.md) |
 | Offers to record calls (macOS) | [call_detection/](frontend/src-tauri/src/call_detection/), [CALLS.md](docs/CALLS.md) |
 | Window that shows and controls a recording (macOS) | [recording_window/](frontend/src-tauri/src/recording_window/), [recording-window/](frontend/src-tauri/recording-window/) in Swift, [RECORDING_WINDOW.md](docs/RECORDING_WINDOW.md) |
 | Dictation into other programs (macOS) | [dictation/](frontend/src-tauri/src/dictation/), [DICTATION.md](docs/DICTATION.md) |

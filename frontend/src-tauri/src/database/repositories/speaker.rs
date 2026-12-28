@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 pub struct MeetingSpeaker {
@@ -98,14 +99,78 @@ impl SpeakersRepository {
         transaction.commit().await
     }
 
-    /// Forget the names of a meeting: after a new transcription the keys mean other people.
-    pub async fn clear_names(connection: &mut SqliteConnection, meeting_id: &str) -> Result<(), sqlx::Error> {
+    /// Who spoke when. To be read before a new transcription, for `carry_names`.
+    pub async fn spoken(connection: &mut SqliteConnection, meeting_id: &str) -> Result<Vec<Spoken>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT t.speaker AS key, s.display_name AS name, t.audio_start_time AS start, t.audio_end_time AS end
+             FROM transcripts t
+             LEFT JOIN meeting_speakers s ON s.meeting_id = t.meeting_id AND s.speaker_key = t.speaker
+             WHERE t.meeting_id = ? AND t.speaker IS NOT NULL AND t.audio_start_time IS NOT NULL AND t.audio_end_time IS NOT NULL",
+        )
+        .bind(meeting_id)
+        .fetch_all(connection)
+        .await
+    }
+
+    /// After a new transcription the keys mean other people. Whoever spoke at the same times as before keeps the name.
+    pub async fn carry_names(
+        connection: &mut SqliteConnection,
+        meeting_id: &str,
+        before: &[Spoken],
+    ) -> Result<(), sqlx::Error> {
         sqlx::query("DELETE FROM meeting_speakers WHERE meeting_id = ?")
             .bind(meeting_id)
-            .execute(connection)
+            .execute(&mut *connection)
             .await?;
+        let now = Self::spoken(connection, meeting_id).await?;
+        for (key, name) in names_for(before, &now) {
+            sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name) VALUES (?, ?, ?)")
+                .bind(meeting_id)
+                .bind(key)
+                .bind(name)
+                .execute(&mut *connection)
+                .await?;
+        }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Spoken {
+    key: String,
+    name: Option<String>,
+    start: f64,
+    end: f64,
+}
+
+/// Part of what somebody said before that has to be found again
+const ENOUGH: f64 = 0.3;
+
+/// A name goes on to the one speaker who took over most of its time, and only if nobody else took more of that speaker.
+/// One wrong name is worse than a missing one: someone new can have a second of an old remark.
+fn names_for<'a>(before: &'a [Spoken], now: &'a [Spoken]) -> BTreeMap<&'a str, &'a str> {
+    let mut shared: BTreeMap<(&str, &str), f64> = BTreeMap::new();
+    for new in now {
+        for old in before {
+            let seconds = new.end.min(old.end) - new.start.max(old.start);
+            if seconds > 0.0 {
+                *shared.entry((&old.key, &new.key)).or_default() += seconds;
+            }
+        }
+    }
+    let longest = |matches: &dyn Fn(&(&str, &str)) -> bool| {
+        shared.iter().filter(|(pair, _)| matches(pair)).max_by(|a, b| a.1.total_cmp(b.1)).map(|(pair, _)| *pair)
+    };
+    let mut names = BTreeMap::new();
+    for (pair @ (old, new), seconds) in &shared {
+        let said: f64 = before.iter().filter(|spoken| spoken.key == *old).map(|spoken| spoken.end - spoken.start).sum();
+        let is_match = longest(&|(known, _)| known == old) == Some(*pair) && longest(&|(_, known)| known == new) == Some(*pair);
+        let name = before.iter().find(|spoken| spoken.key == *old).and_then(|spoken| spoken.name.as_deref());
+        if let (true, Some(name)) = (is_match && *seconds >= said * ENOUGH, name) {
+            names.insert(*new, name);
+        }
+    }
+    names
 }
 
 #[cfg(test)]
@@ -185,12 +250,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn names_disappear_with_the_meeting_and_a_new_transcription() {
+    async fn a_new_transcription_keeps_the_names_of_those_who_speak_at_the_same_times() {
         let pool = meeting().await;
+        sqlx::query("UPDATE transcripts SET audio_end_time = audio_start_time + duration").execute(&pool).await.unwrap();
+        // At 0-5 and 20-22, and at 40-44. The one at 10-13 has no name.
         SpeakersRepository::rename(&pool, "m", "spk_0", "Anna").await.unwrap();
-        SpeakersRepository::clear_names(&mut *pool.acquire().await.unwrap(), "m").await.unwrap();
-        assert_eq!(labels(&pool).await[0].0, "Speaker 1");
+        SpeakersRepository::rename(&pool, "m", "spk_2", "Boris").await.unwrap();
+        let mut connection = pool.acquire().await.unwrap();
+        let before = SpeakersRepository::spoken(&mut connection, "m").await.unwrap();
+        sqlx::query("DELETE FROM transcripts").execute(&mut *connection).await.unwrap();
+        // The keys are in another order, the borders are a little different, and there is someone new at the end
+        for (i, (speaker, start, end)) in
+            [("spk_1", 0.2, 5.3), ("spk_0", 9.8, 13.0), ("spk_1", 20.0, 21.5), ("spk_2", 21.5, 22.0), ("spk_2", 40.0, 44.0), ("spk_3", 50.0, 90.0)]
+                .into_iter()
+                .enumerate()
+        {
+            sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker) VALUES (?, 'm', 'text', '', ?, ?, 1, ?)")
+                .bind(i.to_string()).bind(start).bind(end).bind(speaker).execute(&mut *connection).await.unwrap();
+        }
+        SpeakersRepository::carry_names(&mut connection, "m", &before).await.unwrap();
+        drop(connection);
+        let names: Vec<String> = labels(&pool).await.into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["Anna", "Speaker 1", "Boris", "Speaker 4"]);
+    }
 
+    #[test]
+    fn someone_new_does_not_get_a_name() {
+        let spoken = |key: &str, name: Option<&str>, start: f64, end: f64| Spoken { key: key.into(), name: name.map(str::to_string), start, end };
+        let before = [spoken("spk_0", Some("Anna"), 0.0, 60.0), spoken("spk_1", Some("Boris"), 60.0, 90.0), spoken("spk_2", None, 90.0, 95.0)];
+        // The new one speaks after the end of the old part, but also got a moment of Anna
+        let now = [
+            spoken("spk_0", None, 0.0, 30.0), spoken("spk_1", None, 30.0, 30.6), spoken("spk_0", None, 30.6, 60.0),
+            spoken("spk_2", None, 60.0, 90.0), spoken("spk_1", None, 100.0, 1300.0),
+        ];
+        assert_eq!(names_for(&before, &now), BTreeMap::from([("spk_0", "Anna"), ("spk_2", "Boris")]));
+        // Of Anna only a little is left, and the rest is somebody without a name
+        let now = [spoken("spk_0", None, 0.0, 10.0)];
+        assert!(names_for(&before, &now).is_empty());
+        // Both are one now: the one who said more
+        let now = [spoken("spk_0", None, 0.0, 90.0)];
+        assert_eq!(names_for(&before, &now), BTreeMap::from([("spk_0", "Anna")]));
+    }
+
+    #[tokio::test]
+    async fn names_disappear_with_the_meeting() {
+        let pool = meeting().await;
         SpeakersRepository::rename(&pool, "m", "spk_0", "Anna").await.unwrap();
         crate::database::repositories::meeting::MeetingsRepository::delete_meeting(&pool, "m").await.unwrap();
         let left: (i64,) =

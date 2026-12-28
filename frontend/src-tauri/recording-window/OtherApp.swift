@@ -295,6 +295,11 @@ public func dictationCopiedText() -> UnsafeMutablePointer<CChar>? {
 @_cdecl("dictation_is_shift_down")
 public func dictationIsShiftDown() -> Bool { CGEventSource.flagsState(.combinedSessionState).contains(.maskShift) }
 
+@_cdecl("dictation_are_modifiers_down")
+public func dictationAreModifiersDown() -> Bool {
+  !CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: [.maskCommand, .maskAlternate, .maskControl, .maskShift])
+}
+
 /// Only copy
 @_cdecl("dictation_copy")
 public func dictationCopy(_ text: UnsafePointer<CChar>, _ isTransient: Bool) {

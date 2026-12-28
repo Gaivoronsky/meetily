@@ -9,7 +9,8 @@ use super::segments::{self, Segment};
 use super::settings::Settings;
 use super::vocabulary::Vocabulary;
 use super::capture::{Recorded, SafeCopy};
-use super::{capture, speech, text, Outcome, IN_BACKGROUND};
+use super::categories::{self, Category};
+use super::{capture, modes, speech, text, Outcome, IN_BACKGROUND};
 use crate::audio::decoder::decode_audio_file;
 use crate::state::AppState;
 use crate::summary::{claude_code, saved_model};
@@ -414,7 +415,7 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
     // nobody but the user runs it as a command, or sends it to an agent.
     let has_others_words = mode.system_sound || prompt::needs_model(mode) && mode.context.any();
     let is_risky = (prompt::needs_model(mode) || mode.system_sound)
-        && (is_terminal || is_for_code(&target) && (has_others_words || !is_chat(&target)));
+        && (is_terminal || is_for_code(&target) && (has_others_words || !is_chat(&target)) || has_others_words && has_agents(&target));
     // An editor that tells what the cursor is in would also tell that it is a terminal
     let is_flat = is_terminal || is_risky && (settings.types_text || target.field != Field::Text);
     let way = |keeps_clipboard| macos::Way {
@@ -489,6 +490,17 @@ fn is_for_code(target: &Target) -> bool {
     target.is_for_code || target.app_id.as_ref().is_none_or(|id| EDITORS.iter().any(|editor| id.to_lowercase().starts_with(editor)))
 }
 
+/// A message there can be an order to an agent, also on a page in a browser.
+fn has_agents(target: &Target) -> bool {
+    let of_site = target.url.as_deref().and_then(modes::host).and_then(|host| categories::of_site(&host));
+    let of_app = target.app_id.as_deref().and_then(categories::of_app);
+    // A page that does not tell its address can be one of them
+    if of_app == Some(Category::Browser) && target.url.is_none() {
+        return true;
+    }
+    [of_site, of_app].into_iter().flatten().any(|category| matches!(category, Category::Assistants | Category::Code | Category::Terminal))
+}
+
 /// They call themselves tools for developers. What is written there is a message, but it can be one to an agent.
 fn is_chat(target: &Target) -> bool {
     matches!(target.app_id.as_deref(), Some("com.anthropic.claudefordesktop" | "com.openai.chat"))
@@ -540,6 +552,10 @@ mod tests {
         assert!(!is_for_code(&target(Some("com.tinyspeck.slackmacgap"))));
         assert!(is_for_code(&Target { is_for_code: true, ..target(Some("org.example.shell")) }));
         assert!(is_terminal(&Target { is_terminal: true, ..target(Some("com.microsoft.VSCode")) }));
+        let page = |url: &str| Target { url: Some(url.into()), ..target(Some("com.google.Chrome")) };
+        assert!(has_agents(&page("https://claude.ai/new")) && has_agents(&page("https://www.chatgpt.com/")) && has_agents(&target(Some("com.anthropic.claudefordesktop"))));
+        assert!(has_agents(&target(Some("com.google.Chrome"))));
+        assert!(!has_agents(&page("https://app.slack.com/client")) && !has_agents(&target(Some("ru.keepcoder.Telegram"))));
     }
 
     #[test]

@@ -6,6 +6,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingState, RecordingStatus } from '@/contexts/RecordingStateContext';
 import { recordingService } from '@/services/recordingService';
 import Analytics from '@/lib/analytics';
+import { forgetWanted } from '@/lib/continueMeeting';
 import { showRecordingNotification } from '@/lib/recordingNotification';
 import {
   getProviderCommands,
@@ -175,6 +176,7 @@ export function useRecordingStart(
       await showRecordingNotification();
     } catch (error) {
       console.error('Failed to start recording:', error);
+      forgetWanted();
       const errorMsg = error instanceof Error ? error.message : String(error);
 
       // A racing second start that lost to a live recording must not clobber
@@ -265,6 +267,7 @@ export function useRecordingStart(
             await showRecordingNotification();
           } catch (error) {
             console.error('Failed to auto-start recording:', error);
+            forgetWanted();
             const errorMsg = error instanceof Error ? error.message : String(error);
             if (errorMsg.includes('already in progress')) {
               // Benign race — another start won and is live; skip ERROR/alert.

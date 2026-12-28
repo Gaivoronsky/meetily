@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Copy, Ellipsis, FolderOpen, RefreshCw, Trash2, Users } from 'lucide-react';
+import { Copy, Ellipsis, FileDown, FolderOpen, Mic, RefreshCw, Share, Trash2, Users } from 'lucide-react';
 import { useMeetingActions } from '@/components/Meetings/useMeetingActions';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,9 +10,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useConfig } from '@/contexts/ConfigContext';
+import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import { useSpeakerJob } from '@/contexts/SpeakerQueueContext';
+import { usePlatform } from '@/hooks/usePlatform';
 import Analytics from '@/lib/analytics';
+import { wantToContinue } from '@/lib/continueMeeting';
 import { RetranscribeDialog } from './RetranscribeDialog';
 
 interface MeetingActionsProps {
@@ -21,6 +25,7 @@ interface MeetingActionsProps {
   folderPath?: string | null;
   hasTranscript: boolean;
   onCopyTranscript: () => void;
+  onExport: (command: 'share_meeting' | 'save_meeting_file') => Promise<void>;
   onOpenFolder: () => Promise<void>;
   onRefetchTranscripts: () => Promise<void>;
 }
@@ -32,12 +37,17 @@ export function MeetingActions({
   folderPath,
   hasTranscript,
   onCopyTranscript,
+  onExport,
   onOpenFolder,
   onRefetchTranscripts,
 }: MeetingActionsProps) {
   const { betaFeatures } = useConfig();
   const waitsForSpeakers = useSpeakerJob(meetingId) !== null;
   const { startDelete, dialogs } = useMeetingActions();
+  const { handleRecordingToggle } = useSidebar();
+  const { status } = useRecordingState();
+  const canRecord = status === RecordingStatus.IDLE || status === RecordingStatus.ERROR;
+  const isMac = usePlatform() === 'macos';
   const [isRetranscribing, setIsRetranscribing] = useState(false);
   const [withSpeakers, setWithSpeakers] = useState(false);
 
@@ -58,6 +68,14 @@ export function MeetingActions({
           {/* Also next to the transcript, which can be hidden */}
           <DropdownMenuItem disabled={!hasTranscript} onClick={onCopyTranscript}>
             <Copy /> Copy transcript
+          </DropdownMenuItem>
+          {isMac && <DropdownMenuItem disabled={!hasTranscript} onClick={() => void onExport('share_meeting')}><Share /> Share...</DropdownMenuItem>}
+          <DropdownMenuItem disabled={!hasTranscript} onClick={() => void onExport('save_meeting_file')}><FileDown /> Save as Markdown...</DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!canRecord || waitsForSpeakers} title="The new part is added to this meeting when you stop"
+            onClick={() => { wantToContinue({ id: meetingId, title }); handleRecordingToggle(); }}
+          >
+            <Mic /> Continue recording
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => {

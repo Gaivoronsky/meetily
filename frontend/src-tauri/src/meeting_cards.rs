@@ -23,7 +23,7 @@ pub struct MeetingCard {
 }
 
 /// The first sentence or two of a summary, without headings and Markdown marks.
-fn excerpt(markdown: &str) -> Option<String> {
+pub(crate) fn excerpt(markdown: &str) -> Option<String> {
     let line = markdown.lines().map(str::trim).find(|line| {
         let is_heading = line.starts_with('#') || (line.starts_with("**") && line.ends_with("**"));
         !is_heading && line.chars().any(char::is_alphanumeric) && !line.starts_with('|')

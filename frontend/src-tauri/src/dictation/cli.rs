@@ -2,6 +2,7 @@
 
 use super::history::{self, Dictation, PENDING};
 use super::modes::Modes;
+use super::text;
 use super::vocabulary::{Entry, Vocabulary};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -13,13 +14,16 @@ use std::path::Path;
 pub struct Line {
     #[serde(flatten)]
     dictation: Dictation,
-    #[serde(skip)]
-    pub app_name: Option<String>,
 }
 
 impl Line {
-    pub fn text(&self) -> &str {
-        self.dictation.result.as_deref().unwrap_or(&self.dictation.raw_text)
+    /// Without what a terminal would obey
+    pub fn text(&self) -> String {
+        text::printable(self.dictation.result.as_deref().unwrap_or(&self.dictation.raw_text))
+    }
+
+    pub fn place(&self) -> String {
+        text::one_line(&text::printable(self.dictation.app_name.as_deref().unwrap_or("-")))
     }
 
     /// Where the user is
@@ -41,7 +45,7 @@ async fn open(data_dir: &Path) -> Result<SqlitePool> {
 
 pub async fn list(data_dir: &Path, query: &str, count: i64) -> Result<Vec<Line>> {
     let found = history::list(&open(data_dir).await?, query, count.clamp(1, 100_000), 0).await?;
-    Ok(found.into_iter().map(|dictation| Line { app_name: dictation.app_name.clone(), dictation }).collect())
+    Ok(found.into_iter().map(|dictation| Line { dictation }).collect())
 }
 
 pub async fn stats(data_dir: &Path) -> Result<String> {
@@ -55,8 +59,8 @@ pub async fn finished_file(data_dir: &Path, name: &str, started: &str) -> Result
     let latest = history::list(&open(data_dir).await?, "", 20, 0).await?;
     let own = latest.into_iter().find(|d| d.app_name.as_deref() == Some(name) && d.app_id.is_none() && d.created_at.as_str() >= started);
     Ok(own.filter(|dictation| dictation.error.as_deref() != Some(PENDING)).map(|dictation| match dictation.error {
-        Some(error) if dictation.raw_text.is_empty() => Err(error),
-        _ => Ok(dictation.result.unwrap_or(dictation.raw_text)),
+        Some(error) if dictation.raw_text.is_empty() => Err(text::printable(&error)),
+        _ => Ok(text::printable(dictation.result.as_ref().unwrap_or(&dictation.raw_text))),
     }))
 }
 
@@ -68,7 +72,7 @@ pub fn modes(data_dir: &Path) -> Result<Vec<(String, String, bool)>> {
 }
 
 pub fn words(data_dir: &Path) -> Result<Vec<String>> {
-    let line = |entry: Entry| entry.replacement.map_or(entry.word.clone(), |text| format!("{} -> {text}", entry.word));
+    let line = |entry: Entry| text::one_line(&text::printable(&entry.replacement.map_or(entry.word.clone(), |text| format!("{} -> {text}", entry.word))));
     Ok(Vocabulary::load(data_dir)?.0.into_iter().map(line).collect())
 }
 

@@ -35,7 +35,7 @@ const onTabChange = mock((_tab: MeetingDetailsTab) => {});
 const element = (width: number, activeTab: MeetingDetailsTab, isTranscriptOpen = true) => (
   <MeetingDetailsSplitView
     width={width} isWide={width >= 760} isTranscriptOpen={isTranscriptOpen} activeTab={activeTab} onTabChange={onTabChange}
-    summary={<Part name="summary" />} summaryToolbar={null} chat={<Part name="chat" />}
+    summary={<Part name="summary" />} summaryToolbar={null} chat={<Part name="chat" />} notes={<Part name="notes" />}
     transcript={<Part name="transcript" />} transcriptToolbar={<nav />}
   />
 );
@@ -55,16 +55,16 @@ const press = (key: string) => act(async () => { separator().props.onKeyDown({ k
 
 test('a wide page shows the transcript next to a tab, a narrow one makes it a tab, and nothing is mounted again', async () => {
   await show(900, 'transcript');
-  expect(tabs()).toEqual(['Summary*', 'Chat']);
+  expect(tabs()).toEqual(['Summary*', 'Chat', 'Notes']);
   expect(shown()).toEqual(['summary', 'transcript']);
   await show(900, 'chat');
   expect(shown()).toEqual(['chat', 'transcript']);
   await show(900, 'chat', false);
   expect(shown()).toEqual(['chat']);
   await show(660, 'transcript', false);
-  expect(tabs()).toEqual(['Summary', 'Chat', 'Transcript*']);
+  expect(tabs()).toEqual(['Summary', 'Chat', 'Notes', 'Transcript*']);
   expect(shown()).toEqual(['transcript']);
-  expect(mounts).toBe(3);
+  expect(mounts).toBe(4);
 });
 
 test('the buttons of the transcript are there once whenever it is shown', async () => {

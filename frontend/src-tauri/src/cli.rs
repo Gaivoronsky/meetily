@@ -3,7 +3,9 @@
 //! It reads the files of the app and works without it. What needs the microphone or changes the mode goes to the
 //! app as a link, which it follows only if the user allows links.
 
+use crate::claude::meetings::{self, Meeting, Period};
 use crate::dictation::cli as dictation;
+use crate::dictation::text::{one_line, printable};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,6 +26,8 @@ Usage: meetily <command>
   words                        The vocabulary
   words add <word> [text]      Add a spelling, or what is written instead of a word
   words remove <word>
+  meetings [count]             The last meetings, newest first
+  meeting [number or id]       Summary and transcript of a meeting. 1 is the last one
   transcribe <file>            Write down a sound or a video in the active mode
 
 These need “Let links control dictation” in the settings:
@@ -48,6 +52,10 @@ pub fn run(args: &[String]) -> Result<()> {
         ["words", "add", word] => dictation::add_word(&app.data_dir, word, None)?,
         ["words", "add", word, text @ ..] => dictation::add_word(&app.data_dir, word, Some(text.join(" ")))?,
         ["words", "remove", word] => dictation::remove_word(&app.data_dir, word)?,
+        ["meetings"] => runtime.block_on(meetings(&app.data_dir, 20))?,
+        ["meetings", count] => runtime.block_on(meetings(&app.data_dir, count.parse().context("The count is not a number")?))?,
+        ["meeting"] => println!("{}", runtime.block_on(meeting(&app.data_dir, "1"))?),
+        ["meeting", which] => println!("{}", runtime.block_on(meeting(&app.data_dir, which))?),
         ["record"] => app.open("meetily://record".as_ref())?,
         ["start"] => app.open("meetily://record/start".as_ref())?,
         ["stop"] => app.open("meetily://record/stop".as_ref())?,
@@ -70,9 +78,34 @@ fn print(found: Vec<dictation::Line>, is_json: bool) -> Result<()> {
         return Ok(());
     }
     for line in found {
-        println!("{}  {}\n{}\n", line.time(), line.app_name.as_deref().unwrap_or("-"), line.text());
+        println!("{}  {}\n{}\n", line.time(), line.place(), line.text());
     }
     Ok(())
+}
+
+async fn meetings(data_dir: &Path, count: usize) -> Result<()> {
+    let found = meetings::list(&mut meetings::open(data_dir).await?, Period::default()).await?;
+    for (index, meeting) in found.iter().take(count).enumerate() {
+        println!("{:>3}  {}", index + 1, one_line(&printable(&meeting.describe())));
+    }
+    Ok(())
+}
+
+/// In Markdown
+async fn meeting(data_dir: &Path, which: &str) -> Result<String> {
+    let mut db = meetings::open(data_dir).await?;
+    let found = meetings::list(&mut db, Period::default()).await?;
+    let is_wanted = |index: usize, meeting: &Meeting| meeting.id == which || which.parse() == Ok(index + 1);
+    let (_, meeting) = found.iter().enumerate().find(|(index, meeting)| is_wanted(*index, meeting)).context("There is no such meeting")?;
+    let mut text = format!("# {}\n\n{}\n", one_line(&meeting.title), meeting.describe());
+    if let Some(summary) = meetings::summary(&mut db, &meeting.id).await? {
+        text += &format!("\n## Summary\n\n{summary}\n");
+    }
+    text += "\n## Transcript\n";
+    for line in meetings::lines(&mut db, &meeting.id).await? {
+        text += &format!("\n{}\n", meeting.format_line(&line));
+    }
+    Ok(printable(text.trim_end()))
 }
 
 /// The app writes it, so that there is only one model in the memory.
@@ -173,6 +206,16 @@ pub async fn set_command_line_tool(installed: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_meeting_is_found_by_its_place_and_its_id() {
+        let dir = meetings::tests::sample().await;
+        let last = meeting(dir.path(), "1").await.unwrap();
+        assert_eq!(last, meeting(dir.path(), "new").await.unwrap());
+        let first = meeting(dir.path(), "2").await.unwrap();
+        assert!(first.starts_with("# Планирование релиза\n") && first.contains("\n[01:05] Speaker 2: Я думаю"), "{first}");
+        assert!(meeting(dir.path(), "3").await.is_err() && meeting(dir.path(), "0").await.is_err());
+    }
 
     #[test]
     fn the_app_knows_its_name() {

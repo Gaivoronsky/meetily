@@ -12,6 +12,8 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 import { speakerJobFor } from '@/lib/speakerQueue';
 import Analytics from '@/lib/analytics';
+import { takeContinued } from '@/lib/continueMeeting';
+import { saveRecordingNotes } from '@/lib/recordingNotes';
 import { errorText } from '@/lib/utils';
 import {
   applyPinnedSummaryLanguageToMeeting,
@@ -275,7 +277,7 @@ export function useRecordingStop(
             folderPath
           );
 
-          const meetingId = responseData.meeting_id;
+          let meetingId = responseData.meeting_id;
           if (!meetingId) {
             console.error('No meeting_id in response:', responseData);
             throw new Error('No meeting ID received from save operation');
@@ -312,6 +314,37 @@ export function useRecordingStop(
           // Mark meeting as saved in IndexedDB (for recovery system)
           await markMeetingAsSaved();
 
+          try {
+            await saveRecordingNotes(meetingId);
+          } catch (error) {
+            toast.warning('Your notes are not in the meeting', { description: `They are kept until the next recording. ${errorText(error)}` });
+          }
+
+          let title = savedMeetingName || meetingTitle || 'New Meeting';
+          let folder = folderPath;
+          let note = `${freshTranscripts.length} transcript ${freshTranscripts.length === 1 ? 'segment' : 'segments'}`;
+          let isJoined = false;
+          const continued = takeContinued();
+          if (continued) {
+            setStatus(RecordingStatus.SAVING, 'Joining the recordings...');
+            try {
+              const joined = await invoke<{ title: string; folder_path: string | null; has_summary: boolean }>(
+                'join_meetings', { meeting: continued.id, added: meetingId }
+              );
+              meetingId = continued.id;
+              isJoined = true;
+              title = joined.title;
+              folder = joined.folder_path;
+              note = `Added to “${title}”`;
+              // It can have changes by hand, so it is not written anew without being asked
+              if (joined.has_summary) {
+                toast.info('The summary is about the first part only', { description: 'Generate it again to include the new part.', duration: 15000 });
+              }
+            } catch (error) {
+              toast.warning('The new part is a meeting of its own', { description: errorText(error) });
+            }
+          }
+
           // Clean up session storage
           sessionStorage.removeItem('last_recording_folder_path');
           sessionStorage.removeItem('last_recording_meeting_name');
@@ -332,15 +365,13 @@ export function useRecordingStop(
             }
           } catch (error) {
             console.warn('Could not fetch meeting details, using ID only:', error);
-            setCurrentMeeting({ id: meetingId, title: savedMeetingName || meetingTitle || 'New Meeting' });
+            setCurrentMeeting({ id: meetingId, title });
           }
 
           // Before the meeting page opens, so that an automatic summary waits for the speakers
-          if (folderPath && freshTranscripts.length > 0) {
+          if (folder && freshTranscripts.length > 0) {
             try {
-              await identifySpeakersRef.current?.(
-                meetingId, savedMeetingName || meetingTitle || 'New Meeting', folderPath
-              );
+              await identifySpeakersRef.current?.(meetingId, title, folder);
             } catch (error) {
               console.error('Failed to schedule speaker identification:', error);
             }
@@ -351,7 +382,7 @@ export function useRecordingStop(
 
           // Show success toast with navigation option
           const savedMessage = toast.success('Recording saved', {
-            description: `${freshTranscripts.length} transcript ${freshTranscripts.length === 1 ? 'segment' : 'segments'}`,
+            description: note,
             action: {
               label: 'View meeting',
               onClick: () => {
@@ -371,6 +402,8 @@ export function useRecordingStop(
               toast.dismiss(savedMessage);
               Analytics.trackPageView('meeting_details');
             }
+            // It may have been open all the time. After the navigation, so that an automatic summary is written.
+            if (isJoined) window.dispatchEvent(new Event('meeting-continued'));
             clearTranscripts();
 
             // Reset to IDLE after navigation

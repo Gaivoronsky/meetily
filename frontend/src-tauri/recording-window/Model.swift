@@ -49,6 +49,8 @@ struct WindowState: Decodable, Equatable {
   var meeting = 0
   var templates: [Template] = []
   var template = ""
+  /// The list is open, and this one is marked, because the keys for the next one are held
+  var choosing: String?
   var classicPosition: Place?
   var miniPosition: Place?
 }
@@ -62,6 +64,8 @@ final class Model: ObservableObject {
   /// "Discard this recording?"
   @Published var isAskingToDiscard = false
   @Published var isChoosingTemplate = false
+  /// In the list that a click has opened, by the arrow keys
+  @Published var markedTemplate: String?
   /// When the time began to count, for a redraw at every full second
   @Published private(set) var startedAt = Date()
   /// The same as a time that stands still while the Mac sleeps, as the time of the recording does
@@ -82,6 +86,7 @@ final class Model: ObservableObject {
     startedAt = Date().addingTimeInterval(-next.elapsed)
     startedUptime = uptime - next.elapsed
     let isNewPhase = next.phase != state.phase
+    let wasChoosing = state.choosing != nil
     if next.kind != state.kind {
       // The question was about the other one
       isAskingToDiscard = false
@@ -91,6 +96,7 @@ final class Model: ObservableObject {
     state = next
     if !isRunning { isAskingToDiscard = false }
     if isNewPhase && (next.phase == .processing || next.phase == .failed) { isChoosingTemplate = false }
+    if next.choosing != nil { isChoosingTemplate = true } else if wasChoosing { isChoosingTemplate = false }
     if next.phase != .recording { sound.show([]) }
   }
 
@@ -111,6 +117,9 @@ final class Model: ObservableObject {
   func cancel() {
     if isAskingToDiscard {
       isAskingToDiscard = false
+    } else if state.choosing != nil {
+      // The list goes when Rust says so: until then the window has nothing else to show
+      send("stopChoosing")
     } else if isChoosingTemplate {
       isChoosingTemplate = false
     } else if isRunning && elapsed >= Self.cheapSeconds {
@@ -137,9 +146,25 @@ final class Model: ObservableObject {
     }
   }
 
+  /// Arrow keys in the open list
+  func mark(_ step: Int) {
+    guard !state.templates.isEmpty else { return }
+    let current = state.templates.firstIndex { $0.id == markedTemplate ?? state.template } ?? -1
+    let count = state.templates.count
+    markedTemplate = state.templates[((current + step) % count + count) % count].id
+  }
+
+  /// Return, or the number of a line
+  func chooseMarked(_ number: Int? = nil) {
+    let template = number.map { $0 < state.templates.count ? state.templates[$0] : nil } ?? state.templates.first { $0.id == markedTemplate }
+    if let template { choose(template) } else if number == nil { isChoosingTemplate = false }
+  }
+
   func choose(_ template: Template) {
-    state.template = template.id
-    isChoosingTemplate = false
+    if state.choosing == nil {
+      state.template = template.id
+      isChoosingTemplate = false
+    }
     send("template", ["value": template.id])
   }
 }

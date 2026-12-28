@@ -507,12 +507,13 @@ impl RecordingSaver {
     }
 }
 
-/// Never deletes: if the Trash does not take the folder, it stays where it is.
+/// Never deletes: if the Trash does not take the folder or the file, it stays where it is.
 #[cfg(target_os = "macos")]
-fn move_to_trash(folder: &std::path::Path) -> Result<(), String> {
+pub(super) fn move_to_trash(folder: &std::path::Path) -> Result<(), String> {
     use objc2_foundation::{NSFileManager, NSURL};
     objc2::rc::autoreleasepool(|_| {
-        let url = NSURL::from_directory_path(folder).ok_or("The path is not valid")?;
+        let url = if folder.is_file() { NSURL::from_file_path(folder) } else { NSURL::from_directory_path(folder) };
+        let url = url.ok_or("The path is not valid")?;
         NSFileManager::defaultManager()
             .trashItemAtURL_resultingItemURL_error(&url, None)
             // The description has the name of the folder

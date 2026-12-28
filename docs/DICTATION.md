@@ -29,7 +29,9 @@ A click on the wave shows the words while you speak. For that the last 20 second
 
 **Application** is the program, the title of its window, the address of the page, up to 1500 letters before the cursor, the name of the user on this Mac and the time. What was sent to the language model is in the details of each dictation.
 
-A mode can belong to programs, sites and kinds of programs, such as all mail programs. A site wins over its browser, a longer address over a shorter one, a name over a kind, and the active mode is used everywhere else. Option+Shift+K goes to the next mode, before a dictation or during it. A mode can have its own shortcut.
+A mode can belong to programs, sites and kinds of programs, such as all mail programs. A site wins over its browser, a longer address over a shorter one, a name over a kind, and the active mode is used everywhere else. A mode can have its own shortcut.
+
+To change the mode, before a dictation or during it, hold Option+Shift and press K: the window shows the list, every press goes one further, and the release chooses. Esc keeps the mode as it was. A shortcut without Option, Command, Control or Shift goes to the next mode at once. The list also opens with a click on the name of the mode; then the arrow keys, Return and the numbers 1 to 9 choose, as long as the pointer is over the window.
 
 Messages, mails and notes have a tone from casual to formal. A message also has a degree of correction. With light corrections the words stay, and with them the tone.
 
@@ -87,6 +89,8 @@ meetily search budget --json
 meetily last | pbcopy
 meetily words add "my address" Example Street 1
 meetily transcribe interview.mp3
+meetily meetings
+meetily meeting 1 > last-meeting.md
 meetily record
 ```
 
@@ -106,7 +110,7 @@ macOS does not tell other programs whether something plays, but it tells which p
 
 - The first mode, Voice to text, works without the network. The sound leaves this Mac only in modes with a voice model of a company.
 - Of the vocabulary Claude gets only spellings, not what replacements write, such as an address. Of a page it gets the address without its parameters.
-- A text for a terminal comes in one line, because a line break would run it. If a language model has written it, or if it has the sound of the Mac, Return is never pressed there, nor in programs for code, which may have a terminal inside. A program that is not known counts as one of them if it calls itself a tool for developers, runs scripts or opens SSH connections.
+- A text for a terminal comes in one line, because a line break would run it. If a language model has written it, or if it has the sound of the Mac, Return is never pressed there, nor in programs for code, which may have a terminal inside. With words of others in it, such as the text of a page, Return is not pressed in AI assistants either, also when they are open in a browser. A program that is not known counts as one of them if it calls itself a tool for developers, runs scripts or opens SSH connections.
 - If you go to another program while a text is inserted, the rest of it stays on the clipboard, and Return is not pressed.
 - Pictures of the screen are taken only of what was drawn on, and only with the switch on.
 - Password fields are never read. Text that a password manager marks as a secret on the clipboard is never used.

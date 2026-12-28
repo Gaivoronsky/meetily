@@ -16,6 +16,7 @@ import { useImportDialog } from '@/contexts/ImportDialogContext';
 import Analytics from '@/lib/analytics';
 import { HomeSummary } from './_components/HomeSummary';
 import { RecentMeetings } from './_components/RecentMeetings';
+import { RecordingNotes } from './_components/RecordingNotes';
 import { SavingProgress } from './_components/SavingProgress';
 import { Dictations } from '@/components/Dictation/Dictations';
 import { PermissionCard } from '@/components/Dictation/PermissionCard';
@@ -244,6 +245,7 @@ export default function Home() {
             />
           )}
 
+          {isLive && !isSaving && <RecordingNotes />}
           {isSaving ? <SavingProgress status={status} /> : (
             <RecordingControls
               isRecording={isRecording}

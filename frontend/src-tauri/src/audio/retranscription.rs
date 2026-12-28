@@ -16,7 +16,8 @@ use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 /// Global flag to track if retranscription is in progress
@@ -45,6 +46,25 @@ impl RetranscriptionGuard {
 impl Drop for RetranscriptionGuard {
     fn drop(&mut self) {
         RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
+    }
+}
+
+static IN_USE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// The text and the sound of a meeting belong to one task, until this is dropped
+pub(super) struct MeetingInUse(String);
+
+impl MeetingInUse {
+    /// Nothing if another task has it
+    pub(super) fn take(meeting_id: &str) -> Option<Self> {
+        let is_free = IN_USE.lock().unwrap_or_else(|e| e.into_inner()).insert(meeting_id.to_string());
+        is_free.then(|| Self(meeting_id.to_string()))
+    }
+}
+
+impl Drop for MeetingInUse {
+    fn drop(&mut self) {
+        IN_USE.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
     }
 }
 
@@ -117,6 +137,7 @@ pub async fn start_retranscription<R: Runtime>(
 ) -> Result<RetranscriptionResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = RetranscriptionGuard::acquire().map_err(|e| anyhow!(e))?;
+    let _meeting = MeetingInUse::take(&meeting_id).ok_or_else(|| anyhow!("A new part is being added to this meeting"))?;
 
     // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
@@ -158,7 +179,7 @@ pub async fn start_retranscription<R: Runtime>(
 
 /// Find audio file in meeting folder
 /// Tries common names first, then scans for any file with an audio extension
-fn find_audio_file(folder: &Path) -> Result<PathBuf> {
+pub(super) fn find_audio_file(folder: &Path) -> Result<PathBuf> {
     let candidates = [
         "audio.mp4", "audio.m4a", "audio.wav", "audio.mp3",
         "audio.flac", "audio.ogg", "recording.mp4",
@@ -502,6 +523,10 @@ async fn run_retranscription<R: Runtime>(
     // Wrap delete+insert+update in a transaction to prevent data loss
     let pool = app_state.db_manager.pool();
     let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
+    // Not in the transaction: one that begins with reading fails if someone else writes before it does
+    let spoken_before = SpeakersRepository::spoken(&mut conn, &meeting_id)
+        .await
+        .map_err(|e| anyhow!("Failed to read the speakers: {}", e))?;
     let mut tx = sqlx::Connection::begin(&mut *conn)
         .await
         .map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
@@ -511,9 +536,6 @@ async fn run_retranscription<R: Runtime>(
         .execute(&mut *tx)
         .await
         .map_err(|e| anyhow!("Failed to delete existing transcripts: {}", e))?;
-    SpeakersRepository::clear_names(&mut tx, &meeting_id)
-        .await
-        .map_err(|e| anyhow!("Failed to delete existing speaker names: {}", e))?;
 
     for segment in &segments {
         sqlx::query(
@@ -532,6 +554,9 @@ async fn run_retranscription<R: Runtime>(
         .await
         .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;
     }
+    SpeakersRepository::carry_names(&mut tx, &meeting_id, &spoken_before)
+        .await
+        .map_err(|e| anyhow!("Failed to keep the speaker names: {}", e))?;
 
     tx.commit().await
         .map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;

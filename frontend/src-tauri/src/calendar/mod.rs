@@ -58,10 +58,13 @@ pub struct Meeting {
 
 /// Calls in the browser or in an app that a link opens
 static CALL: LazyLock<Regex> = LazyLock::new(|| {
+    // Only the addresses of a meeting itself: such a site can also have pages that lead somewhere else
     let sites = [
-        r"(?:[\w-]+\.)*zoom\.(?:us|com)/(?:j|my|w|s)/", r"meet\.google\.com/", r"teams\.(?:microsoft|live)\.com/", r"(?:[\w-]+\.)*webex\.com/",
-        r"whereby\.com/", r"telemost\.yandex\.ru/", r"telemost\.360\.yandex\.ru/", r"meet\.jit\.si/", r"facetime\.apple\.com/", r"app\.slack\.com/huddle/",
-        r"(?:[\w-]+\.)*ktalk\.ru/", r"jazz\.sber\.ru/", r"salutejazz\.ru/", r"discord\.(?:gg|com)/",
+        r"(?:[\w-]+\.)*zoom\.(?:us|com)/(?:j|my|w|s|wc/join)/[\w.-]+", r"meet\.google\.com/(?:[a-z]{3}-[a-z]{4}-[a-z]{3}\b|lookup/[\w-]+)",
+        r"teams\.microsoft\.com/(?:l/meetup-join|meet)/", r"teams\.live\.com/meet/", r"(?:[\w-]+\.)+webex\.com/(?:meet|join|wbxmjs/joinservice)/[\w./-]+",
+        r"(?:[\w-]+\.)+webex\.com/[\w-]+/j\.php\?", r"whereby\.com/[\w-]+", r"telemost\.(?:360\.)?yandex\.ru/j/\d+", r"meet\.jit\.si/[\w-]+",
+        r"facetime\.apple\.com/join\b", r"app\.slack\.com/huddle/\w+", r"[\w-]+\.ktalk\.ru/\w+", r"(?:jazz\.sber|salutejazz)\.ru/[\w-]+",
+        r"discord\.gg/[\w-]+", r"discord\.com/(?:invite|channels)/[\w@-]+",
     ];
     Regex::new(&format!(r#"(?i)https://(?:{})[^\s<>"'\\]*"#, sites.join("|"))).expect("a valid pattern")
 });
@@ -70,6 +73,11 @@ impl Meeting {
     pub fn link(&self) -> Option<String> {
         let found = self.texts.iter().find_map(|text| CALL.find(text))?;
         Some(found.as_str().trim_end_matches(['.', ',', ';', ')', ']']).to_string())
+    }
+
+    /// The site of a link, so that the user sees where a button leads
+    pub fn site(link: &str) -> &str {
+        link.trim_start_matches("https://").split('/').next().unwrap_or(link)
     }
 
     /// For the menu bar: the name, and how long until it begins
@@ -115,6 +123,14 @@ mod tests {
         assert_eq!(link("(https://telemost.yandex.ru/j/42)").as_deref(), Some("https://telemost.yandex.ru/j/42"));
         assert_eq!(link("https://example.com/zoom.us/j/1 or http://zoom.us/j/1"), None);
         assert_eq!(link("https://zoom.us.example.com/j/1"), None);
+        for other in ["https://meet.google.com/linkredirect?dest=https://example.com", "https://discord.com/login?redirect_to=x", "https://acme.webex.com/redirect?u=x", "https://teams.microsoft.com/dl/launcher?url=x"] {
+            assert_eq!(link(other), None, "{other}");
+        }
+        assert_eq!(link("https://acme.webex.com/acme/j.php?MTID=m1").as_deref(), Some("https://acme.webex.com/acme/j.php?MTID=m1"));
+        for meeting in ["https://acme.my.webex.com/meet/anna", "https://meet.google.com/lookup/abc1def", "https://meet.google.com/abc-defg-hij?authuser=0"] {
+            assert_eq!(link(meeting).as_deref(), Some(meeting));
+        }
+        assert_eq!(Meeting::site("https://us02web.zoom.us/j/1"), "us02web.zoom.us");
     }
 
     #[test]

@@ -282,7 +282,7 @@ export function RetranscribeDialog({
       ? ['Retranscription failed', 'Meetily could not transcribe this recording again.']
       : [
           withSpeakers ? 'Identify speakers' : 'Retranscribe',
-          'The recording is transcribed again. The current transcript and speaker names will be replaced.',
+          'The recording is transcribed again. The current transcript will be replaced. Speakers keep their names where they are recognized again.',
         ];
 
   return (

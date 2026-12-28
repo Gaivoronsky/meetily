@@ -88,7 +88,7 @@ async fn pieces_of(samples: Vec<f32>, longest: usize) -> Result<Vec<Piece>, Stri
 
 /// The whole text, and when its sentences were said
 fn join(texts: Vec<(String, Vec<(f64, f64)>)>) -> (String, Vec<Segment>) {
-    let texts: Vec<_> = texts.into_iter().map(|(text, speech)| (text::without_fillers(&text), speech)).filter(|(text, _)| !text.is_empty()).collect();
+    let texts: Vec<_> = texts.into_iter().map(|(text, speech)| (text::without_fillers(&text::printable(&text)), speech)).filter(|(text, _)| !text.is_empty()).collect();
     let segments = texts.iter().flat_map(|(text, speech)| segments::by_sentence(&Spoken { text, speech: speech.clone() })).collect();
     (texts.into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" "), segments)
 }

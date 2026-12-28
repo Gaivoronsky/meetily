@@ -340,10 +340,22 @@ function MeetingDetailsContent() {
   />;
 }
 
+/** Loads everything about an open meeting again when it has got a new part, see useRecordingStop */
+function Reloading() {
+  const source = useSearchParams().get('source');
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const reload = () => setRevision((count) => count + 1);
+    window.addEventListener('meeting-continued', reload);
+    return () => window.removeEventListener('meeting-continued', reload);
+  }, []);
+  return <MeetingDetailsContent key={`${source} ${revision}`} />;
+}
+
 export default function MeetingDetails() {
   return (
     <Suspense fallback={LOADING}>
-      <MeetingDetailsContent />
+      <Reloading />
     </Suspense>
   );
 }

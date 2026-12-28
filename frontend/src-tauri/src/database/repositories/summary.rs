@@ -1,10 +1,28 @@
 use crate::database::models::SummaryProcess;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use log::{error, info as log_info};
 
 pub struct SummaryProcessesRepository;
+
+/// Older ones are deleted
+const KEPT_VERSIONS: i64 = 20;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SummaryVersion {
+    id: i64,
+    /// When it was written
+    created_at: String,
+    /// The first words, to tell it from the others
+    beginning: String,
+}
+
+/// The old formats have none
+fn beginning(result: &str) -> String {
+    let result: Value = serde_json::from_str(result).unwrap_or_default();
+    result["markdown"].as_str().and_then(crate::meeting_cards::excerpt).unwrap_or_default()
+}
 
 impl SummaryProcessesRepository {
     /// Retrieves the current summary process state for a given meeting ID.
@@ -133,6 +151,19 @@ impl SummaryProcessesRepository {
         let result_str = serde_json::to_string(&result)
             .map_err(|e| sqlx::Error::Protocol(format!("Failed to serialize result: {}", e)))?;
 
+        let mut transaction = pool.begin().await?;
+        // `end_time` is still that of the one before
+        sqlx::query(
+            "INSERT INTO summary_versions (meeting_id, result, created_at)
+             SELECT meeting_id, result_backup, COALESCE(end_time, result_backup_timestamp, updated_at) FROM summary_processes
+             WHERE meeting_id = ? AND start_time = ? AND LOWER(status) = 'pending' AND result_backup IS NOT NULL AND result_backup != ?",
+        )
+        .bind(meeting_id)
+        .bind(started_at)
+        .bind(&result_str)
+        .execute(&mut *transaction)
+        .await?;
+        Self::drop_old_versions(&mut transaction, meeting_id).await?;
         let update = sqlx::query(
             r#"
             UPDATE summary_processes
@@ -147,9 +178,54 @@ impl SummaryProcessesRepository {
         .bind(processing_time)
         .bind(meeting_id)
         .bind(started_at)
-        .execute(pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(update.rows_affected() == 1)
+    }
+
+    async fn drop_old_versions(connection: &mut SqliteConnection, meeting_id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "DELETE FROM summary_versions WHERE meeting_id = ?1
+             AND id NOT IN (SELECT id FROM summary_versions WHERE meeting_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2)",
+        )
+        .bind(meeting_id)
+        .bind(KEPT_VERSIONS)
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+
+    /// Earlier summaries of a meeting, newest first
+    pub async fn versions(pool: &SqlitePool, meeting_id: &str) -> Result<Vec<SummaryVersion>, sqlx::Error> {
+        let rows: Vec<(i64, String, String)> =
+            sqlx::query_as("SELECT id, created_at, result FROM summary_versions WHERE meeting_id = ? ORDER BY created_at DESC, id DESC").bind(meeting_id).fetch_all(pool).await?;
+        Ok(rows.into_iter().map(|(id, created_at, result)| SummaryVersion { id, created_at, beginning: beginning(&result) }).collect())
+    }
+
+    /// Exchanges the summary of a meeting and an earlier one. Returns the restored one, or nothing if it does not exist
+    /// or another one is being written.
+    pub async fn restore_version(pool: &SqlitePool, meeting_id: &str, id: i64) -> Result<Option<String>, sqlx::Error> {
+        let mut transaction = pool.begin().await?;
+        let version: Option<(String, String)> = sqlx::query_as("SELECT result, created_at FROM summary_versions WHERE id = ? AND meeting_id = ?")
+            .bind(id).bind(meeting_id).fetch_optional(&mut *transaction).await?;
+        let Some((result, created_at)) = version else { return Ok(None) };
+        sqlx::query(
+            "INSERT INTO summary_versions (meeting_id, result, created_at)
+             SELECT meeting_id, result, COALESCE(end_time, updated_at) FROM summary_processes
+             WHERE meeting_id = ? AND LOWER(status) != 'pending' AND result IS NOT NULL",
+        )
+        .bind(meeting_id).execute(&mut *transaction).await?;
+        let update = sqlx::query(
+            "UPDATE summary_processes SET status = 'completed', result = ?, end_time = ?, updated_at = ?, error = NULL WHERE meeting_id = ? AND LOWER(status) != 'pending'",
+        )
+        .bind(&result).bind(created_at).bind(Utc::now()).bind(meeting_id).execute(&mut *transaction).await?;
+        if update.rows_affected() == 0 {
+            return Ok(None);
+        }
+        sqlx::query("DELETE FROM summary_versions WHERE id = ?").bind(id).execute(&mut *transaction).await?;
+        transaction.commit().await?;
+        Ok(Some(result))
     }
 
     pub async fn update_process_failed(
@@ -241,6 +317,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::query("CREATE TABLE summary_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, meeting_id TEXT, result TEXT, created_at TEXT)").execute(&pool).await.unwrap();
         pool
     }
 
@@ -265,6 +342,49 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_summary_is_kept_and_can_come_back() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('m', '', '', '')").execute(&pool).await.unwrap();
+        type Summaries = SummaryProcessesRepository;
+        let start = Utc::now();
+        let write = |number: i64, text: &'static str| {
+            let (pool, at) = (pool.clone(), start + chrono::Duration::seconds(number));
+            async move {
+                Summaries::create_or_reset_process(&pool, "m", at).await.unwrap();
+                assert!(Summaries::update_process_completed(&pool, "m", at, json!({ "markdown": text }), 1, 1.0).await.unwrap());
+            }
+        };
+        let current = || async { serde_json::from_str::<Value>(&Summaries::get_summary_data(&pool, "m").await.unwrap().unwrap().result.unwrap()).unwrap()["markdown"].clone() };
+        let beginnings = || async { Summaries::versions(&pool, "m").await.unwrap().into_iter().map(|version| version.beginning).collect::<Vec<_>>() };
+        write(1, "# One\n\n**First** and more").await;
+        assert!(beginnings().await.is_empty());
+        write(2, "Two").await;
+        write(3, "Three").await;
+        assert_eq!(beginnings().await, ["Two", "First and more"]);
+
+        // A failure adds nothing
+        let failed = start + chrono::Duration::seconds(4);
+        Summaries::create_or_reset_process(&pool, "m", failed).await.unwrap();
+        let first = Summaries::versions(&pool, "m").await.unwrap()[1].id;
+        assert_eq!(Summaries::restore_version(&pool, "m", first).await.unwrap(), None, "another one is being written");
+        assert_eq!(beginnings().await.len(), 2);
+        Summaries::update_process_failed(&pool, "m", failed, "x").await.unwrap();
+        assert_eq!((beginnings().await.len(), current().await), (2, json!("Three")));
+
+        assert!(Summaries::restore_version(&pool, "other", first).await.unwrap().is_none());
+        assert!(Summaries::restore_version(&pool, "m", first).await.unwrap().unwrap().contains("First"));
+        assert_eq!(current().await, json!("# One\n\n**First** and more"));
+        assert_eq!(beginnings().await, ["Three", "Two"]);
+        for number in 5..40 {
+            write(number, if number % 2 == 0 { "Even" } else { "Odd" }).await;
+        }
+        assert_eq!(beginnings().await.len(), KEPT_VERSIONS as usize);
+        sqlx::query("DELETE FROM meetings").execute(&pool).await.unwrap();
+        assert!(beginnings().await.is_empty());
     }
 
     #[tokio::test]

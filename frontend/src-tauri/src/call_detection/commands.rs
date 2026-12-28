@@ -10,6 +10,7 @@ use tauri_plugin_autostart::ManagerExt;
 pub struct CallSettings {
     supported: bool,
     enabled: bool,
+    automatic: bool,
     muted: Vec<MutedApp>,
     open_at_login: bool,
 }
@@ -31,14 +32,15 @@ pub async fn get_call_settings<R: Runtime>(app: AppHandle<R>) -> Result<CallSett
     Ok(CallSettings {
         supported: super::is_supported(),
         enabled: settings.enabled,
+        automatic: settings.automatic,
         muted: settings.muted,
         open_at_login: app.autolaunch().is_enabled().unwrap_or(false),
     })
 }
 
 #[command]
-pub async fn set_call_offers<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
-    change(&app, |settings| settings.enabled = enabled)
+pub async fn set_call_offers<R: Runtime>(app: AppHandle<R>, enabled: bool, automatic: bool) -> Result<(), String> {
+    change(&app, |settings| (settings.enabled, settings.automatic) = (enabled, automatic))
 }
 
 /// Offer the calls of an app again.

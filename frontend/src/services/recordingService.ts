@@ -5,6 +5,7 @@
  * Pure 1-to-1 wrapper - no error handling changes, exact same behavior as direct invoke/listen calls.
  */
 
+import { forgetWanted } from '@/lib/continueMeeting';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 
@@ -182,6 +183,7 @@ export class RecordingService {
    * @param reason - What the user can do
    */
   async reportRefusedStart(reason: string): Promise<void> {
+    forgetWanted();
     try {
       await invoke('set_recording_window_phase', { phase: 'refused', message: reason });
     } catch (error) {

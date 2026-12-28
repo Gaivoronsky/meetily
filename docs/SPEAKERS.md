@@ -6,7 +6,7 @@ Meetily can find who said what in a recorded meeting. It runs on your device aft
 
 1. Open a saved meeting and select **Identify speakers...** in the **...** menu of the header.
 2. Select the number of people if you know it. Automatic detection sometimes finds too many.
-3. Select **Start**. The recording is transcribed again, so the current transcript and speaker names are replaced. The first use downloads 36 MB of models.
+3. Select **Start**. The recording is transcribed again, so the current transcript is replaced. A name stays with the speaker who has most of the same times as before. The first use downloads 36 MB of models.
 
 Every speaker gets a color and a label above the transcript. Select the label to give a name, or to merge two labels that are the same person. Names are used in the transcript, in copied text, in `transcripts.json`, and in the text that the summary model receives.
 

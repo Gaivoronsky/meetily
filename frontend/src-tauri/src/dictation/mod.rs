@@ -22,7 +22,7 @@ mod segments;
 mod settings;
 mod speech;
 mod store;
-mod text;
+pub(crate) mod text;
 mod vocabulary;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -63,6 +63,10 @@ pub enum Message {
     /// Write down what is said in a file, into the history
     File(std::path::PathBuf),
     ChooseMode(String),
+    /// The keys that were held for the choice of a mode are up
+    ModeKeysUp,
+    /// Esc in the list of modes
+    StopChoosing,
     /// Files have changed
     Reload,
     /// The settings wait for new keys

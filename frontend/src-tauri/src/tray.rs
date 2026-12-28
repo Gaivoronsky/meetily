@@ -490,7 +490,10 @@ fn build_menu<R: Runtime>(
     let mut builder = MenuBuilder::new(app);
 
     if let Some((title, link)) = crate::calendar::for_menu() {
-        let name = if link.is_some() { format!("Join “{title}”") } else { title };
+        let name = match &link {
+            Some(link) => format!("Join “{title}” at {}", crate::calendar::Meeting::site(link)),
+            None => title,
+        };
         builder = builder
             .item(&MenuItemBuilder::with_id(JOIN, name).enabled(link.is_some()).build(app)?)
             .item(&PredefinedMenuItem::separator(app)?);

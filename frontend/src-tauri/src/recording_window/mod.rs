@@ -55,6 +55,8 @@ pub struct DictationView {
     pub cancel: Option<String>,
     pub modes: Vec<protocol::Template>,
     pub mode: String,
+    /// The mode that is marked in the open list, while the keys for it are held
+    pub choosing: Option<String>,
 }
 
 static LIVE_TEXT: AtomicBool = AtomicBool::new(false);

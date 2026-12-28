@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FileAudio, Loader2, Mic, Plus, Search, X } from 'lucide-react';
 import { EmptyState, MeetingsPending } from '@/components/Meetings/EmptyState';
 import { MeetingsTimeline } from '@/components/Meetings/MeetingsTimeline';
-import { findMeetings } from '@/components/Meetings/search';
+import { MeetingFilterMenu } from '@/components/Meetings/MeetingFilterMenu';
+import { filterMeetings, findMeetings, isFiltering, NO_FILTER } from '@/components/Meetings/search';
 import { useMeetingActions } from '@/components/Meetings/useMeetingActions';
 import { useMeetingSearch } from '@/components/Meetings/useMeetingSearch';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -20,6 +21,9 @@ import { useMeetingCards } from '@/hooks/useMeetingCards';
 /** A new recording can start: nothing is being recorded or saved, and no saved meeting is about to open. */
 const READY = [RecordingStatus.IDLE, RecordingStatus.ERROR];
 
+// Kept for the way back from a meeting
+let lastFilter = NO_FILTER;
+
 export default function MeetingsPage() {
   const { cards, error, reload } = useMeetingCards();
   const { currentMeeting, setCurrentMeeting, meetingSearch, setMeetingSearch, handleRecordingToggle } = useSidebar();
@@ -33,10 +37,12 @@ export default function MeetingsPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const isSearchOpen = meetingSearch !== null;
+  const [filter, setFilter] = useState(lastFilter);
+  useEffect(() => { lastFilter = filter; }, [filter]);
   const { query, matches, isSearching, isReady, error: searchError } = useMeetingSearch(meetingSearch ?? '');
   const shown = useMemo(
-    () => (cards && isReady ? findMeetings(cards, query, matches) : null),
-    [cards, isReady, query, matches],
+    () => (cards && isReady ? filterMeetings(findMeetings(cards, query, matches), filter) : null),
+    [cards, isReady, query, matches, filter],
   );
 
   const closeSearch = () => {
@@ -44,7 +50,7 @@ export default function MeetingsPage() {
     searchButtonRef.current?.focus();
   };
 
-  useEffect(() => { listRef.current?.scrollTo({ top: 0 }); }, [query]);
+  useEffect(() => { listRef.current?.scrollTo({ top: 0 }); }, [query, filter]);
 
   // Back from a meeting: the list shows the place where it was opened. After the effect above, which would lose it
   const isLoaded = shown !== null;
@@ -89,6 +95,12 @@ export default function MeetingsPage() {
       >
         {importButton}
         <Button disabled={!canRecord} onClick={handleRecordingToggle}><Mic /> Start recording</Button>
+      </EmptyState>
+    );
+  } else if (shown.length === 0 && isFiltering(filter)) {
+    content = (
+      <EmptyState title="No such meetings" description={query ? `The filter hides everything that was found for “${query}”, or there is nothing.` : 'The filter hides all meetings.'}>
+        <Button variant="secondary" onClick={() => setFilter(NO_FILTER)}>Turn the filter off</Button>
       </EmptyState>
     );
   } else if (shown.length === 0) {
@@ -137,6 +149,7 @@ export default function MeetingsPage() {
             />
           </div>
         )}
+        {cards && cards.length > 0 && <MeetingFilterMenu cards={cards} value={filter} onChange={setFilter} />}
         <Button
           ref={searchButtonRef} variant="glass" size="icon" title={isSearchOpen ? 'Close search' : 'Search meetings'}
           onClick={isSearchOpen ? closeSearch : () => setMeetingSearch('')}
@@ -153,7 +166,7 @@ export default function MeetingsPage() {
         {content}
       </div>
       <p role="status" className="sr-only">
-        {shown && query && !isSearching ? `${shown.length} ${shown.length === 1 ? 'meeting' : 'meetings'} found` : ''}
+        {shown && (query || isFiltering(filter)) && !isSearching ? `${shown.length} ${shown.length === 1 ? 'meeting' : 'meetings'} found` : ''}
       </p>
       {dialogs}
     </div>

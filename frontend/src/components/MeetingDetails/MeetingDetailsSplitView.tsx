@@ -12,11 +12,12 @@ const MAX_RATIO = 0.5;
 /** Room for the tabs and the toolbar */
 const MIN_SUMMARY_WIDTH = 440;
 
-export type MeetingDetailsTab = 'transcript' | 'summary' | 'chat';
+export type MeetingDetailsTab = 'transcript' | 'summary' | 'chat' | 'notes';
 
 const TABS: Array<{ value: MeetingDetailsTab; label: string }> = [
   { value: 'summary', label: 'Summary' },
   { value: 'chat', label: 'Chat' },
+  { value: 'notes', label: 'Notes' },
   { value: 'transcript', label: 'Transcript' },
 ];
 
@@ -44,6 +45,7 @@ interface MeetingDetailsSplitViewProps {
   /** Right of the tabs while the summary is shown */
   summaryToolbar: ReactNode;
   chat: ReactNode;
+  notes: ReactNode;
   transcript: ReactNode;
   /** Above the transcript */
   transcriptToolbar: ReactNode;
@@ -61,6 +63,7 @@ export function MeetingDetailsSplitView({
   summary,
   summaryToolbar,
   chat,
+  notes,
   transcript,
   transcriptToolbar,
   width,
@@ -145,6 +148,9 @@ export function MeetingDetailsSplitView({
         </TabsContent>
         <TabsContent value="chat" forceMount tabIndex={-1} className={panel(shownTab === 'chat')}>
           {chat}
+        </TabsContent>
+        <TabsContent value="notes" forceMount tabIndex={-1} className={panel(shownTab === 'notes')}>
+          {notes}
         </TabsContent>
       </div>
 
