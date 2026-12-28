@@ -9,6 +9,12 @@ import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { getVersion } from '@tauri-apps/api/app';
 
+/**
+ * Off in this fork: official Meetily builds do not include TinyASR, so updating to one
+ * would remove it. See docs/TINYASR.md before turning this on.
+ */
+export const UPDATES_ENABLED: boolean = false;
+
 export interface UpdateInfo {
   available: boolean;
   currentVersion: string;
@@ -39,6 +45,13 @@ export class UpdateService {
    * @returns Promise with update information
    */
   async checkForUpdates(force = false): Promise<UpdateInfo> {
+    if (!UPDATES_ENABLED) {
+      return {
+        available: false,
+        currentVersion: await getVersion(),
+      };
+    }
+
     // Prevent concurrent update checks
     if (this.updateCheckInProgress) {
       throw new Error('Update check already in progress');

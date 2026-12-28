@@ -27,6 +27,12 @@ Prefer Parakeet when it supports your language. TinyASR is useful when download 
 - **Translation:** TinyASR cannot translate. *Translate to English* transcribes in the spoken language.
 - **Confidence:** TinyASR does not report confidence scores.
 
+## Updates
+
+Automatic updates are off in this fork. Official Meetily builds do not include TinyASR, so installing one would remove it. The app has no update server, no permission to update itself, and no "Check for Updates" action. To get changes from Meetily, merge its repository and rebuild.
+
+To publish updates for the fork, set your own `endpoints` and `pubkey` and restore the `updater:default` permission and `createUpdaterArtifacts` in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json), then set `UPDATES_ENABLED` in [updateService.ts](../frontend/src/services/updateService.ts) and restore the tray item in [tray.rs](../frontend/src-tauri/src/tray.rs).
+
 ## Code
 
 | Part | Location |

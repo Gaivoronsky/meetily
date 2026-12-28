@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import Image from 'next/image';
 import AnalyticsConsentSwitch from "./AnalyticsConsentSwitch";
 import { UpdateDialog } from "./UpdateDialog";
-import { updateService, UpdateInfo } from '@/services/updateService';
+import { updateService, UpdateInfo, UPDATES_ENABLED } from '@/services/updateService';
 import { Button } from './ui/button';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -65,7 +65,7 @@ export function About() {
                 <p className="text-medium text-gray-600 mt-1">
                     Real-time notes and summaries that never leave your machine.
                 </p>
-                <div className="mt-3">
+                {UPDATES_ENABLED && <div className="mt-3">
                     <Button
                         onClick={handleCheckForUpdates}
                         disabled={isChecking}
@@ -90,7 +90,7 @@ export function About() {
                             Update available: v{updateInfo.version}
                         </div>
                     )}
-                </div>
+                </div>}
             </div>
 
             {/* Features Grid - Compact */}
