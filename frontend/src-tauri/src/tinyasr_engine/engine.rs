@@ -2,7 +2,9 @@
 
 use super::catalog::{find_pack, Artifact, PackSpec, BASE_URL, LID, PACKS, VAD};
 use super::download::{DownloadError, Installer};
-use super::language::{pack_language, resolve_language, LanguageChoice, LanguageTracker};
+use super::language::{
+    detection_code, pack_language, resolve_language, LanguageChoice, LanguageTracker,
+};
 use crate::audio::transcription::TranscriptionError;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -93,14 +95,14 @@ impl LoadedPack {
         join_words(pieces.flatten())
     }
 
-    /// The pack language spoken in `audio`; `None` when there is no speech.
+    /// Which of the `candidates` is spoken in `audio`; `None` when there is no speech.
     fn detect(
         &self,
         audio: &[f32],
         candidates: &[String],
         tracker: &StdMutex<LanguageTracker>,
     ) -> Option<String> {
-        let first = self.spec.languages.first()?.to_string();
+        let first = candidates.first()?.clone();
         let Some(detector) = &self.detector else {
             return Some(first);
         };
@@ -109,7 +111,7 @@ impl LoadedPack {
             return None;
         }
 
-        let allowed: Vec<&str> = candidates.iter().map(String::as_str).collect();
+        let allowed: Vec<&str> = candidates.iter().map(|code| detection_code(code)).collect();
         let probabilities = detector.predict(&speech, tinyasr::lid::Mode::Fast);
         let restricted = detector.restrict(&probabilities, &allowed);
         // `restrict` also reports "other": noise and languages outside the pack.
@@ -122,7 +124,7 @@ impl LoadedPack {
 
         let detected = lock(tracker).choose(&scores, speech.len() as f32 / SAMPLE_RATE);
         let language = detected.and_then(|code| {
-            pack_language(self.spec.languages, &code).map(str::to_string)
+            pack_language(candidates, &code).map(str::to_string)
         });
         Some(language.unwrap_or(first))
     }
@@ -536,6 +538,12 @@ mod tests {
         let text = session.transcribe(audio("ru.f32"), Some("ru")).await.unwrap();
         assert!(text.contains("следующий квартал"), "{}", text);
 
+        // With Russian and English selected, neither may come out in Ukrainian.
+        for (file, expected) in [("ru.f32", "следующий квартал"), ("en.f32", "next quarter")] {
+            let text = session.transcribe(audio(file), Some("ru,en")).await.unwrap();
+            assert!(text.contains(expected), "{}: {}", file, text);
+        }
+
         for silence in [0, 100, 1_600, 80_000] {
             for language in [None, Some("ru")] {
                 assert_eq!(session.transcribe(vec![0.0; silence], language).await.unwrap(), "");
@@ -549,7 +557,8 @@ mod tests {
         for pack in PACKS {
             if let Ok(LanguageChoice::Detect(candidates)) = resolve_language(pack.languages, None) {
                 for code in candidates {
-                    assert!(detector.languages().contains(&code), "{}: {}", pack.name, code);
+                    let code = detection_code(&code);
+                    assert!(detector.languages().iter().any(|known| known == code), "{}: {}", pack.name, code);
                 }
             }
         }

@@ -48,9 +48,50 @@ export function languageOptionsForModel(
   return model?.provider === 'tinyasr' ? tinyAsrLanguageOptions(model.languages ?? []) : all;
 }
 
+/**
+ * Languages of a preference: "ru" or, for TinyASR, several like "ru,en".
+ * Empty for automatic detection.
+ */
+export function selectedLanguages(preference: string): string[] {
+  const codes = preference.split(',').filter(Boolean);
+  return codes.some((code) => code === 'auto' || code === 'auto-translate') ? [] : codes;
+}
+
+/** Adds or removes a language. Without any language left, detection is automatic. */
+export function toggleLanguage(preference: string, code: string): string {
+  const selected = selectedLanguages(preference);
+  const next = selected.includes(code)
+    ? selected.filter((language) => language !== code)
+    : [...selected, code];
+  return next.join(',') || 'auto';
+}
+
+export function languagePreferenceName(preference: string, options: LanguageOption[]): string {
+  const names = selectedLanguages(preference).map((code) => (
+    options.find((option) => option.code === code)?.name ?? code
+  ));
+  return names.join(', ') || AUTO_DETECT.name;
+}
+
 /** Whether a pack can transcribe with this language preference. */
 export function supportsLanguage(languages: string[], preference: string): boolean {
-  return preference === 'auto' || preference === 'auto-translate' || languages.includes(preference);
+  return selectedLanguages(preference).every((code) => languages.includes(code));
+}
+
+/** The preference, or automatic detection if the model cannot use it. */
+export function languageForModel(
+  preference: string,
+  model: { provider: string; languages?: string[] } | undefined
+): string {
+  if (!model) return preference;
+  if (model.provider === 'parakeet') return 'auto';
+  if (model.provider === 'tinyasr') {
+    const usable = selectedLanguages(preference).length > 0
+      && supportsLanguage(model.languages ?? [], preference);
+    return usable ? preference : 'auto';
+  }
+  // Other engines take a single language.
+  return selectedLanguages(preference).length > 1 ? 'auto' : preference;
 }
 
 /** Downloaded and downloading packs first; `query` matches language names and codes. */

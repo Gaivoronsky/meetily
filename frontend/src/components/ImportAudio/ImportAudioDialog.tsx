@@ -36,7 +36,8 @@ import { useImportAudio, ImportResult } from '@/hooks/useImportAudio';
 import { useRouter } from 'next/navigation';
 import { useSidebar } from '../Sidebar/SidebarProvider';
 import { LANGUAGES } from '@/constants/languages';
-import { languageOptionsForModel } from '@/lib/tinyasr';
+import { languageForModel, languageOptionsForModel } from '@/lib/tinyasr';
+import { TinyAsrLanguagePicker } from '@/components/TinyAsrLanguagePicker';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 
 
@@ -174,12 +175,9 @@ export function ImportAudioDialog({
   const languageOptions = useMemo(() => languageOptionsForModel(selectedModel, LANGUAGES), [selectedModel]);
 
   useEffect(() => {
-    const isUnsupported = isParakeetModel
-      || (selectedModel?.provider === 'tinyasr' && !languageOptions.some(({ code }) => code === selectedLang));
-    if (isUnsupported && selectedLang !== 'auto') {
-      setSelectedLang('auto');
-    }
-  }, [isParakeetModel, selectedModel, languageOptions, selectedLang]);
+    const usableLang = languageForModel(selectedLang, selectedModel);
+    if (usableLang !== selectedLang) setSelectedLang(usableLang);
+  }, [selectedModel, selectedLang]);
 
   const handleSelectFile = async () => {
     const info = await selectFile();
@@ -353,7 +351,13 @@ export function ImportAudioDialog({
                             <Globe className="h-4 w-4 text-muted-foreground" />
                             <span className="text-sm font-medium">Language</span>
                           </div>
-                          <Select value={selectedLang} onValueChange={setSelectedLang}>
+                          {selectedModel?.provider === 'tinyasr' ? (
+                            <TinyAsrLanguagePicker
+                              value={selectedLang}
+                              onChange={setSelectedLang}
+                              options={languageOptions}
+                            />
+                          ) : <Select value={selectedLang} onValueChange={setSelectedLang}>
                             <SelectTrigger className="w-full">
                               <SelectValue placeholder="Select language" />
                             </SelectTrigger>
@@ -364,7 +368,7 @@ export function ImportAudioDialog({
                                 </SelectItem>
                               ))}
                             </SelectContent>
-                          </Select>
+                          </Select>}
                         </div>
                       ) : (
                         <div className="space-y-2">

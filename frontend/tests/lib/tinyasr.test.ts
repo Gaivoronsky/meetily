@@ -1,10 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
+import { createElement } from 'react';
+import { act, create } from 'react-test-renderer';
+
+import { TinyAsrLanguagePicker } from '../../src/components/TinyAsrLanguagePicker';
 import {
   filterModels,
+  languageForModel,
   languageOptionsForModel,
+  languagePreferenceName,
   supportsLanguage,
   tinyAsrLanguageOptions,
+  toggleLanguage,
   type TinyAsrModelInfo,
 } from '../../src/lib/tinyasr';
 
@@ -39,6 +46,55 @@ describe('TinyASR languages', () => {
     expect(supportsLanguage(['en', 'ru'], 'auto')).toBeTrue();
     expect(supportsLanguage(['en', 'ru'], 'auto-translate')).toBeTrue();
     expect(supportsLanguage(['en', 'ru'], 'de')).toBeFalse();
+    expect(supportsLanguage(['en', 'ru', 'uk'], 'ru,en')).toBeTrue();
+    expect(supportsLanguage(['en', 'ru', 'uk'], 'ru,de')).toBeFalse();
+  });
+
+  test('selects several languages and returns to automatic detection without any', () => {
+    expect(toggleLanguage('auto', 'ru')).toBe('ru');
+    expect(toggleLanguage('auto-translate', 'ru')).toBe('ru');
+    expect(toggleLanguage('ru', 'en')).toBe('ru,en');
+    expect(toggleLanguage('ru,en', 'ru')).toBe('en');
+    expect(toggleLanguage('en', 'en')).toBe('auto');
+  });
+
+  test('names the selected languages', () => {
+    const options = tinyAsrLanguageOptions(['en', 'ru', 'uk']);
+    expect(languagePreferenceName('ru,en', options)).toBe('Russian, English');
+    expect(languagePreferenceName('auto', options)).toBe('Auto Detect (Original Language)');
+  });
+
+  test('gives every engine a language it can use', () => {
+    const tinyasr = { provider: 'tinyasr', languages: ['en', 'ru', 'uk'] };
+    expect(languageForModel('ru,en', tinyasr)).toBe('ru,en');
+    expect(languageForModel('ru,de', tinyasr)).toBe('auto');
+    expect(languageForModel('auto-translate', tinyasr)).toBe('auto');
+    expect(languageForModel('ru,en', { provider: 'whisper' })).toBe('auto');
+    expect(languageForModel('mk', { provider: 'whisper' })).toBe('mk');
+    expect(languageForModel('auto-translate', { provider: 'whisper' })).toBe('auto-translate');
+    expect(languageForModel('ru', { provider: 'parakeet' })).toBe('auto');
+    expect(languageForModel('ru,en', undefined)).toBe('ru,en');
+  });
+
+  test('the picker shows the selection and changes it', () => {
+    const changes: string[] = [];
+    const picker = (value: string) => createElement(TinyAsrLanguagePicker, {
+      value,
+      onChange: (next: string) => changes.push(next),
+      options: tinyAsrLanguageOptions(['en', 'ru', 'uk']),
+    });
+    let view!: ReturnType<typeof create>;
+    act(() => { view = create(picker('auto')); });
+    const boxes = () => view.root.findAllByType('input');
+    expect(boxes().map((box) => box.props.checked)).toEqual([true, false, false, false]);
+    act(() => boxes()[2].props.onChange());
+
+    act(() => view.update(picker('ru')));
+    act(() => boxes()[1].props.onChange());
+    act(() => view.update(picker('ru,en')));
+    expect(boxes().map((box) => box.props.checked)).toEqual([false, true, true, false]);
+    act(() => boxes()[0].props.onChange());
+    expect(changes).toEqual(['ru', 'ru,en', 'auto']);
   });
 });
 

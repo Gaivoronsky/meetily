@@ -76,6 +76,16 @@ pub struct WhisperEngine {
     download_state_test_hook: std::sync::Mutex<Option<Arc<DownloadStateTestHook>>>,
 }
 
+/// Whisper's language code (`None`: detect) and whether to translate to English.
+fn whisper_language(preference: Option<&str>) -> (Option<&str>, bool) {
+    match preference {
+        Some("auto") | None => (None, false),
+        Some("auto-translate") => (None, true),
+        Some(several) if several.contains(',') => (None, false),
+        Some(lang) => (Some(lang), false),
+    }
+}
+
 impl WhisperEngine {
     /// Detect available GPU acceleration capabilities
     fn detect_gpu_acceleration() -> bool {
@@ -561,11 +571,8 @@ impl WhisperEngine {
         // If language is "auto" or None, use automatic language detection (pass None)
         // If language is "auto-translate", enable translation to English
         // Otherwise, use the specified language code
-        let (language_code, should_translate) = match language.as_deref() {
-            Some("auto") | None => (None, false),
-            Some("auto-translate") => (None, true),
-            Some(lang) => (Some(lang), false),
-        };
+        // Whisper takes one language, so several ("ru,en", used by TinyASR) are detected too
+        let (language_code, should_translate) = whisper_language(language.as_deref());
         params.set_language(language_code);
         params.set_translate(should_translate);
 
@@ -675,11 +682,7 @@ impl WhisperEngine {
             patience: 1.0,
         });
 
-        let (language_code, should_translate) = match language.as_deref() {
-            Some("auto") | None => (None, false),
-            Some("auto-translate") => (None, true),
-            Some(lang) => (Some(lang), false),
-        };
+        let (language_code, should_translate) = whisper_language(language.as_deref());
         params.set_language(language_code);
         params.set_translate(should_translate);
         params.set_no_timestamps(true);
@@ -1166,6 +1169,15 @@ mod tests {
             .iter()
             .find(|model| model.name == "tiny")
             .expect("tiny should be present in the Whisper model catalog")
+    }
+
+    #[test]
+    fn whisper_detects_when_several_languages_are_selected() {
+        assert_eq!(whisper_language(None), (None, false));
+        assert_eq!(whisper_language(Some("auto")), (None, false));
+        assert_eq!(whisper_language(Some("auto-translate")), (None, true));
+        assert_eq!(whisper_language(Some("ru")), (Some("ru"), false));
+        assert_eq!(whisper_language(Some("ru,en")), (None, false));
     }
 
     #[tokio::test]

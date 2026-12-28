@@ -3,7 +3,14 @@ import { Globe } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
-import { TinyAsrAPI, tinyAsrLanguageOptions } from '@/lib/tinyasr';
+import {
+  TinyAsrAPI,
+  languageForModel,
+  languagePreferenceName,
+  selectedLanguages,
+  tinyAsrLanguageOptions,
+} from '@/lib/tinyasr';
+import { TinyAsrLanguagePicker } from './TinyAsrLanguagePicker';
 
 export interface Language {
   code: string;
@@ -150,8 +157,10 @@ export function LanguageSelection({
     : isTinyAsr
       ? tinyAsrLanguageOptions(tinyAsrLanguages)
       : LANGUAGES;
-  // TinyASR cannot translate and transcribes in the spoken language instead
-  const shownLanguage = isTinyAsr && selectedLanguage === 'auto-translate' ? 'auto' : selectedLanguage;
+  // TinyASR cannot translate, and other engines cannot take several languages: both detect instead
+  const shownLanguage = isTinyAsr
+    ? (selectedLanguages(selectedLanguage).filter((code) => tinyAsrLanguages.includes(code)).join(',') || 'auto')
+    : languageForModel(selectedLanguage, isParakeet ? undefined : { provider });
 
   const handleLanguageChange = async (languageCode: string) => {
     setSaving(true);
@@ -162,18 +171,20 @@ export function LanguageSelection({
       console.log('Language preference saved:', languageCode);
 
       // Track language selection analytics
-      const selectedLang = availableLanguages.find(lang => lang.code === languageCode);
+      const languageName = isTinyAsr
+        ? languagePreferenceName(languageCode, availableLanguages)
+        : availableLanguages.find(lang => lang.code === languageCode)?.name;
       await Analytics.track('language_selected', {
         language_code: languageCode,
-        language_name: selectedLang?.name || 'Unknown',
+        language_name: languageName || 'Unknown',
         is_auto_detect: (languageCode === 'auto').toString(),
         is_auto_translate: (languageCode === 'auto-translate').toString()
       });
 
       // Show success toast
-      const languageName = selectedLang?.name || languageCode;
       toast.success("Language preference saved", {
-        description: `Transcription language set to ${languageName}`
+        id: 'transcription-language', // Selecting several languages updates one toast
+        description: `Transcription language set to ${languageName || languageCode}`
       });
     } catch (error) {
       console.error('Failed to save language preference:', error);
@@ -186,9 +197,9 @@ export function LanguageSelection({
   };
 
   // Find the selected language name for display
-  const selectedLanguageName = [...availableLanguages, ...LANGUAGES].find(
-    lang => lang.code === shownLanguage
-  )?.name || 'Auto Detect (Original Language)';
+  const selectedLanguageName = isTinyAsr
+    ? languagePreferenceName(shownLanguage, availableLanguages)
+    : availableLanguages.find(lang => lang.code === shownLanguage)?.name || 'Auto Detect (Original Language)';
 
   return (
     <div className="space-y-4">
@@ -200,7 +211,14 @@ export function LanguageSelection({
       </div>
 
       <div className="space-y-2">
-        <select
+        {isTinyAsr ? (
+          <TinyAsrLanguagePicker
+            value={shownLanguage}
+            onChange={handleLanguageChange}
+            options={availableLanguages}
+            disabled={disabled || saving}
+          />
+        ) : <select
           value={shownLanguage}
           onChange={(e) => handleLanguageChange(e.target.value)}
           disabled={disabled || saving}
@@ -212,7 +230,7 @@ export function LanguageSelection({
               {language.code !== 'auto' && language.code !== 'auto-translate' && ` (${language.code})`}
             </option>
           ))}
-        </select>
+        </select>}
 
         {/* Parakeet language limitation warning */}
         {isParakeet && (

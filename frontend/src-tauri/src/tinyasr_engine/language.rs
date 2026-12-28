@@ -14,7 +14,7 @@ pub fn base_code(code: &str) -> &str {
 
 /// The code the language detector uses for a pack language. It hears languages, not spellings,
 /// but it does tell the two Kurdish languages apart.
-fn detection_code(code: &str) -> &str {
+pub fn detection_code(code: &str) -> &str {
     if base_code(code) == "ku" {
         code
     } else {
@@ -26,41 +26,61 @@ fn detection_code(code: &str) -> &str {
 pub enum LanguageChoice {
     /// Recognize in this pack language.
     Fixed(String),
-    /// Detect the language among these detector codes.
+    /// Detect the spoken language among these pack languages.
     Detect(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedLanguage(pub String);
 
-/// Resolve Meetily's language preference against the languages of a pack.
+/// Resolve Meetily's language preference against the languages of a pack. The preference is
+/// one code, several separated by commas ("ru,en"), or automatic: every language of the pack.
 pub fn resolve_language<S: AsRef<str>>(
     pack_languages: &[S],
     preference: Option<&str>,
 ) -> Result<LanguageChoice, UnsupportedLanguage> {
-    let languages = || pack_languages.iter().map(AsRef::as_ref);
-    let preference = preference.map(str::trim).unwrap_or_default();
-
+    let wanted: Vec<&str> = preference
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .collect();
     // TinyASR cannot translate, so "auto-translate" transcribes in the spoken language.
-    if matches!(preference, "" | "auto" | "auto-translate") {
-        let mut candidates: Vec<String> = Vec::new();
-        for code in languages().map(detection_code) {
-            if !candidates.iter().any(|known| known == code) {
-                candidates.push(code.to_string());
-            }
-        }
-        return match (candidates.len(), languages().next()) {
-            (0 | 1, Some(only)) => Ok(LanguageChoice::Fixed(only.to_string())),
-            _ => Ok(LanguageChoice::Detect(candidates)),
-        };
-    }
+    let automatic =
+        wanted.is_empty() || wanted.iter().any(|code| matches!(*code, "auto" | "auto-translate"));
+    let selected: Vec<&str> = if automatic {
+        pack_languages.iter().map(AsRef::as_ref).collect()
+    } else {
+        wanted
+            .into_iter()
+            .map(|code| {
+                find_language(pack_languages, code)
+                    .ok_or_else(|| UnsupportedLanguage(code.to_string()))
+            })
+            .collect::<Result<_, _>>()?
+    };
 
-    let wanted = if preference == "nn" { "no-Nynorsk" } else { preference };
+    // Spellings of one language sound the same: the first of them stands for the language.
+    let mut candidates: Vec<String> = Vec::new();
+    for code in selected {
+        if !candidates.iter().any(|known| detection_code(known) == detection_code(code)) {
+            candidates.push(code.to_string());
+        }
+    }
+    Ok(if candidates.len() == 1 {
+        LanguageChoice::Fixed(candidates.remove(0))
+    } else {
+        LanguageChoice::Detect(candidates)
+    })
+}
+
+/// The pack language for one of Meetily's codes: the same code, or the first variant of it.
+fn find_language<'a, S: AsRef<str>>(pack_languages: &'a [S], code: &str) -> Option<&'a str> {
+    let languages = || pack_languages.iter().map(AsRef::as_ref);
+    let wanted = if code == "nn" { "no-Nynorsk" } else { code };
     languages()
-        .find(|code| code.eq_ignore_ascii_case(wanted))
-        .or_else(|| languages().find(|code| base_code(code).eq_ignore_ascii_case(wanted)))
-        .map(|code| LanguageChoice::Fixed(code.to_string()))
-        .ok_or_else(|| UnsupportedLanguage(preference.to_string()))
+        .find(|language| language.eq_ignore_ascii_case(wanted))
+        .or_else(|| languages().find(|language| base_code(language).eq_ignore_ascii_case(wanted)))
 }
 
 /// The pack language for a detector code: the first variant the pack lists.
@@ -89,7 +109,9 @@ impl LanguageTracker {
         if confident {
             self.known = Some(best.clone());
         }
-        Some(self.known.clone().unwrap_or_else(|| best.clone()))
+        // The known language may have been deselected since.
+        let known = self.known.clone().filter(|known| scores.iter().any(|(code, _)| code == known));
+        Some(known.unwrap_or_else(|| best.clone()))
     }
 }
 
@@ -138,10 +160,31 @@ mod tests {
         for preference in [None, Some(""), Some("auto"), Some("auto-translate")] {
             assert_eq!(resolve_language(EN_RU_UK, preference), detect(&["en", "ru", "uk"]));
         }
-        assert_eq!(resolve_language(&["en", "uz-Latn", "uz-Cyrl"], None), detect(&["en", "uz"]));
+        assert_eq!(resolve_language(&["en", "uz-Latn", "uz-Cyrl"], None), detect(&["en", "uz-Latn"]));
         assert_eq!(
             resolve_language(&["ku-Kurmanji", "ku-Sorani"], None),
             detect(&["ku-Kurmanji", "ku-Sorani"])
+        );
+    }
+
+    #[test]
+    fn several_languages_are_detected_only_among_themselves() {
+        let detect = |codes: &[&str]| {
+            Ok(LanguageChoice::Detect(codes.iter().map(|c| c.to_string()).collect()))
+        };
+        assert_eq!(resolve_language(EN_RU_UK, Some("ru,en")), detect(&["ru", "en"]));
+        assert_eq!(resolve_language(EN_RU_UK, Some(" ru , en, ru,")), detect(&["ru", "en"]));
+        assert_eq!(resolve_language(EN_RU_UK, Some("ru,")), fixed("ru"));
+        assert_eq!(resolve_language(EN_RU_UK, Some("auto,ru")), detect(&["en", "ru", "uk"]));
+        // Both spellings sound the same, so the detector could not choose between them.
+        assert_eq!(resolve_language(&["nl", "no-Bokmål", "no-Nynorsk"], Some("nn,no")), fixed("no-Nynorsk"));
+    }
+
+    #[test]
+    fn every_selected_language_must_be_in_the_pack() {
+        assert_eq!(
+            resolve_language(EN_RU_UK, Some("ru,de")),
+            Err(UnsupportedLanguage("de".to_string()))
         );
     }
 
@@ -165,6 +208,13 @@ mod tests {
         assert_eq!(tracker.choose(&scores(&[("en", 0.95), ("ru", 0.01)]), 0.4).as_deref(), Some("ru"));
         assert_eq!(tracker.choose(&scores(&[("en", 0.40), ("ru", 0.30)]), 6.0).as_deref(), Some("ru"));
         assert_eq!(tracker.choose(&scores(&[("en", 0.95), ("ru", 0.01)]), 6.0).as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn a_language_that_is_no_longer_selected_is_forgotten() {
+        let mut tracker = LanguageTracker::default();
+        tracker.choose(&scores(&[("en", 0.01), ("uk", 0.93)]), 6.0);
+        assert_eq!(tracker.choose(&scores(&[("en", 0.5), ("ru", 0.4)]), 0.5).as_deref(), Some("en"));
     }
 
     #[test]

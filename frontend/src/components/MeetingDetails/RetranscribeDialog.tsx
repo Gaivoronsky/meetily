@@ -21,7 +21,8 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { LANGUAGES } from '@/constants/languages';
-import { languageOptionsForModel } from '@/lib/tinyasr';
+import { languageForModel, languageOptionsForModel } from '@/lib/tinyasr';
+import { TinyAsrLanguagePicker } from '@/components/TinyAsrLanguagePicker';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import Analytics from '@/lib/analytics';
 
@@ -97,12 +98,9 @@ export function RetranscribeDialog({
   const languageOptions = useMemo(() => languageOptionsForModel(selectedModelDetails, LANGUAGES), [selectedModelDetails]);
 
   useEffect(() => {
-    const isUnsupported = isParakeetModel
-      || (selectedModelDetails?.provider === 'tinyasr' && !languageOptions.some(({ code }) => code === selectedLang));
-    if (isUnsupported && selectedLang !== 'auto') {
-      setSelectedLang('auto');
-    }
-  }, [isParakeetModel, selectedModelDetails, languageOptions, selectedLang]);
+    const usableLang = languageForModel(selectedLang, selectedModelDetails);
+    if (usableLang !== selectedLang) setSelectedLang(usableLang);
+  }, [selectedModelDetails, selectedLang]);
 
   // Reset state only when dialog transitions from closed to open
   // This prevents re-initialization when config changes while dialog is already open
@@ -311,7 +309,13 @@ export function RetranscribeDialog({
                   <Globe className="h-4 w-4 text-muted-foreground" />
                   <span className="text-sm font-medium">Language</span>
                 </div>
-                <Select value={selectedLang} onValueChange={setSelectedLang}>
+                {selectedModelDetails?.provider === 'tinyasr' ? (
+                  <TinyAsrLanguagePicker
+                    value={selectedLang}
+                    onChange={setSelectedLang}
+                    options={languageOptions}
+                  />
+                ) : <Select value={selectedLang} onValueChange={setSelectedLang}>
                   <SelectTrigger className="w-full">
                     <SelectValue placeholder="Select language" />
                   </SelectTrigger>
@@ -322,10 +326,10 @@ export function RetranscribeDialog({
                       </SelectItem>
                     ))}
                   </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
+                </Select>}
+                {selectedModelDetails?.provider !== 'tinyasr' && <p className="text-xs text-muted-foreground">
                   Select a specific language to improve accuracy, or use auto-detect
-                </p>
+                </p>}
               </div>
             ) : (
               <div className="space-y-3">
