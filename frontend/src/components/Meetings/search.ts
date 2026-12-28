@@ -29,10 +29,12 @@ export interface MeetingFilter {
   length: string;
   /** Name that the user has given */
   speaker: string;
+  /** ID of the template of the summary */
+  template: string;
 }
 
-export const NO_FILTER: MeetingFilter = { days: '', length: '', speaker: '' };
-export const isFiltering = ({ days, length, speaker }: MeetingFilter) => !!(days || length || speaker);
+export const NO_FILTER: MeetingFilter = { days: '', length: '', speaker: '', template: '' };
+export const isFiltering = (filter: MeetingFilter) => Object.values(filter).some(Boolean);
 
 const LENGTHS: Record<string, (minutes: number) => boolean> = {
   short: (minutes) => minutes <= 15,
@@ -40,12 +42,13 @@ const LENGTHS: Record<string, (minutes: number) => boolean> = {
   long: (minutes) => minutes > 60,
 };
 
-export function filterMeetings(cards: MeetingCard[], { days, length, speaker }: MeetingFilter, now = Date.now()): MeetingCard[] {
+export function filterMeetings(cards: MeetingCard[], { days, length, speaker, template }: MeetingFilter, now = Date.now()): MeetingCard[] {
   const oldest = now - Number(days) * 24 * 60 * 60 * 1000;
-  return cards.filter(({ started, seconds, speakers }) => (
-    (!days || (started !== null && Date.parse(started) >= oldest))
-    && (!length || LENGTHS[length](seconds / 60))
-    && (!speaker || speakers.some(({ name }) => name === speaker))
+  return cards.filter((card) => (
+    (!days || (card.started !== null && Date.parse(card.started) >= oldest))
+    && (!length || LENGTHS[length](card.seconds / 60))
+    && (!speaker || card.speakers.some(({ name }) => name === speaker))
+    && (!template || card.template === template)
   ));
 }
 

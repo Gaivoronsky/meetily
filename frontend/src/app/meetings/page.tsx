@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FileAudio, Loader2, Mic, Plus, Search, X } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { invoke } from '@tauri-apps/api/core';
+import { FileAudio, FileText, Loader2, Mic, Plus, Search, X } from 'lucide-react';
 import { EmptyState, MeetingsPending } from '@/components/Meetings/EmptyState';
 import { MeetingsTimeline } from '@/components/Meetings/MeetingsTimeline';
 import { MeetingFilterMenu } from '@/components/Meetings/MeetingFilterMenu';
@@ -17,6 +19,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import { useMeetingCards } from '@/hooks/useMeetingCards';
+import { toast } from 'sonner';
 
 /** A new recording can start: nothing is being recorded or saved, and no saved meeting is about to open. */
 const READY = [RecordingStatus.IDLE, RecordingStatus.ERROR];
@@ -26,7 +29,8 @@ let lastFilter = NO_FILTER;
 
 export default function MeetingsPage() {
   const { cards, error, reload } = useMeetingCards();
-  const { currentMeeting, setCurrentMeeting, meetingSearch, setMeetingSearch, handleRecordingToggle } = useSidebar();
+  const { currentMeeting, setCurrentMeeting, meetingSearch, setMeetingSearch, handleRecordingToggle, refetchMeetings } = useSidebar();
+  const router = useRouter();
   const { isRecording, status } = useRecordingState();
   const { betaFeatures } = useConfig();
   const { openImportDialog } = useImportDialog();
@@ -44,6 +48,20 @@ export default function MeetingsPage() {
     () => (cards && isReady ? filterMeetings(findMeetings(cards, query, matches), filter) : null),
     [cards, isReady, query, matches, filter],
   );
+
+  /** From another program. It has no sound. */
+  const importText = async () => {
+    try {
+      const imported = await invoke<{ id: string; title: string; lines: number } | null>('import_text_meeting');
+      if (!imported) return;
+      await refetchMeetings();
+      toast.success('Transcript imported', { description: `${imported.title}: ${imported.lines} ${imported.lines === 1 ? 'line' : 'lines'}` });
+      setCurrentMeeting({ id: imported.id, title: imported.title });
+      router.push(`/meeting-details?id=${imported.id}`);
+    } catch (error) {
+      toast.error('Could not import the transcript', { description: String(error) });
+    }
+  };
 
   const closeSearch = () => {
     setMeetingSearch(null);
@@ -130,6 +148,7 @@ export default function MeetingsPage() {
             {betaFeatures.importAndRetranscribe && (
               <DropdownMenuItem onSelect={() => openImportDialog()}><FileAudio /> Import audio</DropdownMenuItem>
             )}
+            <DropdownMenuItem onSelect={() => void importText()}><FileText /> Import a transcript</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         {isSearchOpen && (

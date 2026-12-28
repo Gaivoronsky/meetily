@@ -1,4 +1,5 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { ListFilter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -21,6 +22,12 @@ interface MeetingFilterMenuProps {
 /** Which meetings the list shows: from when, how long and with whom. */
 export function MeetingFilterMenu({ cards, value, onChange }: MeetingFilterMenuProps) {
   const isOn = isFiltering(value);
+  const [names, setNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    invoke<Array<{ id: string; name: string }>>('api_list_templates')
+      .then((templates) => setNames(Object.fromEntries(templates.map(({ id, name }) => [id, name]))))
+      .catch((error) => console.error('Failed to load the templates:', error));
+  }, []);
   const speakers = speakerNames(cards);
   // A name that nobody has any more can still be chosen
   if (value.speaker && !speakers.includes(value.speaker)) speakers.push(value.speaker);
@@ -29,6 +36,12 @@ export function MeetingFilterMenu({ cards, value, onChange }: MeetingFilterMenuP
     { key: 'length', label: 'Length', options: LENGTHS },
   ];
   if (speakers.length > 0) groups.push({ key: 'speaker', label: 'Speaker', options: [['', 'Anyone'], ...speakers.map((name) => [name, name])] });
+  const templates = [...new Set(cards.flatMap(({ template }) => template ?? []))];
+  if (value.template && !templates.includes(value.template)) templates.push(value.template);
+  if (templates.length > 0) {
+    // A deleted template has only its ID
+    groups.push({ key: 'template', label: 'Summary template', options: [['', 'Any template'], ...templates.map((id) => [id, names[id] ?? id])] });
+  }
 
   return (
     <DropdownMenu>

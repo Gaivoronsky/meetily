@@ -13,6 +13,8 @@ export interface MeetingCard {
   speakers: MeetingSpeaker[];
   /** Beginning of the summary */
   excerpt: string | null;
+  /** ID of the template of the summary */
+  template: string | null;
 }
 
 // Shown at once on the next page, until the new answer is there

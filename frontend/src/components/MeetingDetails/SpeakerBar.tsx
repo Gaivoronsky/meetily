@@ -34,7 +34,7 @@ export function SpeakerBar({ speakers, onRename, onMerge }: SpeakerBarProps) {
               <span className="truncate font-semibold" style={{ color: speakerColor(speaker.key) }}>
                 {speakerName(speaker.key, speakers)}
               </span>
-              <span className="tabular-nums text-ink-muted">{formatDuration(speaker.seconds)}</span>
+              {speaker.seconds > 0 && <span className="tabular-nums text-ink-muted">{formatDuration(speaker.seconds)}</span>}
             </button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-64 space-y-3">

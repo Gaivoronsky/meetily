@@ -20,6 +20,8 @@ pub struct MeetingCard {
     speakers: Vec<MeetingSpeaker>,
     /// Beginning of the summary, or `None` if there is no summary
     excerpt: Option<String>,
+    /// ID of the template of the summary
+    template: Option<String>,
 }
 
 /// The first sentence or two of a summary, without headings and Markdown marks.
@@ -39,14 +41,18 @@ pub(crate) fn excerpt(markdown: &str) -> Option<String> {
 
 /// Newest first.
 async fn cards(connection: &mut SqliteConnection) -> anyhow::Result<Vec<MeetingCard>> {
-    let summaries: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT meeting_id, json_extract(result, '$.markdown') FROM summary_processes WHERE json_valid(result)",
+    // Summaries from before the template was remembered may have it in their cache
+    let summaries: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT meeting_id, json_extract(result, '$.markdown'),
+                COALESCE(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.template_id') END, json_extract(result, '$.english_cache.source.template_id'))
+         FROM summary_processes WHERE json_valid(result)",
     )
     .fetch_all(&mut *connection)
     .await?;
+    let mut templates: HashMap<String, String> = summaries.iter().filter_map(|(id, _, template)| Some((id.clone(), template.clone()?))).collect();
     let mut excerpts: HashMap<String, String> = summaries
         .into_iter()
-        .filter_map(|(id, markdown)| Some((id, excerpt(&markdown?)?)))
+        .filter_map(|(id, markdown, _)| Some((id, excerpt(&markdown?)?)))
         .collect();
     let meetings = meetings::list(connection, Period::default()).await?;
     Ok(meetings
@@ -54,6 +60,7 @@ async fn cards(connection: &mut SqliteConnection) -> anyhow::Result<Vec<MeetingC
         .map(|meeting| MeetingCard {
             started: meeting.started.map(|time| time.to_rfc3339()),
             excerpt: excerpts.remove(&meeting.id),
+            template: templates.remove(&meeting.id),
             seconds: meeting.seconds,
             speakers: meeting.speakers,
             title: meeting.title,
@@ -92,11 +99,14 @@ mod tests {
             .await
             .unwrap();
         sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES ('old', 'completed', '', '', ?), ('new', 'failed', '', '', 'broken')")
-            .bind(r##"{"markdown":"**Итоги**\n\nРелиз в понедельник."}"##).execute(&mut db).await.unwrap();
+            .bind(r##"{"markdown":"**Итоги**\n\nРелиз в понедельник.","english_cache":{"source":{"template_id":"retrospective"}}}"##).execute(&mut db).await.unwrap();
         let cards = cards(&mut db).await.unwrap();
         assert_eq!(cards.iter().map(|card| card.id.as_str()).collect::<Vec<_>>(), ["new", "old"]);
         assert_eq!(cards[0].excerpt, None);
         assert_eq!(cards[1].excerpt.as_deref(), Some("Релиз в понедельник."));
+        assert_eq!((cards[0].template.as_deref(), cards[1].template.as_deref()), (None, Some("retrospective")));
+        sqlx::query("UPDATE summary_processes SET metadata = json_object('template_id', 'daily_standup')").execute(&mut db).await.unwrap();
+        assert_eq!(super::cards(&mut db).await.unwrap()[1].template.as_deref(), Some("daily_standup"));
         assert_eq!(cards[1].speakers.len(), 2);
         assert!(cards[1].started.as_deref().unwrap().starts_with("2026-11-02T") && cards[1].seconds > 3600.0);
     }

@@ -9,7 +9,7 @@ import {
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
-import { speakersOf, textWithSpeaker } from '@/lib/speakers';
+import { speakersOf, transcriptLine } from '@/lib/speakers';
 import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 
@@ -418,17 +418,9 @@ export function useSummaryGeneration({
 
   const buildSummaryTranscriptPayload = useCallback(async (allTranscripts: Transcript[]) => {
     const speakers = await speakersOf(meeting.id, allTranscripts);
-    const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
-      if (seconds === undefined) {
-        return fallbackTimestamp;
-      }
-      const totalSecs = Math.floor(seconds);
-      return `[${Math.floor(totalSecs / 60).toString().padStart(2, '0')}:${(totalSecs % 60).toString().padStart(2, '0')}]`;
-    };
-
     return {
       transcriptText: allTranscripts
-        .map((transcript) => `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${textWithSpeaker(transcript, speakers)}`)
+        .map((transcript) => transcriptLine(transcript, speakers))
         .join('\n'),
       transcriptTexts: allTranscripts.map((transcript) => transcript.text),
     };

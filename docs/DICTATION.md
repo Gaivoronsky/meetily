@@ -50,7 +50,7 @@ More in a mode:
 | OpenAI | GPT Transcribe | yes |
 | Groq | Whisper v3, Whisper v3 Turbo | yes |
 
-A mode that uses one sends the sound of its dictations to that company, with the key from your account there. Pauses at the start and the end are cut off before, and silence is not sent at all. After three failures, or without a key, the model on this Mac writes the text, and the history says so. The live text in the window always comes from this Mac.
+A mode that uses one sends the sound of its dictations to that company, with the key from your account there. Pauses at the start and the end are cut off before, and silence is not sent at all. If the company needs more than 6 seconds for the answer, the window says that the connection is slow. After three failures, or without a key, the model on this Mac writes the text, and the history says so. The live text in the window always comes from this Mac.
 
 The keys are in the database of the app, as those for summaries. The interface only learns whether there is one.
 

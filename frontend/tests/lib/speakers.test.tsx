@@ -100,3 +100,13 @@ describe('editing speakers', () => {
     expect(onTranscriptsChanged).toHaveBeenCalledTimes(1);
   });
 });
+
+test('a line has its time, if there is one', async () => {
+  const { transcriptLine } = await import('../../src/lib/speakers');
+  const line = (audio_start_time: number | null | undefined, timestamp: string) => ({ id: '1', text: 'Hello', timestamp, audio_start_time, speaker: 'spk_0' }) as any;
+  const speakers = [{ key: 'spk_0', name: 'Anna', seconds: 1 }];
+  expect(transcriptLine(line(4512.7, ''), speakers)).toBe('[75:12] Anna: Hello');
+  expect(transcriptLine(line(0, ''), speakers)).toBe('[00:00] Anna: Hello');
+  expect(transcriptLine(line(undefined, '14:30:05'), speakers)).toBe('14:30:05 Anna: Hello');
+  expect(transcriptLine(line(null, ''), speakers)).toBe('Anna: Hello');
+});

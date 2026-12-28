@@ -72,7 +72,8 @@ export function MeetingActions({
           {isMac && <DropdownMenuItem disabled={!hasTranscript} onClick={() => void onExport('share_meeting')}><Share /> Share...</DropdownMenuItem>}
           <DropdownMenuItem disabled={!hasTranscript} onClick={() => void onExport('save_meeting_file')}><FileDown /> Save as Markdown...</DropdownMenuItem>
           <DropdownMenuItem
-            disabled={!canRecord || waitsForSpeakers} title="The new part is added to this meeting when you stop"
+            disabled={!canRecord || waitsForSpeakers || !folderPath}
+            title={folderPath ? 'The new part is added to this meeting when you stop' : 'This meeting has no recording'}
             onClick={() => { wantToContinue({ id: meetingId, title }); handleRecordingToggle(); }}
           >
             <Mic /> Continue recording

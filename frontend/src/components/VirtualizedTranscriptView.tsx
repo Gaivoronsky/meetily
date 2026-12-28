@@ -101,6 +101,7 @@ function SegmentTime({ timestamp, confidence }: { timestamp: number; confidence?
 const TranscriptSegment = memo(function TranscriptSegment({
     id,
     timestamp,
+    hasNoTime,
     text,
     confidence,
     speakerLabel,
@@ -108,6 +109,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
 }: {
     id: string;
     timestamp: number;
+    hasNoTime?: boolean;
     text: string;
     confidence?: number;
     /** Set on the first segment of a speaker's remark */
@@ -115,7 +117,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
     color?: string;
 }) {
     const displayText = cleanStopWords(text) || text.trim();
-    const time = <SegmentTime timestamp={timestamp} confidence={confidence} />;
+    const time = !hasNoTime && <SegmentTime timestamp={timestamp} confidence={confidence} />;
 
     return (
         // Padding, because the list measures the row without its margin
@@ -262,6 +264,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         <TranscriptSegment
             id={segment.id}
             timestamp={segment.timestamp}
+            hasNoTime={segment.hasNoTime}
             text={getDisplayText(segment)}
             confidence={showConfidence ? segment.confidence : undefined}
             {...speakerProps(segments, index, speakers)}

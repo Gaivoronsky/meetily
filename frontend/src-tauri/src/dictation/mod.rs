@@ -71,6 +71,8 @@ pub enum Message {
     Reload,
     /// The settings wait for new keys
     PauseShortcuts(bool),
+    /// `SLOW` has changed
+    Slow,
     /// How it ended, and the text
     Done(Outcome, String),
 }
@@ -135,6 +137,9 @@ static LISTENING: AtomicBool = AtomicBool::new(false);
 static PROCESSING: AtomicUsize = AtomicUsize::new(0);
 /// Files, and dictations that are written again. They need the model, but nobody waits at the window.
 static IN_BACKGROUND: AtomicUsize = AtomicUsize::new(0);
+
+/// A company that has not answered for a while. The window says so.
+static SLOW: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
 
 pub fn send(message: Message) {
     if let Some(controller) = CONTROLLER.get() {

@@ -41,6 +41,7 @@ pub mod calendar;
 pub mod cli;
 pub mod export;
 pub mod meeting_notes;
+pub mod text_import;
 pub mod analytics;
 pub mod api;
 pub mod audio;
@@ -1000,6 +1001,7 @@ pub fn run() {
             summary::commands::api_cancel_summary,
             summary::commands::get_summary_versions,
             summary::commands::restore_summary_version,
+            text_import::import_text_meeting,
             meeting_notes::get_meeting_notes,
             meeting_notes::save_meeting_notes,
             // Template commands

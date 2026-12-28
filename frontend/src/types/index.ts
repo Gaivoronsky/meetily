@@ -139,6 +139,8 @@ export interface PaginatedTranscriptsResponse {
 export interface TranscriptSegmentData {
   id: string;
   timestamp: number; // audio_start_time in seconds
+  /** An imported text can have no times */
+  hasNoTime?: boolean;
   endTime?: number; // audio_end_time in seconds
   text: string;
   confidence?: number;

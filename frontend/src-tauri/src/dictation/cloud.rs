@@ -30,6 +30,8 @@ pub const MODELS: [Model; 5] = [
 pub const LONGEST_PIECE: usize = 10 * 60 * SAMPLE_RATE as usize;
 /// More would make other words worse
 const MOST_WORDS: usize = 50;
+/// An answer usually takes one or two seconds
+const SLOW_AFTER: Duration = Duration::from_secs(6);
 const PAUSES: [Duration; 2] = [Duration::from_millis(800), Duration::from_millis(2500)];
 
 impl Model {
@@ -72,13 +74,28 @@ pub async fn transcribe(pool: &SqlitePool, model: Model, samples: &[f32], langua
     send(model, model.address, key.trim(), super::wav(samples), language, words).await
 }
 
+async fn telling_if_slow<T>(company: &'static str, after: Duration, work: impl std::future::Future<Output = T>) -> T {
+    let tell = |company| {
+        *super::SLOW.lock().unwrap_or_else(|e| e.into_inner()) = company;
+        super::send(super::Message::Slow);
+    };
+    tokio::pin!(work);
+    if let Ok(done) = tokio::time::timeout(after, &mut work).await {
+        return done;
+    }
+    tell(Some(company));
+    let done = work.await;
+    tell(None);
+    done
+}
+
 /// Some failures pass by themselves.
 async fn send(model: Model, address: &str, key: &str, wav: Vec<u8>, language: Option<&str>, words: &[String]) -> Result<String, String> {
     let seconds = wav.len() as u64 / (2 * SAMPLE_RATE as u64);
     let client = Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(20 + seconds / 4)).build().map_err(|e| e.to_string())?;
     let mut pauses = PAUSES.into_iter();
     loop {
-        let (reason, can_pass) = match request(&client, model, address, key, wav.clone(), language, words).send().await {
+        let (reason, can_pass) = match telling_if_slow(model.company, SLOW_AFTER, request(&client, model, address, key, wav.clone(), language, words).send()).await {
             Ok(answer) if answer.status().is_success() => {
                 let answer: serde_json::Value = answer.json().await.map_err(|e| e.without_url().to_string())?;
                 let text = answer.pointer("/results/channels/0/alternatives/0/transcript").or_else(|| answer.get("text"));
@@ -204,6 +221,19 @@ mod tests {
         let words = ["Priya".to_string(), "bad\nword".to_string(), "São Paulo".to_string()];
         let answer = send(Model::find(id).unwrap(), &address, "secret", vec![1, 2, 3], language, &words).await;
         (answer, asked.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_slow_company_is_named_until_it_answers() {
+        let slow = || *super::super::SLOW.lock().unwrap();
+        assert_eq!(telling_if_slow("Acme", Duration::from_secs(5), async { 1 }).await, 1);
+        assert_eq!(slow(), None);
+        let work = async {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            slow()
+        };
+        assert_eq!(telling_if_slow("Acme", Duration::from_millis(10), work).await, Some("Acme"));
+        assert_eq!(slow(), None);
     }
 
     #[tokio::test]

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { findMeetings, firstMatches, snippet, splitByQuery } from '../../src/components/Meetings/search';
 import type { MeetingCard } from '../../src/hooks/useMeetingCards';
 
-const card = (id: string, title: string): MeetingCard => ({ id, title, started: null, seconds: 0, speakers: [], excerpt: null });
+const card = (id: string, title: string): MeetingCard => ({ id, title, started: null, seconds: 0, speakers: [], excerpt: null, template: null });
 
 test('a meeting is found by its title or by its transcript, once, in the order of the list', () => {
   const cards = [card('a', 'Бюджет на год'), card('b', 'Weekly sync'), card('c', 'One on one')];
@@ -35,16 +35,17 @@ test('the match is near the beginning of the snippet, after a whole word', () =>
 test('the filter knows dates, lengths and named speakers', async () => {
   const { filterMeetings, isFiltering, NO_FILTER, speakerNames } = await import('../../src/components/Meetings/search');
   const now = Date.parse('2026-12-29T12:00:00Z');
-  const card = (id: string, started: string | null, minutes: number, names: Array<string | null>) => (
-    { id, title: id, started, seconds: minutes * 60, excerpt: null, speakers: names.map((name, index) => ({ key: `spk_${index}`, name, seconds: 1 })) }
+  const card = (id: string, started: string | null, minutes: number, names: Array<string | null>, template: string | null = null) => (
+    { id, template, title: id, started, seconds: minutes * 60, excerpt: null, speakers: names.map((name, index) => ({ key: `spk_${index}`, name, seconds: 1 })) }
   );
-  const cards = [card('new', '2026-12-28T10:00:00Z', 15, ['Boris', null]), card('old', '2026-12-01T10:00:00Z', 61, ['Anna', 'Boris']), card('unknown', null, 30, [])];
+  const cards = [card('new', '2026-12-28T10:00:00Z', 15, ['Boris', null]), card('old', '2026-12-01T10:00:00Z', 61, ['Anna', 'Boris']), card('unknown', null, 30, [], 'retro')];
   const ids = (filter: Partial<typeof NO_FILTER>) => filterMeetings(cards, { ...NO_FILTER, ...filter }, now).map(({ id }) => id);
   expect(ids({})).toEqual(['new', 'old', 'unknown']);
   expect(ids({ days: '7' })).toEqual(['new']);
   expect(ids({ days: '30' })).toEqual(['new', 'old']);
   expect([ids({ length: 'short' }), ids({ length: 'middle' }), ids({ length: 'long' })]).toEqual([['new'], ['unknown'], ['old']]);
   expect([ids({ speaker: 'Boris' }), ids({ speaker: 'Boris', length: 'long' }), ids({ speaker: 'Speaker 2' })]).toEqual([['new', 'old'], ['old'], []]);
+  expect([ids({ template: 'retro' }), ids({ template: 'gone' })]).toEqual([['unknown'], []]);
   expect(speakerNames(cards)).toEqual(['Anna', 'Boris']);
   expect([isFiltering(NO_FILTER), isFiltering({ ...NO_FILTER, days: '7' })]).toEqual([false, true]);
 });

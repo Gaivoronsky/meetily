@@ -184,7 +184,8 @@ struct ClassicView: View {
           .opacity(state.phase == .starting || state.phase == .processing ? 0.6 : 1)
           .help(chooserName)
           .accessibilityLabel(chooserName)
-        if isDictation && !model.isChoosingTemplate && state.phase != .failed {
+        let isExplained = state.phase == .processing && state.message != nil
+        if isDictation && !model.isChoosingTemplate && state.phase != .failed && !isExplained {
           Text(state.templates.first { $0.id == state.template }?.name ?? "")
             .font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1).padding(.leading, 2)
             .contentTransition(.opacity)

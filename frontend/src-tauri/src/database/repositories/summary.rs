@@ -184,6 +184,12 @@ impl SummaryProcessesRepository {
         Ok(update.rows_affected() == 1)
     }
 
+    /// For the filter in the list of meetings. The result itself loses it when the user changes the text.
+    pub async fn remember_template(pool: &SqlitePool, meeting_id: &str, template_id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE summary_processes SET metadata = json_object('template_id', ?) WHERE meeting_id = ?").bind(template_id).bind(meeting_id).execute(pool).await?;
+        Ok(())
+    }
+
     async fn drop_old_versions(connection: &mut SqliteConnection, meeting_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
             "DELETE FROM summary_versions WHERE meeting_id = ?1

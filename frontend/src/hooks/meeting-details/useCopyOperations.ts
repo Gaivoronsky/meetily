@@ -5,19 +5,7 @@ import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
-import { speakersOf, textWithSpeaker } from '@/lib/speakers';
-
-// Format timestamps as recording-relative [MM:SS] instead of wall-clock time
-const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
-  if (seconds === undefined) {
-    // For old transcripts without audio_start_time, use wall-clock time
-    return fallbackTimestamp;
-  }
-  const totalSecs = Math.floor(seconds);
-  const mins = Math.floor(totalSecs / 60);
-  const secs = totalSecs % 60;
-  return `[${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}]`;
-};
+import { speakersOf, transcriptLine } from '@/lib/speakers';
 
 async function loadAllTranscripts(meetingId: string): Promise<Transcript[]> {
   const read = (limit: number) => invokeTauri<{ transcripts: Transcript[]; total_count: number }>(
@@ -88,7 +76,7 @@ export function useCopyOperations({
     const date = `## Date: ${new Date(meeting.created_at).toLocaleDateString()}\n\n`;
     const speakers = await speakersOf(meeting.id, allTranscripts);
     const fullTranscript = allTranscripts
-      .map(t => `${formatTime(t.audio_start_time, t.timestamp)} ${textWithSpeaker(t, speakers)}  `)
+      .map(t => `${transcriptLine(t, speakers)}  `)
       .join('\n');
 
     await navigator.clipboard.writeText(header + date + fullTranscript);
@@ -166,7 +154,7 @@ export function useCopyOperations({
         `# ${meetingTitle}`,
         new Date(meeting.created_at).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }),
         summary && `## Summary\n\n${summary}`,
-        all.length > 0 && `## Transcript\n\n${all.map((line) => `${formatTime(line.audio_start_time, line.timestamp)} ${textWithSpeaker(line, speakers)}`).join('\n\n')}`,
+        all.length > 0 && `## Transcript\n\n${all.map((line) => transcriptLine(line, speakers)).join('\n\n')}`,
       ];
       const saved = await invokeTauri<string | null>(command, { title: meetingTitle, text: `${parts.filter(Boolean).join('\n\n')}\n` });
       if (saved) toast.success('Saved', { description: saved });

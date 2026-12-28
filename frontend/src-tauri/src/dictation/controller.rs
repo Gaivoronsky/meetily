@@ -354,6 +354,8 @@ impl Controller {
             Message::ChooseMode(id) => self.choose(&id).await,
             Message::ModeKeysUp => self.finish_choosing().await,
             Message::StopChoosing => self.choosing = None,
+            // The window is drawn after every message
+            Message::Slow => {}
             Message::Reload => {
                 self.reload();
                 crate::tray::update_tray_menu(&self.app);
@@ -699,7 +701,10 @@ impl Controller {
         show_dictation(Some(DictationView {
             phase,
             title: notice.map(|notice| notice.title.clone()),
-            message: notice.map(|notice| notice.message.clone()),
+            message: match phase {
+                Phase::Processing => super::SLOW.lock().unwrap_or_else(|e| e.into_inner()).map(|company| format!("Slow connection to {company}")),
+                _ => notice.map(|notice| notice.message.clone()),
+            },
             is_text: notice.is_some_and(|notice| notice.is_text),
             started: running.map_or_else(Instant::now, |running| running.started),
             shortcut: self.settings.shortcut.clone(),

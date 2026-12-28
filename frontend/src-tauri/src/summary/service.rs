@@ -606,6 +606,9 @@ impl SummaryService {
                 .await
                 {
                     Ok(true) => {
+                        if let Err(error) = SummaryProcessesRepository::remember_template(&pool, &meeting_id, &template_id).await {
+                            warn!("The template of the summary is not remembered: {}", error);
+                        }
                         if let Some(name) =
                             extract_meeting_name_from_markdown(&generated.final_markdown)
                                 .filter(|name| !name.is_empty())
