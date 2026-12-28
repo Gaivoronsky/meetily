@@ -14,10 +14,29 @@ pub(crate) async fn acquire_engine_lifecycle_lock() -> OwnedMutexGuard<()> {
     ENGINE_LIFECYCLE_LOCK.clone().lock_owned().await
 }
 
+/// Transcription engine used by a batch job (import or retranscription).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BatchEngine {
+    Whisper,
+    Parakeet,
+    TinyAsr,
+}
+
+impl BatchEngine {
+    /// Whisper is the default, as it is when no provider is given.
+    pub(crate) fn from_provider(provider: Option<&str>) -> Self {
+        match provider {
+            Some("parakeet") => Self::Parakeet,
+            Some("tinyasr") => Self::TinyAsr,
+            _ => Self::Whisper,
+        }
+    }
+}
+
 /// Unload the transcription engine after a batch job (import or retranscription).
 /// Skips unloading if a live recording is currently in progress, since recording
 /// uses the same global engine instances.
-pub(crate) async fn unload_engine_after_batch(use_parakeet: bool) {
+pub(crate) async fn unload_engine_after_batch(engine: BatchEngine) {
     let _engine_lifecycle_guard = acquire_engine_lifecycle_lock().await;
 
     if crate::audio::recording_commands::is_recording().await {
@@ -25,23 +44,31 @@ pub(crate) async fn unload_engine_after_batch(use_parakeet: bool) {
         return;
     }
 
-    if use_parakeet {
-        use crate::parakeet_engine::commands::PARAKEET_ENGINE;
-        let engine = {
-            let guard = PARAKEET_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
-            guard.as_ref().cloned()
-        };
-        if let Some(e) = engine {
-            e.unload_model().await;
+    match engine {
+        BatchEngine::Parakeet => {
+            use crate::parakeet_engine::commands::PARAKEET_ENGINE;
+            let engine = {
+                let guard = PARAKEET_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+                guard.as_ref().cloned()
+            };
+            if let Some(e) = engine {
+                e.unload_model().await;
+            }
         }
-    } else {
-        use crate::whisper_engine::commands::WHISPER_ENGINE;
-        let engine = {
-            let guard = WHISPER_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
-            guard.as_ref().cloned()
-        };
-        if let Some(e) = engine {
-            e.unload_model().await;
+        BatchEngine::TinyAsr => {
+            if let Ok(e) = crate::tinyasr_engine::commands::engine() {
+                e.unload_model().await;
+            }
+        }
+        BatchEngine::Whisper => {
+            use crate::whisper_engine::commands::WHISPER_ENGINE;
+            let engine = {
+                let guard = WHISPER_ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+                guard.as_ref().cloned()
+            };
+            if let Some(e) = engine {
+                e.unload_model().await;
+            }
         }
     }
 }
@@ -214,6 +241,14 @@ pub(crate) fn split_segment_at_silence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_engine_follows_the_provider_and_defaults_to_whisper() {
+        assert_eq!(BatchEngine::from_provider(Some("parakeet")), BatchEngine::Parakeet);
+        assert_eq!(BatchEngine::from_provider(Some("tinyasr")), BatchEngine::TinyAsr);
+        assert_eq!(BatchEngine::from_provider(Some("whisper")), BatchEngine::Whisper);
+        assert_eq!(BatchEngine::from_provider(None), BatchEngine::Whisper);
+    }
 
     #[tokio::test]
     async fn test_engine_lifecycle_lock_serializes_acquirers() {

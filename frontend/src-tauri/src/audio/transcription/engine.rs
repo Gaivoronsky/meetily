@@ -135,10 +135,21 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
                 }
             }
         }
+        "tinyasr" => {
+            info!("🔍 Validating TinyASR model...");
+            let language = crate::get_language_preference_internal();
+            crate::tinyasr_engine::commands::start_session(&config.model, language.as_deref())
+                .await
+                .map(|_| ())
+                .map_err(|e| {
+                    warn!("❌ TinyASR model validation failed: {}", e);
+                    e
+                })
+        }
         other => {
             warn!("❌ Unsupported transcription provider for local recording: {}", other);
             Err(format!(
-                "Provider '{}' is not supported for local transcription. Please select 'localWhisper' or 'parakeet'.",
+                "Provider '{}' is not supported for local transcription. Please select 'localWhisper', 'parakeet' or 'tinyasr'.",
                 other
             ))
         }
@@ -211,6 +222,17 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
                     Err("Parakeet engine not initialized. This should not happen after validation.".to_string())
                 }
             }
+        }
+        "tinyasr" => {
+            info!("Initializing TinyASR transcription engine");
+            let language = crate::get_language_preference_internal();
+            // Validation has already loaded this model, so this only opens a session on it.
+            let session =
+                crate::tinyasr_engine::commands::start_session(&config.model, language.as_deref())
+                    .await?;
+            Ok(TranscriptionEngine::Provider(Arc::new(
+                super::tinyasr_provider::TinyAsrProvider::new(session),
+            )))
         }
         "localWhisper" | _ => {
             info!("🎤 Initializing Whisper transcription engine");

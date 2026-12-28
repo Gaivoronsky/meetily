@@ -3,6 +3,7 @@ import { Globe } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
+import { TinyAsrAPI, tinyAsrLanguageOptions } from '@/lib/tinyasr';
 
 export interface Language {
   code: string;
@@ -118,23 +119,39 @@ interface LanguageSelectionProps {
   selectedLanguage: string;
   onLanguageChange: (language: string) => void;
   disabled?: boolean;
-  provider?: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
+  provider?: 'localWhisper' | 'parakeet' | 'tinyasr' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
+  model?: string;
 }
 
 export function LanguageSelection({
   selectedLanguage,
   onLanguageChange,
   disabled = false,
-  provider = 'localWhisper'
+  provider = 'localWhisper',
+  model
 }: LanguageSelectionProps) {
   const [saving, setSaving] = useState(false);
   const { setSelectedLanguage } = useConfig();
+  const [tinyAsrLanguages, setTinyAsrLanguages] = useState<string[]>([]);
+
+  // Each TinyASR model supports only its own languages
+  const isTinyAsr = provider === 'tinyasr';
+  useEffect(() => {
+    if (!isTinyAsr) return;
+    TinyAsrAPI.getAvailableModels()
+      .then((models) => setTinyAsrLanguages(models.find(({ name }) => name === model)?.languages ?? []))
+      .catch((error) => console.error('Failed to load TinyASR languages:', error));
+  }, [isTinyAsr, model]);
 
   // Parakeet only supports auto-detection (doesn't support manual language selection)
   const isParakeet = provider === 'parakeet';
   const availableLanguages = isParakeet
     ? LANGUAGES.filter(lang => lang.code === 'auto' || lang.code === 'auto-translate')
-    : LANGUAGES;
+    : isTinyAsr
+      ? tinyAsrLanguageOptions(tinyAsrLanguages)
+      : LANGUAGES;
+  // TinyASR cannot translate and transcribes in the spoken language instead
+  const shownLanguage = isTinyAsr && selectedLanguage === 'auto-translate' ? 'auto' : selectedLanguage;
 
   const handleLanguageChange = async (languageCode: string) => {
     setSaving(true);
@@ -145,7 +162,7 @@ export function LanguageSelection({
       console.log('Language preference saved:', languageCode);
 
       // Track language selection analytics
-      const selectedLang = LANGUAGES.find(lang => lang.code === languageCode);
+      const selectedLang = availableLanguages.find(lang => lang.code === languageCode);
       await Analytics.track('language_selected', {
         language_code: languageCode,
         language_name: selectedLang?.name || 'Unknown',
@@ -169,8 +186,8 @@ export function LanguageSelection({
   };
 
   // Find the selected language name for display
-  const selectedLanguageName = LANGUAGES.find(
-    lang => lang.code === selectedLanguage
+  const selectedLanguageName = [...availableLanguages, ...LANGUAGES].find(
+    lang => lang.code === shownLanguage
   )?.name || 'Auto Detect (Original Language)';
 
   return (
@@ -184,7 +201,7 @@ export function LanguageSelection({
 
       <div className="space-y-2">
         <select
-          value={selectedLanguage}
+          value={shownLanguage}
           onChange={(e) => handleLanguageChange(e.target.value)}
           disabled={disabled || saving}
           className="w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-50 disabled:text-gray-500"
@@ -210,19 +227,19 @@ export function LanguageSelection({
           <p className="text-gray-600">
             <strong>Current:</strong> {selectedLanguageName}
           </p>
-          {selectedLanguage === 'auto' && (
+          {shownLanguage === 'auto' && (
             <div className="p-2 bg-yellow-50 border border-yellow-200 rounded text-yellow-800">
               <p className="font-medium">⚠️ Auto Detect may produce incorrect results</p>
               <p className="mt-1">For best accuracy, select your specific language (e.g., English, Spanish, etc.)</p>
             </div>
           )}
-          {selectedLanguage === 'auto-translate' && (
+          {shownLanguage === 'auto-translate' && (
             <div className="p-2 bg-blue-50 border border-blue-200 rounded text-blue-800">
               <p className="font-medium">🌐 Translation Mode Active</p>
               <p className="mt-1">All audio will be automatically translated to English. Best for multilingual meetings where you need English output.</p>
             </div>
           )}
-          {selectedLanguage !== 'auto' && selectedLanguage !== 'auto-translate' && (
+          {shownLanguage !== 'auto' && shownLanguage !== 'auto-translate' && (
             <p className="text-gray-600">
               Transcription will be optimized for <strong>{selectedLanguageName}</strong>
             </p>

@@ -1072,6 +1072,13 @@ async fn stop_recording_for_session<R: Runtime>(
                 warn!("⚠️ No Parakeet engine found to unload model");
             }
         }
+        Some("tinyasr") => match crate::tinyasr_engine::commands::engine() {
+            Ok(engine) => {
+                let unloaded = engine.unload_model().await;
+                info!("TinyASR model unloaded: {}", unloaded);
+            }
+            Err(e) => warn!("⚠️ Failed to unload TinyASR model: {}", e),
+        },
         _ => {
             // Default to Whisper
             info!("🎤 Unloading Whisper model...");

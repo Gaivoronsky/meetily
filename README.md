@@ -273,7 +273,9 @@ Thanks for all the contributions. Our community is what makes this project possi
 
 ## License
 
-MIT License - Feel free to use this project for your own purposes.
+Meetily's source code is under the MIT License - feel free to use it for your own purposes.
+
+This fork also links [TinyASR](docs/TINYASR.md), which is licensed under GPL-3.0-or-later. Applications built from this fork must therefore be distributed under the GPL.
 
 ## Acknowledgments
 

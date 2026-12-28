@@ -106,6 +106,12 @@ silero_rs = { git = "https://github.com/emotechlab/silero-rs", rev = "26a6460", 
 ort = { version = "2.0.0-rc.10" }  # ONNX Runtime for Parakeet models
 thiserror = "2.0.16"                # Error handling for Parakeet
 
+# TinyASR (Telegram) transcription. GPL-3.0-or-later: builds that include it are
+# distributed under the GPL, see docs/TINYASR.md
+tinyasr = "=0.1.0"
+flate2 = "1.1"   # Model files are published gzipped
+sha2 = "0.10"    # Model checksums
+
 # Async
 tokio = { version = "1.32.0", features = ["full", "tracing"] }
 tokio-util = "0.7"  # Utilities for tokio including CancellationToken
