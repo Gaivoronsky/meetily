@@ -39,6 +39,7 @@ pub(crate) use perf_trace;
 pub mod analytics;
 pub mod api;
 pub mod audio;
+pub mod call_detection;
 pub mod claude;
 pub mod config;
 pub mod console_utils;
@@ -533,6 +534,7 @@ async fn start_recording_with_devices_and_meeting<R: Runtime>(
         }
         Err(e) => {
             log_error!("Failed to start recording via tauri command: {}", e);
+            call_detection::report_start_failure(&e);
             Err(e)
         }
     }
@@ -576,6 +578,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_autostart::Builder::new().args([call_detection::BACKGROUND_FLAG]).build())
         .manage(whisper_engine::parallel_commands::ParallelProcessorState::new())
         .manage(Arc::new(RwLock::new(
             None::<notifications::manager::NotificationManager<tauri::Wry>>,
@@ -633,6 +636,12 @@ pub fn run() {
             if let Err(e) = tray::create_tray(_app.handle()) {
                 log::error!("Failed to create system tray: {}", e);
             }
+
+            // The window is created hidden. At login it stays so until the user opens it.
+            if !std::env::args().any(|arg| arg == call_detection::BACKGROUND_FLAG) {
+                tray::focus_main_window(_app.handle());
+            }
+            call_detection::start(_app.handle());
 
             // Initialize notification system with proper defaults
             log::info!("Initializing notification system...");
@@ -733,7 +742,14 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
-                    if let Err(e) = window.hide() {
+                    // Hide the whole app like Command-H. Utilities that quit apps without
+                    // windows would end the app, even during a recording, if only the window
+                    // was hidden.
+                    #[cfg(target_os = "macos")]
+                    let hidden = window.app_handle().hide();
+                    #[cfg(not(target_os = "macos"))]
+                    let hidden = window.hide();
+                    if let Err(e) = hidden {
                         log::error!("Failed to hide main window on close request: {}", e);
                     } else {
                         log::info!("Main window hidden to tray on close request");
@@ -815,6 +831,10 @@ pub fn run() {
             claude::commands::get_claude_access,
             claude::commands::set_claude_access,
             claude::commands::connect_claude_desktop,
+            call_detection::commands::get_call_settings,
+            call_detection::commands::set_call_offers,
+            call_detection::commands::unmute_call_app,
+            call_detection::commands::set_open_at_login,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,

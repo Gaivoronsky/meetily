@@ -19,7 +19,9 @@
                 "resizable": true,
                 "fullscreen": false,
                 "theme": "Light",
-                "decorations": true
+                "decorations": true,
+                "visible": false,
+                "backgroundThrottling": "disabled"
             }
         ],
         "macOSPrivateApi": true,

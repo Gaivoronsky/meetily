@@ -1,0 +1,47 @@
+# Offers to record calls
+
+Meetily can stay in the background and offer to record when a call starts. It works with every app that uses the microphone for calls: Zoom, Teams, Telegram, Slack, and Google Meet, Yandex Telemost or other services in a browser. It requires macOS 14.2 or later.
+
+## Use
+
+1. Open **Settings > Recordings** and turn on **Offer to Record Calls**. It is off by default.
+2. Turn on **Open Meetily at Login** if Meetily should always be ready. It starts without a window, with an icon in the menu bar.
+
+When a call starts, a card appears in the corner of the screen, also over a full-screen call:
+
+- **Record** starts recording with your usual devices and model. The main window does not open.
+- **Not Now** hides the card until the next call. Without an answer it disappears after a minute.
+- **Never for ...** stops offers for that app. Undo it in the same settings.
+
+About 15 seconds after the call ends, the card asks whether to stop. Nothing stops by itself. After that everything works as with any other recording, including [speakers](SPEAKERS.md).
+
+Closing the main window keeps Meetily running. Quit it from the menu bar icon.
+
+## What counts as a call
+
+macOS tells which programs use the microphone. Meetily checks this every two seconds; it does not listen, and needs no permission for it.
+
+| Situation | Offer |
+| --- | --- |
+| An app uses the microphone and plays sound | After 4 seconds |
+| An app only uses the microphone, for example while you wait alone | After 20 seconds |
+| A messenger only uses the microphone (a voice message) | No |
+| Dictation, voice assistants, recorders, other note takers, macOS services | No |
+
+Meetily cannot see which site uses the microphone in a browser. Talking to a web page for a while can therefore look like a call.
+
+## How it works
+
+| Part | Location |
+| --- | --- |
+| Which programs can hold a call | [apps.rs](../frontend/src-tauri/src/call_detection/apps.rs) |
+| When a call starts and ends | [detector.rs](../frontend/src-tauri/src/call_detection/detector.rs) |
+| Core Audio and answers | [macos.rs](../frontend/src-tauri/src/call_detection/macos.rs) |
+| The card, a native panel that does not take the focus | [card.rs](../frontend/src-tauri/src/call_detection/card.rs) |
+| Settings | [CallSettings.tsx](../frontend/src/components/CallSettings.tsx) |
+
+The main window keeps running while it is hidden (`backgroundThrottling` in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json)), because it collects the live transcript and saves the meeting. Closing it hides the whole app, so that utilities that quit apps without windows leave Meetily alone.
+
+## Credits
+
+The Core Audio process query is ported from [Meetily pull request 875](https://github.com/Zackriya-Solutions/meetily/pull/875) by omar7l (MIT License).

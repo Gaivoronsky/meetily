@@ -57,60 +57,15 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         if crate::is_recording().await {
-            // Immediately show stopping state
-            set_tray_state(&app_clone, RecordingState::Stopping);
-
-            log::info!("Tray toggle: Stopping recording...");
-
-            // Generate save path (same as RecordingControls.tsx)
-            let data_dir = match app_clone.path().app_data_dir() {
-                Ok(dir) => dir,
-                Err(e) => {
-                    log::error!("Failed to get app data dir: {}", e);
-                    update_tray_menu_async(&app_clone).await;
-                    return;
-                }
-            };
-
-            let timestamp = chrono::Local::now().format("%Y-%m-%dT%H-%M-%S").to_string();
-            let save_path = data_dir.join(format!("recording-{}.wav", timestamp));
-
-            // Call Rust stop_recording command (like pause/resume pattern)
-            let stop_result = crate::audio::recording_commands::stop_recording(
-                app_clone.clone(),
-                crate::audio::recording_commands::RecordingArgs {
-                    save_path: save_path.to_string_lossy().to_string(),
-                },
-            )
-            .await;
-
-            // Handle result
-            match stop_result {
-                Ok(StopOutcome::Stopped) => {
-                    log::info!("Tray toggle: Recording stopped successfully");
-
-                    // Trigger frontend post-processing via event (works from any page)
-                    // (SQLite save, navigation, analytics)
-                    if let Err(e) = app_clone.emit("recording-stop-complete", true) {
-                        log::error!("Tray toggle: Failed to emit recording-stop-complete event: {}", e);
-                    }
-                }
-                Ok(StopOutcome::AlreadyStopping) => {},
-                Ok(StopOutcome::NotActive) => update_tray_menu_async(&app_clone).await,
-                Err(e) => {
-                    log::error!("Tray toggle: Failed to stop recording: {}", e);
-                    // Revert tray state on error
-                    update_tray_menu_async(&app_clone).await;
-                }
-            }
+            stop_recording(&app_clone);
         } else {
             // Immediately show starting state
             set_tray_state(&app_clone, RecordingState::Starting);
 
-            log::info!("Emitting start recording event from tray");
-            if let Some(window) = app_clone.get_webview_window("main") {
-                let _ = window.eval("sessionStorage.setItem('autoStartRecording', 'true')"); // Set the flag to start recording automatically
-                let _ = window.eval("window.location.assign('/')");
+            log::info!("Requesting a recording from tray");
+            // Not a page load: that would lose the frontend state, such as waiting speaker jobs.
+            if let Err(e) = app_clone.emit("start-recording-requested", ()) {
+                log::error!("Tray toggle: Failed to request a recording: {}", e);
             }
         }
     });
@@ -152,10 +107,15 @@ fn resume_recording_handler<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn stop_recording_handler<R: Runtime>(app: &AppHandle<R>) {
+    focus_main_window(app);
+    stop_recording(app);
+}
+
+/// Stop and save the recording without opening the main window.
+pub(crate) fn stop_recording<R: Runtime>(app: &AppHandle<R>) {
     // Immediately show stopping state
     set_tray_state(app, RecordingState::Stopping);
 
-    focus_main_window(app);
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         log::info!("Tray: Stopping recording...");
@@ -386,6 +346,11 @@ fn build_menu<R: Runtime>(
 }
 
 pub(crate) fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
+    log::info!("Opening the main window");
+    #[cfg(target_os = "macos")]
+    if let Err(e) = app.show() {
+        log::error!("Failed to unhide the app: {}", e);
+    }
     if let Some(window) = app.get_webview_window("main") {
         if let Err(e) = window.unminimize() {
             log::error!("Failed to unminimize main window: {}", e);

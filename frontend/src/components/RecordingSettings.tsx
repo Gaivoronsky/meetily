@@ -3,6 +3,7 @@ import { Switch } from '@/components/ui/switch';
 import { FolderOpen } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
+import { CallSettings } from '@/components/CallSettings';
 import Analytics from '@/lib/analytics';
 import { cachedDeviceLabel } from '@/lib/audioDevices';
 import { toast } from 'sonner';
@@ -254,6 +255,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
           disabled={!preferences.auto_save}
         />
       </div>
+
+      <CallSettings />
 
       {/* Recording Notification Toggle */}
       <div className="flex items-center justify-between p-4 border rounded-lg">

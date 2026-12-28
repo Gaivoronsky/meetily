@@ -1,0 +1,261 @@
+//! Decides when to offer a recording and when a call has ended. Knows nothing about macOS.
+
+use super::apps::CallApp;
+use std::time::{Duration, Instant};
+
+/// Two-way sound for this long is a call.
+const TWO_WAY: Duration = Duration::from_secs(4);
+/// The microphone alone for this long is a call too: nobody else has joined yet.
+const ONE_WAY: Duration = Duration::from_secs(20);
+/// A call without the microphone for this long has ended. Changing the device takes a few seconds.
+const ENDED: Duration = Duration::from_secs(15);
+
+/// An app that uses the microphone right now.
+#[derive(Debug, Clone)]
+pub struct Activity {
+    pub app: CallApp,
+    /// The app also plays sound.
+    pub output: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// Offer to record the call.
+    Offer(CallApp),
+    /// The recorded call is over: offer to stop.
+    Ended(CallApp),
+    /// The last offer no longer applies.
+    Withdraw,
+}
+
+struct Call {
+    app: CallApp,
+    started: Instant,
+    two_way_since: Option<Instant>,
+    last_seen: Instant,
+    /// Offered, refused or recorded: do not offer again.
+    settled: bool,
+    recorded: bool,
+}
+
+impl Call {
+    fn is_certain(&self) -> bool {
+        self.two_way_since.is_some_and(|since| self.last_seen - since >= TWO_WAY)
+            || (!self.app.messenger && self.last_seen - self.started >= ONE_WAY)
+    }
+}
+
+#[derive(Default)]
+pub struct Detector {
+    calls: Vec<Call>,
+    was_recording: bool,
+    /// What the user is being asked, by app
+    offer: Option<(String, Question)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Question {
+    Record,
+    Stop,
+}
+
+impl Detector {
+    /// Take the current state of all apps, every few seconds.
+    pub fn update(&mut self, now: Instant, active: &[Activity], recording: bool) -> Option<Event> {
+        for activity in active {
+            let index = match self.calls.iter().position(|call| call.app.id == activity.app.id) {
+                Some(index) => index,
+                None => {
+                    self.calls.push(Call {
+                        app: activity.app.clone(),
+                        started: now,
+                        two_way_since: None,
+                        last_seen: now,
+                        settled: false,
+                        recorded: false,
+                    });
+                    self.calls.len() - 1
+                }
+            };
+            let call = &mut self.calls[index];
+            call.last_seen = now;
+            call.two_way_since = if activity.output { call.two_way_since.or(Some(now)) } else { None };
+        }
+
+        if self.was_recording && !recording {
+            // Stopped during a call: the user does not want this call recorded.
+            for call in &mut self.calls {
+                call.settled = true;
+                call.recorded = false;
+            }
+        }
+        self.was_recording = recording;
+        if recording {
+            for call in self.calls.iter_mut().filter(|call| call.is_certain()) {
+                call.settled = true;
+                call.recorded = true;
+            }
+        }
+
+        let event = self.withdraw(now, recording).or_else(|| {
+            if self.offer.is_some() {
+                None
+            } else if recording {
+                self.ended(now)
+            } else {
+                self.new_call(now)
+            }
+        });
+        self.calls.retain(|call| now - call.last_seen < ENDED);
+        event
+    }
+
+    /// The user answered, or the offer disappeared.
+    pub fn answered(&mut self) {
+        self.offer = None;
+    }
+
+    fn withdraw(&mut self, now: Instant, recording: bool) -> Option<Event> {
+        let (id, question) = self.offer.as_ref()?;
+        let is_active = self.calls.iter().any(|call| call.app.id == *id && now == call.last_seen);
+        let applies = match question {
+            Question::Record => {
+                let is_over = !self.calls.iter().any(|call| call.app.id == *id && now - call.last_seen < ENDED);
+                !recording && !is_over
+            }
+            Question::Stop => recording && !is_active,
+        };
+        if applies {
+            return None;
+        }
+        self.offer = None;
+        Some(Event::Withdraw)
+    }
+
+    fn new_call(&mut self, now: Instant) -> Option<Event> {
+        let call = self.calls.iter_mut().find(|call| !call.settled && call.last_seen == now && call.is_certain())?;
+        call.settled = true;
+        self.offer = Some((call.app.id.clone(), Question::Record));
+        Some(Event::Offer(call.app.clone()))
+    }
+
+    /// Every recorded call has ended.
+    fn ended(&mut self, now: Instant) -> Option<Event> {
+        let mut recorded = self.calls.iter().filter(|call| call.recorded).peekable();
+        recorded.peek()?;
+        if !recorded.all(|call| now - call.last_seen >= ENDED) {
+            return None;
+        }
+        let call = self.calls.iter().filter(|call| call.recorded).max_by_key(|call| call.last_seen)?;
+        self.offer = Some((call.app.id.clone(), Question::Stop));
+        Some(Event::Ended(call.app.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs the detector with an update every two seconds.
+    struct Clock {
+        detector: Detector,
+        now: Instant,
+    }
+
+    impl Clock {
+        fn new() -> Self {
+            Self { detector: Detector::default(), now: Instant::now() }
+        }
+
+        /// Events during `seconds`, with the seconds since the start of this period.
+        fn run(&mut self, seconds: u64, active: &[Activity], recording: bool) -> Vec<(u64, Event)> {
+            (0..seconds / 2)
+                .filter_map(|step| {
+                    self.now += Duration::from_secs(2);
+                    self.detector.update(self.now, active, recording).map(|event| (step * 2, event))
+                })
+                .collect()
+        }
+    }
+
+    fn app(name: &str, messenger: bool) -> CallApp {
+        CallApp { id: name.to_lowercase(), name: name.into(), messenger }
+    }
+
+    fn uses(app: &CallApp, output: bool) -> Vec<Activity> {
+        vec![Activity { app: app.clone(), output }]
+    }
+
+    #[test]
+    fn a_call_is_offered_once_and_again_only_after_it_ended() {
+        let (zoom, mut clock) = (app("Zoom", false), Clock::new());
+        assert_eq!(clock.run(60, &uses(&zoom, true), false), [(4, Event::Offer(zoom.clone()))]);
+        clock.detector.answered();
+        assert_eq!(clock.run(600, &uses(&zoom, true), false), []);
+        // Changing the microphone is not a new call.
+        assert_eq!(clock.run(8, &[], false), []);
+        assert_eq!(clock.run(60, &uses(&zoom, true), false), []);
+        // The next call is.
+        clock.run(20, &[], false);
+        assert_eq!(clock.run(60, &uses(&zoom, true), false), [(4, Event::Offer(zoom))]);
+    }
+
+    #[test]
+    fn waiting_alone_is_a_call_but_a_voice_message_is_not() {
+        let mut clock = Clock::new();
+        assert_eq!(clock.run(60, &uses(&app("Chrome", false), false), false), [(20, Event::Offer(app("Chrome", false)))]);
+        let mut clock = Clock::new();
+        assert_eq!(clock.run(300, &uses(&app("Telegram", true), false), false), []);
+        assert_eq!(clock.run(10, &uses(&app("Telegram", true), true), false), [(4, Event::Offer(app("Telegram", true)))]);
+        // A few words into the microphone of a web page
+        let mut clock = Clock::new();
+        assert_eq!(clock.run(10, &uses(&app("Chrome", false), false), false), []);
+    }
+
+    #[test]
+    fn an_offer_disappears_when_the_call_ends_or_is_recorded() {
+        let (zoom, mut clock) = (app("Zoom", false), Clock::new());
+        clock.run(10, &uses(&zoom, true), false);
+        assert_eq!(clock.run(60, &[], false), [(14, Event::Withdraw)]);
+
+        let mut clock = Clock::new();
+        clock.run(10, &uses(&zoom, true), false);
+        assert_eq!(clock.run(10, &uses(&zoom, true), true), [(0, Event::Withdraw)]);
+    }
+
+    #[test]
+    fn the_end_of_a_recorded_call_is_noticed_once() {
+        let (zoom, mut clock) = (app("Zoom", false), Clock::new());
+        clock.run(10, &uses(&zoom, true), false);
+        clock.detector.answered();
+        assert_eq!(clock.run(100, &uses(&zoom, true), true), []);
+        assert_eq!(clock.run(100, &[], true), [(14, Event::Ended(zoom.clone()))]);
+        clock.detector.answered();
+        assert_eq!(clock.run(100, &[], true), []);
+    }
+
+    #[test]
+    fn a_call_that_continues_takes_the_question_back() {
+        let (zoom, mut clock) = (app("Zoom", false), Clock::new());
+        clock.run(20, &uses(&zoom, true), true);
+        assert_eq!(clock.run(20, &[], true), [(14, Event::Ended(zoom.clone()))]);
+        assert_eq!(clock.run(10, &uses(&zoom, true), true), [(0, Event::Withdraw)]);
+        assert_eq!(clock.run(20, &[], true), [(14, Event::Ended(zoom))]);
+    }
+
+    #[test]
+    fn a_recording_without_a_call_is_left_alone() {
+        let mut clock = Clock::new();
+        assert_eq!(clock.run(600, &[], true), []);
+        // Dictating for a moment during the recording is not a call that ended.
+        clock.run(6, &uses(&app("Chrome", false), false), true);
+        assert_eq!(clock.run(60, &[], true), []);
+    }
+
+    #[test]
+    fn stopping_the_recording_during_a_call_is_respected() {
+        let (zoom, mut clock) = (app("Zoom", false), Clock::new());
+        clock.run(30, &uses(&zoom, true), true);
+        assert_eq!(clock.run(600, &uses(&zoom, true), false), []);
+    }
+}

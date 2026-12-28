@@ -22,6 +22,7 @@ import { loadBetaFeatures } from '@/types/betaFeatures'
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast'
 import { UpdateCheckProvider } from '@/components/UpdateCheckProvider'
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider'
+import { RecordingRequestListener } from '@/components/RecordingRequestListener'
 import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
@@ -254,6 +255,7 @@ export default function RootLayout({
                                 <OnboardingFlow onComplete={handleOnboardingComplete} />
                               ) : (
                                 <div className="flex">
+                                  <RecordingRequestListener />
                                   <Sidebar />
                                   <MainContent>{children}</MainContent>
                                 </div>

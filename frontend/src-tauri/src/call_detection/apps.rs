@@ -1,0 +1,115 @@
+//! Which programs that use the microphone may be calls.
+
+/// A program that the user knows, not the helper process that plays its sound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallApp {
+    /// Bundle identifier
+    pub id: String,
+    pub name: String,
+    /// Records voice messages too: only two-way sound is a call.
+    pub messenger: bool,
+}
+
+/// Bundle identifier, name, whether it is a messenger
+const KNOWN: [(&str, &str, bool); 22] = [
+    ("us.zoom.xos", "Zoom", false),
+    ("com.microsoft.teams2", "Microsoft Teams", false),
+    ("com.microsoft.teams", "Microsoft Teams", false),
+    ("com.cisco.webexmeetingsapp", "Webex", false),
+    ("com.tinyspeck.slackmacgap", "Slack", true),
+    ("com.hnc.Discord", "Discord", true),
+    ("com.tdesktop.Telegram", "Telegram", true),
+    ("ru.keepcoder.Telegram", "Telegram", true),
+    ("net.whatsapp.WhatsApp", "WhatsApp", true),
+    ("com.skype.skype", "Skype", true),
+    ("com.google.Chrome", "Google Chrome", false),
+    ("ru.yandex.desktop.yandex-browser", "Yandex Browser", false),
+    ("company.thebrowser.dia", "Dia", false),
+    ("company.thebrowser.Browser", "Arc", false),
+    ("com.microsoft.edgemac", "Microsoft Edge", false),
+    ("com.brave.Browser", "Brave", false),
+    ("com.operasoftware.Opera", "Opera", false),
+    ("com.vivaldi.Vivaldi", "Vivaldi", false),
+    ("org.mozilla.firefox", "Firefox", false),
+    // The system processes that handle the sound of these apps
+    ("com.apple.WebKit", "Safari", false),
+    ("com.apple.avconferenced", "FaceTime", false),
+    ("com.apple.FaceTime", "FaceTime", false),
+];
+
+/// Dictation, voice assistants, recorders and other note takers, Meetily included.
+const NOT_CALLS: [&str; 17] = [
+    "com.apple",
+    "com.meetily",
+    "com.superduper.superwhisper",
+    "com.goodsnooze",
+    "com.electron.wispr-flow",
+    "com.prakashjoshipax.VoiceInk",
+    "com.openai",
+    "com.anthropic",
+    "com.raycast",
+    "notion.id",
+    "com.granola",
+    "com.obsproject",
+    "com.loom",
+    "org.audacityteam",
+    "com.ableton",
+    "com.adobe",
+    "com.rogueamoeba",
+];
+
+fn belongs_to(bundle: &str, id: &str) -> bool {
+    bundle
+        .get(..id.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(id) && matches!(bundle.as_bytes().get(id.len()), None | Some(b'.')))
+}
+
+/// "com.vendor.App.helper.Renderer" -> "com.vendor.App"
+fn without_helper(bundle: &str) -> &str {
+    bundle.to_ascii_lowercase().find(".helper").map_or(bundle, |end| &bundle[..end])
+}
+
+/// The app behind a process that uses the microphone. `name_of` names other apps by their bundle
+/// identifier, and answers `None` for programs without a window, such as services.
+pub fn identify(bundle: &str, name_of: impl Fn(&str) -> Option<String>) -> Option<CallApp> {
+    if let Some((id, name, messenger)) = KNOWN.iter().find(|(id, ..)| belongs_to(bundle, id)) {
+        // Every app that shows web pages records through WebKit; only Safari can hold a call.
+        if *name == "Safari" {
+            name_of("com.apple.Safari")?;
+        }
+        return Some(CallApp { id: id.to_string(), name: name.to_string(), messenger: *messenger });
+    }
+    if NOT_CALLS.iter().any(|id| belongs_to(bundle, id)) {
+        return None;
+    }
+    let id = without_helper(bundle);
+    Some(CallApp { id: id.to_string(), name: name_of(id)?, messenger: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(bundle: &str) -> Option<String> {
+        identify(bundle, |id| (id == "ru.example.Meet").then(|| "Example Meet".to_string())).map(|app| app.name)
+    }
+
+    #[test]
+    fn helpers_belong_to_their_app() {
+        assert_eq!(name("com.google.Chrome.helper").as_deref(), Some("Google Chrome"));
+        assert_eq!(name("company.thebrowser.browser.helper").as_deref(), Some("Arc"));
+        assert_eq!(name("us.zoom.xos").as_deref(), Some("Zoom"));
+        assert_eq!(name("ru.example.Meet.Helper.Renderer").as_deref(), Some("Example Meet"));
+        assert_eq!(name("com.google.ChromeRemoteDesktop"), None);
+    }
+
+    #[test]
+    fn dictation_services_and_unknown_background_programs_are_not_calls() {
+        for bundle in ["com.apple.CoreSpeech", "com.superduper.superwhisper", "com.meetily.tinyasr", "notion.id.helper", "org.daemon", ""] {
+            assert_eq!(name(bundle), None, "{}", bundle);
+        }
+        // Safari is not running here, so another app records through WebKit.
+        assert_eq!(name("com.apple.WebKit.GPU"), None);
+        assert!(identify("com.apple.WebKit.GPU", |_| Some("Safari".into())).is_some());
+    }
+}
