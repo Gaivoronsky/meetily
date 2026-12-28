@@ -18,7 +18,7 @@ export default function Logo({ doodlePath, doodleDate }: LogoProps) {
       type="button"
       aria-label="About Meetily"
       onClick={() => openSettings('about')}
-      className="mt-3 flex h-8 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-white/80 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="mt-3 flex h-8 w-full shrink-0 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-ink-soft hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img

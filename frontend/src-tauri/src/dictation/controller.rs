@@ -4,6 +4,7 @@ use super::capture::{Capture, Listener, LONGEST_SECONDS};
 use super::key::{Key, Wish};
 use super::macos::{self, Shortcut, Target};
 use super::modes::{Mode, Modes};
+use super::pictures::{Picture, Shot};
 use super::process::{self, Job};
 use super::settings::Settings;
 use super::{send, speech, KeyEvent, Message, Outcome, CONTROLLER, IN_BACKGROUND, LISTENING, PROCESSING};
@@ -11,11 +12,13 @@ use crate::audio::devices::{default_input_device, device_from_id, AudioDevice, D
 use crate::recording_window::protocol::Template;
 use crate::recording_window::state::Phase;
 use crate::recording_window::{show_dictation, DictationView};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::oneshot;
 
 /// Said while the text is being written
 const MICROPHONE_LOST: &str = "The microphone was disconnected";
@@ -31,6 +34,7 @@ const TOGGLE: &str = "toggle";
 const TALK: &str = "talk";
 const NEXT_MODE: &str = "next-mode";
 const SEND: &str = "send";
+const ANSWER: &str = "answer";
 const MODE: &str = "mode:";
 /// The start sound is heard before everything else gets quiet
 const BEFORE_QUIET: f64 = 0.25;
@@ -54,11 +58,14 @@ pub fn start(app: &AppHandle) {
         modes: Modes::default(),
         key: Key::default(),
         are_shortcuts_paused: false,
+        has_card: false,
         dictation: None,
+        pictures: HashMap::new(),
         notice: None,
         jobs,
         files,
     };
+    macos::listen_to_drawing();
     controller.reload();
     // Meetily may have crashed during a dictation
     macos::restore_other_sound();
@@ -77,13 +84,16 @@ pub fn start(app: &AppHandle) {
 /// One after another, so that the texts come in the order in which they were said.
 async fn process_all(app: AppHandle, mut jobs: UnboundedReceiver<Job>) {
     while let Some(job) = jobs.recv().await {
-        let keep_days = job.settings.keep_days;
+        let (keep_days, reply_to) = (job.settings.keep_days, job.reply_to);
         // In a task of its own: a crash in one dictation must not end all the others
         let written = tauri::async_runtime::spawn({
             let app = app.clone();
             async move { process::run(&app, job).await }
         });
-        let outcome = written.await.unwrap_or_else(|_| Outcome::Failed("Something went wrong. The sound is in the history.".into()));
+        let outcome = written.await.unwrap_or_else(|_| {
+            end_answer(reply_to);
+            Outcome::Failed("Something went wrong. The sound is in the history.".into())
+        });
         PROCESSING.fetch_sub(1, Ordering::Relaxed);
         send(Message::Done(outcome));
         // Meetily can run for weeks
@@ -113,6 +123,13 @@ async fn unload_unused_model(app: AppHandle) {
         if !super::is_busy() && speech::is_unused_for(MODEL_KEPT) {
             crate::audio::recording_commands::unload_model_after_dictation(&app).await;
         }
+    }
+}
+
+/// Nothing was said for the card of Claude Code. It can be answered again.
+fn end_answer(id: Option<u64>) {
+    if let Some(id) = id {
+        crate::agents::answer(id, "");
     }
 }
 
@@ -146,6 +163,10 @@ struct Running {
     target: Target,
     copied_text: Option<String>,
     mode: Mode,
+    /// The request of Claude Code that this answers
+    reply_to: Option<u64>,
+    /// What was drawn on
+    shots: Vec<Shot>,
 }
 
 struct Notice {
@@ -163,7 +184,11 @@ struct Controller {
     modes: Modes,
     key: Key,
     are_shortcuts_paused: bool,
+    /// Claude Code waits for an answer
+    has_card: bool,
     dictation: Option<Running>,
+    /// Dictations that wait for these pictures of the screen
+    pictures: HashMap<u32, oneshot::Sender<Picture>>,
     notice: Option<Notice>,
     jobs: UnboundedSender<Job>,
     files: UnboundedSender<(PathBuf, Mode)>,
@@ -200,6 +225,7 @@ impl Controller {
             Ok(modes) => self.modes = modes,
             Err(e) => log::error!("The modes of dictation are not readable: {}", e),
         }
+        crate::agents::set_shortcut(self.settings.answer.clone());
         self.listen_to_keys();
     }
 
@@ -212,13 +238,17 @@ impl Controller {
             // Only while it means something, so that it can be a key that other programs use
             let sending = (SEND, &self.settings.send);
             let sending = self.dictation.is_some().then_some(sending);
-            for (name, keys) in general.into_iter().chain(own).chain(sending) {
+            // Only while there is something to answer, or an answer to end
+            let is_answering = self.dictation.as_ref().is_some_and(|running| running.reply_to.is_some());
+            let answering = (self.has_card || is_answering).then_some((ANSWER, &self.settings.answer));
+            for (name, keys) in general.into_iter().chain(own).chain(sending).chain(answering) {
                 if let Some(keys) = keys {
                     shortcuts.push(Shortcut { name, keys });
                 }
             }
         }
         macos::listen_to_keys(&shortcuts);
+        macos::let_draw(self.settings.draws && !self.are_shortcuts_paused, self.dictation.is_some());
     }
 
     async fn receive(&mut self, message: Message) {
@@ -233,6 +263,7 @@ impl Controller {
                     self.stop(true).await;
                 }
             }
+            Message::Key { name, event, at } if name == ANSWER => self.answer_key(event, at).await,
             // The time of the key itself: it may have waited until the microphone was ready
             Message::Key { name, event, at: now } => {
                 let wish = match event {
@@ -257,6 +288,29 @@ impl Controller {
             Message::Start => self.follow(Some(Wish::Start), None).await,
             Message::Stop => self.stop(false).await,
             Message::File(path) => self.write_file(path),
+            Message::DrawStart => self.follow(Some(Wish::Start), None).await,
+            Message::Drawn { number, age } => {
+                if let Some(running) = &mut self.dictation {
+                    let (sender, picture) = oneshot::channel();
+                    running.shots.push(Shot { at: (running.capture.seconds() - age).max(0.0), picture });
+                    self.pictures.insert(number, sender);
+                }
+            }
+            // It goes to its dictation, even if that has ended meanwhile. Otherwise the file is deleted here.
+            Message::Shot { number, path } => {
+                if let (Some(sender), Some(picture)) = (self.pictures.remove(&number), path.map(Picture)) {
+                    let _ = sender.send(picture);
+                }
+            }
+            Message::Card(is_open) => {
+                self.has_card = is_open;
+                self.listen_to_keys();
+            }
+            Message::Answer(id) => {
+                if self.dictation.is_none() {
+                    self.begin_answer(Some(id)).await;
+                }
+            }
             Message::MicrophoneLost(id) => {
                 if self.dictation.as_ref().is_some_and(|running| running.capture.id == id) {
                     self.stop(false).await;
@@ -280,9 +334,34 @@ impl Controller {
 
     async fn follow(&mut self, wish: Option<Wish>, mode: Option<String>) {
         match wish {
-            Some(Wish::Start) if self.dictation.is_none() => self.begin(mode).await,
+            Some(Wish::Start) if self.dictation.is_none() => self.begin(mode, None).await,
             Some(Wish::Stop) => self.stop(false).await,
             _ => {}
+        }
+    }
+
+    /// The same as the other keys, but only for the card of Claude Code
+    async fn answer_key(&mut self, event: KeyEvent, at: Instant) {
+        let is_answering = self.dictation.as_ref().map(|running| running.reply_to.is_some());
+        if is_answering == Some(false) {
+            // The user speaks to another program
+            return;
+        }
+        let wish = match event {
+            KeyEvent::Down => self.key.press(at, is_answering == Some(true)),
+            KeyEvent::Up => self.key.release(at),
+            KeyEvent::Mixed => None,
+        };
+        match wish {
+            Some(Wish::Start) => self.begin_answer(None).await,
+            Some(Wish::Stop) => self.stop(false).await,
+            None => {}
+        }
+    }
+
+    async fn begin_answer(&mut self, id: Option<u64>) {
+        if let Some(reply) = crate::agents::begin_answer(id) {
+            self.begin(None, Some(reply)).await;
         }
     }
 
@@ -293,7 +372,9 @@ impl Controller {
             return;
         }
         LISTENING.store(false, Ordering::Relaxed);
-        self.dictation = None;
+        if let Some(running) = self.dictation.take() {
+            end_answer(running.reply_to);
+        }
         self.listen_to_keys();
         macos::restore_other_sound();
     }
@@ -330,8 +411,11 @@ impl Controller {
         crate::tray::update_tray_menu(&self.app);
     }
 
-    async fn begin(&mut self, mode: Option<String>) {
+    /// `reply`: for Claude Code, and the program of its session
+    async fn begin(&mut self, mode: Option<String>, reply: Option<(u64, Option<String>)>) {
         self.notice = None;
+        // From the first word on, nothing of it belongs to a meeting that is being recorded
+        LISTENING.store(true, Ordering::Relaxed);
         self.show(Some(Phase::Starting));
         let started = Instant::now();
         let device = self.microphone().await;
@@ -344,14 +428,19 @@ impl Controller {
             },
             macos::target(),
         );
+        let (reply_to, target) = match reply {
+            Some((id, app_id)) => (Some(id), Target { app_id, app_name: Some("Claude Code".into()), ..Default::default() }),
+            None => (None, target),
+        };
         let capture = match capture {
             Ok(capture) => capture,
             Err(e) => {
                 log::error!("The microphone does not start: {}", e);
+                LISTENING.store(false, Ordering::Relaxed);
+                end_answer(reply_to);
                 return self.notify("Dictation did not start", "The microphone is not available.".into());
             }
         };
-        LISTENING.store(true, Ordering::Relaxed);
         let chosen = mode.and_then(|id| self.modes.modes.iter().find(|mode| mode.id == id));
         let mode = chosen.unwrap_or_else(|| self.modes.choose(target.app_id.as_deref(), target.url.as_deref())).clone();
         let copied_text = if mode.context.copied_text { macos::copied_text() } else { None };
@@ -362,7 +451,7 @@ impl Controller {
             macos::quiet_other_sound(wanted, BEFORE_QUIET);
         }
         tauri::async_runtime::spawn(write_live(self.app.clone(), capture.listener(), mode.language.clone()));
-        self.dictation = Some(Running { capture, started, target, copied_text, mode });
+        self.dictation = Some(Running { capture, started, target, copied_text, mode, reply_to, shots: Vec::new() });
         self.listen_to_keys();
     }
 
@@ -384,7 +473,12 @@ impl Controller {
     }
 
     async fn stop(&mut self, sends: bool) {
-        let Some(Running { capture, target, copied_text, mode, .. }) = self.dictation.take() else { return };
+        let Some(Running { capture, target, copied_text, mode, reply_to, mut shots, .. }) = self.dictation.take() else { return };
+        if let Some(number) = macos::finish_drawing().await {
+            let (sender, picture) = oneshot::channel();
+            shots.push(Shot { at: capture.seconds(), picture });
+            self.pictures.insert(number, sender);
+        }
         self.show(Some(Phase::Processing));
         self.listen_to_keys();
         tokio::time::sleep(TAIL).await;
@@ -398,10 +492,11 @@ impl Controller {
                 PROCESSING.fetch_add(1, Ordering::Relaxed);
                 // Saved at once, also while an earlier dictation is still being written
                 let saved = tauri::async_runtime::spawn(process::keep(self.app.clone(), recorded, mode.name.clone(), target.clone()));
-                let _ = self.jobs.send(Job { saved, mode, target, copied_text, settings: self.settings.clone(), sends });
+                let _ = self.jobs.send(Job { saved, mode, target, copied_text, settings: self.settings.clone(), sends, reply_to, shots });
             }
             Err(e) => {
                 log::error!("The sound of a dictation is lost: {}", e);
+                end_answer(reply_to);
                 self.notify("Dictation failed", "The recorded sound could not be read.".into());
             }
         }
@@ -410,7 +505,10 @@ impl Controller {
     fn tell(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Inserted => {}
-            Outcome::MaybeInserted => self.notify("Did the text appear?", "If not, press ⌘V where you want it.".into()),
+            Outcome::MaybeInserted { is_copied } => self.notify(
+                "Did the text appear?",
+                if is_copied { "If not, press ⌘V where you want it." } else { "If not, it is in the dictations." }.into(),
+            ),
             Outcome::Copied { needs_permission: false } => {
                 self.notify("Copied to the clipboard", "Press ⌘V where you want the text.".into())
             }
@@ -418,6 +516,7 @@ impl Controller {
                 "Copied to the clipboard",
                 "To insert text, allow Meetily in System Settings, Privacy & Security, Accessibility.".into(),
             ),
+            Outcome::Interrupted => self.notify("You went to another program", "Press ⌘V where you want the rest of the text.".into()),
             Outcome::NoSpeech => self.notify("No voice found", "Nothing was said, or the microphone is too quiet.".into()),
             Outcome::FileWritten(name) => self.notify("The file is written down", format!("{name} is in the dictations.")),
             Outcome::Failed(reason) => self.notify("Dictation failed", reason),

@@ -11,6 +11,7 @@ mod key;
 #[cfg(target_os = "macos")]
 mod macos;
 mod modes;
+mod pictures;
 #[cfg(target_os = "macos")]
 mod process;
 mod prompt;
@@ -41,6 +42,16 @@ pub enum Message {
     MicrophoneLost(u64),
     Cancel,
     Dismiss,
+    /// Left Shift was tapped twice
+    DrawStart,
+    /// Something was drawn, and the user began it `age` seconds ago. Its picture follows.
+    Drawn { number: u32, age: f64 },
+    /// The picture, or nothing if it failed
+    Shot { number: u32, path: Option<std::path::PathBuf> },
+    /// The card of Claude Code has appeared or is gone
+    Card(bool),
+    /// Speak an answer to this request of Claude Code
+    Answer(u64),
     /// Write down what is said in a file, into the history
     File(std::path::PathBuf),
     ChooseMode(String),
@@ -64,9 +75,11 @@ pub enum KeyEvent {
 pub enum Outcome {
     Inserted,
     /// Pasted, but the program does not tell whether it has a text field
-    MaybeInserted,
+    MaybeInserted { is_copied: bool },
     /// The text could not be inserted
     Copied { needs_permission: bool },
+    /// The user has gone to another program in the middle of it
+    Interrupted,
     NoSpeech,
     Failed(String),
     /// The text of a file is in the history

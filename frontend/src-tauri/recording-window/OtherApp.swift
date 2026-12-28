@@ -136,6 +136,18 @@ final class Clipboard {
   func write(_ text: String, isTransient: Bool) {
     let item = NSPasteboardItem()
     item.setString(text, forType: .string)
+    write(item, isTransient: isTransient)
+  }
+
+  /// As a copied picture, not as a file
+  func write(picture: Data, isTransient: Bool) {
+    let item = NSPasteboardItem()
+    item.setData(picture, forType: .png)
+    if let tiff = NSBitmapImageRep(data: picture)?.tiffRepresentation { item.setData(tiff, forType: .tiff) }
+    write(item, isTransient: isTransient)
+  }
+
+  private func write(_ item: NSPasteboardItem, isTransient: Bool) {
     if isTransient { item.setString("", forType: Self.transient) }
     pasteboard.clearContents()
     pasteboard.writeObjects([item])
@@ -173,6 +185,33 @@ enum Keyboard {
     for isDown in [true, false] {
       let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown)
       event?.flags = flags
+      event?.setIntegerValueField(.eventSourceUserData, value: ownMark)
+      event?.post(tap: .cghidEventTap)
+    }
+  }
+
+  /// The parts of a text that one event can hold, without cutting a character. A line break stands alone.
+  static func parts(_ text: String) -> [String] {
+    var parts: [String] = []
+    for character in text.replacingOccurrences(of: "\r\n", with: "\n") {
+      if character != "\n", let last = parts.last, last != "\n", last.utf16.count + character.utf16.count <= 20 {
+        parts[parts.count - 1].append(character)
+      } else {
+        parts.append(String(character))
+      }
+    }
+    return parts
+  }
+
+  /// Types a part, whatever the layout is
+  static func type(_ part: String) {
+    // Return alone would send a message
+    if part == "\n" { return press(key: CGKeyCode(kVK_Return), flags: .maskShift) }
+    let source = CGEventSource(stateID: .privateState), letters = Array(part.utf16)
+    for isDown in [true, false] {
+      let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: isDown)
+      event?.keyboardSetUnicodeString(stringLength: letters.count, unicodeString: letters)
+      event?.flags = []
       event?.setIntegerValueField(.eventSourceUserData, value: ownMark)
       event?.post(tap: .cghidEventTap)
     }
@@ -244,21 +283,96 @@ public func dictationCopy(_ text: UnsafePointer<CChar>, _ isTransient: Bool) {
   }
 }
 
-/// Paste into the program in front. Programs read the clipboard late, so its old content returns after a second.
+/// What goes into the program in front, piece after piece. If the user goes to another program meanwhile, nothing
+/// more is written there: the rest of the text stays on the clipboard.
+final class Insertion {
+  struct Step {
+    /// What is left if the insertion ends before this
+    let rest: String
+    /// Until the next one
+    let pause: Double
+    let run: () -> Void
+  }
+
+  private let program = NSWorkspace.shared.frontmostApplication?.processIdentifier
+  private let done: (Bool) -> Void
+  private let isTransient: Bool
+
+  init(isTransient: Bool, done: @escaping (Bool) -> Void) {
+    self.isTransient = isTransient
+    self.done = done
+  }
+
+  func run(_ steps: ArraySlice<Step>) {
+    guard let step = steps.first else { return done(true) }
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == program else {
+      if !step.rest.isEmpty {
+        Clipboard().write(step.rest, isTransient: isTransient)
+        Clipboard.forget()
+      }
+      return done(false)
+    }
+    step.run()
+    DispatchQueue.main.asyncAfter(deadline: .now() + step.pause) { self.run(steps.dropFirst()) }
+  }
+
+  static func pressReturn() -> Step { Step(rest: "", pause: 0.05) { Keyboard.press(key: CGKeyCode(kVK_Return)) } }
+}
+
+/// Whether everything was written. Called once for each insertion, on the main thread.
+public typealias OnDone = @convention(c) (Bool) -> Void
+
+private struct Pasted: Decodable {
+  let text: String?
+  /// Path of a PNG
+  let picture: String?
+}
+
+/// Paste texts and pictures, one after another. The parts are JSON: [{"text": "..."}, {"picture": "/path.png"}]
 @_cdecl("dictation_paste")
-public func dictationPaste(_ text: UnsafePointer<CChar>, _ keepsClipboard: Bool, _ isTransient: Bool, _ pressesReturn: Bool) {
-  let text = String(cString: text)
+public func dictationPaste(
+  _ json: UnsafePointer<CChar>, _ keepsClipboard: Bool, _ isTransient: Bool, _ pressesReturn: Bool, _ onDone: @escaping OnDone
+) {
+  let parts = (try? JSONDecoder().decode([Pasted].self, from: Data(bytes: json, count: strlen(json)))) ?? []
   DispatchQueue.main.async {
     let clipboard = Clipboard()
-    clipboard.write(text, isTransient: isTransient)
-    Keyboard.press("v")
-    if pressesReturn {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Keyboard.press(key: CGKeyCode(kVK_Return)) }
+    var steps = parts.enumerated().map { index, part in
+      Insertion.Step(
+        rest: parts[index...].compactMap(\.text).joined(separator: "\n\n"),
+        // Programs read the clipboard late, and a picture takes them longer
+        pause: parts.count > 1 ? 0.45 : pressesReturn ? 0.2 : 0.3
+      ) {
+        if let text = part.text {
+          clipboard.write(text, isTransient: isTransient)
+        } else if let path = part.picture, let picture = FileManager.default.contents(atPath: path) {
+          clipboard.write(picture: picture, isTransient: isTransient)
+        } else {
+          return
+        }
+        Keyboard.press("v")
+      }
     }
-    if keepsClipboard {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { clipboard.restore() }
-    } else {
-      Clipboard.forget()
+    if pressesReturn { steps.append(Insertion.pressReturn()) }
+    Insertion(isTransient: isTransient) { isWhole in
+      if isWhole {
+        if keepsClipboard { DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { clipboard.restore() } } else { Clipboard.forget() }
+      }
+      onDone(isWhole)
+    }.run(steps[...])
+  }
+}
+
+/// Type into the program in front. The clipboard is not used.
+@_cdecl("dictation_type")
+public func dictationType(_ text: UnsafePointer<CChar>, _ isTransient: Bool, _ pressesReturn: Bool, _ onDone: @escaping OnDone) {
+  let text = String(cString: text)
+  DispatchQueue.main.async {
+    let parts = Keyboard.parts(text)
+    // Programs lose letters if all come at once
+    var steps = parts.enumerated().map { index, part in
+      Insertion.Step(rest: parts[index...].joined(), pause: 0.008) { Keyboard.type(part) }
     }
+    if pressesReturn { steps.append(Insertion.pressReturn()) }
+    Insertion(isTransient: isTransient) { onDone($0) }.run(steps[...])
   }
 }

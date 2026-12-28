@@ -21,7 +21,6 @@
         "backgroundColor": "#1b1a18",
         "resizable": true,
                 "fullscreen": false,
-                "theme": "Dark",
                 "decorations": true,
                 "visible": false,
                 "backgroundThrottling": "disabled"
@@ -67,6 +66,7 @@
                         "core:menu:default",
                         "core:tray:default",
                         "core:window:allow-set-title",
+                        "core:window:allow-set-theme",
             "core:window:allow-start-dragging",
                         "store:default",
                         "notification:default",

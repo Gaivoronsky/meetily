@@ -57,9 +57,16 @@ impl Vocabulary {
         parts.into_iter().map(|(part, _)| part).collect()
     }
 
-    /// The spellings for the language model
+    /// The spellings for the language model. Not what other replacements write, such as a whole address: they are
+    /// applied here, and nobody else has to know them.
     pub fn spellings(&self) -> Vec<&str> {
-        self.0.iter().map(|entry| entry.replacement.as_deref().unwrap_or(&entry.word)).collect()
+        self.0
+            .iter()
+            .filter_map(|entry| match entry.replacement.as_deref() {
+                None => Some(entry.word.as_str()),
+                Some(replacement) => (replacement.to_lowercase() == entry.word.to_lowercase()).then_some(replacement),
+            })
+            .collect()
     }
 }
 
@@ -126,5 +133,8 @@ mod tests {
         let vocabulary = Vocabulary(vec![Entry { word: "Priya".into(), replacement: None }]);
         assert_eq!(vocabulary.replace("priya"), "priya");
         assert_eq!(vocabulary.spellings(), ["Priya"]);
+        let entry = |word: &str, new: &str| Entry { word: word.into(), replacement: Some(new.into()) };
+        let vocabulary = Vocabulary(vec![entry("my address", "Example Street 1"), entry("meetily", "Meetily")]);
+        assert_eq!(vocabulary.spellings(), ["Meetily"]);
     }
 }

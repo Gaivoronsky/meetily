@@ -9,6 +9,8 @@ export interface DictationOverview {
   supported: boolean;
   /** macOS lets Meetily insert text */
   trusted: boolean;
+  /** macOS lets Meetily take pictures of the screen */
+  sees_screen: boolean;
   settings: DictationSettings;
   modes: DictationModes;
   vocabulary: VocabularyEntry[];

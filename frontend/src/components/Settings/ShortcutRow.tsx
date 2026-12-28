@@ -9,7 +9,7 @@ function Keycaps({ keys }: { keys: string[] }) {
   return keys.map((key) => (
     <kbd
       key={key}
-      className="flex h-[21px] min-w-[21px] items-center justify-center rounded-sm bg-[rgba(255,255,255,.1)] px-1.5 font-sans text-ctl font-medium text-ink shadow-[inset_0_1px_0_rgba(255,255,255,.11)]"
+      className="flex h-[21px] min-w-[21px] items-center justify-center rounded-sm bg-keycap px-1.5 font-sans text-ctl font-medium text-ink shadow-keycap"
     >
       {key}
     </kbd>

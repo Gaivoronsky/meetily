@@ -29,6 +29,7 @@ import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
 import { SettingsProvider } from '@/contexts/SettingsContext'
 import { DictationProvider } from '@/contexts/DictationContext'
 import { RecordingWindowProvider } from '@/contexts/RecordingWindowContext'
+import { followTheme, SET_THEME, useTheme } from '@/lib/theme'
 import { SettingsDialog } from '@/components/Settings/SettingsDialog'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
 
@@ -38,11 +39,11 @@ const SET_PLATFORM = `document.documentElement.dataset.platform = /Mac/.test(nav
 
 // Toasts look like other floating panels
 const TOAST_COLORS = {
-  '--normal-bg': '#282725', '--normal-border': 'var(--line-strong)', '--normal-text': 'var(--ink)',
-  '--success-bg': '#282725', '--success-border': 'var(--line-strong)', '--success-text': '#63e16a',
-  '--error-bg': '#282725', '--error-border': 'var(--line-strong)', '--error-text': '#ff8a80',
-  '--warning-bg': '#282725', '--warning-border': 'var(--line-strong)', '--warning-text': '#ffc45c',
-  '--info-bg': '#282725', '--info-border': 'var(--line-strong)', '--info-text': '#6cb4ff',
+  '--normal-bg': 'var(--floating)', '--normal-border': 'var(--line-strong)', '--normal-text': 'var(--ink)',
+  '--success-bg': 'var(--floating)', '--success-border': 'var(--line-strong)', '--success-text': 'var(--ok-ink)',
+  '--error-bg': 'var(--floating)', '--error-border': 'var(--line-strong)', '--error-text': 'var(--danger-ink)',
+  '--warning-bg': 'var(--floating)', '--warning-border': 'var(--line-strong)', '--warning-text': 'var(--warn-ink)',
+  '--info-bg': 'var(--floating)', '--info-border': 'var(--line-strong)', '--info-text': 'var(--brand-ink)',
   '--border-radius': '12px',
 } as React.CSSProperties
 
@@ -231,6 +232,9 @@ export default function RootLayout({
     setShowImportDialog(true);
   }, []);
 
+  const theme = useTheme();
+  useEffect(followTheme, []);
+
   const handleOnboardingComplete = () => {
     console.log('[Layout] Onboarding completed, reloading app')
     setShowOnboarding(false)
@@ -242,7 +246,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: SET_PLATFORM }} />
+        <script dangerouslySetInnerHTML={{ __html: `${SET_PLATFORM};${SET_THEME}` }} />
       </head>
       <body className="font-sans antialiased">
         <AnalyticsProvider>
@@ -298,7 +302,7 @@ export default function RootLayout({
 
         {/* Below the header, and in a meeting below the toolbar too: a message under the pointer does not go away.
             At the bottom are the controls of a recording and the field of the chat */}
-        <Toaster theme="dark" position="top-center" offset={{ top: pathname === '/meeting-details' ? 106 : 58 }} richColors closeButton style={TOAST_COLORS}
+        <Toaster theme={theme} position="top-center" offset={{ top: pathname === '/meeting-details' ? 106 : 58 }} richColors closeButton style={TOAST_COLORS}
           toastOptions={{ actionButtonStyle: { background: 'var(--raised)', color: 'var(--ink)', height: 28, borderRadius: 8, padding: '0 12px', fontSize: 13, fontWeight: 400 } }} />
       </body>
     </html>

@@ -50,6 +50,8 @@ interface ConfigContextType {
   modelConfig: ModelConfig;
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   isModelConfigLoading: boolean;
+  /** Without it `modelConfig` is only a proposal */
+  isModelConfigSaved: boolean;
 
   // Transcript model configuration
   transcriptModelConfig: TranscriptModelProps;
@@ -113,6 +115,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     ollamaEndpoint: null
   });
   const [isModelConfigLoading, setIsModelConfigLoading] = useState(true);
+  const [isModelConfigSaved, setIsModelConfigSaved] = useState(false);
 
 
   // Transcript model configuration state
@@ -244,6 +247,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       try {
         const data = await configService.getModelConfig();
         if (data && data.provider) {
+          setIsModelConfigSaved(true);
           // If provider is custom-openai, fetch the additional config
           if (data.provider === 'custom-openai') {
             try {
@@ -341,6 +345,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
         console.log('[ConfigContext] Received model-config-updated event:', event.payload);
         setModelConfig(event.payload);
+        setIsModelConfigSaved(true);
 
         // Update provider-specific key when config changes
         if (event.payload.apiKey && event.payload.provider !== 'custom-openai') {
@@ -512,6 +517,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     modelConfig,
     setModelConfig,
     isModelConfigLoading,
+    isModelConfigSaved,
     isAutoSummary,
     toggleIsAutoSummary,
     identifySpeakersAfterRecording,
@@ -539,6 +545,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   }), [
     modelConfig,
     isModelConfigLoading,
+    isModelConfigSaved,
     isAutoSummary,
     toggleIsAutoSummary,
     identifySpeakersAfterRecording,

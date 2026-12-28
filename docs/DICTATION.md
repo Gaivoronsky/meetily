@@ -25,9 +25,15 @@ A click on the wave shows the words while you speak. For that the last 20 second
 | Super | yes | program and page address, selected text, copied text |
 | Custom | yes, with own instructions | what is switched on |
 
+"Claude" stands here for the language model of the mode: a model of Claude Code, or the one that writes the summaries, which can run on this computer.
+
 A mode can belong to programs and sites. A site wins over its browser, a longer address over a shorter one, and the active mode is used everywhere else. Option+Shift+K goes to the next mode, before a dictation or during it. A mode can have its own shortcut.
 
 Messages, mails and notes have a tone from casual to formal. A message also has a degree of correction. With light corrections the words stay, and with them the tone.
+
+## Drawing
+
+With "Draw on the screen" switched on, two taps on Left Shift start a dictation, and holding Left Shift draws with the mouse. After the release Meetily takes a picture of that part of the screen with the drawing on it. If the dictation ends while you draw, the drawing still belongs to it. The sound is cut at the nearest pause, and the picture stands there in the text: `[image 1]`. Texts and pictures are pasted one after another. A terminal gets the path of the file instead, which Claude Code can read. This needs the permission to record the screen. The language model does not see the pictures.
 
 ## Menu bar and links
 
@@ -44,13 +50,23 @@ Any web page can open a link. So the links that use the microphone or change the
 
 From a shell, `open -g` keeps the program in front.
 
-## Pausing music
+## Other sound
 
-macOS does not tell other programs whether something plays, but it tells which programs make sound. If one does and does not use the microphone, Meetily sends the same command as the pause key. When its sound has ended after that, it goes on after the dictation. Music that was paused by hand in the last seconds before a dictation can start again this way, because players end their sound late. Programs that do not know the pause key, such as games, are not changed. Muting and lowering change the volume of the Mac instead. The old volume is kept in a file, so that it also returns after a crash.
+- **Pause** stops music and videos, see below.
+- **Muffle** plays everything else through a filter that lets only low notes through. Meetily takes the sound of the other programs with a process tap, so it needs the permission for system audio. Without it the sound is lowered instead.
+- **Lower** and **Mute** change the volume of the Mac.
+
+### Pausing music
+
+macOS does not tell other programs whether something plays, but it tells which programs make sound. If one does and does not use the microphone, Meetily sends the same command as the pause key. When its sound has ended after that, it goes on after the dictation. Music that was paused by hand in the last seconds before a dictation can start again this way, because players end their sound late. Programs that do not know the pause key, such as games, are not changed. The old volume of the Mac is kept in a file, so that it also returns after a crash.
 
 ## Privacy
 
 - The first mode, Voice to text, works without the network.
+- Of the vocabulary Claude gets only spellings, not what replacements write, such as an address. Of a page it gets the address without its parameters.
+- A text for a terminal comes in one line, because a line break would run it. If a language model has written it, Return is never pressed there, nor in editors that have a terminal.
+- If you go to another program while a text is inserted, the rest of it stays on the clipboard, and Return is not pressed.
+- Pictures of the screen are taken only of what was drawn on, and only with the switch on.
 - Password fields are never read. Text that a password manager marks as a secret on the clipboard is never used.
 - Dictated text is not written to the logs.
 - Text on the clipboard is marked as temporary, so clipboard managers skip it, unless the settings say otherwise.
@@ -58,7 +74,7 @@ macOS does not tell other programs whether something plays, but it tells which p
 
 ## Files
 
-In the data folder of the app: `dictation.json` (settings), `dictation-modes.json`, `dictation-vocabulary.json`, `dictations/<id>.wav`. The texts are in the table `dictations`.
+In the data folder of the app: `dictation.json` (settings), `dictation-modes.json`, `dictation-vocabulary.json`, `dictations/<id>.wav`, and for drawings `<id>-1.png` and `<id>-pictures.json`. The texts are in the table `dictations`.
 
 ## Code
 
@@ -67,7 +83,7 @@ In the data folder of the app: `dictation.json` (settings), `dictation-modes.jso
 | Links | [links.rs](../frontend/src-tauri/src/links.rs) |
 | Start, stop, keys, notices | [controller.rs](../frontend/src-tauri/src/dictation/controller.rs) |
 | Transcription, Claude, insertion | [process.rs](../frontend/src-tauri/src/dictation/process.rs), [speech.rs](../frontend/src-tauri/src/dictation/speech.rs), [prompt.rs](../frontend/src-tauri/src/dictation/prompt.rs) |
-| Fields of other programs, clipboard, keys, sounds | `OtherApp.swift`, `DictationKeys.swift`, `Sounds.swift`, `Programs.swift` in [recording-window/](../frontend/src-tauri/recording-window/) |
+| Fields of other programs, clipboard, keys, sounds | `OtherApp.swift`, `DictationKeys.swift`, `Sounds.swift`, `Muffle.swift`, `Draw.swift`, `Programs.swift` in [recording-window/](../frontend/src-tauri/recording-window/) |
 | Interface | [components/Dictation/](../frontend/src/components/Dictation/), [DictationContext.tsx](../frontend/src/contexts/DictationContext.tsx), pages `/dictate` and `/vocabulary` |
 
 macOS connects the Accessibility permission with the signature of the app. A build with an ad hoc signature has to be allowed again after every update; a build signed with a certificate keeps the permission.

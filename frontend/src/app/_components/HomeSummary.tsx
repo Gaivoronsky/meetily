@@ -110,7 +110,7 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
               Press
               <span className="flex gap-0.5">
                 {shortcutKeycaps(shortcut).map((key) => (
-                  <kbd key={key} className="rounded-sm bg-raised px-1.5 py-px font-sans text-ctl font-medium shadow-[inset_0_1px_0_rgba(255,255,255,.11)]">{key}</kbd>
+                  <kbd key={key} className="rounded-sm bg-keycap px-1.5 py-px font-sans text-ctl font-medium shadow-keycap">{key}</kbd>
                 ))}
               </span>
             </>

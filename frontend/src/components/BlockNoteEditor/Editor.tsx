@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import type { PartialBlock, Block } from "@blocknote/core";
 import { useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/shadcn";
+import { useTheme } from "@/lib/theme";
 import "@blocknote/shadcn/style.css";
 
 interface EditorProps {
@@ -13,6 +14,7 @@ interface EditorProps {
 }
 
 export default function Editor({ initialContent, onChange, editable = true }: EditorProps) {
+  const theme = useTheme();
   const editor = useCreateBlockNote({
     initialContent: initialContent as PartialBlock[] | undefined,
     domAttributes: { editor: { 'aria-label': 'Summary' } },
@@ -27,5 +29,5 @@ export default function Editor({ initialContent, onChange, editable = true }: Ed
     };
   }, [editor, onChange]);
 
-  return <BlockNoteView editor={editor} editable={editable} theme="dark" />;
+  return <BlockNoteView editor={editor} editable={editable} theme={theme} />;
 }

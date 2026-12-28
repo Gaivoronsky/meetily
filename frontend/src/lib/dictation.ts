@@ -1,6 +1,6 @@
 /** The same shapes as in src-tauri/src/dictation */
 export type Preset = 'voice_to_text' | 'message' | 'mail' | 'note' | 'super' | 'custom';
-export type OtherSound = 'keep' | 'pause' | 'lower' | 'mute';
+export type OtherSound = 'keep' | 'pause' | 'muffle' | 'lower' | 'mute';
 export type Tone = 'casual' | 'relaxed' | 'neutral' | 'polite' | 'formal';
 export type Polish = 'light' | 'standard' | 'heavy';
 
@@ -34,6 +34,8 @@ export interface DictationSettings {
   shortcut: string | null;
   push_to_talk: string | null;
   change_mode: string | null;
+  /** Answers Claude Code by voice, while its card is on the screen */
+  answer: string | null;
   /** Ends a dictation, inserts the text and presses Return */
   send: string | null;
   /** The same if Shift is held when the text is inserted */
@@ -42,8 +44,12 @@ export interface DictationSettings {
   volume: number;
   other_sound: OtherSound;
   auto_paste: boolean;
+  /** Key by key, for programs that take no paste */
+  types_text: boolean;
   keep_clipboard: boolean;
   clipboard_history: boolean;
+  /** Left Shift twice starts a dictation, and holding it draws on the screen */
+  draws: boolean;
   /** Links such as meetily://record may start and stop dictations */
   allow_links: boolean;
   keep_days: number | null;
@@ -78,7 +84,10 @@ export const PRESETS: Array<{ id: Preset; name: string; description: string }> =
 
 export const hasTone = (preset: Preset) => preset === 'message' || preset === 'mail' || preset === 'note';
 export const presetName = (preset: Preset) => PRESETS.find(({ id }) => id === preset)?.name ?? preset;
-export const usesClaude = (mode: Pick<DictationMode, 'preset'>) => mode.preset !== 'voice_to_text';
+/** Instead of a model of Claude Code: the one that writes the summaries */
+export const SUMMARY_MODEL = 'summary';
+/** Whether a language model writes the text. It is Claude, or the one for summaries. */
+export const usesModel = (mode: Pick<DictationMode, 'preset'>) => mode.preset !== 'voice_to_text';
 
 const NO_CONTEXT = { application: false, copied_text: false, selected_text: false };
 const ALL_CONTEXT = { application: true, copied_text: true, selected_text: true };
@@ -128,6 +137,9 @@ export function siteHost(text: string): string | null {
 /** As in src-tauri/src/dictation/history.rs */
 export const PENDING = 'pending';
 
+/** Stands in the text for a picture of the screen, see src-tauri/src/dictation/pictures.rs */
+export const hasPictures = (dictation: Pick<Dictation, 'raw_text'>) => /\[image \d+\]/i.test(dictation.raw_text);
+
 /** What was inserted */
 export const dictationText = (dictation: Pick<Dictation, 'raw_text' | 'result'>) => dictation.result ?? dictation.raw_text;
 
@@ -140,28 +152,36 @@ export function timeAgo(date: Date, now = new Date()): string {
   return `${Math.floor(minutes / (24 * 60))}d ago`;
 }
 
-/** Reads quoted fields, also with line breaks. `literal` are the places of quotes that are only letters. */
-function readRows(source: string, separator: string, literal: Set<number>): string[][] | { unclosed: number } {
+/** Reads quoted fields, also with line breaks. A quote whose field goes on after its end, or never ends, is only a letter. */
+function readRows(source: string, separator: string): string[][] {
   const rows: string[][] = [['']];
-  let quote: number | null = null;
-  for (let index = 0; index < source.length; index += 1) {
+  const ending = new RegExp(`[^\\S\\n]*(?:$|\\n|${separator})`, 'y');
+  const endsAt = (index: number) => {
+    ending.lastIndex = index;
+    return ending.test(source);
+  };
+  /** Where the field was when its quote began */
+  let quote: { index: number; before: string } | null = null;
+  for (let index = 0; quote || index < source.length; index += 1) {
     const letter = source[index];
     const row = rows[rows.length - 1];
     const field = row.length - 1;
-    if (quote !== null) {
-      if (letter !== '"') row[field] += letter;
+    if (quote) {
+      if (letter === undefined || (letter === '"' && source[index + 1] !== '"' && !endsAt(index + 1))) {
+        row[field] = `${quote.before}"`;
+        index = quote.index;
+        quote = null;
+      } else if (letter !== '"') row[field] += letter;
       else if (source[index + 1] === '"') { row[field] += '"'; index += 1; }
-      else if (/^ *($|\n)/.test(source.slice(index + 1, index + 20)) || source.slice(index + 1).trimStart().startsWith(separator)) quote = null;
-      // The field goes on after it, so it does not close anything
-      else return { unclosed: quote };
-    } else if (letter === '"' && !row[field].trim() && !literal.has(index)) {
+      else quote = null;
+    } else if (letter === '"' && !row[field].trim()) {
+      quote = { index, before: row[field] };
       row[field] = '';
-      quote = index;
     } else if (letter === separator) row.push('');
     else if (letter === '\n') rows.push(['']);
     else row[field] += letter;
   }
-  return quote === null ? rows : { unclosed: quote };
+  return rows;
 }
 
 /** A file with a word, or a word and its replacement, on each line. A replacement with a comma may stand without quotes. */
@@ -170,13 +190,7 @@ export function readVocabularyCsv(text: string): VocabularyEntry[] {
   // The first line tells the separator, but not inside of quotes
   const firstLine = source.split('\n', 1)[0].replace(/"[^"]*"/g, '');
   const separator = firstLine.includes(';') && !firstLine.includes(',') ? ';' : ',';
-  const literal = new Set<number>();
-  let rows = readRows(source, separator, literal);
-  while ('unclosed' in rows) {
-    literal.add(rows.unclosed);
-    rows = readRows(source, separator, literal);
-  }
-  return rows.flatMap((fields, index) => {
+  return readRows(source, separator).flatMap((fields, index) => {
     // Tables fill short rows with empty fields
     while (fields.length > 1 && !fields[fields.length - 1].trim()) fields.pop();
     const [word, ...rest] = fields;

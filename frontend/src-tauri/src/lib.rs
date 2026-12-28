@@ -36,6 +36,7 @@ pub(crate) use perf_trace;
 // Re-export async logging macros for external use (removed due to macro conflicts)
 
 // Declare audio module
+pub mod agents;
 pub mod analytics;
 pub mod api;
 pub mod audio;
@@ -71,7 +72,7 @@ use audio::{list_audio_devices, AudioDevice, trigger_audio_permission};
 use log::{error as log_error, info as log_info};
 use notifications::commands::NotificationManagerState;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Listener, Manager, Runtime};
 use tokio::sync::RwLock;
 
 type SplitLogger = (log::LevelFilter, Box<dyn log::Log>);
@@ -563,6 +564,23 @@ pub fn get_language_preference_internal() -> Option<String> {
     LANGUAGE_PREFERENCE.lock().ok().map(|lang| lang.clone())
 }
 
+/// Shows the main window when its page has the colors that the user has chosen, so that no other ones flash.
+fn show_with_theme(app: &AppHandle) {
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    app.once("theme-ready", move |_| {
+        let _ = ready.send(());
+    });
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // A page that does not load must be seen too
+        let _ = is_ready.recv_timeout(std::time::Duration::from_secs(3));
+        let handle = app.clone();
+        if let Err(e) = app.run_on_main_thread(move || tray::focus_main_window(&handle)) {
+            log::error!("Failed to open the main window: {}", e);
+        }
+    });
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default();
 
@@ -648,7 +666,7 @@ pub fn run() {
 
             // The window is created hidden. At login it stays so until the user opens it.
             if !std::env::args().any(|arg| arg == call_detection::BACKGROUND_FLAG) {
-                tray::focus_main_window(_app.handle());
+                show_with_theme(_app.handle());
             }
             call_detection::start(_app.handle());
 
@@ -748,6 +766,7 @@ pub fn run() {
             // After the templates: the window offers them
             recording_window::start(_app.handle());
             dictation::start(_app.handle());
+            agents::start(_app.handle());
             #[cfg(target_os = "macos")]
             links::ready(_app.handle());
 
@@ -873,10 +892,14 @@ pub fn run() {
             dictation::commands::delete_dictation,
             dictation::commands::get_dictation_audio,
             dictation::commands::get_dictation_peaks,
+            dictation::commands::get_dictation_pictures,
+            dictation::commands::ask_for_drawing_permission,
             dictation::commands::process_dictation_again,
             dictation::commands::list_programs,
             dictation::commands::get_program_icon,
             dictation::commands::play_dictation_sound,
+            agents::commands::get_agent_status,
+            agents::commands::set_agent_connected,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,

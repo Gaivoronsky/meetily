@@ -1,0 +1,223 @@
+//! Adds the hooks to the settings of Claude Code, and takes them away again. Nothing else in the file changes.
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// Seconds that Claude Code waits. The hook gives up shortly before.
+const TIMEOUT: u32 = 30 * 60;
+const EVENTS: [(&str, Option<&str>); 3] = [("Stop", None), ("PermissionRequest", None), ("PreToolUse", Some("AskUserQuestion"))];
+
+/// `~/.claude/settings.json`, or where the user has moved it
+pub fn settings_file() -> Option<PathBuf> {
+    let folder = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| Some(dirs::home_dir()?.join(".claude")))?;
+    Some(folder.join("settings.json"))
+}
+
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// Silent if the app is gone
+fn command(program: &Path, data_dir: &Path) -> String {
+    let program = quote(&program.to_string_lossy());
+    format!("if [ -x {program} ]; then exec {program} {} {}; fi", super::HOOK_FLAG, quote(&data_dir.to_string_lossy()))
+}
+
+fn read(file: &Path) -> Result<Value> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(e) => return Err(e.into()),
+    };
+    if text.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    let settings: Value = serde_json::from_str(&text).context("The settings of Claude Code are not valid JSON")?;
+    if !settings.is_object() || settings.get("hooks").is_some_and(|hooks| !hooks.is_object()) {
+        bail!("The settings of Claude Code have an unknown form");
+    }
+    Ok(settings)
+}
+
+fn write(file: &Path, settings: &Value) -> Result<()> {
+    // The file can be a link into a folder with all the settings of the user
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let folder = file.parent().context("The settings of Claude Code have no folder")?;
+    std::fs::create_dir_all(folder)?;
+    let mut new = tempfile::NamedTempFile::new_in(folder)?;
+    use std::io::Write;
+    writeln!(new, "{}", serde_json::to_string_pretty(settings)?)?;
+    if let Ok(old) = std::fs::metadata(&file) {
+        new.as_file().set_permissions(old.permissions())?;
+    }
+    new.persist(&file)?;
+    Ok(())
+}
+
+fn is_own(hook: &Value, data_dir: &Path) -> bool {
+    let own = format!(" {} {}", super::HOOK_FLAG, quote(&data_dir.to_string_lossy()));
+    hook["command"].as_str().is_some_and(|command| command.contains(&own))
+}
+
+/// Whether all hooks are there, for the program at this place
+pub fn is_installed(file: &Path, program: &Path, data_dir: &Path) -> Result<bool> {
+    let settings = read(file)?;
+    let command = command(program, data_dir);
+    Ok(EVENTS.iter().all(|(event, _)| {
+        let groups = settings["hooks"][event].as_array();
+        groups.into_iter().flatten().flat_map(|group| group["hooks"].as_array().into_iter().flatten()).any(|hook| hook["command"] == command)
+    }))
+}
+
+pub fn install(file: &Path, program: &Path, data_dir: &Path) -> Result<()> {
+    // macOS runs an app that was never moved out of its download from a place that changes every time
+    if program.to_string_lossy().contains("/AppTranslocation/") {
+        bail!("Move Meetily to the Applications folder first");
+    }
+    let mut settings = read(file)?;
+    remove(&mut settings, data_dir);
+    for (event, matcher) in EVENTS {
+        let mut group = json!({ "hooks": [{ "type": "command", "command": command(program, data_dir), "timeout": TIMEOUT }] });
+        if let Some(matcher) = matcher {
+            group["matcher"] = json!(matcher);
+        }
+        let groups = &mut settings["hooks"][event];
+        match groups {
+            Value::Null => *groups = json!([group]),
+            Value::Array(groups) => groups.push(group),
+            _ => bail!("The hooks of Claude Code have an unknown form"),
+        }
+    }
+    write(file, &settings)
+}
+
+pub fn uninstall(file: &Path, data_dir: &Path) -> Result<()> {
+    let mut settings = read(file)?;
+    if remove(&mut settings, data_dir) {
+        write(file, &settings)?;
+    }
+    Ok(())
+}
+
+/// Also what an older place of the app has left. Returns whether there was something.
+fn remove(settings: &mut Value, data_dir: &Path) -> bool {
+    let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else { return false };
+    let mut is_changed = false;
+    let mut emptied = Vec::new();
+    for (event, groups) in hooks.iter_mut() {
+        let Some(groups) = groups.as_array_mut() else { continue };
+        let mut is_touched = false;
+        groups.retain_mut(|group| {
+            let Some(list) = group.get_mut("hooks").and_then(Value::as_array_mut) else { return true };
+            let before = list.len();
+            list.retain(|hook| !is_own(hook, data_dir));
+            let has_removed = list.len() < before;
+            is_touched |= has_removed;
+            !(has_removed && list.is_empty())
+        });
+        is_changed |= is_touched;
+        if is_touched && groups.is_empty() {
+            emptied.push(event.clone());
+        }
+    }
+    for event in &emptied {
+        hooks.shift_remove(event);
+    }
+    if !emptied.is_empty() && hooks.is_empty() {
+        settings.as_object_mut().map(|settings| settings.shift_remove("hooks"));
+    }
+    is_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROGRAM: &str = "/Applications/It's mine.app/meetily";
+    const DATA: &str = "/Users/me/Library/Application Support/x";
+
+    fn check(before: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(&file, before).unwrap();
+        (dir, file)
+    }
+
+    #[test]
+    fn the_rest_of_the_settings_stays_as_it_was() {
+        let before = r#"{
+  "model": "opus",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "say done"
+          }
+        ]
+      }
+    ]
+  },
+  "a": 1
+}
+"#;
+        let (_dir, file) = check(before);
+        let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
+        assert!(!is_installed(&file, program, data).unwrap());
+        install(&file, program, data).unwrap();
+        // Twice is the same as once
+        install(&file, program, data).unwrap();
+        assert!(is_installed(&file, program, data).unwrap());
+        let settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(settings["hooks"]["Stop"].as_array().unwrap().len(), 2);
+        assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "AskUserQuestion");
+        let command = settings["hooks"]["Stop"][1]["hooks"][0]["command"].as_str().unwrap();
+        let expected = r"if [ -x '/Applications/It'\''s mine.app/meetily' ]; then exec '/Applications/It'\''s mine.app/meetily' --agent-hook '/Users/me/Library/Application Support/x'; fi";
+        assert_eq!(command, expected);
+        // The app has moved
+        assert!(!is_installed(&file, Path::new("/elsewhere"), data).unwrap());
+        uninstall(&file, data).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn a_new_file_is_made_and_a_damaged_one_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude/settings.json");
+        install(&file, Path::new(PROGRAM), Path::new(DATA)).unwrap();
+        uninstall(&file, Path::new(DATA)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}\n");
+        for damaged in ["{ \"model\": ", "[]", "{ \"hooks\": 5 }"] {
+            let (_dir, file) = check(damaged);
+            assert!(install(&file, Path::new(PROGRAM), Path::new(DATA)).is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hook_without_its_app_is_silent() {
+        let run = |program: &str| {
+            let command = command(Path::new(program), Path::new("/it's"));
+            std::process::Command::new("/bin/sh").args(["-c", &command]).output().unwrap()
+        };
+        let gone = run("/nowhere/meetily");
+        assert!(gone.status.success() && gone.stdout.is_empty() && gone.stderr.is_empty());
+        assert_eq!(String::from_utf8_lossy(&run("/bin/echo").stdout), "--agent-hook /it's\n");
+        let moved = Path::new("/private/var/folders/x/AppTranslocation/1/d/Meetily.app/meetily");
+        assert!(install(Path::new("/nowhere"), moved, Path::new("/x")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stays_a_link() {
+        let (dir, file) = check("{}");
+        let link = dir.path().join("link.json");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        install(&link, Path::new(PROGRAM), Path::new(DATA)).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(std::fs::read_to_string(&file).unwrap().contains("--agent-hook"));
+    }
+}

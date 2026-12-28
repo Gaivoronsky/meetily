@@ -6,8 +6,9 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDictation } from '@/contexts/DictationContext';
-import { dictationText, PENDING, timeAgo, type Dictation } from '@/lib/dictation';
+import { dictationText, hasPictures, PENDING, timeAgo, type Dictation } from '@/lib/dictation';
 import { cn } from '@/lib/utils';
+import { Pictures } from './Pictures';
 import { Player } from './Player';
 import { PresetIcon } from './PresetIcon';
 import { ProgramIcon } from './ProgramIcon';
@@ -22,7 +23,7 @@ function Details({ dictation }: { dictation: Dictation }) {
     ['Mode', mode_name],
     ['Words', String(words)],
     ['Transcription', seconds(voice_ms)],
-    ...(language_ms === null ? [] : [['Claude', seconds(language_ms)]]),
+    ...(language_ms === null ? [] : [['Language model', seconds(language_ms)]]),
     ['Finished in', `${seconds(spent)} for ${seconds(duration_ms)} of sound`],
   ];
   return (
@@ -124,7 +125,8 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
         <div className="min-h-0 overflow-hidden">
           {isOpen && (
             <div className="pt-3">
-              {error && !isPending && <p className="selectable mb-2 text-ctl text-warn-ink">{result === null && raw_text ? `Claude did not process it: ${error}` : error}</p>}
+              {error && !isPending && <p className="selectable mb-2 text-ctl text-warn-ink">{result === null && raw_text ? `Written as spoken: ${error}` : error}</p>}
+              {hasPictures(dictation) && <Pictures id={id} />}
               <Player id={id} seconds={duration_ms / 1000} />
               <div className="mt-2 flex items-center gap-1">
                 {result !== null && (

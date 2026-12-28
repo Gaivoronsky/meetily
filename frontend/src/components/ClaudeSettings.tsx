@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
+import { AgentSettings } from '@/components/AgentSettings';
 import { ClaudeSummarySettings } from '@/components/ClaudeSummarySettings';
 
 interface ClaudeAccess {
@@ -56,6 +57,7 @@ export function ClaudeSettings() {
   return (
     <div className="space-y-5">
       <ClaudeSummarySettings title="Summaries and chat" />
+      <AgentSettings />
 
       {(access || error) && (
         <SettingsGroup

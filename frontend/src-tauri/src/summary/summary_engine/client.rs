@@ -168,6 +168,16 @@ pub async fn generate_with_builtin(
         global_manager.clone().unwrap()
     };
 
+    // The answers have no number. Whoever asks waits until the one before has read its own.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+    let _turn = match cancellation_token {
+        Some(token) => tokio::select! {
+            turn = ONE_AT_A_TIME.lock() => turn,
+            _ = token.cancelled() => return Err(anyhow!("Generation cancelled before starting")),
+        },
+        None => ONE_AT_A_TIME.lock().await,
+    };
+
     // Ensure sidecar is running with this model
     manager.ensure_running(model_path.clone()).await?;
 

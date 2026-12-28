@@ -12,6 +12,7 @@ export function useShortcutOwner(own: string): (shortcut: string) => string | nu
       ['recording', 'the recording of meetings', recording?.shortcut],
       ['dictation', 'dictation', dictation?.settings.shortcut],
       ['next-mode', 'the next mode of dictation', dictation?.settings.change_mode],
+      ['answer', 'answers to Claude Code', dictation?.settings.answer],
       ['send', 'sending a dictation', dictation?.settings.send],
       ...(dictation?.modes.modes ?? []).map(({ id, name, shortcut: keys }): [string, string, string | null] => [id, `the mode “${name}”`, keys]),
     ];

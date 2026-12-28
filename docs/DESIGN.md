@@ -5,13 +5,13 @@ How the interface looks and which parts to build it from. The colors and sizes a
 ## Principles
 
 - **Layers differ by lightness.** The window, a card, a selected item: each is lighter than what is behind it, with a thin light border. No shadows on cards, no gradients, no colored panels.
-- **The window is dark and, on macOS, translucent.** It takes its tint from the wallpaper. Never put an opaque full-size background on a page. Windows and Linux get an opaque dark window.
+- **The window is translucent on macOS.** It takes its tint from the wallpaper. Never put an opaque full-size background on a page. Windows and Linux get an opaque window.
 - **Color has a meaning.** Blue is a switch, a selected choice or the main button. Clay is Claude. Red is recording or deleting. Speakers have their own colors. Everything else is white with some opacity.
 - **Weight and brightness show what matters**, not size. Most text is 13 px.
 - **Dialogs and settings open over the dimmed window.** The page behind keeps its state.
 - **Text must be readable.** At least 4.5:1. `ink-faint` is only for decoration and disabled things.
 
-There is only a dark theme.
+There is a dark and a light theme, and the choice to follow the system ([theme.ts](../frontend/src/lib/theme.ts)). Every color that depends on the theme is a variable in [globals.css](../frontend/src/app/globals.css): a new one needs a value in both. In the light theme cards are white, and what is chosen is darker than its card. The windows over other programs are always dark.
 
 ## Colors
 
@@ -27,6 +27,7 @@ There is only a dark theme.
 | `text-ink`, `text-ink-muted`, `text-ink-faint` | Main text, secondary text, decoration |
 | `brand`, `danger`, `ok`, `warn` | `DEFAULT` is a fill under white text, `-ink` is text or an icon, `-soft` is a background. `brand-bright` for switches and progress |
 | `clay-600`, `clay-500`, `clay-soft` | Claude: fill, text or icon, background |
+| `keycap` with `shadow-keycap` | Keys of a shortcut |
 
 Do not use the palette of Tailwind (`gray-600`, `blue-50`, `white`). `text-white` is right only on a filled button.
 

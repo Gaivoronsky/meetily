@@ -14,7 +14,7 @@ export function ProgressBar({ value, label }: ProgressBarProps) {
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(value)}
-      className="h-1.5 w-full rounded-full bg-[var(--field)]"
+      className="h-1.5 w-full rounded-full bg-raised"
     >
       <div
         className="h-full rounded-full bg-gradient-to-r from-sky to-[#85f5ff] shadow-[0_0_14px_rgba(102,198,251,.45)] transition-[width] duration-300"

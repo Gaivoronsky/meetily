@@ -24,6 +24,8 @@ pub struct Settings {
     /// One more key for the same: "MetaRight", "AltRight", "ControlRight", "Fn", "Mouse3", "Mouse4" or "Mouse5"
     pub push_to_talk: Option<String>,
     pub change_mode: Option<String>,
+    /// Answers Claude Code by voice, while its card is on the screen
+    pub answer: Option<String>,
     /// Ends a dictation, inserts the text and presses Return. Belongs to the other programs at all other times.
     pub send: Option<String>,
     /// The same if Shift is held when the text is inserted
@@ -33,10 +35,14 @@ pub struct Settings {
     pub volume: f32,
     pub other_sound: OtherSound,
     pub auto_paste: bool,
+    /// Key by key, for programs that take no paste. The clipboard is not used then.
+    pub types_text: bool,
     /// What was copied before comes back after a paste
     pub keep_clipboard: bool,
     /// Clipboard managers may keep dictations
     pub clipboard_history: bool,
+    /// Left Shift twice starts a dictation, and holding it draws on the screen
+    pub draws: bool,
     /// Links may start and stop dictations. Any web page can open a link, so only if the user wants it.
     pub allow_links: bool,
     /// Days until a dictation is deleted
@@ -60,14 +66,17 @@ impl Default for Settings {
             shortcut: Some("alt+Space".to_string()),
             push_to_talk: None,
             change_mode: Some("alt+shift+KeyK".to_string()),
+            answer: Some("alt+shift+Space".to_string()),
             send: None,
             shift_sends: false,
             effects: Effects::Soft,
             volume: 0.7,
             other_sound: OtherSound::Pause,
             auto_paste: true,
+            types_text: false,
             keep_clipboard: true,
             clipboard_history: false,
+            draws: false,
             allow_links: false,
             keep_days: None,
         }

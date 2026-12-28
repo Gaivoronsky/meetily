@@ -9,6 +9,9 @@ const FILE: &str = "dictation-modes.json";
 /// The settings and the shortcut change the same file
 static CHANGING: Mutex<()> = Mutex::new(());
 
+/// Instead of a model of Claude Code: the one that writes the summaries. It can be a local one.
+pub const SUMMARY_MODEL: &str = "summary";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preset {
@@ -59,6 +62,8 @@ pub enum OtherSound {
     Keep,
     /// Music and videos, as with the pause key. Calls and games go on.
     Pause,
+    /// As from behind a door
+    Muffle,
     Lower,
     Mute,
 }
@@ -77,7 +82,7 @@ pub struct Mode {
     pub context: ContextChoice,
     /// `None`: the language of the transcription settings
     pub language: Option<String>,
-    /// Model of Claude Code
+    /// Model of Claude Code, or `SUMMARY_MODEL`
     pub language_model: String,
     /// Bundle identifiers
     pub apps: Vec<String>,

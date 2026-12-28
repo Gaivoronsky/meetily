@@ -5,6 +5,9 @@ use super::{KeyEvent, Message};
 use super::modes::OtherSound;
 use serde::{Deserialize, Serialize};
 use std::ffi::{c_char, CStr, CString};
+use std::sync::Mutex;
+use std::time::Duration;
+use tokio::sync::oneshot;
 
 extern "C" {
     fn dictation_free(text: *mut c_char);
@@ -12,12 +15,24 @@ extern "C" {
     fn dictation_target() -> *mut c_char;
     fn dictation_copied_text() -> *mut c_char;
     fn dictation_copy(text: *const c_char, is_transient: bool);
-    fn dictation_paste(text: *const c_char, keeps_clipboard: bool, is_transient: bool, presses_return: bool);
+    fn dictation_type(text: *const c_char, is_transient: bool, presses_return: bool, on_done: extern "C" fn(bool));
+    fn dictation_paste(
+        json: *const c_char,
+        keeps_clipboard: bool,
+        is_transient: bool,
+        presses_return: bool,
+        on_done: extern "C" fn(bool),
+    );
+    fn draw_finish() -> i32;
+    fn draw_start(on_event: extern "C" fn(*const c_char));
+    fn draw_set(is_on: bool, is_dictating: bool);
+    fn draw_is_allowed(ask: bool) -> bool;
     fn dictation_keys(json: *const c_char, on_key: extern "C" fn(*const c_char, i32));
     fn dictation_effect(style: *const c_char, is_start: bool, volume: f32);
     fn dictation_other_sound(part: f32, delay: f64);
     fn dictation_restore_sound_now();
     fn dictation_pause_media(is_paused: bool, delay: f64);
+    fn dictation_muffle(is_on: bool, delay: f64);
     fn dictation_is_shift_down() -> bool;
     fn dictation_programs() -> *mut c_char;
     fn dictation_program_icon(id: *const c_char) -> *mut c_char;
@@ -83,8 +98,90 @@ pub fn copy(text: &str, is_transient: bool) {
     unsafe { dictation_copy(c_text(text).as_ptr(), is_transient) }
 }
 
-pub fn paste(text: &str, keeps_clipboard: bool, is_transient: bool, presses_return: bool) {
-    unsafe { dictation_paste(c_text(text).as_ptr(), keeps_clipboard, is_transient, presses_return) }
+pub async fn type_text(text: &str, way: Way) -> bool {
+    let text = c_text(text);
+    insert(|| unsafe { dictation_type(text.as_ptr(), way.is_transient, way.presses_return, on_inserted) }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pasted {
+    Text(String),
+    /// Path of a PNG
+    Picture(String),
+}
+
+/// How a text gets into the program in front
+pub struct Way {
+    /// What was copied before comes back
+    pub keeps_clipboard: bool,
+    pub is_transient: bool,
+    pub presses_return: bool,
+}
+
+static INSERTED: Mutex<Option<oneshot::Sender<bool>>> = Mutex::new(None);
+
+/// On the main thread
+extern "C" fn on_inserted(is_whole: bool) {
+    if let Some(inserted) = INSERTED.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = inserted.send(is_whole);
+    }
+}
+
+/// Waits until everything is written. Returns false if the user has gone to another program before that. Then the
+/// rest of the text is on the clipboard. Only one insertion at a time.
+async fn insert(begin: impl FnOnce()) -> bool {
+    let (inserted, done) = oneshot::channel();
+    *INSERTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(inserted);
+    begin();
+    // Typing takes the longest: 20 letters in 8 milliseconds
+    tokio::time::timeout(Duration::from_secs(120), done).await.is_ok_and(|done| done.unwrap_or(false))
+}
+
+/// Texts and pictures one after another, because no program takes both at once
+pub async fn paste(parts: &[Pasted], way: Way) -> bool {
+    let Ok(json) = serde_json::to_string(parts) else { return false };
+    let json = c_text(&json);
+    insert(|| unsafe { dictation_paste(json.as_ptr(), way.keeps_clipboard, way.is_transient, way.presses_return, on_inserted) }).await
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum DrawEvent {
+    Start,
+    Drawn { number: u32, age: f64 },
+    Shot { number: u32, path: Option<std::path::PathBuf> },
+}
+
+extern "C" fn on_draw(json: *const c_char) {
+    if json.is_null() {
+        return;
+    }
+    match serde_json::from_str(&unsafe { CStr::from_ptr(json) }.to_string_lossy()) {
+        Ok(DrawEvent::Start) => super::send(Message::DrawStart),
+        Ok(DrawEvent::Drawn { number, age }) => super::send(Message::Drawn { number, age }),
+        Ok(DrawEvent::Shot { number, path }) => super::send(Message::Shot { number, path }),
+        Err(e) => log::error!("Drawing sent an unknown event: {}", e),
+    }
+}
+
+pub fn listen_to_drawing() {
+    unsafe { draw_start(on_draw) }
+}
+
+/// Whether Left Shift draws, and whether there is a dictation for it
+pub fn let_draw(is_on: bool, is_dictating: bool) {
+    unsafe { draw_set(is_on, is_dictating) }
+}
+
+/// The dictation ends, and what is being drawn now belongs to it. Returns the number of its picture.
+pub async fn finish_drawing() -> Option<u32> {
+    let number = tokio::task::spawn_blocking(|| unsafe { draw_finish() }).await.unwrap_or(0);
+    u32::try_from(number).ok().filter(|number| *number > 0)
+}
+
+pub fn may_take_pictures(ask: bool) -> bool {
+    unsafe { draw_is_allowed(ask) }
 }
 
 pub fn is_shift_down() -> bool {
@@ -102,6 +199,7 @@ pub fn quiet_other_sound(wanted: OtherSound, delay: f64) {
     match wanted {
         OtherSound::Keep => {}
         OtherSound::Pause => unsafe { dictation_pause_media(true, delay) },
+        OtherSound::Muffle => unsafe { dictation_muffle(true, delay) },
         OtherSound::Lower => unsafe { dictation_other_sound(0.3, delay) },
         OtherSound::Mute => unsafe { dictation_other_sound(0.0, delay) },
     }
@@ -111,6 +209,7 @@ pub fn restore_other_sound() {
     unsafe {
         dictation_other_sound(-1.0, 0.0);
         dictation_pause_media(false, 0.0);
+        dictation_muffle(false, 0.0);
     }
 }
 

@@ -2,9 +2,9 @@ import React from 'react';
 import { Check, ChevronRight, Copy, Ellipsis, Globe, MoveDown, MoveUp, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { claudeModelName } from '@/components/ClaudeCodeStatus';
-import { presetName, usesClaude, type DictationMode, type DictationModes } from '@/lib/dictation';
+import { presetName, usesModel, type DictationMode, type DictationModes } from '@/lib/dictation';
 import { shortcutKeycaps } from '@/lib/shortcut';
+import { useLanguageModelName } from './languageModel';
 import { PresetIcon } from './PresetIcon';
 import { ProgramIcon } from './ProgramIcon';
 
@@ -23,6 +23,7 @@ function move(modes: DictationMode[], from: number, to: number) {
 
 export function ModeList({ modes, onOpen, onChange, onDelete }: ModeListProps) {
   const { active, modes: list } = modes;
+  const modelName = useLanguageModelName();
   return (
     <ul className="space-y-2">
       {list.map((mode, index) => (
@@ -37,7 +38,7 @@ export function ModeList({ modes, onOpen, onChange, onDelete }: ModeListProps) {
               {mode.id === active && <span title="Used where no other mode fits" className="size-2 shrink-0 rounded-full bg-ok"><span className="sr-only">Active</span></span>}
             </button>
             <p className="mt-0.5 truncate text-ctl text-ink-muted">
-              {[mode.name !== presetName(mode.preset) && presetName(mode.preset), usesClaude(mode) ? claudeModelName(mode.language_model) : 'On this Mac'].filter(Boolean).join(' · ')}
+              {[mode.name !== presetName(mode.preset) && presetName(mode.preset), usesModel(mode) ? modelName(mode.language_model) : 'On this Mac'].filter(Boolean).join(' · ')}
             </p>
           </div>
           {mode.shortcut && <span className="text-ctl text-ink-muted">{shortcutKeycaps(mode.shortcut).join('')}</span>}

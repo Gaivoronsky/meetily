@@ -31,17 +31,18 @@ module.exports = {
         modal: 'var(--modal)',
         control: 'var(--control)',
         hover: 'var(--hover)',
-        raised: 'var(--raised)',
+        raised: { DEFAULT: 'var(--raised)', hover: 'var(--raised-hover)' },
+        keycap: 'var(--keycap)',
         line: { DEFAULT: 'var(--line)', strong: 'var(--line-strong)' },
         // Text
-        ink: { DEFAULT: 'var(--ink)', muted: 'var(--ink-muted)', faint: 'var(--ink-faint)' },
+        ink: { DEFAULT: 'var(--ink)', soft: 'var(--ink-soft)', muted: 'var(--ink-muted)', faint: 'var(--ink-faint)' },
         // Meaning. DEFAULT is a fill under white text, `ink` is text, `soft` is a background
-        brand: { DEFAULT: '#0a6fe8', bright: '#0a84ff', ink: '#6cb4ff', soft: 'rgba(10, 132, 255, 0.16)' },
-        danger: { DEFAULT: '#d63a30', ink: '#ff8a80', soft: 'rgba(255, 69, 58, 0.14)' },
-        ok: { DEFAULT: '#1d8238', ink: '#63e16a', soft: 'rgba(48, 209, 88, 0.14)' },
-        warn: { DEFAULT: '#a35c00', ink: '#ffc45c', soft: 'rgba(255, 179, 64, 0.13)' },
-        clay: { 500: '#D97757', 600: '#B4532F', soft: 'rgba(217, 119, 87, 0.18)' },
-        sky: '#66c6fb',
+        brand: { DEFAULT: '#0a6fe8', bright: '#0a84ff', ink: 'var(--brand-ink)', soft: 'rgba(10, 132, 255, 0.16)' },
+        danger: { DEFAULT: '#d63a30', ink: 'var(--danger-ink)', soft: 'rgba(255, 69, 58, 0.14)' },
+        ok: { DEFAULT: '#1d8238', ink: 'var(--ok-ink)', soft: 'rgba(48, 209, 88, 0.14)' },
+        warn: { DEFAULT: '#a35c00', ink: 'var(--warn-ink)', soft: 'rgba(255, 179, 64, 0.13)' },
+        clay: { 500: 'var(--clay-ink)', body: '#D97757', 600: '#B4532F', soft: 'rgba(217, 119, 87, 0.18)' },
+        sky: 'var(--sky)',
 
         // Names that the shadcn components use
         background: solid('background'),
@@ -64,9 +65,9 @@ module.exports = {
       },
       borderRadius: { sm: '6px', md: '8px', lg: '10px', xl: '12px', '2xl': '16px', card: '18px' },
       boxShadow: {
-        // The light edge of a round glass button
-        glass: 'inset 0 1px 0 rgba(255,255,255,.26), inset 0 -1px 0 rgba(255,255,255,.12)',
-        float: '0 12px 36px rgba(0,0,0,.5)',
+        glass: 'var(--glass-edge)',
+        keycap: 'var(--keycap-edge)',
+        float: 'var(--float-shadow)',
       },
       ringOffsetColor: { DEFAULT: 'transparent' },
       keyframes: {
@@ -83,7 +84,7 @@ module.exports = {
             '--tw-prose-body': 'var(--ink)',
             '--tw-prose-headings': 'var(--ink)',
             '--tw-prose-bold': 'var(--ink)',
-            '--tw-prose-links': '#6cb4ff',
+            '--tw-prose-links': 'var(--brand-ink)',
             '--tw-prose-bullets': 'var(--ink-muted)',
             '--tw-prose-counters': 'var(--ink-muted)',
             '--tw-prose-quotes': 'var(--ink-muted)',

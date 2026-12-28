@@ -1,8 +1,9 @@
 //! From the sound of a dictation to the text in the other program.
 
 use super::history::{self, audio_path, Dictation};
-use super::macos::{self, Field, Target};
-use super::modes::Mode;
+use super::macos::{self, Field, Pasted, Target};
+use super::modes::{Mode, SUMMARY_MODEL};
+use super::pictures::{self, Part, Shot};
 use super::prompt::{self, Context};
 use super::settings::Settings;
 use super::vocabulary::Vocabulary;
@@ -10,7 +11,7 @@ use super::capture::Recorded;
 use super::{capture, speech, text, Outcome, IN_BACKGROUND};
 use crate::audio::decoder::decode_audio_file;
 use crate::state::AppState;
-use crate::summary::claude_code;
+use crate::summary::{claude_code, saved_model};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -29,10 +30,19 @@ pub struct Job {
     pub settings: Settings,
     /// Press Return after the text
     pub sends: bool,
+    /// The request of Claude Code that gets the text, instead of the program in front
+    pub reply_to: Option<u64>,
+    /// What was drawn on meanwhile
+    pub shots: Vec<Shot>,
 }
 
 pub async fn run(app: &AppHandle, job: Job) -> Outcome {
-    match process(app, job).await {
+    let reply_to = job.reply_to;
+    let outcome = process(app, job).await;
+    if let (Some(id), Ok(Outcome::NoSpeech) | Err(_)) = (reply_to, &outcome) {
+        crate::agents::answer(id, "");
+    }
+    match outcome {
         Ok(outcome) => outcome,
         Err(e) => {
             log::error!("A dictation failed: {}", e);
@@ -96,14 +106,22 @@ async fn remember(
 }
 
 async fn process(app: &AppHandle, job: Job) -> Result<Outcome, String> {
+    // They go when this ends, however it does
+    let shots = pictures::collect(job.shots).await;
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let (mut dictation, samples) = job.saved.await.map_err(|e| e.to_string())??;
+    // Nobody reads an answer to Claude Code before it is sent, so nothing from the screen may change it
+    let is_seen = job.reply_to.is_none();
     let context = Context {
         application: None,
         selected_text: job.target.selected_text.filter(|_| job.mode.context.selected_text),
-        copied_text: job.copied_text.filter(|_| job.mode.context.copied_text),
+        copied_text: job.copied_text.filter(|_| is_seen && job.mode.context.copied_text),
     };
-    let written = write(app, &data_dir, &mut dictation, samples, &job.mode, context, true).await;
+    let times = pictures::keep(&data_dir, &dictation.id, &shots).unwrap_or_else(|e| {
+        log::error!("The pictures of a dictation are lost: {}", e);
+        Vec::new()
+    });
+    let written = write(app, &data_dir, &mut dictation, samples, &times, &job.mode, context, is_seen).await;
     // Before the paste: whatever happens there, the text is in the history
     save(app, &dictation).await;
     written?;
@@ -111,7 +129,16 @@ async fn process(app: &AppHandle, job: Job) -> Result<Outcome, String> {
     if result.is_empty() {
         return Ok(Outcome::NoSpeech);
     }
-    Ok(insert(result, &job.mode, &job.settings, job.sends).await)
+    let pictures = pictures::of(&data_dir, &dictation.id);
+    if let Some(id) = job.reply_to {
+        if crate::agents::answer(id, &pictures::with_paths(result, &pictures)) {
+            return Ok(Outcome::Inserted);
+        }
+        // The user has answered in the terminal meanwhile
+        macos::copy(result, !job.settings.clipboard_history);
+        return Ok(Outcome::Copied { needs_permission: false });
+    }
+    Ok(insert(result, &pictures, &job.mode, &job.settings, job.sends).await)
 }
 
 /// The sound of a file. Its text only goes into the history: when it is done, the user is somewhere else.
@@ -120,7 +147,7 @@ pub async fn file(app: &AppHandle, path: PathBuf, mode: Mode) -> Outcome {
     let written = async {
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         let (mut dictation, samples) = keep_file(app.clone(), path, mode.name.clone()).await?;
-        let written = write(app, &data_dir, &mut dictation, samples, &mode, Context::default(), false).await;
+        let written = write(app, &data_dir, &mut dictation, samples, &[], &mode, Context::default(), false).await;
         save(app, &dictation).await;
         written
     };
@@ -147,7 +174,8 @@ pub async fn again(app: &AppHandle, id: &str, mode: Mode) -> Result<Dictation, S
     .map_err(|e| e.to_string())?
     .map_err(|_| "The sound of this dictation is gone.")?;
     IN_BACKGROUND.fetch_add(1, Ordering::Relaxed);
-    let written = write(app, &data_dir, &mut dictation, samples, &mode, Context::default(), false).await;
+    let times = pictures::times(&data_dir, id);
+    let written = write(app, &data_dir, &mut dictation, samples, &times, &mode, Context::default(), false).await;
     IN_BACKGROUND.fetch_sub(1, Ordering::Relaxed);
     // A failure leaves the old text as it was
     written?;
@@ -159,11 +187,14 @@ pub async fn again(app: &AppHandle, id: &str, mode: Mode) -> Result<Dictation, S
 }
 
 /// Fills in the text. An error of the language model is only noted, because there is still the raw text.
+#[allow(clippy::too_many_arguments)]
 async fn write(
     app: &AppHandle,
     data_dir: &Path,
     dictation: &mut Dictation,
     samples: Vec<f32>,
+    // Seconds where something was drawn
+    times: &[f64],
     mode: &Mode,
     mut context: Context,
     is_live: bool,
@@ -173,61 +204,139 @@ async fn write(
         Vocabulary::default()
     });
     let begun = Instant::now();
-    let text = speech::transcribe(app, samples, mode.language.clone()).await.inspect_err(|e| dictation.error = Some(e.clone()))?;
+    let mut texts = Vec::new();
+    let pieces = if times.is_empty() { vec![samples] } else { pictures::cut(&samples, capture::SAMPLE_RATE as usize, times) };
+    let count = pieces.len();
+    for (index, piece) in pieces.into_iter().enumerate() {
+        texts.push(speech::transcribe(app, piece, mode.language.clone()).await.inspect_err(|e| dictation.error = Some(e.clone()))?);
+        if index + 1 < count {
+            texts.push(pictures::mark(index + 1));
+        }
+    }
+    texts.retain(|text| !text.is_empty());
+    let text = texts.join(" ");
     dictation.raw_text = vocabulary.replace(&text);
     dictation.voice_ms = begun.elapsed().as_millis() as i64;
     dictation.mode_name = mode.name.clone();
     (dictation.result, dictation.error, dictation.language_ms) = (None, None, None);
-    if prompt::needs_model(mode) && !dictation.raw_text.trim().is_empty() {
+    if prompt::needs_model(mode) && !pictures::without_marks(&dictation.raw_text).is_empty() {
         let begun = Instant::now();
         if is_live && mode.context.application {
             context.application = describe(&macos::target().await);
         }
-        let (instructions, message) = prompt::build(mode, &dictation.raw_text, &context, &vocabulary.spellings());
-        let answer = claude_code::generate(&mode.language_model, &instructions, &message, |_| {});
-        match tokio::time::timeout(MODEL_LIMIT, answer).await {
-            Ok(Ok(text)) if !text.trim().is_empty() => dictation.result = Some(vocabulary.replace(&text)),
-            Ok(Ok(_)) => dictation.error = Some("The language model returned nothing.".into()),
-            Ok(Err(e)) => dictation.error = Some(e),
-            Err(_) => dictation.error = Some("The language model took too long.".into()),
+        let mark = uuid::Uuid::new_v4().simple().to_string();
+        let (instructions, message) = prompt::build(mode, &dictation.raw_text, &context, &vocabulary.spellings(), &mark);
+        let answer = if mode.language_model == SUMMARY_MODEL {
+            let state = app.try_state::<AppState>().ok_or("Finish the setup of Meetily first.")?;
+            saved_model::ask(state.db_manager.pool(), data_dir.to_path_buf(), &instructions, &message, MODEL_LIMIT).await
+        } else {
+            let answer = claude_code::generate(&mode.language_model, &instructions, &message, |_| {});
+            tokio::time::timeout(MODEL_LIMIT, answer).await.unwrap_or_else(|_| Err(saved_model::TOO_LONG.into()))
+        };
+        match answer {
+            Ok(text) if !text.trim().is_empty() => dictation.result = Some(vocabulary.replace(&text::printable(&text))),
+            Ok(_) => dictation.error = Some("The language model returned nothing.".into()),
+            Err(e) => dictation.error = Some(e),
         }
         dictation.language_ms = Some(begun.elapsed().as_millis() as i64);
     }
-    dictation.words = text::count_words(dictation.result.as_deref().unwrap_or(&dictation.raw_text));
+    dictation.words = text::count_words(&pictures::without_marks(dictation.result.as_deref().unwrap_or(&dictation.raw_text)));
     Ok(())
 }
 
 /// Into the field that has the cursor now: the user may have left and come back.
-async fn insert(result: &str, mode: &Mode, settings: &Settings, sends: bool) -> Outcome {
+async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Settings, sends: bool) -> Outcome {
     let is_transient = !settings.clipboard_history;
+    // Only a paste can bring the pictures too. They are in the history.
+    let plain = if pictures.is_empty() { result.to_string() } else { pictures::without_marks(result) };
     if !mode.auto_paste.unwrap_or(settings.auto_paste) {
-        macos::copy(result, is_transient);
+        macos::copy(&plain, is_transient);
         return Outcome::Copied { needs_permission: false };
     }
     if !macos::is_trusted(false) {
-        macos::copy(result, is_transient);
+        macos::copy(&plain, is_transient);
         return Outcome::Copied { needs_permission: true };
     }
     let target = macos::target().await;
     // Nobody sees what is written into a password field
     if matches!(target.field, Field::Other | Field::Secure) {
-        macos::copy(result, is_transient);
+        macos::copy(&plain, is_transient);
         return Outcome::Copied { needs_permission: false };
     }
-    let text = text::fit(result, target.text_before.as_deref(), mode.fit_capital);
-    // Where nothing tells whether there is a field, the text also stays on the clipboard
+    let fit = |text: &str| text::fit(text, target.text_before.as_deref(), mode.fit_capital);
+    let is_terminal = is_terminal(&target);
+    // What a model writes can depend on a text on the screen, so nobody but the user runs it as a command
+    let may_send = !(prompt::needs_model(mode) && (is_terminal || is_editor(&target)));
+    let way = |keeps_clipboard| macos::Way {
+        keeps_clipboard,
+        is_transient,
+        presses_return: may_send && (sends || settings.shift_sends && macos::is_shift_down()),
+    };
+    // A terminal can read files, for example for Claude Code. A line break or a tab would do something there.
+    let text = match is_terminal {
+        true if pictures.is_empty() => fit(&text::one_line(result)),
+        true => fit(&text::one_line(&pictures::with_paths(result, pictures))),
+        false => fit(&plain),
+    };
     let is_sure = target.field == Field::Text;
-    let sends = sends || settings.shift_sends && macos::is_shift_down();
-    macos::paste(&text, settings.keep_clipboard && is_sure, is_transient, sends);
-    if is_sure { Outcome::Inserted } else { Outcome::MaybeInserted }
+    if settings.types_text {
+        return match macos::type_text(&text, way(false)).await {
+            false => Outcome::Interrupted,
+            true if is_sure => Outcome::Inserted,
+            true => Outcome::MaybeInserted { is_copied: false },
+        };
+    }
+    let parts = if pictures.is_empty() || is_terminal {
+        vec![Pasted::Text(text)]
+    } else {
+        let mut is_first = true;
+        let part = |part| match part {
+            // Only the start continues what is there
+            Part::Text(text) => Pasted::Text(if std::mem::take(&mut is_first) { fit(&text) } else { text }),
+            Part::Picture(number) => Pasted::Picture(pictures[number - 1].to_string_lossy().into_owned()),
+        };
+        pictures::parts(result, pictures.len()).into_iter().map(part).collect()
+    };
+    // Where nothing tells whether there is a field, the text also stays on the clipboard
+    match macos::paste(&parts, way(settings.keep_clipboard && is_sure)).await {
+        false => Outcome::Interrupted,
+        true if is_sure => Outcome::Inserted,
+        true => Outcome::MaybeInserted { is_copied: true },
+    }
 }
 
 fn describe(target: &Target) -> Option<String> {
     let name = target.app_name.as_deref()?;
-    Some(match &target.url {
-        Some(url) => format!("{name}, {url}"),
+    Some(match target.url.as_deref().and_then(place) {
+        Some(place) => format!("{name}, {place}"),
         None => name.to_string(),
     })
+}
+
+/// Which page or document it is, without what an address can hold besides: names, keys and searches
+fn place(url: &str) -> Option<String> {
+    let url = tauri::Url::parse(url).ok()?;
+    match url.scheme() {
+        "http" | "https" => Some(format!("{}{}", url.host_str()?, url.path().trim_end_matches('/'))),
+        "file" => url.to_file_path().ok()?.file_name().map(|name| name.to_string_lossy().into_owned()),
+        _ => None,
+    }
+}
+
+/// They have terminals inside, and do not tell whether the cursor is in one
+fn is_editor(target: &Target) -> bool {
+    const EDITORS: [&str; 7] =
+        ["com.microsoft.vscode", "com.todesktop", "com.jetbrains", "dev.zed", "com.exafunction", "com.apple.dt.xcode", "com.panic.nova"];
+    target.app_id.as_ref().is_some_and(|id| EDITORS.iter().any(|editor| id.to_lowercase().starts_with(editor)))
+}
+
+/// Where Return runs what was written
+fn is_terminal(target: &Target) -> bool {
+    const TERMINALS: [&str; 9] = [
+        "com.apple.terminal", "com.googlecode.iterm2", "dev.warp", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
+        "org.alacritty", "io.alacritty", "com.github.wez", "co.zeit.hyper",
+    ];
+    target.app_id.as_ref().is_some_and(|id| TERMINALS.iter().any(|terminal| id.to_lowercase().starts_with(terminal)))
 }
 
 async fn save(app: &AppHandle, dictation: &Dictation) {
@@ -276,6 +385,15 @@ fn save_wav(path: &Path, samples: &[f32]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_keeps_only_its_place() {
+        let place = |url: &str| place(url).unwrap_or_default();
+        assert_eq!(place("https://me:secret@mail.example.com/inbox/?token=1#a"), "mail.example.com/inbox");
+        assert_eq!(place("https://example.com/"), "example.com");
+        assert_eq!(place("file:///Users/me/Private/Offer%201.txt"), "Offer 1.txt");
+        assert_eq!(place("data:text/html,hello") + &place("nonsense"), "");
+    }
 
     #[test]
     fn saved_sound_can_be_read_again() {

@@ -26,6 +26,16 @@ fn lower_first(text: &str) -> String {
     }
 }
 
+/// Without control characters, which a terminal would obey
+pub fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
+}
+
+/// For a terminal, where a line break runs the line and a tab completes a word
+pub fn one_line(text: &str) -> String {
+    text.split(['\n', '\t']).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 pub fn count_words(text: &str) -> i64 {
     text.split_whitespace().filter(|word| word.chars().any(char::is_alphanumeric)).count() as i64
 }
@@ -53,6 +63,12 @@ mod tests {
         assert_eq!(fit("NASA said", Some("then "), true), "NASA said");
         assert_eq!(fit("I'm here", Some("then "), true), "I'm here");
         assert_eq!(fit("In time", Some("then "), true), "in time");
+    }
+
+    #[test]
+    fn a_terminal_gets_no_commands() {
+        assert_eq!(printable("a\u{1b}[31mb\r\n\tc\u{7}"), "a[31mb\n\tc");
+        assert_eq!(one_line("ls -la\n\n\trm x \n"), "ls -la rm x");
     }
 
     #[test]

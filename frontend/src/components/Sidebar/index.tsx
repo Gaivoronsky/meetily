@@ -15,7 +15,7 @@ import { useSidebar } from './SidebarProvider';
 
 const item = (isActive: boolean) => cn(
   'flex h-[35px] w-full shrink-0 items-center gap-2 rounded-xl px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-  isActive ? 'bg-raised text-ink' : 'text-white/80 hover:bg-hover hover:text-ink',
+  isActive ? 'bg-raised text-ink' : 'text-ink-soft hover:bg-hover hover:text-ink',
 );
 
 export default function Sidebar() {

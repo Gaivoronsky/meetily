@@ -14,10 +14,10 @@ const buttonVariants = cva(
         // Claude works here
         clay: "bg-clay-600 text-white hover:brightness-110 active:brightness-95",
         outline: "border border-line-strong bg-control text-ink hover:bg-raised",
-        secondary: "bg-raised text-ink hover:brightness-125",
+        secondary: "bg-raised text-ink hover:bg-raised-hover",
         ghost: "text-ink-muted hover:bg-raised hover:text-ink",
         // Round button in a page header
-        glass: "rounded-full bg-raised text-ink shadow-glass hover:brightness-125",
+        glass: "rounded-full bg-raised text-ink shadow-glass hover:bg-raised-hover",
         link: "text-brand-ink underline-offset-4 hover:underline",
       },
       size: {

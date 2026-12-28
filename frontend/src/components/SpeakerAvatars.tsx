@@ -17,7 +17,7 @@ export function SpeakerAvatars({ speakers }: { speakers: MeetingSpeaker[] }) {
             color: speakerColor(key),
             borderColor: speakerColor(key),
             // Opaque, so that the circle behind does not show through
-            backgroundColor: `color-mix(in srgb, ${speakerColor(key)} 22%, #262522)`,
+            backgroundColor: `color-mix(in srgb, ${speakerColor(key)} 22%, var(--avatar))`,
             zIndex: MOST - index,
           }}
         >

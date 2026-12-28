@@ -257,7 +257,7 @@ export function DownloadProgressStep() {
           {status === 'waiting' && 'Waiting...'}
           {status === 'downloading' && `${Math.round(progress)}%`}
           {status === 'completed' && (
-            <span className="flex items-center gap-1.5 font-medium text-sky">
+            <span className="flex items-center gap-1.5 font-medium text-brand-ink">
               <Check aria-hidden="true" className="size-4" /> Ready
             </span>
           )}

@@ -2,6 +2,7 @@
 
 use super::history::{self, Dictation, Stats};
 use super::modes::Modes;
+use super::pictures;
 use super::settings::Settings;
 use super::vocabulary::Vocabulary;
 use super::{send, Message};
@@ -26,6 +27,8 @@ pub struct Overview {
     supported: bool,
     /// macOS lets Meetily insert text
     trusted: bool,
+    /// macOS lets Meetily take pictures of the screen
+    sees_screen: bool,
     settings: Settings,
     modes: Modes,
     vocabulary: Vocabulary,
@@ -35,12 +38,13 @@ pub struct Overview {
 pub async fn get_dictation_overview<R: Runtime>(app: AppHandle<R>) -> Result<Overview, String> {
     let dir = data_dir(&app)?;
     #[cfg(target_os = "macos")]
-    let trusted = super::macos::is_trusted(false);
+    let (trusted, sees_screen) = (super::macos::is_trusted(false), super::macos::may_take_pictures(false));
     #[cfg(not(target_os = "macos"))]
-    let trusted = false;
+    let (trusted, sees_screen) = (false, false);
     Ok(Overview {
         supported: cfg!(target_os = "macos"),
         trusted,
+        sees_screen,
         settings: Settings::load(&dir).map_err(message)?,
         modes: Modes::load(&dir).map_err(message)?,
         vocabulary: Vocabulary::load(&dir).map_err(message)?,
@@ -174,7 +178,7 @@ fn check_id(id: &str) -> Result<(), String> {
 pub async fn delete_dictation<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String) -> Result<(), String> {
     check_id(&id)?;
     history::delete(state.db_manager.pool(), &id).await.map_err(message)?;
-    remove_audio(&history::audio_path(&data_dir(&app)?, &id));
+    remove_files(&data_dir(&app)?, &id);
     let _ = app.emit("dictations-changed", ());
     Ok(())
 }
@@ -186,6 +190,37 @@ pub async fn get_dictation_audio<R: Runtime>(app: AppHandle<R>, id: String) -> R
     let path = history::audio_path(&data_dir(&app)?, &id);
     let audio = tokio::fs::read(path).await.map_err(|_| "The sound of this dictation is gone.".to_string())?;
     Ok(tauri::ipc::Response::new(audio))
+}
+
+/// Pictures of the screen that belong to a dictation, as PNG in base64
+#[command]
+pub async fn get_dictation_pictures<R: Runtime>(app: AppHandle<R>, id: String) -> Result<Vec<String>, String> {
+    use base64::Engine;
+    check_id(&id)?;
+    let dir = data_dir(&app)?;
+    let read = tokio::task::spawn_blocking(move || {
+        let files = pictures::of(&dir, &id);
+        files.iter().filter_map(|path| Some(base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).ok()?))).collect()
+    });
+    read.await.map_err(message)
+}
+
+/// macOS asks the user itself, but only once. After that its settings page is the way.
+#[command]
+pub async fn ask_for_drawing_permission() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let is_allowed = super::macos::may_take_pictures(false) || super::macos::may_take_pictures(true);
+        if !is_allowed {
+            let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+            if let Err(e) = std::process::Command::new("open").arg(page).spawn() {
+                log::error!("Failed to open the system settings: {}", e);
+            }
+        }
+        is_allowed
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// The loudest moment of each part of the sound, 0 to 1, for its wave
@@ -227,10 +262,14 @@ pub async fn process_dictation_again(app: AppHandle, id: String, mode_id: String
     }
 }
 
-fn remove_audio(path: &std::path::Path) {
-    if let Err(e) = std::fs::remove_file(path) {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            log::error!("The sound of a dictation was not deleted: {}", e);
+/// The sound and the pictures
+fn remove_files(data_dir: &std::path::Path, id: &str) {
+    let files = pictures::all_files(data_dir, id);
+    for path in files.into_iter().chain([history::audio_path(data_dir, id)]) {
+        if let Err(e) = std::fs::remove_file(path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::error!("A file of a dictation was not deleted: {}", e);
+            }
         }
     }
 }
@@ -242,7 +281,7 @@ pub async fn remove_old<R: Runtime>(app: &AppHandle<R>, pool: &sqlx::SqlitePool,
     match history::delete_before(pool, &limit).await {
         Ok(ids) if ids.is_empty() => {}
         Ok(ids) => {
-            ids.iter().for_each(|id| remove_audio(&history::audio_path(data_dir, id)));
+            ids.iter().for_each(|id| remove_files(data_dir, id));
             let _ = app.emit("dictations-changed", ());
         }
         Err(e) => log::error!("Old dictations were not deleted: {}", e),

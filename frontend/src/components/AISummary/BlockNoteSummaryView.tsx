@@ -7,6 +7,7 @@ import { AISummary } from './index';
 import { Block } from '@blocknote/core';
 import { useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/shadcn';
+import { useTheme } from '@/lib/theme';
 import { blocksToMarkdownSafely, boldLinesToHeadings } from '@/lib/blocknote-markdown';
 import "@blocknote/shadcn/style.css";
 
@@ -74,6 +75,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
   onSummaryChange,
   onDirtyChange
 }, ref) => {
+  const theme = useTheme();
   const { format, data } = detectSummaryFormat(summaryData);
   const [isDirty, setIsDirty] = useState(false);
   const [currentBlocks, setCurrentBlocks] = useState<Block[]>([]);
@@ -221,7 +223,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
             handleEditorChange(editor.document);
           }
         }}
-        theme="dark"
+        theme={theme}
       />
     </PassTabs>
   );

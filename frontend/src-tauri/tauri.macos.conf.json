@@ -10,7 +10,6 @@
         "minHeight": 560,
         "resizable": true,
         "fullscreen": false,
-        "theme": "Dark",
         "decorations": true,
         "visible": false,
         "backgroundThrottling": "disabled",

@@ -116,6 +116,11 @@ impl Capture {
         Ok(capture)
     }
 
+    /// How much was said until now. Later than the start of the dictation, because a microphone takes its time.
+    pub fn seconds(&self) -> f64 {
+        self.sound.lock().unwrap_or_else(|e| e.into_inner()).samples.len() as f64 / self.rate as f64
+    }
+
     pub fn listener(&self) -> Listener {
         Listener { sound: self.sound.clone(), rate: self.rate, next: 0, recent: Vec::new() }
     }

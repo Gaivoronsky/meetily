@@ -16,7 +16,7 @@ export function PermissionRow({ icon, title, description, status, isPending, dis
         : description}
     >
       {status === 'authorized' ? (
-        <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium text-sky">
+        <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium text-brand-ink">
           <Check aria-hidden="true" className="size-4" /> Allowed
         </span>
       ) : (

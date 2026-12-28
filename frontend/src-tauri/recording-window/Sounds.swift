@@ -165,7 +165,7 @@ final class OtherSound {
     return status == noErr && device != 0 ? device : nil
   }
 
-  private static func output() -> AudioDeviceID? {
+  static func output() -> AudioDeviceID? {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal,
       mElement: kAudioObjectPropertyElementMain)
@@ -175,7 +175,7 @@ final class OtherSound {
   }
 
   /// The same after a restart, unlike the number of the device
-  private static func name(_ device: AudioDeviceID) -> String? {
+  static func name(_ device: AudioDeviceID) -> String? {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioDevicePropertyDeviceUID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     var name: Unmanaged<CFString>?
@@ -248,7 +248,7 @@ final class Media {
   }
 
   /// Programs that make sound, without calls: those use the microphone too.
-  private static func players() -> Set<pid_t> {
+  static func players() -> Set<pid_t> {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal,
       mElement: kAudioObjectPropertyElementMain)
@@ -307,4 +307,5 @@ public func dictationPauseMedia(_ isPaused: Bool, _ delay: Double) {
 public func dictationRestoreSoundNow() {
   OtherSound.shared.restore(isFaded: false)
   Media.shared.resume(looks: 0)
+  Muffle.shared.end()
 }

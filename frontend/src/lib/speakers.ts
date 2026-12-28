@@ -11,11 +11,8 @@ export interface MeetingSpeaker {
   seconds: number;
 }
 
-/** Readable as text on the dark window. */
-const COLORS = [
-  '#74befa', '#a8e04a', '#b4a9f7', '#efb968', '#f5a3c7',
-  '#6ad5c9', '#ff9d8f', '#e3d35f', '#e79bf0', '#b9c3d1',
-];
+/** --speaker-0 to --speaker-9 in globals.css, for both themes */
+const COLORS = 10;
 
 function speakerIndex(key: string): number {
   const match = /^spk_(\d+)$/.exec(key);
@@ -23,7 +20,7 @@ function speakerIndex(key: string): number {
 }
 
 export function speakerColor(key: string): string {
-  return COLORS[speakerIndex(key) % COLORS.length];
+  return `var(--speaker-${speakerIndex(key) % COLORS})`;
 }
 
 export function defaultSpeakerName(key: string): string {

@@ -17,6 +17,7 @@ const LONE_KEYS = [
 ];
 const OTHER_SOUND_ABOUT: Record<Settings['other_sound'], string> = {
   pause: 'Music and videos stop while you speak, except during a recording. Calls go on.',
+  muffle: 'As from behind a door, except during a recording. Needs the permission for system audio, as recordings do. Without it the Mac is only quieter.',
   mute: 'The Mac is silent while you speak, except during a recording.',
   lower: 'The Mac is quieter while you speak, except during a recording.',
   keep: 'Nothing changes while you speak.',
@@ -41,12 +42,19 @@ export function DictationSettings() {
       : <SettingsLoading>Loading...</SettingsLoading>;
   }
   if (!overview.supported) return <SettingsGroup><SettingsRow label="Dictation needs macOS" /></SettingsGroup>;
-  const { settings, trusted } = overview;
+  const { settings, trusted, sees_screen: seesScreen } = overview;
 
   const chooseSound = (choice: Partial<Settings>) => {
     changeSettings(choice);
     invoke('play_dictation_sound', { settings: { ...settings, ...choice } }).catch((reason) => console.error('Failed to play the sound:', reason));
   };
+  const letDraw = async (draws: boolean) => {
+    changeSettings({ draws });
+    if (!draws) return;
+    await invoke('ask_for_drawing_permission').catch((reason) => console.error('Failed to ask for the permission:', reason));
+    await reload();
+  };
+  const drawingNeeds = !trusted ? 'Accessibility' : !seesScreen ? 'Screen & System Audio Recording' : null;
   const saveVolume = () => {
     if (volume === null) return;
     chooseSound({ volume });
@@ -61,7 +69,7 @@ export function DictationSettings() {
   return (
     <div className="space-y-6">
       <PermissionCard />
-      <SettingsGroup title="Shortcuts">
+      <SettingsGroup title="Shortcuts" footer="Return is not pressed in terminals and code editors if a language model has written the text.">
         <ShortcutRow
           id="dictation-shortcut" label="Dictate" description={`Tap to start and to stop, or hold while you speak.${settings.shortcut === SUPERWHISPER_SHORTCUT ? ' If Superwhisper runs too, change its keys or these.' : ''}`}
           value={settings.shortcut} defaultValue="alt+Space" onChange={(shortcut) => changeSettings({ shortcut })} ownerOf={dictationOwner} onListening={pauseAllShortcuts}
@@ -83,6 +91,12 @@ export function DictationSettings() {
           id="send" label="Insert and send" description={settings.auto_paste ? 'Ends a dictation, inserts the text and presses Return.' : 'Now it only copies, unless a mode inserts the text.'}
           value={settings.send} defaultValue={null} onChange={(send) => changeSettings({ send })} ownerOf={sendOwner} onListening={pauseAllShortcuts}
         />
+        <SettingsRow
+          htmlFor="draws" label="Draw on the screen"
+          description={`Tap Left Shift twice to start, and hold it to draw while you speak. What you draw on comes into the text as a picture.${drawingNeeds ? ` Works after you allow Meetily in ${drawingNeeds}.` : ''}`}
+        >
+          <Switch id="draws" checked={settings.draws} onCheckedChange={letDraw} />
+        </SettingsRow>
         <SettingsRow htmlFor="shift-sends" label="Hold Shift to send" description="Also presses Return if Shift is down when the text is inserted.">
           <Switch id="shift-sends" checked={settings.shift_sends} onCheckedChange={(shift_sends) => changeSettings({ shift_sends })} />
         </SettingsRow>
@@ -110,9 +124,10 @@ export function DictationSettings() {
           <Tabs value={settings.other_sound} onValueChange={(sound) => changeSettings({ other_sound: sound as Settings['other_sound'] })}>
             <TabsList aria-label="Other sound">
               <TabsTrigger value="pause">Pause</TabsTrigger>
-              <TabsTrigger value="mute">Mute</TabsTrigger>
+              <TabsTrigger value="muffle">Muffle</TabsTrigger>
               <TabsTrigger value="lower">Lower</TabsTrigger>
-              <TabsTrigger value="keep">Keep playing</TabsTrigger>
+              <TabsTrigger value="mute">Mute</TabsTrigger>
+              <TabsTrigger value="keep">Keep</TabsTrigger>
             </TabsList>
           </Tabs>
         </SettingsRow>
@@ -122,8 +137,11 @@ export function DictationSettings() {
         <SettingsRow htmlFor="auto-paste" label="Insert where the cursor is" description="Otherwise the text is only copied.">
           <Switch id="auto-paste" checked={settings.auto_paste} onCheckedChange={(auto_paste) => changeSettings({ auto_paste })} />
         </SettingsRow>
+        <SettingsRow htmlFor="types-text" label="Type instead of pasting" description="For programs that take no paste. Slower, and the clipboard is not used.">
+          <Switch id="types-text" checked={settings.types_text} disabled={!settings.auto_paste} onCheckedChange={(types_text) => changeSettings({ types_text })} />
+        </SettingsRow>
         <SettingsRow htmlFor="keep-clipboard" label="Keep what I have copied" description="The clipboard gets its content back after the text was inserted.">
-          <Switch id="keep-clipboard" checked={settings.keep_clipboard} disabled={!settings.auto_paste} onCheckedChange={(keep_clipboard) => changeSettings({ keep_clipboard })} />
+          <Switch id="keep-clipboard" checked={settings.keep_clipboard} disabled={!settings.auto_paste || settings.types_text} onCheckedChange={(keep_clipboard) => changeSettings({ keep_clipboard })} />
         </SettingsRow>
         <SettingsRow htmlFor="clipboard-history" label="Show dictations to clipboard managers">
           <Switch id="clipboard-history" checked={settings.clipboard_history} onCheckedChange={(clipboard_history) => changeSettings({ clipboard_history })} />

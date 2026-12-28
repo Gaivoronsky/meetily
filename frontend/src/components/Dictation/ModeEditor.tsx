@@ -15,8 +15,9 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useDraft } from '@/hooks/useDraft';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
-import { hasTone, PRESETS, siteHost, usesClaude, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
+import { hasTone, PRESETS, siteHost, SUMMARY_MODEL, usesModel, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
 import { languageNames, TinyAsrAPI } from '@/lib/tinyasr';
+import { useSummaryModelAbout } from './languageModel';
 import { PresetIcon } from './PresetIcon';
 import { ProgramIcon } from './ProgramIcon';
 
@@ -136,7 +137,10 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
   const name = useDraft(mode.name, (text) => change({ name: text }), { clean: (text) => text.trim() || mode.name });
   const instructions = useDraft(mode.instructions, (text) => change({ instructions: text }));
   const shortcutOwner = useShortcutOwner(mode.id);
-  const isClaude = usesClaude(mode);
+  const hasModel = usesModel(mode);
+  const isClaude = hasModel && mode.language_model !== SUMMARY_MODEL;
+  const summaryModelAbout = useSummaryModelAbout();
+  const { isModelConfigSaved } = useConfig();
   /** Then the words stay, and with them the tone */
   const isLight = mode.preset === 'message' && mode.polish === 'light';
   // The model may have been changed since
@@ -181,7 +185,7 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
       </SettingsGroup>
 
       {mode.preset === 'custom' && (
-        <SettingsGroup title="Context" description="What Claude may see besides your words">
+        <SettingsGroup title="Context" description="What the language model may see besides your words">
           {CONTEXT.map(({ id, label, description }) => (
             <SettingsRow key={id} htmlFor={`mode-${id}`} label={label} description={description}>
               <Switch id={`mode-${id}`} checked={mode.context[id]} onCheckedChange={(checked) => change({ context: { ...mode.context, [id]: checked } })} />
@@ -202,11 +206,14 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
             </SelectContent>
           </Select>
         </SettingsRow>
-        {isClaude && (
-          <SettingsRow label="Language model" htmlFor="mode-model" description="Haiku answers fastest.">
+        {hasModel && (
+          <SettingsRow label="Language model" htmlFor="mode-model" description={isClaude ? 'Haiku answers fastest.' : summaryModelAbout(mode)}>
             <Select value={mode.language_model} onValueChange={(language_model) => change({ language_model })}>
               <SelectTrigger id="mode-model" className="w-56"><SelectValue /></SelectTrigger>
-              <SelectContent>{CLAUDE_CODE_MODELS.map((model) => <SelectItem key={model} value={model}>{claudeModelName(model)}</SelectItem>)}</SelectContent>
+              <SelectContent>
+                {CLAUDE_CODE_MODELS.map((model) => <SelectItem key={model} value={model}>{claudeModelName(model)}</SelectItem>)}
+                {(isModelConfigSaved || !isClaude) && <SelectItem value={SUMMARY_MODEL}>As for summaries</SelectItem>}
+              </SelectContent>
             </Select>
           </SettingsRow>
         )}
@@ -228,6 +235,7 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
             <SelectContent>
               <SelectItem value="default">As in the settings</SelectItem>
               <SelectItem value="pause">Pause</SelectItem>
+              <SelectItem value="muffle">Muffle</SelectItem>
               <SelectItem value="mute">Mute</SelectItem>
               <SelectItem value="lower">Lower</SelectItem>
               <SelectItem value="keep">Keep playing</SelectItem>

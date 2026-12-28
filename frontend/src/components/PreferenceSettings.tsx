@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { toast } from "sonner"
 import { FolderRow } from "@/components/Settings/FolderRow"
+import { ThemePicker } from "@/components/Settings/ThemePicker"
 import { SettingsGroup, SettingsLoading, SettingsRow } from "@/components/ui/settings-group"
 import { Switch } from "@/components/ui/switch"
 import Analytics from "@/lib/analytics"
@@ -89,6 +90,7 @@ export function PreferenceSettings() {
   return (
     <div className="space-y-5">
       <SettingsGroup>
+        <SettingsRow label="Theme" description="Auto follows the system"><ThemePicker /></SettingsRow>
         <SettingsRow
           htmlFor="notifications"
           label="Notifications"
