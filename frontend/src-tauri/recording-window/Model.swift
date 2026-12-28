@@ -1,0 +1,146 @@
+import AppKit
+import Combine
+
+enum Style: String, Decodable { case classic, mini, none }
+
+enum Phase: String, Decodable {
+  case idle, starting, recording, paused, processing, failed
+
+  var isRunning: Bool { self == .recording || self == .paused }
+}
+
+struct Template: Decodable, Equatable, Identifiable {
+  let id: String
+  let name: String
+}
+
+/// The center of a window as a part of the visible area of its screen, from the lower left corner.
+struct Place: Decodable, Equatable {
+  let x: Double
+  let y: Double
+}
+
+struct WindowState: Decodable, Equatable {
+  var style = Style.classic
+  var keepOnScreen = false
+  var liveText = false
+  var phase = Phase.idle
+  /// Why a recording failed or has no sound, or what is being processed
+  var message: String?
+  /// The recording was made, but its meeting could not be saved
+  var savingFailed = false
+  /// Seconds without pauses
+  var elapsed = 0.0
+  var micSilent = false
+  var shortcut: String?
+  var templates: [Template] = []
+  var template = ""
+  var classicPosition: Place?
+  var miniPosition: Place?
+}
+
+final class Model: ObservableObject {
+  @Published var state = WindowState()
+  @Published var text = ""
+  /// The pointer is over one of the windows
+  @Published private(set) var isPointerInside = false
+  private var windowsWithPointer: Set<Style> = []
+  /// "Discard this recording?"
+  @Published var isAskingToDiscard = false
+  @Published var isChoosingTemplate = false
+  /// When the time began to count, for a redraw at every full second
+  @Published private(set) var startedAt = Date()
+  /// The same as a time that stands still while the Mac sleeps, as the time of the recording does
+  private var startedUptime = 0.0
+  private var phaseSince = 0.0
+  private var uptime: Double { ProcessInfo.processInfo.systemUptime }
+
+  let sound = Sound()
+  var onEvent: (String) -> Void = { _ in }
+
+  /// Up to here a cancelled recording is discarded without a question
+  static let cheapSeconds = 30.0
+
+  var elapsed: Double { state.phase == .recording ? uptime - startedUptime : state.elapsed }
+  var isRunning: Bool { state.phase.isRunning }
+
+  func apply(_ next: WindowState) {
+    startedAt = Date().addingTimeInterval(-next.elapsed)
+    startedUptime = uptime - next.elapsed
+    let isNewPhase = next.phase != state.phase
+    if isNewPhase { phaseSince = uptime }
+    state = next
+    if !isRunning { isAskingToDiscard = false }
+    if isNewPhase && (next.phase == .processing || next.phase == .failed) { isChoosingTemplate = false }
+    if next.phase != .recording { sound.show([]) }
+  }
+
+  /// Both windows can be on the screen for a moment
+  func setPointer(_ isInside: Bool, in window: Style) {
+    if isInside { windowsWithPointer.insert(window) } else { windowsWithPointer.remove(window) }
+    let now = !windowsWithPointer.isEmpty
+    if now != isPointerInside { isPointerInside = now }
+  }
+
+  func send(_ type: String, _ values: [String: Any] = [:]) {
+    let event = values.merging(["type": type]) { $1 }
+    guard let json = try? JSONSerialization.data(withJSONObject: event) else { return }
+    onEvent(String(decoding: json, as: UTF8.self))
+  }
+
+  /// The button and Esc
+  func cancel() {
+    if isAskingToDiscard {
+      isAskingToDiscard = false
+    } else if isChoosingTemplate {
+      isChoosingTemplate = false
+    } else if isRunning && elapsed >= Self.cheapSeconds {
+      isAskingToDiscard = true
+    } else if isRunning || state.phase == .starting {
+      send("cancel")
+    } else {
+      send("dismiss")
+    }
+  }
+
+  /// The question stays until the recording has gone, see `apply`
+  func discard() { send("cancel") }
+
+  func toggle() {
+    switch state.phase {
+    case .idle, .failed: send("start")
+    case .recording, .paused: send("stop")
+    // The next recording waits until this one is saved. A second press right after the stop is an accident.
+    case .processing: if uptime - phaseSince > 1 { send("start") }
+    case .starting: break
+    }
+  }
+
+  func choose(_ template: Template) {
+    state.template = template.id
+    isChoosingTemplate = false
+    send("template", ["value": template.id])
+  }
+}
+
+/// Hands the peaks to the waves without redrawing anything else.
+final class Sound {
+  private var listeners: [UUID: ([Float]) -> Void] = [:]
+  private(set) var last: [Float] = []
+
+  func show(_ peaks: [Float]) {
+    last = peaks
+    listeners.values.forEach { $0(peaks) }
+  }
+
+  func listen(_ listener: @escaping ([Float]) -> Void) -> UUID {
+    let id = UUID()
+    listeners[id] = listener
+    listener(last)
+    return id
+  }
+
+  func forget(_ id: UUID?) {
+    if let id { listeners[id] = nil }
+  }
+}

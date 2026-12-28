@@ -1,6 +1,16 @@
+import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import Analytics from '@/lib/analytics';
+
+/** Each recording has its own: a hidden window carries out a dismiss later, when the next recording may run */
+let shownId: string | number | undefined;
+
+/** A discarded recording takes the message away */
+export function dismissRecordingNotification() {
+  if (shownId !== undefined) toast.dismiss(shownId);
+  shownId = undefined;
+}
 
 /**
  * Shows the recording notification toast with compliance message.
@@ -17,7 +27,8 @@ export async function showRecordingNotification(): Promise<void> {
     const store = await Store.load('preferences.json');
     const showNotification = await store.get<boolean>('show_recording_notification') ?? true;
 
-    if (showNotification) {
+    // A recording that was cancelled during its start is over already
+    if (showNotification && await invoke<boolean>('is_recording')) {
       let dontShowAgain = false;
 
       const toastId = toast.info('Recording started', {
@@ -53,6 +64,7 @@ export async function showRecordingNotification(): Promise<void> {
         ),
         duration: 10000,
       });
+      shownId = toastId;
     }
   } catch (notificationError) {
     console.error('Failed to show recording notification:', notificationError);

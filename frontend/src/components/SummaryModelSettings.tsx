@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
+import { SummaryTemplateSettings } from '@/components/SummaryTemplateSettings';
 import { SettingsGroup, SettingsRow } from './ui/settings-group';
 import { Switch } from './ui/switch';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -128,6 +129,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
         <SettingsRow label="Write a summary after each recording" htmlFor="auto-summary">
           <Switch id="auto-summary" checked={isAutoSummary} onCheckedChange={toggleIsAutoSummary} />
         </SettingsRow>
+        <SummaryTemplateSettings />
         <SummaryLanguageSettings />
       </SettingsGroup>
 

@@ -182,6 +182,11 @@ fn map_recording_start_error<R: Runtime>(
     }
 }
 
+/// What a failed start tells the user
+pub(crate) fn start_error_text(error: &str) -> &str {
+    if error == TRANSCRIPTION_RUNTIME_START_ERROR_CODE { TRANSCRIPTION_RUNTIME_USER_MESSAGE } else { error }
+}
+
 // ============================================================================
 // DEVICE RESOLUTION
 // ============================================================================
@@ -866,35 +871,40 @@ pub async fn stop_recording<R: Runtime>(
     stop_recording_for_session(app, args, None).await
 }
 
+/// Take the running recording for a stop or a cancel. Only one of them gets it.
+fn admit_stop(
+    expected_session: Option<&Arc<super::RecordingState>>,
+) -> Result<Result<(RecordingManager, StoppingGuard<'static>), StopOutcome>, String> {
+    let mut manager = RECORDING_MANAGER.lock().unwrap();
+    let admission = take_for_stop(
+        &mut manager,
+        &IS_RECORDING_STOPPING,
+        IS_RECORDING.load(Ordering::SeqCst),
+        |m| expected_session.map_or(true, |s| Arc::ptr_eq(m.get_state(), s)),
+    )?;
+    // Manual idle Stop still cancels pending Linux startup; stale automatic Stop must not.
+    #[cfg(target_os = "linux")]
+    if admission.is_ok() || (expected_session.is_none() && matches!(&admission, Err(StopOutcome::NotActive))) {
+        START_GENERATION.fetch_add(1, Ordering::SeqCst);
+        if let Some(cancel) = START_CANCEL.lock().unwrap().as_ref() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok((manager, _)) = &admission {
+        manager.request_capture_finish();
+    }
+    Ok(admission)
+}
+
 async fn stop_recording_for_session<R: Runtime>(
     app: AppHandle<R>,
     _args: RecordingArgs,
     expected_session: Option<&Arc<super::RecordingState>>,
 ) -> Result<StopOutcome, String> {
-    let (manager_for_cleanup, _stopping_guard) = {
-        let mut manager = RECORDING_MANAGER.lock().unwrap();
-        let admission = take_for_stop(
-            &mut manager,
-            &IS_RECORDING_STOPPING,
-            IS_RECORDING.load(Ordering::SeqCst),
-            |m| expected_session.map_or(true, |s| Arc::ptr_eq(m.get_state(), s)),
-        )?;
-        // Manual idle Stop still cancels pending Linux startup; stale automatic Stop must not.
-        #[cfg(target_os = "linux")]
-        if admission.is_ok() || (expected_session.is_none() && matches!(&admission, Err(StopOutcome::NotActive))) {
-            START_GENERATION.fetch_add(1, Ordering::SeqCst);
-            if let Some(cancel) = START_CANCEL.lock().unwrap().as_ref() {
-                cancel.store(true, Ordering::SeqCst);
-            }
-        }
-        match admission {
-            Ok((manager, guard)) => {
-                #[cfg(target_os = "linux")]
-                manager.request_capture_finish();
-                (Some(manager), guard)
-            },
-            Err(outcome) => return Ok(outcome),
-        }
+    let (manager_for_cleanup, _stopping_guard) = match admit_stop(expected_session)? {
+        Ok((manager, guard)) => (Some(manager), guard),
+        Err(outcome) => return Ok(outcome),
     };
 
     // Emit shutdown progress to frontend
@@ -936,14 +946,7 @@ async fn stop_recording_for_session<R: Runtime>(
     }
 
     // Step 1.5: Clean up transcript listener to release microphone
-    // Unlisten transcript-update event to prevent lingering references
-    {
-        use tauri::Listener;
-        if let Some(listener_id) = TRANSCRIPT_LISTENER_ID.lock().unwrap().take() {
-            app.unlisten(listener_id);
-            info!("✅ Transcript-update listener removed");
-        }
-    }
+    remove_transcript_listener(&app);
 
     // Step 2: Signal transcription workers to finish processing ALL queued chunks
     let _ = app.emit(
@@ -1023,89 +1026,7 @@ async fn stop_recording_for_session<R: Runtime>(
 
     info!("🧠 All transcript chunks processed. Now safely unloading transcription model...");
 
-    // Determine which provider was used and unload the appropriate model (with timeout)
-    let config = match tokio::time::timeout(
-        tokio::time::Duration::from_secs(30), // 30 seconds max for DB operation
-        crate::api::api::api_get_transcript_config(
-            app.clone(),
-            app.clone().state(),
-            None,
-        )
-    )
-    .await
-    {
-        Ok(Ok(Some(config))) => Some(config.provider),
-        Ok(Ok(None)) => None,
-        Ok(Err(e)) => {
-            warn!("⚠️ Failed to get transcript config: {:?}", e);
-            None
-        }
-        Err(_) => {
-            warn!("⏱️ Transcript config timeout (30s), continuing shutdown");
-            None
-        }
-    };
-
-    match config.as_deref() {
-        Some("parakeet") => {
-            info!("🦜 Unloading Parakeet model...");
-            let engine_clone = {
-                let engine_guard = crate::parakeet_engine::commands::PARAKEET_ENGINE
-                    .lock()
-                    .unwrap();
-                engine_guard.as_ref().cloned()
-            };
-
-            if let Some(engine) = engine_clone {
-                let current_model = engine
-                    .get_current_model()
-                    .await
-                    .unwrap_or_else(|| "unknown".to_string());
-                info!("Current Parakeet model before unload: '{}'", current_model);
-
-                if engine.unload_model().await {
-                    info!("✅ Parakeet model '{}' unloaded successfully", current_model);
-                } else {
-                    warn!("⚠️ Failed to unload Parakeet model '{}'", current_model);
-                }
-            } else {
-                warn!("⚠️ No Parakeet engine found to unload model");
-            }
-        }
-        Some("tinyasr") => match crate::tinyasr_engine::commands::engine() {
-            Ok(engine) => {
-                let unloaded = engine.unload_model().await;
-                info!("TinyASR model unloaded: {}", unloaded);
-            }
-            Err(e) => warn!("⚠️ Failed to unload TinyASR model: {}", e),
-        },
-        _ => {
-            // Default to Whisper
-            info!("🎤 Unloading Whisper model...");
-            let engine_clone = {
-                let engine_guard = crate::whisper_engine::commands::WHISPER_ENGINE
-                    .lock()
-                    .unwrap();
-                engine_guard.as_ref().cloned()
-            };
-
-            if let Some(engine) = engine_clone {
-                let current_model = engine
-                    .get_current_model()
-                    .await
-                    .unwrap_or_else(|| "unknown".to_string());
-                info!("Current Whisper model before unload: '{}'", current_model);
-
-                if engine.unload_model().await {
-                    info!("✅ Whisper model '{}' unloaded successfully", current_model);
-                } else {
-                    warn!("⚠️ Failed to unload Whisper model '{}'", current_model);
-                }
-            } else {
-                warn!("⚠️ No Whisper engine found to unload model");
-            }
-        }
-    }
+    unload_transcription_model(&app).await;
 
     // Step 3.5: Track meeting ended analytics with privacy-safe metadata
     // Extract all data from manager BEFORE any async operations to avoid Send issues
@@ -1304,9 +1225,165 @@ async fn stop_recording_for_session<R: Runtime>(
     Ok(StopOutcome::Stopped)
 }
 
+/// Unlisten transcript-update event to prevent lingering references
+fn remove_transcript_listener<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Listener;
+    if let Some(listener_id) = TRANSCRIPT_LISTENER_ID.lock().unwrap().take() {
+        app.unlisten(listener_id);
+        info!("✅ Transcript-update listener removed");
+    }
+}
+
+/// Free the memory of the speech recognition after a recording
+async fn unload_transcription_model<R: Runtime>(app: &AppHandle<R>) {
+    // Determine which provider was used and unload the appropriate model (with timeout)
+    let config = match tokio::time::timeout(
+        tokio::time::Duration::from_secs(30), // 30 seconds max for DB operation
+        crate::api::api::api_get_transcript_config(
+            app.clone(),
+            app.clone().state(),
+            None,
+        )
+    )
+    .await
+    {
+        Ok(Ok(Some(config))) => Some(config.provider),
+        Ok(Ok(None)) => None,
+        Ok(Err(e)) => {
+            warn!("⚠️ Failed to get transcript config: {:?}", e);
+            None
+        }
+        Err(_) => {
+            warn!("⏱️ Transcript config timeout (30s), continuing shutdown");
+            None
+        }
+    };
+
+    match config.as_deref() {
+        Some("parakeet") => {
+            info!("🦜 Unloading Parakeet model...");
+            let engine_clone = {
+                let engine_guard = crate::parakeet_engine::commands::PARAKEET_ENGINE
+                    .lock()
+                    .unwrap();
+                engine_guard.as_ref().cloned()
+            };
+
+            if let Some(engine) = engine_clone {
+                let current_model = engine
+                    .get_current_model()
+                    .await
+                    .unwrap_or_else(|| "unknown".to_string());
+                info!("Current Parakeet model before unload: '{}'", current_model);
+
+                if engine.unload_model().await {
+                    info!("✅ Parakeet model '{}' unloaded successfully", current_model);
+                } else {
+                    warn!("⚠️ Failed to unload Parakeet model '{}'", current_model);
+                }
+            } else {
+                warn!("⚠️ No Parakeet engine found to unload model");
+            }
+        }
+        Some("tinyasr") => match crate::tinyasr_engine::commands::engine() {
+            Ok(engine) => {
+                let unloaded = engine.unload_model().await;
+                info!("TinyASR model unloaded: {}", unloaded);
+            }
+            Err(e) => warn!("⚠️ Failed to unload TinyASR model: {}", e),
+        },
+        _ => {
+            // Default to Whisper
+            info!("🎤 Unloading Whisper model...");
+            let engine_clone = {
+                let engine_guard = crate::whisper_engine::commands::WHISPER_ENGINE
+                    .lock()
+                    .unwrap();
+                engine_guard.as_ref().cloned()
+            };
+
+            if let Some(engine) = engine_clone {
+                let current_model = engine
+                    .get_current_model()
+                    .await
+                    .unwrap_or_else(|| "unknown".to_string());
+                info!("Current Whisper model before unload: '{}'", current_model);
+
+                if engine.unload_model().await {
+                    info!("✅ Whisper model '{}' unloaded successfully", current_model);
+                } else {
+                    warn!("⚠️ Failed to unload Whisper model '{}'", current_model);
+                }
+            } else {
+                warn!("⚠️ No Whisper engine found to unload model");
+            }
+        }
+    }
+}
+
+/// A cancel does not wait longer than this for the phrase that is being transcribed.
+const CANCEL_TRANSCRIPTION_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Discard the running recording: its folder goes to the Trash, and the interface forgets it.
+/// Never runs in parallel with a stop. `Stopped` means that this call has discarded it.
+pub async fn cancel_recording<R: Runtime>(app: AppHandle<R>) -> Result<StopOutcome, String> {
+    let (mut manager, stopping_guard) = match admit_stop(None)? {
+        Ok(admitted) => admitted,
+        Err(outcome) => return Ok(outcome),
+    };
+    info!("Discarding the recording");
+
+    super::transcription::discard_transcription();
+    if let Err(e) = manager.stop_streams_and_force_flush().await {
+        warn!("Some audio of the discarded recording is missing: {}", e);
+    }
+    remove_transcript_listener(&app);
+
+    let transcription_task = TRANSCRIPTION_TASK.lock().unwrap().take();
+    let is_over = Arc::new(AtomicBool::new(false));
+    let ending = tauri::async_runtime::spawn({
+        let (app, is_over) = (app.clone(), is_over.clone());
+        async move {
+            if let Some(task) = transcription_task {
+                let _ = task.await;
+            }
+            // Others may use the model too, and they unload it themselves. After the limit below
+            // that can also be the next recording.
+            let _lifecycle = super::common::acquire_engine_lifecycle_lock().await;
+            let is_needed = super::import::is_import_in_progress()
+                || super::retranscription::is_retranscription_in_progress()
+                || (is_over.load(Ordering::SeqCst) && IS_RECORDING.load(Ordering::SeqCst));
+            if !is_needed {
+                unload_transcription_model(&app).await;
+            }
+        }
+    });
+    if tokio::time::timeout(CANCEL_TRANSCRIPTION_LIMIT, ending).await.is_err() {
+        warn!("A phrase of the discarded recording is still being transcribed, not waiting for it");
+    }
+
+    is_over.store(true, Ordering::SeqCst);
+    IS_RECORDING.store(false, Ordering::SeqCst);
+    drop(stopping_guard);
+    crate::tray::update_tray_menu(&app);
+    let told = app.emit("recording-cancelled", serde_json::json!({})).map_err(|e| e.to_string());
+
+    // Joining the audio takes a while. Nobody has to wait for it.
+    tauri::async_runtime::spawn(async move {
+        let trashed = manager.discard_files().await;
+        let _ = app.emit("recording-discarded", serde_json::json!({ "trashed": trashed }));
+    });
+    told.map(|_| StopOutcome::Stopped)
+}
+
 /// Check if recording is active
 pub async fn is_recording() -> bool {
     IS_RECORDING.load(Ordering::SeqCst)
+}
+
+/// Whether the running recording has a microphone, or only the sound of the computer
+pub(crate) fn has_microphone() -> bool {
+    RECORDING_MANAGER.lock().unwrap().as_ref().is_some_and(|m| m.get_state().get_microphone_device().is_some())
 }
 
 /// Get recording statistics

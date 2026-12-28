@@ -160,6 +160,36 @@ export class RecordingService {
   }
 
   /**
+   * Listen for recording-cancelled event (discarded in the recording window, nothing is saved)
+   * @param callback - Function to call when the recording was discarded
+   * @returns Promise that resolves to unlisten function
+   */
+  async onRecordingCancelled(callback: () => void): Promise<UnlistenFn> {
+    return listen('recording-cancelled', callback);
+  }
+
+  /**
+   * Listen for recording-discarded event (after recording-cancelled, when its files are put away)
+   * @param callback - Gets whether the folder is in the Trash, or null if there are no files
+   * @returns Promise that resolves to unlisten function
+   */
+  async onRecordingDiscarded(callback: (trashed: boolean | null) => void): Promise<UnlistenFn> {
+    return listen<{ trashed: boolean | null }>('recording-discarded', (event) => callback(event.payload.trashed));
+  }
+
+  /**
+   * Tell the recording window that its start is refused. It ignores this if it did not ask for a start.
+   * @param reason - What the user can do
+   */
+  async reportRefusedStart(reason: string): Promise<void> {
+    try {
+      await invoke('set_recording_window_phase', { phase: 'refused', message: reason });
+    } catch (error) {
+      console.error('Failed to update the recording window:', error);
+    }
+  }
+
+  /**
    * Listen for recording-paused event
    * @param callback - Function to call when recording is paused
    * @returns Promise that resolves to unlisten function

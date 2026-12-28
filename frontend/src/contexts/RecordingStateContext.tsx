@@ -1,10 +1,12 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { flushSync } from 'react-dom';
 import { recordingService } from '@/services/recordingService';
 import { toast } from 'sonner';
 import { listen } from '@tauri-apps/api/event';
 import { resolveDeviceLabel } from '@/lib/audioDevices';
+import { dismissRecordingNotification } from '@/lib/recordingNotification';
 
 /**
  * Recording state synchronized with backend
@@ -89,8 +91,11 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
    * Called on mount (fixes refresh desync) and periodically while recording
    */
   const syncWithBackend = async () => {
+    const polling = pollingIntervalRef.current;
     try {
       const backendState = await recordingService.getRecordingState();
+      // The recording has ended meanwhile, and nothing would correct this answer
+      if (polling && polling !== pollingIntervalRef.current) return backendState.is_recording;
 
       setState(prev => ({
         ...prev,
@@ -201,6 +206,32 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           stopPolling();
         });
         unsubscribers.push(unlistenStopped);
+
+        // Recording discarded: nothing is saved, so the state is idle at once
+        const unlistenCancelled = await recordingService.onRecordingCancelled(() => {
+          console.log('[RecordingStateContext] Recording cancelled event');
+          // At once: a start that waited in the recording window is the very next event
+          flushSync(() => setState({
+            isRecording: false,
+            isPaused: false,
+            isActive: false,
+            recordingDuration: null,
+            activeDuration: null,
+            status: RecordingStatus.IDLE,
+          }));
+          stopPolling();
+          dismissRecordingNotification();
+        });
+        unsubscribers.push(unlistenCancelled);
+
+        const unlistenDiscarded = await recordingService.onRecordingDiscarded((trashed) => {
+          if (trashed === false) {
+            toast.warning('Recording discarded', { description: 'Its files could not be moved to the Trash and stay in their folder.' });
+          } else {
+            toast.info('Recording discarded', { description: trashed ? 'Its files are in the Trash.' : undefined });
+          }
+        });
+        unsubscribers.push(unlistenDiscarded);
 
         // Recording paused
         const unlistenPaused = await recordingService.onRecordingPaused(() => {

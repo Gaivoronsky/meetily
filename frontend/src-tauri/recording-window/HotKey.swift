@@ -1,0 +1,112 @@
+import Carbon.HIToolbox
+import Foundation
+
+/// A combination like "alt+shift+KeyR": modifiers, then the `code` of a KeyboardEvent, which names the
+/// place of a key and not its letter.
+struct Shortcut: Equatable {
+  let key: UInt32
+  let modifiers: UInt32
+  /// What the keys are called on the keyboard
+  let caps: [String]
+
+  init?(_ text: String) {
+    var parts = text.split(separator: "+").map(String.init)
+    guard let code = parts.popLast(), let key = Self.keys[code] else { return nil }
+    var modifiers = 0, caps: [String] = []
+    // In the order of the menus of macOS
+    for (name, mask, cap) in [("ctrl", controlKey, "⌃"), ("alt", optionKey, "⌥"), ("shift", shiftKey, "⇧"), ("cmd", cmdKey, "⌘")]
+    where parts.contains(name) {
+      modifiers |= mask
+      caps.append(cap)
+    }
+    self.key = UInt32(key)
+    self.modifiers = UInt32(modifiers)
+    self.caps = caps + [Self.cap(code)]
+  }
+
+  static func cap(_ code: String) -> String {
+    if let name = names[code] { return name }
+    for prefix in ["Key", "Digit"] where code.hasPrefix(prefix) { return String(code.dropFirst(prefix.count)) }
+    return code
+  }
+
+  private static let names = [
+    "Enter": "↩", "NumpadEnter": "⌤", "Backspace": "⌫", "Delete": "⌦", "Tab": "⇥", "ArrowLeft": "←", "ArrowRight": "→",
+    "ArrowUp": "↑", "ArrowDown": "↓", "Home": "↖", "End": "↘", "PageUp": "⇞", "PageDown": "⇟", "Minus": "-", "Equal": "=",
+    "BracketLeft": "[", "BracketRight": "]", "Backslash": "\\", "Semicolon": ";", "Quote": "'", "Backquote": "`",
+    "Comma": ",", "Period": ".", "Slash": "/", "IntlBackslash": "§",
+  ]
+
+  private static let keys: [String: Int] = {
+    var keys = [
+      "Space": kVK_Space, "Enter": kVK_Return, "Backspace": kVK_Delete, "Delete": kVK_ForwardDelete, "Tab": kVK_Tab,
+      "ArrowLeft": kVK_LeftArrow, "ArrowRight": kVK_RightArrow, "ArrowUp": kVK_UpArrow, "ArrowDown": kVK_DownArrow,
+      "Home": kVK_Home, "End": kVK_End, "PageUp": kVK_PageUp, "PageDown": kVK_PageDown, "Minus": kVK_ANSI_Minus,
+      "Equal": kVK_ANSI_Equal, "BracketLeft": kVK_ANSI_LeftBracket, "BracketRight": kVK_ANSI_RightBracket,
+      "Backslash": kVK_ANSI_Backslash, "Semicolon": kVK_ANSI_Semicolon, "Quote": kVK_ANSI_Quote, "Backquote": kVK_ANSI_Grave,
+      "Comma": kVK_ANSI_Comma, "Period": kVK_ANSI_Period, "Slash": kVK_ANSI_Slash, "IntlBackslash": kVK_ISO_Section,
+      "NumpadEnter": kVK_ANSI_KeypadEnter, "NumpadAdd": kVK_ANSI_KeypadPlus, "NumpadSubtract": kVK_ANSI_KeypadMinus,
+      "NumpadMultiply": kVK_ANSI_KeypadMultiply, "NumpadDivide": kVK_ANSI_KeypadDivide, "NumpadDecimal": kVK_ANSI_KeypadDecimal,
+    ]
+    let letters = [
+      kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C, kVK_ANSI_D, kVK_ANSI_E, kVK_ANSI_F, kVK_ANSI_G, kVK_ANSI_H, kVK_ANSI_I, kVK_ANSI_J,
+      kVK_ANSI_K, kVK_ANSI_L, kVK_ANSI_M, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P, kVK_ANSI_Q, kVK_ANSI_R, kVK_ANSI_S, kVK_ANSI_T,
+      kVK_ANSI_U, kVK_ANSI_V, kVK_ANSI_W, kVK_ANSI_X, kVK_ANSI_Y, kVK_ANSI_Z,
+    ]
+    for (letter, key) in zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", letters) { keys["Key\(letter)"] = key }
+    let digits = [
+      kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9,
+    ]
+    let pad = [
+      kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3, kVK_ANSI_Keypad4, kVK_ANSI_Keypad5,
+      kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9,
+    ]
+    for (digit, key) in digits.enumerated() { keys["Digit\(digit)"] = key }
+    for (digit, key) in pad.enumerated() { keys["Numpad\(digit)"] = key }
+    let functions = [
+      kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12, kVK_F13, kVK_F14,
+      kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
+    ]
+    for (index, key) in functions.enumerated() { keys["F\(index + 1)"] = key }
+    return keys
+  }()
+}
+
+/// A key that works in every program while this object lives. It needs no permission.
+final class HotKey {
+  private static var actions: [UInt32: () -> Void] = [:]
+  private static var nextId: UInt32 = 1
+  private static let signature = OSType(0x4D54_4C59)  // MTLY
+  private static let handler: Void = {
+    var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    InstallEventHandler(
+      GetApplicationEventTarget(),
+      { _, event, _ in
+        var id = EventHotKeyID()
+        let size = MemoryLayout<EventHotKeyID>.size
+        GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, size, nil, &id)
+        guard id.signature == HotKey.signature, let action = HotKey.actions[id.id] else { return OSStatus(eventNotHandledErr) }
+        action()
+        return noErr
+      }, 1, &pressed, nil, nil)
+  }()
+
+  private let id: UInt32
+  private var reference: EventHotKeyRef?
+
+  /// Nil if macOS refuses the combination
+  init?(key: UInt32, modifiers: UInt32 = 0, action: @escaping () -> Void) {
+    _ = Self.handler
+    id = Self.nextId
+    Self.nextId += 1
+    let status = RegisterEventHotKey(
+      key, modifiers, EventHotKeyID(signature: Self.signature, id: id), GetApplicationEventTarget(), 0, &reference)
+    guard status == noErr else { return nil }
+    Self.actions[id] = action
+  }
+
+  deinit {
+    if let reference { UnregisterEventHotKey(reference) }
+    Self.actions[id] = nil
+  }
+}

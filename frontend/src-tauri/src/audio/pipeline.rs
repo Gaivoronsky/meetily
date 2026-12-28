@@ -746,6 +746,9 @@ impl AudioCapture {
             }
         }
 
+        // The recording window draws the sound as the devices send it
+        crate::recording_window::levels::TAP.copy(&self.device_type, &mono_data);
+
         // AUDIO ENHANCEMENT PIPELINE (Microphone Only)
         // Processing order is critical: high-pass → noise suppression → normalization
         // This ensures noise is removed before being amplified by the normalizer

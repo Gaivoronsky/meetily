@@ -177,11 +177,25 @@ pub struct TranscriptUpdate {
 // NOTE: get_transcript_history and get_recording_meeting_name functions
 // have been moved to recording_commands.rs where they have access to RECORDING_MANAGER
 
+/// Transcription tasks are numbered
+static LAST_SESSION: AtomicU64 = AtomicU64::new(0);
+static DISCARDED_SESSION: AtomicU64 = AtomicU64::new(0);
+
+/// The running task sends no text from now on and skips its queue.
+pub fn discard_transcription() {
+    DISCARDED_SESSION.store(LAST_SESSION.load(Ordering::SeqCst), Ordering::SeqCst);
+}
+
+fn is_discarded(session: u64) -> bool {
+    session <= DISCARDED_SESSION.load(Ordering::SeqCst)
+}
+
 /// Optimized parallel transcription task ensuring ZERO chunk loss
 pub fn start_transcription_task<R: Runtime>(
     app: AppHandle<R>,
     transcription_receiver: tokio::sync::mpsc::UnboundedReceiver<AudioChunk>,
 ) -> tokio::task::JoinHandle<()> {
+    let session = LAST_SESSION.fetch_add(1, Ordering::SeqCst) + 1;
     tokio::spawn(async move {
         info!("Starting transcription worker task");
 
@@ -225,6 +239,10 @@ pub fn start_transcription_task<R: Runtime>(
                     let mut receiver = work_receiver_clone.lock().await;
                     receiver.recv().await
                 } {
+                    if is_discarded(session) {
+                        chunks_completed_clone.fetch_add(1, Ordering::SeqCst);
+                        continue;
+                    }
                     stats.queued += 1;
                     let queued = chunks_queued_clone.load(Ordering::SeqCst);
                     let completed_before = chunks_completed_clone.load(Ordering::SeqCst);
@@ -246,7 +264,8 @@ pub fn start_transcription_task<R: Runtime>(
                                     stats.confidence_count += 1;
                                 }
 
-                                if should_emit_transcript(&transcript) {
+                                // The recording can be discarded while its phrase is transcribed
+                                if should_emit_transcript(&transcript) && !is_discarded(session) {
                                     if SPEECH_DETECTED_EMITTED
                                         .compare_exchange(
                                             false,
@@ -339,6 +358,9 @@ pub fn start_transcription_task<R: Runtime>(
                         emit_worker_log_snapshot(stats.snapshot_and_reset(), false);
                         last_summary = Instant::now();
                     }
+
+                    // The recording window listens to the text on this thread, and the next phrase would block it
+                    tokio::task::yield_now().await;
                 }
 
                 emit_worker_log_snapshot(stats.snapshot_and_reset(), true);

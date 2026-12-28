@@ -183,12 +183,13 @@ export default function PageContent({
     }
   }, [meeting.id, meetingData.aiSummary, summaryGeneration.summaryStatus]);
 
-  // Auto-generate only after the model configuration has settled.
+  // Auto-generate only after the model configuration has settled and the default template is known.
   useEffect(() => {
     if (
       !shouldAutoGenerate
       || summaryGeneration.summaryStatus !== 'idle'
       || isModelConfigLoading
+      || templates.isLoading
       || meetingData.transcripts.length === 0
       || autoGenerationStartedMeetingIdRef.current === meeting.id
     ) {
@@ -204,6 +205,7 @@ export default function PageContent({
     meeting.id,
     meetingData.transcripts.length,
     isModelConfigLoading,
+    templates.isLoading,
     modelConfig.provider,
     modelConfig.model,
     summaryGeneration.handleGenerateSummary,

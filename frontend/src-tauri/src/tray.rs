@@ -65,6 +65,7 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
 
             log::info!("Requesting a recording from tray");
             // Not a page load: that would lose the frontend state, such as waiting speaker jobs.
+            crate::recording_window::report_start_request();
             if let Err(e) = app_clone.emit("start-recording-requested", ()) {
                 log::error!("Tray toggle: Failed to request a recording: {}", e);
             }

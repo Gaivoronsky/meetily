@@ -34,6 +34,10 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
   // Refs for transcript management
   const transcriptsRef = useRef<Transcript[]>(transcripts);
   const finalFlushRef = useRef<(() => void) | null>(null);
+  /** The start of a recording is written to IndexedDB in several steps */
+  const startSavedRef = useRef<Promise<void>>(Promise.resolve());
+  /** The last phrase of a discarded recording can arrive after its end */
+  const isDiscardedRef = useRef(false);
 
   // Keep ref updated with current transcripts
   useEffect(() => {
@@ -50,8 +54,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
         // Initialize IndexedDB
         await indexedDBService.init();
 
-        // Listen for recording-started event
-        unlistenRecordingStarted = await recordingService.onRecordingStarted(async () => {
+        const saveStart = async () => {
           try {
             // Generate unique meeting ID
             const meetingId = `meeting-${Date.now()}`;
@@ -99,6 +102,11 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           } catch (error) {
             console.error('Failed to initialize meeting in IndexedDB:', error);
           }
+        };
+
+        // Listen for recording-started event
+        unlistenRecordingStarted = await recordingService.onRecordingStarted(() => {
+          startSavedRef.current = saveStart();
         });
 
         // Listen for recording-stopped event
@@ -135,6 +143,33 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
       }
     };
   }, [currentMeetingId]);
+
+  // A discarded recording leaves nothing here, and must not be offered for recovery.
+  // Separate from the listeners above, which are renewed for every meeting and could miss the event.
+  useEffect(() => {
+    const nextStarted = recordingService.onRecordingStarted(() => { isDiscardedRef.current = false; });
+    const cancelled = recordingService.onRecordingCancelled(async () => {
+      isDiscardedRef.current = true;
+      // The same as currentMeetingId, but also known after a reload
+      const meetingId = sessionStorage.getItem('indexeddb_current_meeting_id');
+      sessionStorage.removeItem('indexeddb_current_meeting_id');
+      sessionStorage.removeItem('last_recording_folder_path');
+      sessionStorage.removeItem('last_recording_meeting_name');
+      setCurrentMeetingId(null);
+      setTranscripts([]);
+      if (!meetingId) return;
+      try {
+        await startSavedRef.current;
+        await indexedDBService.deleteMeeting(meetingId);
+      } catch (error) {
+        console.error('Failed to delete the discarded recording from IndexedDB:', error);
+      }
+    });
+    return () => {
+      void nextStarted.then((stop) => stop());
+      void cancelled.then((stop) => stop());
+    };
+  }, []);
 
   // Main transcript buffering logic with sequence_id ordering
   useEffect(() => {
@@ -245,6 +280,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
       try {
         console.log('🔥 Setting up MAIN transcript listener during component initialization...');
         unlistenFn = await transcriptService.onTranscriptUpdate((update) => {
+          if (isDiscardedRef.current) return;
           const now = Date.now();
           console.log('🎯 MAIN LISTENER: Received transcript update:', {
             sequence_id: update.sequence_id,

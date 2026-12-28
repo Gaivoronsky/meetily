@@ -21,11 +21,13 @@ import { loadBetaFeatures } from '@/types/betaFeatures'
 import { UpdateCheckProvider } from '@/components/UpdateCheckProvider'
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider'
 import { RecordingAnnouncer } from '@/components/RecordingAnnouncer'
+import { RecordingPhaseReporter } from '@/components/RecordingPhaseReporter'
 import { RecordingRequestListener } from '@/components/RecordingRequestListener'
 import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
 import { SettingsProvider } from '@/contexts/SettingsContext'
+import { RecordingWindowProvider } from '@/contexts/RecordingWindowContext'
 import { SettingsDialog } from '@/components/Settings/SettingsDialog'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
 
@@ -255,12 +257,14 @@ export default function RootLayout({
                           <RecordingPostProcessingProvider>
                             <ImportDialogProvider onOpen={handleOpenImportDialog}>
                             <SettingsProvider>
+                            <RecordingWindowProvider>
                               {/* Nothing until the backend answers, so that the main app does not flash before the setup */}
                               {showOnboarding && <OnboardingFlow onComplete={handleOnboardingComplete} />}
                               {showOnboarding === false && (
                                 <div className="flex h-screen">
                                   <RecordingRequestListener />
                                   <RecordingAnnouncer />
+                                  <RecordingPhaseReporter />
                                   <Sidebar />
                                   <main className="h-full min-w-0 flex-1 overflow-hidden bg-surface">{children}</main>
                                   <SettingsDialog />
@@ -273,6 +277,7 @@ export default function RootLayout({
                                 handleImportDialogClose={handleImportDialogClose}
                                 importFile={importFile}
                               />
+                            </RecordingWindowProvider>
                             </SettingsProvider>
                             </ImportDialogProvider>
                           </RecordingPostProcessingProvider>

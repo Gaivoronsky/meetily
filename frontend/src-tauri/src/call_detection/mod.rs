@@ -38,5 +38,16 @@ fn take_start_failure() -> Option<String> {
     START_FAILURE.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
+static START_CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The user has cancelled the start in the recording window: the card has nothing to tell.
+pub fn report_start_cancelled() {
+    START_CANCELLED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn take_start_cancel() -> bool {
+    START_CANCELLED.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Argument of a start at login: the main window stays hidden.
 pub const BACKGROUND_FLAG: &str = "--background";

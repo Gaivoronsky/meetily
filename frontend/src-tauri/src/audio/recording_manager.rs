@@ -414,6 +414,12 @@ impl RecordingManager {
         Ok(())
     }
 
+    /// Move the files of a discarded recording to the Trash. The streams have to be stopped.
+    /// Returns whether that worked, or `None` without files.
+    pub async fn discard_files(&mut self) -> Option<bool> {
+        self.recording_saver.discard().await
+    }
+
     /// Stop recording and save audio (legacy method)
     pub async fn stop_recording<R: tauri::Runtime>(&mut self, app: &tauri::AppHandle<R>) -> Result<()> {
         info!("Stopping recording manager");

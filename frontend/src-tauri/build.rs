@@ -2,6 +2,9 @@
 mod ffmpeg;
 #[path = "build/onnxruntime.rs"]
 mod onnxruntime;
+#[cfg(target_os = "macos")]
+#[path = "build/recording_window.rs"]
+mod recording_window;
 
 fn main() {
     // GPU Acceleration Detection and Build Guidance
@@ -15,6 +18,7 @@ fn main() {
 
         // Let the enhanced_macos crate handle its own Swift compilation
         // The swift-rs crate build will be handled in the enhanced_macos crate's build.rs
+        recording_window::build();
     }
 
     // Download and bundle FFmpeg binary at build-time to eliminate runtime download delays

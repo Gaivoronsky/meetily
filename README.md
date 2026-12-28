@@ -275,7 +275,7 @@ Thanks for all the contributions. Our community is what makes this project possi
 
 Meetily's source code is under the MIT License - feel free to use it for your own purposes.
 
-This fork [offers to record calls](docs/CALLS.md), finds [who said what](docs/SPEAKERS.md) in saved meetings, [summarizes them and answers questions about them with Claude Code](docs/CLAUDE_SUMMARIES.md) and lets [Claude read them](docs/CLAUDE_CONNECTION.md).
+This fork [offers to record calls](docs/CALLS.md), [shows and controls a recording in a small window over all programs](docs/RECORDING_WINDOW.md), finds [who said what](docs/SPEAKERS.md) in saved meetings, [summarizes them and answers questions about them with Claude Code](docs/CLAUDE_SUMMARIES.md) and lets [Claude read them](docs/CLAUDE_CONNECTION.md).
 
 It also links [TinyASR](docs/TINYASR.md), which is licensed under GPL-3.0-or-later. Applications built from this fork must therefore be distributed under the GPL.
 

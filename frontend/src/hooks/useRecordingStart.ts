@@ -131,6 +131,7 @@ export function useRecordingStart(
       if (!modelReady) {
         const isDownloading = await checkIfModelDownloading();
         if (isDownloading) {
+          void recordingService.reportRefusedStart('The transcription model is still being downloaded.');
           toast.info('Model download in progress', {
             description: 'Please wait for the transcription model to finish downloading before recording.',
             duration: 5000,
@@ -138,6 +139,7 @@ export function useRecordingStart(
           Analytics.trackButtonClick('start_recording_blocked_downloading', 'home_page');
         } else {
           showModal?.('modelSelector', 'Transcription model setup required');
+          void recordingService.reportRefusedStart('Choose a transcription model in Meetily.');
           Analytics.trackButtonClick('start_recording_blocked_missing', 'home_page');
         }
         setStatus(RecordingStatus.IDLE);
@@ -219,6 +221,7 @@ export function useRecordingStart(
           if (!modelReady) {
             const isDownloading = await checkIfModelDownloading();
             if (isDownloading) {
+              void recordingService.reportRefusedStart('The transcription model is still being downloaded.');
               toast.info('Model download in progress', {
                 description: 'Please wait for the transcription model to finish downloading before recording.',
                 duration: 5000,
@@ -226,6 +229,7 @@ export function useRecordingStart(
               Analytics.trackButtonClick('start_recording_blocked_downloading', 'sidebar_auto');
             } else {
               showModal?.('modelSelector', 'Transcription model setup required');
+              void recordingService.reportRefusedStart('Choose a transcription model in Meetily.');
               Analytics.trackButtonClick('start_recording_blocked_missing', 'sidebar_auto');
             }
             setStatus(RecordingStatus.IDLE);
@@ -312,6 +316,7 @@ export function useRecordingStart(
       if (!modelReady) {
         const isDownloading = await checkIfModelDownloading();
         if (isDownloading) {
+          void recordingService.reportRefusedStart('The transcription model is still being downloaded.');
           toast.info('Model download in progress', {
             description: 'Please wait for the transcription model to finish downloading before recording.',
             duration: 5000,
@@ -319,6 +324,7 @@ export function useRecordingStart(
           Analytics.trackButtonClick('start_recording_blocked_downloading', 'sidebar_direct');
         } else {
           showModal?.('modelSelector', 'Transcription model setup required');
+          void recordingService.reportRefusedStart('Choose a transcription model in Meetily.');
           Analytics.trackButtonClick('start_recording_blocked_missing', 'sidebar_direct');
         }
         setStatus(RecordingStatus.IDLE);

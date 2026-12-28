@@ -21,6 +21,7 @@ pub use engine::{
     get_or_init_whisper
 };
 pub use worker::{
+    discard_transcription,
     start_transcription_task,
     reset_speech_detected_flag,
     TranscriptUpdate

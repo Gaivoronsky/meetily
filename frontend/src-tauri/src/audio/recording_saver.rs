@@ -353,6 +353,61 @@ impl RecordingSaver {
         app: &AppHandle<R>,
         recording_duration: Option<f64>
     ) -> Result<Option<String>, String> {
+        let Some(final_audio_path) = self.finish_files(recording_duration).await? else {
+            return Ok(None);
+        };
+
+        // Emit save event with audio and transcript paths
+        let save_event = serde_json::json!({
+            "audio_file": final_audio_path.to_string_lossy(),
+            "transcript_file": self.meeting_folder.as_ref()
+                .map(|f| f.join("transcripts.json").to_string_lossy().to_string()),
+            "meeting_name": self.meeting_name,
+            "meeting_folder": self.meeting_folder.as_ref()
+                .map(|f| f.to_string_lossy().to_string())
+        });
+
+        if let Err(e) = app.emit("recording-saved", &save_event) {
+            warn!("Failed to emit recording-saved event: {}", e);
+        }
+
+        // Clean up transcript segments
+        if let Ok(mut segments) = self.transcript_segments.lock() {
+            segments.clear();
+        }
+
+        Ok(Some(final_audio_path.to_string_lossy().to_string()))
+    }
+
+    /// Finish the files of a discarded recording and move its folder to the Trash.
+    /// Returns whether that worked, or `None` without a folder.
+    pub async fn discard(&mut self) -> Option<bool> {
+        let folder = self.meeting_folder.clone()?;
+        // The audio should be playable in the Trash
+        if let Err(e) = self.finish_files(None).await {
+            warn!("The files of the discarded recording are not complete: {}", e);
+        }
+        #[cfg(target_os = "macos")]
+        match move_to_trash(&folder) {
+            Ok(()) => {
+                info!("The discarded recording is in the Trash");
+                Some(true)
+            }
+            Err(e) => {
+                error!("The discarded recording stays in its folder: {}", e);
+                Some(false)
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = folder;
+            info!("The discarded recording stays in its folder");
+            Some(false)
+        }
+    }
+
+    /// Finalize audio, transcripts and metadata. `None` if the audio was not saved.
+    async fn finish_files(&mut self, recording_duration: Option<f64>) -> Result<Option<PathBuf>, String> {
         info!("Stopping recording saver");
 
         // Stop accumulation
@@ -429,26 +484,7 @@ impl RecordingSaver {
             info!("✅ Metadata updated with duration: {:?}s", metadata.duration_seconds);
         }
 
-        // Emit save event with audio and transcript paths
-        let save_event = serde_json::json!({
-            "audio_file": final_audio_path.to_string_lossy(),
-            "transcript_file": self.meeting_folder.as_ref()
-                .map(|f| f.join("transcripts.json").to_string_lossy().to_string()),
-            "meeting_name": self.meeting_name,
-            "meeting_folder": self.meeting_folder.as_ref()
-                .map(|f| f.to_string_lossy().to_string())
-        });
-
-        if let Err(e) = app.emit("recording-saved", &save_event) {
-            warn!("Failed to emit recording-saved event: {}", e);
-        }
-
-        // Clean up transcript segments
-        if let Ok(mut segments) = self.transcript_segments.lock() {
-            segments.clear();
-        }
-
-        Ok(Some(final_audio_path.to_string_lossy().to_string()))
+        Ok(Some(final_audio_path))
     }
 
     /// Get the meeting folder path (for passing to backend)
@@ -471,8 +507,48 @@ impl RecordingSaver {
     }
 }
 
+/// Never deletes: if the Trash does not take the folder, it stays where it is.
+#[cfg(target_os = "macos")]
+fn move_to_trash(folder: &std::path::Path) -> Result<(), String> {
+    use objc2_foundation::{NSFileManager, NSURL};
+    objc2::rc::autoreleasepool(|_| {
+        let url = NSURL::from_directory_path(folder).ok_or("The path is not valid")?;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, None)
+            // The description has the name of the folder
+            .map_err(|e| format!("{} {}", e.domain(), e.code()))
+    })
+}
+
 impl Default for RecordingSaver {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod discard_tests {
+    use super::*;
+
+    fn saver_with_folder(folder: &std::path::Path) -> RecordingSaver {
+        let mut saver = RecordingSaver::new();
+        saver.meeting_folder = Some(folder.to_path_buf());
+        saver
+    }
+
+    #[tokio::test]
+    async fn without_audio_there_is_nothing_to_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(saver_with_folder(dir.path()).finish_files(None).await, Ok(None));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_folder_that_cannot_go_to_the_trash_is_not_a_crash() {
+        let missing = tempfile::tempdir().unwrap().path().join("missing");
+        assert!(move_to_trash(&missing).is_err());
+        saver_with_folder(&missing).discard().await;
+        // A recording whose folder was never created
+        RecordingSaver::new().discard().await;
     }
 }

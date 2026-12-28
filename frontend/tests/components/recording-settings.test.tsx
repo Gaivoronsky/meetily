@@ -5,7 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 const originals = await Promise.all([
   '@tauri-apps/api/core', '@tauri-apps/plugin-store', '../../src/contexts/ConfigContext',
   '../../src/contexts/RecordingStateContext', '../../src/lib/analytics', '../../src/components/DeviceSelection',
-  '../../src/components/CallSettings', '../../src/components/AudioBackendSelector', 'sonner',
+  '../../src/components/CallSettings', '../../src/components/RecordingWindowSettings', '../../src/components/AudioBackendSelector', 'sonner',
 ].map(async (path) => [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
@@ -38,6 +38,7 @@ mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingSta
 mock.module('../../src/lib/analytics', () => ({ default: { track: async () => {} } }));
 mock.module('../../src/components/DeviceSelection', () => ({ DeviceSelection }));
 mock.module('../../src/components/CallSettings', () => ({ CallSettings: () => null }));
+mock.module('../../src/components/RecordingWindowSettings', () => ({ RecordingWindowSettings: () => null }));
 mock.module('../../src/components/AudioBackendSelector', () => ({ AudioBackendSelector: () => null }));
 mock.module('sonner', () => ({ toast: { error: showError } }));
 const { RecordingSettings } = await import('../../src/components/RecordingSettings');

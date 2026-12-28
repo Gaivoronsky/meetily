@@ -26,9 +26,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const openSettings = useCallback((next: SettingsSection = 'general') => setSection(next), []);
   const closeSettings = useCallback(() => setSection(null), []);
 
-  // The menu bar
+  // The menu bar, and the recording window, which asks for its own section
   useEffect(() => {
-    const listening = listen('open-settings', () => openSettings());
+    const listening = listen<SettingsSection | null>('open-settings', ({ payload }) => openSettings(payload || undefined));
     return () => { void listening.then((stop) => stop()); };
   }, [openSettings]);
 

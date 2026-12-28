@@ -1,0 +1,481 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// Which windows are on the screen
+final class Stage: ObservableObject {
+  @Published var isClassicShown = false
+  @Published var isMiniShown = false
+  /// What a window showed when its recording ended. It fades with that, and not with an empty state.
+  @Published var classicFarewell: WindowState?
+  /// The question to discard was open then
+  var wasAsking = false
+  @Published var miniFarewell: WindowState?
+  /// One window takes the place of the other: its content comes a moment later, out of a blur
+  @Published var isContentHidden = false
+  /// Where the pill sticks. It grows away from there.
+  @Published var miniEdge = Place(x: 0.5, y: 1)
+}
+
+/// Over all programs, also full-screen ones, and never active.
+class FloatingPanel: NSPanel {
+  static let didShowOrHide = Notification.Name("RecordingWindowDidShowOrHide")
+
+  /// False as soon as it begins to fade
+  var isShown = false {
+    didSet { NotificationCenter.default.post(name: Self.didShowOrHide, object: self) }
+  }
+
+  init(size: CGSize, level: NSWindow.Level, title: String) {
+    super.init(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    self.level = level
+    self.title = title
+    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    // Closing the main window hides the app; this window stays
+    canHide = false
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = true
+    // See sendEvent
+    isMovable = false
+    animationBehavior = .none
+    // Dark in every theme, as the rest of the app
+    appearance = NSAppearance(named: .darkAqua)
+  }
+
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+  /// Called when the user has dropped the window
+  var onDrop: () -> Void = {}
+  /// The menu, if the window has one
+  var onMenu: ((NSEvent) -> Void)?
+  private var isMenuClick = false
+  private var grip: (mouse: CGPoint, origin: CGPoint)?
+  private var isDragged = false
+
+  /// The window can be dragged from everywhere, also from its buttons. SwiftUI takes the mouse for itself,
+  /// so isMovableByWindowBackground has no effect.
+  override func sendEvent(_ event: NSEvent) {
+    let mouse = event.cgEvent?.unflippedLocation ?? NSEvent.mouseLocation
+    switch event.type {
+    case .rightMouseDown where onMenu != nil:
+      onMenu?(event)
+      return
+    case .leftMouseDown where onMenu != nil && event.modifierFlags.contains(.control):
+      isMenuClick = true
+      onMenu?(event)
+      return
+    case .leftMouseDown:
+      isMenuClick = false
+      grip = (mouse, frame.origin)
+      isDragged = false
+    case .leftMouseDragged where isMenuClick, .leftMouseUp where isMenuClick:
+      return
+    case .leftMouseDragged:
+      guard let grip else { break }
+      let way = CGVector(dx: mouse.x - grip.mouse.x, dy: mouse.y - grip.mouse.y)
+      if !isDragged {
+        guard hypot(way.dx, way.dy) > 4 else { return }
+        isDragged = true
+        letGo(event)
+      }
+      setFrameOrigin(CGPoint(x: grip.origin.x + way.dx, y: grip.origin.y + way.dy))
+      return
+    case .leftMouseUp:
+      grip = nil
+      if isDragged {
+        isDragged = false
+        return onDrop()
+      }
+    default: break
+    }
+    super.sendEvent(event)
+  }
+
+  /// The pressed button must not act after a drag: for it, the mouse goes up far away.
+  private func letGo(_ event: NSEvent) {
+    guard
+      let up = NSEvent.mouseEvent(
+        with: .leftMouseUp, location: CGPoint(x: -10000, y: -10000), modifierFlags: [], timestamp: event.timestamp,
+        windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
+    else { return }
+    super.sendEvent(up)
+  }
+
+  // Part of the empty frame may be outside the screen
+  override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
+}
+
+/// Reacts to the first click, although the window is not active
+final class Host<Content: View>: NSHostingView<Content> {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+enum ClassicPanel {
+  /// Room for the list of templates above
+  static let size = CGSize(width: 490, height: 620)
+  static let bottom = 30.0
+}
+
+enum MiniPanel {
+  static let size = CGSize(width: 240, height: 140)
+  static let margin = 20.0
+
+  /// The pill in its window: at the side of the edge it sticks to
+  static func pill(_ size: CGSize, at edge: Place) -> CGRect {
+    CGRect(
+      x: margin + edge.x * (Self.size.width - 2 * margin - size.width),
+      y: margin + edge.y * (Self.size.height - 2 * margin - size.height), width: size.width, height: size.height)
+  }
+}
+
+final class Controller {
+  static let shared = Controller()
+
+  let model = Model()
+  private let stage = Stage()
+  private var classic: FloatingPanel?
+  private var mini: FloatingPanel?
+  private var toggleKey: HotKey?
+  private var toggleShortcut: String?
+  private var escapeKey: HotKey?
+  private var watching: Set<AnyCancellable> = []
+  /// The user closed the window of this recording, or opened it without one
+  private var isClosed = false
+  private var isMenuOpen = false
+  /// Before the last state arrived
+  private var wasAsking = false
+  private var isOpenIdle = false
+  private var shadowTimer: Timer?
+  /// Where the big window goes back to after its list of templates
+  private var homeOrigin: CGPoint?
+
+  private init() {
+    model.$isPointerInside.removeDuplicates().sink { [weak self] in self?.takeEscape($0) }.store(in: &watching)
+    model.$isChoosingTemplate.removeDuplicates().dropFirst().sink { [weak self] isOpen in
+      self?.makeRoom(isOpen)
+      self?.followShadow()
+    }.store(in: &watching)
+    NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+      .sink { [weak self] _ in self?.placeAgain() }.store(in: &watching)
+    // The question needs the big window
+    model.$isAskingToDiscard.removeDuplicates().dropFirst().sink { [weak self] _ in
+      DispatchQueue.main.async { self?.refresh() }
+    }.store(in: &watching)
+  }
+
+  func apply(_ state: WindowState) {
+    var last = model.state
+    last.elapsed = model.elapsed
+    wasAsking = model.isAskingToDiscard
+    if state.phase != last.phase {
+      if state.phase == .starting || last.phase == .idle { isClosed = false }
+      if state.phase != .idle { isOpenIdle = false }
+    }
+    model.apply(state)
+    if state.shortcut != toggleShortcut {
+      toggleShortcut = state.shortcut
+      toggleKey = nil
+      if let shortcut = state.shortcut.flatMap(Shortcut.init) {
+        toggleKey = HotKey(key: shortcut.key, modifiers: shortcut.modifiers) { Controller.shared.toggle() }
+        if toggleKey == nil { NSLog("Recording window: macOS refused the shortcut %@", state.shortcut ?? "") }
+      }
+    }
+    refresh(from: last)
+  }
+
+  func refresh(from last: WindowState? = nil) {
+    let state = model.state
+    let isActive = state.phase != .idle
+    // What needs words needs the big window
+    let needsWords = state.phase == .failed || model.isAskingToDiscard
+    let wantsClassic = isActive ? !isClosed && (state.style == .classic || needsWords && state.style == .mini) : isOpenIdle
+    let wantsMini = !wantsClassic && (isActive ? !isClosed && state.style == .mini : state.keepOnScreen && state.style != .none)
+    takeEscape(model.isPointerInside)
+    let isExchange = wantsClassic && stage.isMiniShown || wantsMini && stage.isClassicShown
+    let farewell = isActive ? nil : last
+    if wantsClassic { showClassic() } else { hideClassic(farewell) }
+    if wantsMini { showMini() } else { hideMini(farewell) }
+    if isExchange && !isMotionReduced {
+      stage.isContentHidden = true
+      DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.18).delay(0.2)) { self.stage.isContentHidden = false } }
+    }
+  }
+
+  /// Esc belongs to the other programs, unless the pointer is here and there is something to end.
+  private func takeEscape(_ isPointerInside: Bool) {
+    let isNeeded = isPointerInside && !isMenuOpen && (model.state.phase != .idle || isOpenIdle)
+    if isNeeded == (escapeKey != nil) { return }
+    escapeKey = isNeeded ? HotKey(key: 53) { Controller.shared.escape() } : nil
+  }
+
+  private func escape() {
+    if model.state.phase == .processing || model.state.phase == .idle { close() } else { model.cancel() }
+  }
+
+  /// The shortcut
+  private func toggle() {
+    if model.state.phase == .processing && isClosed {
+      // It says that the next recording waits
+      isClosed = false
+      refresh()
+    }
+    model.toggle()
+  }
+
+  /// Only the window: the recording is saved all the same
+  func close() {
+    if model.isChoosingTemplate { return model.isChoosingTemplate = false }
+    isClosed = true
+    isOpenIdle = false
+    refresh()
+  }
+
+  func openIdle() {
+    isOpenIdle = true
+    refresh()
+  }
+
+  // MARK: Classic
+
+  private func showClassic() {
+    guard !stage.isClassicShown else { return }
+    let panel = classic ?? makeClassic()
+    classic = panel
+    if let screen = screen() { place(panel, on: screen) }
+    fadeIn(panel)
+    stage.classicFarewell = nil
+    stage.isClassicShown = true
+  }
+
+  private func hideClassic(_ farewell: WindowState?) {
+    guard stage.isClassicShown else { return }
+    stage.wasAsking = wasAsking
+    stage.classicFarewell = farewell
+    stage.isClassicShown = false
+    classic?.isShown = false
+    model.isChoosingTemplate = false
+    fadeOut(classic) { !self.stage.isClassicShown }
+  }
+
+  private func makeClassic() -> FloatingPanel {
+    let panel = FloatingPanel(size: ClassicPanel.size, level: .statusBar, title: "Meetily recording")
+    let view = ClassicView(model: model, stage: stage)
+      .padding(.bottom, ClassicPanel.bottom)
+      .frame(width: ClassicPanel.size.width, height: ClassicPanel.size.height, alignment: .bottom)
+    panel.contentView = Host(rootView: view)
+    panel.onDrop = { [weak self, unowned panel] in self?.dropped(panel) }
+    return panel
+  }
+
+  // MARK: Mini
+
+  private func showMini() {
+    guard !stage.isMiniShown else { return }
+    let panel = mini ?? makeMini()
+    mini = panel
+    if let screen = screen() { snap(panel, to: nearest(model.state.miniPosition ?? Place(x: 0.5, y: 1)), on: screen, animated: false) }
+    fadeIn(panel)
+    stage.miniFarewell = nil
+    stage.isMiniShown = true
+  }
+
+  private func hideMini(_ farewell: WindowState?) {
+    guard stage.isMiniShown else { return }
+    stage.miniFarewell = farewell
+    stage.isMiniShown = false
+    mini?.isShown = false
+    fadeOut(mini) { !self.stage.isMiniShown }
+  }
+
+  private func makeMini() -> FloatingPanel {
+    let panel = FloatingPanel(size: MiniPanel.size, level: .popUpMenu, title: "Meetily recording, small")
+    panel.level = .statusBar
+    let host = Host(rootView: MiniView(model: model, stage: stage).frame(width: MiniPanel.size.width, height: MiniPanel.size.height))
+    panel.contentView = host
+    panel.onMenu = { [weak self, unowned host] event in self?.showMenu(event, host) }
+    panel.onDrop = { [weak self, unowned panel] in self?.dropped(panel) }
+    return panel
+  }
+
+  private func showMenu(_ event: NSEvent, _ view: NSView) {
+    let menu = NSMenu()
+    func item(_ title: String, _ action: @escaping () -> Void) { menu.addItem(MenuItem(title, action)) }
+    let model = self.model
+    item("Expand Window") { Controller.shared.expand() }
+    if model.isRunning {
+      menu.addItem(.separator())
+      item(model.state.phase == .paused ? "Resume" : "Pause") { model.send(model.state.phase == .paused ? "resume" : "pause") }
+      item("Stop") { model.send("stop") }
+      item("Cancel Recording...") { model.cancel() }
+    }
+    menu.addItem(.separator())
+    item("Open Settings...") { model.send("openSettings") }
+    item("Open Meetings...") { model.send("openMeetings") }
+    // Esc closes the menu now. This returns when it is closed.
+    isMenuOpen = true
+    takeEscape(false)
+    NSMenu.popUpContextMenu(menu, with: event, for: view)
+    isMenuOpen = false
+    takeEscape(model.isPointerInside)
+  }
+
+  func expand() {
+    guard model.state.phase != .idle else { return openIdle() }
+    model.state.style = .classic
+    model.send("style", ["value": "classic"])
+    refresh()
+  }
+
+  // MARK: Places
+
+  /// Where the user is, as for the offers to record a call
+  private func screen() -> NSScreen? {
+    NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+  }
+
+  /// The screen where the user sees a window. NSWindow.screen also counts the large empty part above the big one.
+  private func screen(of point: CGPoint) -> NSScreen? { NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } }
+
+  private func classicCenter(_ origin: CGPoint) -> CGPoint {
+    CGPoint(x: origin.x + ClassicPanel.size.width / 2, y: origin.y + ClassicPanel.bottom + ClassicView.size.height / 2)
+  }
+
+  /// A display came or went, or the Dock moved.
+  private func placeAgain() {
+    if stage.isClassicShown, let classic, let screen = screen(of: classicCenter(classic.frame.origin)) ?? screen() {
+      place(classic, on: screen)
+      if model.isChoosingTemplate { makeRoom(true) }
+    }
+    if stage.isMiniShown, let mini, let screen = screen(of: CGPoint(x: mini.frame.midX, y: mini.frame.midY)) ?? screen() { snap(mini, to: stage.miniEdge, on: screen, animated: false) }
+  }
+
+  /// The big window, at its remembered place or low in the middle
+  private func place(_ panel: NSPanel, on screen: NSScreen) {
+    let content = ClassicView.size, place = model.state.classicPosition ?? Place(x: 0.5, y: 0), area = screen.visibleFrame
+    let half = CGSize(width: content.width / 2 + 8, height: content.height / 2 + 8)
+    let x = min(max(area.minX + place.x * area.width, area.minX + half.width), area.maxX - half.width)
+    let wanted = place.y == 0 ? area.minY + 60 + content.height / 2 : area.minY + place.y * area.height
+    let y = min(max(wanted, area.minY + half.height), area.maxY - half.height)
+    panel.setFrameOrigin(CGPoint(x: x - panel.frame.width / 2, y: y - content.height / 2 - ClassicPanel.bottom))
+    homeOrigin = nil
+  }
+
+  /// The list of templates opens upwards. Near the top of the screen the window goes down for it, and back later.
+  private func makeRoom(_ isOpen: Bool) {
+    guard let classic, stage.isClassicShown else { return }
+    // The last way back may not be over yet
+    let home = homeOrigin ?? classic.frame.origin
+    var origin = home
+    if isOpen, let area = screen(of: classicCenter(home))?.visibleFrame {
+      let top = home.y + ClassicPanel.bottom + 44 + ClassicView.listHeight(model.state.templates.count)
+      origin.y -= max(0, top + 8 - area.maxY)
+    }
+    guard origin != classic.frame.origin else { return }
+    homeOrigin = home
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.25
+      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      classic.animator().setFrame(CGRect(origin: origin, size: classic.frame.size), display: true)
+    } completionHandler: { [weak self] in
+      if self?.model.isChoosingTemplate == false { self?.homeOrigin = nil }
+    }
+  }
+
+  private static let edges: [Place] = [0, 0.5, 1].flatMap { x in [0, 0.5, 1].map { y in Place(x: x, y: y) } }.filter { $0 != Place(x: 0.5, y: 0.5) }
+
+  private func nearest(_ place: Place) -> Place {
+    // A screen is wider than high
+    Self.edges.min { hypot(($0.x - place.x) * 1.6, $0.y - place.y) < hypot(($1.x - place.x) * 1.6, $1.y - place.y) }!
+  }
+
+  private func snap(_ panel: NSPanel, to edge: Place, on screen: NSScreen, animated: Bool) {
+    let area = screen.visibleFrame, gap = 5.0, inner = MiniPanel.margin
+    let size = panel.frame.size
+    let x = area.minX - inner + gap + edge.x * (area.width - size.width + 2 * inner - 2 * gap)
+    let y = area.minY - inner + gap + edge.y * (area.height - size.height + 2 * inner - 2 * gap)
+    stage.miniEdge = edge
+    let target = CGRect(origin: CGPoint(x: x, y: y), size: size)
+    guard animated else { return panel.setFrame(target, display: true) }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.35
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.2, 0.3, 1)
+      panel.animator().setFrame(target, display: true)
+    }
+  }
+
+  private func dropped(_ panel: FloatingPanel) {
+    let frame = panel.frame
+    // The pill sticks to the screen of the pointer, the big window stays where it is
+    guard let screen = (panel === mini ? nil : screen(of: classicCenter(frame.origin))) ?? screen() else { return }
+    let area = screen.visibleFrame
+    if panel === mini {
+      let size = model.isPointerInside ? MiniView.large : MiniView.small
+      let pill = MiniPanel.pill(size, at: stage.miniEdge).offsetBy(dx: frame.minX, dy: frame.minY)
+      let edge = nearest(Place(x: (pill.midX - area.minX) / area.width, y: (pill.midY - area.minY) / area.height))
+      // It has another place in its window now, but must not jump on the screen
+      stage.miniEdge = edge
+      panel.displayIfNeeded()
+      let next = MiniPanel.pill(size, at: edge)
+      panel.setFrameOrigin(CGPoint(x: pill.minX - next.minX, y: pill.minY - next.minY))
+      snap(panel, to: edge, on: screen, animated: true)
+      model.state.miniPosition = edge
+      model.send("position", ["style": "mini", "x": edge.x, "y": edge.y])
+    } else {
+      homeOrigin = nil
+      let middle = frame.minY + ClassicPanel.bottom + ClassicView.size.height / 2
+      let center = Place(x: (frame.midX - area.minX) / area.width, y: max(0.001, (middle - area.minY) / area.height))
+      model.state.classicPosition = center
+      model.send("position", ["style": "classic", "x": center.x, "y": center.y])
+    }
+  }
+
+  /// With its shadow, which SwiftUI cannot reach
+  private func fadeOut(_ panel: NSPanel?, if isStillHidden: @escaping () -> Bool) {
+    guard let panel else { return }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.17
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.15, 0.6, 0.35, 1)
+      panel.animator().alphaValue = 0
+    } completionHandler: {
+      if isStillHidden() { panel.orderOut(nil) }
+    }
+  }
+
+  private func fadeIn(_ panel: FloatingPanel) {
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      panel.animator().alphaValue = 1
+    }
+    panel.orderFrontRegardless()
+    panel.isShown = true
+    followShadow()
+  }
+
+  /// macOS computes the shadow once, from what is drawn at that moment. Call it whenever a shape changes.
+  func followShadow() {
+    shadowTimer?.invalidate()
+    let end = Date().addingTimeInterval(0.6)
+    shadowTimer = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { [weak self] timer in
+      self?.classic?.invalidateShadow()
+      self?.mini?.invalidateShadow()
+      if Date() > end { timer.invalidate() }
+    }
+  }
+}
+
+final class MenuItem: NSMenuItem {
+  private let run: () -> Void
+
+  init(_ title: String, _ run: @escaping () -> Void) {
+    self.run = run
+    super.init(title: title, action: #selector(chosen), keyEquivalent: "")
+    target = self
+  }
+
+  required init(coder: NSCoder) { fatalError("not used") }
+
+  @objc private func chosen() { run() }
+}

@@ -40,6 +40,7 @@ pub mod analytics;
 pub mod api;
 pub mod audio;
 pub mod call_detection;
+pub mod recording_window;
 pub mod claude;
 pub mod config;
 pub mod console_utils;
@@ -499,6 +500,7 @@ async fn start_recording_with_devices_and_meeting<R: Runtime>(
         meeting_name.is_some()
     );
     let meeting_name_for_notification = meeting_name.clone();
+    recording_window::report_start();
     let recording_result = if mic_device_name.is_none() && system_device_name.is_none() {
         audio::recording_commands::start_recording_with_meeting_name(app.clone(), meeting_name)
             .await
@@ -537,6 +539,7 @@ async fn start_recording_with_devices_and_meeting<R: Runtime>(
         Err(e) => {
             log_error!("Failed to start recording via tauri command: {}", e);
             call_detection::report_start_failure(&e);
+            recording_window::report_start_failure(&e);
             Err(e)
         }
     }
@@ -739,6 +742,9 @@ pub fn run() {
                 log::warn!("Failed to resolve resource directory for templates");
             }
 
+            // After the templates: the window offers them
+            recording_window::start(_app.handle());
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -845,6 +851,10 @@ pub fn run() {
             call_detection::commands::set_call_offers,
             call_detection::commands::unmute_call_app,
             call_detection::commands::set_open_at_login,
+            recording_window::commands::get_recording_window_settings,
+            recording_window::commands::set_recording_window_settings,
+            recording_window::commands::set_recording_window_phase,
+            recording_window::commands::pause_recording_shortcut,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { AudioBackendSelector } from '@/components/AudioBackendSelector';
 import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
 import { CallSettings } from '@/components/CallSettings';
+import { RecordingWindowSettings } from '@/components/RecordingWindowSettings';
 import { FolderRow } from '@/components/Settings/FolderRow';
 import { SettingsError, SettingsGroup, SettingsLoading, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
@@ -165,6 +166,8 @@ export function RecordingSettings() {
             : 'New recordings start with these devices.'}
         />
       )}
+
+      <RecordingWindowSettings />
 
       <SettingsGroup title="Recordings">
         {error && (

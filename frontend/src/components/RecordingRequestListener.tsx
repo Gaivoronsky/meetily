@@ -1,24 +1,38 @@
 import { useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { listen } from '@tauri-apps/api/event';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useSettings } from '@/contexts/SettingsContext';
 
-/** Starts a recording requested from the menu bar or an offer to record a call, on any page. */
+/**
+ * On any page: starts a recording requested from the menu bar, an offer to record a call or the recording window,
+ * and opens the list of meetings for the recording window.
+ */
 export function RecordingRequestListener() {
   const { handleRecordingToggle } = useSidebar();
   const { closeSettings } = useSettings();
+  const router = useRouter();
   const start = () => {
     // The page behind them shows the recording, or why it did not start
     closeSettings();
     handleRecordingToggle();
   };
-  // A ref, so that no request is missed while the handler changes.
+  const openMeetings = () => {
+    closeSettings();
+    router.push('/meetings');
+  };
+  // Refs, so that no request is missed while the handlers change.
   const startRef = useRef(start);
   startRef.current = start;
+  const openMeetingsRef = useRef(openMeetings);
+  openMeetingsRef.current = openMeetings;
 
   useEffect(() => {
-    const unlisten = listen('start-recording-requested', () => startRef.current());
-    return () => { unlisten.then((stop) => stop()); };
+    const listening = [
+      listen('start-recording-requested', () => startRef.current()),
+      listen('open-meetings', () => openMeetingsRef.current()),
+    ];
+    return () => { listening.forEach((unlisten) => { void unlisten.then((stop) => stop()); }); };
   }, []);
 
   return null;

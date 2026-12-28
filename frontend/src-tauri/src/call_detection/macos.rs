@@ -245,7 +245,9 @@ fn answered(app: &AppHandle, call: &CallApp, answer: Answer) {
 fn record(app: &AppHandle, call: &CallApp) {
     let (app, call) = (app.clone(), call.clone());
     super::take_start_failure();
-    card::show(&app, Card::Starting(call.clone()), |_| {});
+    super::take_start_cancel();
+    let starting = card::show(&app, Card::Starting(call.clone()), |_| {});
+    crate::recording_window::report_start_request();
     if let Err(e) = app.emit("start-recording-requested", ()) {
         log::error!("Failed to request a recording: {}", e);
     }
@@ -254,6 +256,10 @@ fn record(app: &AppHandle, call: &CallApp) {
         let mut reason = None;
         while reason.is_none() && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(300)).await;
+            if super::take_start_cancel() {
+                card::hide_if_shown(&app, starting);
+                return;
+            }
             reason = super::take_start_failure();
             if crate::audio::recording_commands::is_recording().await {
                 let shown = card::show(&app, Card::Recording(call), |_| {});
