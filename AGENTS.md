@@ -65,6 +65,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Meetings for Claude (read-only MCP server) | [claude/](frontend/src-tauri/src/claude/), [CLAUDE_CONNECTION.md](docs/CLAUDE_CONNECTION.md) |
 | Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
 | Summaries and meeting chat by the user's Claude Code | [claude_code.rs](frontend/src-tauri/src/summary/claude_code.rs), [meeting_chat.rs](frontend/src-tauri/src/meeting_chat.rs), [CLAUDE_SUMMARIES.md](docs/CLAUDE_SUMMARIES.md) |
+| Look of the interface | [DESIGN.md](docs/DESIGN.md) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 
 ## Verification and Privacy

@@ -25,7 +25,7 @@ const model = (
 describe('TinyASR languages', () => {
   test('offers automatic detection and the languages of the pack, without translation', () => {
     expect(tinyAsrLanguageOptions(['en', 'ru', 'uk'])).toEqual([
-      { code: 'auto', name: 'Auto Detect (Original Language)' },
+      { code: 'auto', name: 'Auto-detect' },
       { code: 'en', name: 'English' },
       { code: 'ru', name: 'Russian' },
       { code: 'uk', name: 'Ukrainian' },
@@ -61,7 +61,7 @@ describe('TinyASR languages', () => {
   test('names the selected languages', () => {
     const options = tinyAsrLanguageOptions(['en', 'ru', 'uk']);
     expect(languagePreferenceName('ru,en', options)).toBe('Russian, English');
-    expect(languagePreferenceName('auto', options)).toBe('Auto Detect (Original Language)');
+    expect(languagePreferenceName('auto', options)).toBe('Auto-detect');
   });
 
   test('gives every engine a language it can use', () => {

@@ -605,11 +605,9 @@ export class Analytics {
     await this.track(`button_click_${buttonName}`, properties);
   }
 
-  static async trackError(errorType: string, errorMessage: string): Promise<void> {
-    await this.track('error', { 
-      error_type: errorType, 
-      error_message: errorMessage 
-    });
+  /** Without the message: it can contain paths with the name of the user and of a meeting. */
+  static async trackError(errorType: string): Promise<void> {
+    await this.track('error', { error_type: errorType });
   }
 
   static async trackAppStarted(): Promise<void> {

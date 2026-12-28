@@ -134,6 +134,21 @@ describe('paginated transcript request ownership', () => {
     expect(state.transcripts.map(t => t.text)).toEqual(['B', 'B extra']);
   });
 
+  test('a failed loadMore keeps the meeting and can be repeated', async () => {
+    await load('A', true);
+    await act(async () => { void state.loadMore(); });
+    await act(async () => { request('transcripts', 'A', 1).reject(new Error('Database is locked')); });
+    expect(state.error).toBeNull();
+    expect(state.loadMoreFailed).toBe(true);
+    expect(state.transcripts.map(t => t.text)).toEqual(['A']);
+
+    await act(async () => { await new Promise(done => setTimeout(done, 110)); });
+    await act(async () => { void state.loadMore(); });
+    expect(state.loadMoreFailed).toBe(false);
+    await resolve(request('transcripts', 'A', 2), page('A extra'));
+    expect(state.transcripts.map(t => t.text)).toEqual(['A', 'A extra']);
+  });
+
   test('reset invalidates pending reads and null to same meeting reloads', async () => {
     await show('A');
     const stale = request('metadata', 'A');

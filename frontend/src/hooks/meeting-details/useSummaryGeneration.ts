@@ -80,6 +80,8 @@ interface UseSummaryGenerationProps {
   updateMeetingTitle: (title: string) => void;
   setAiSummary: (summary: MeetingSummary | null) => void;
   onOpenModelSettings?: () => void;
+  /** Otherwise the end is told in a message */
+  isSummaryShown?: boolean;
 }
 
 export function useSummaryGeneration({
@@ -93,6 +95,7 @@ export function useSummaryGeneration({
   updateMeetingTitle,
   setAiSummary,
   onOpenModelSettings,
+  isSummaryShown = false,
 }: UseSummaryGenerationProps) {
   const restored = initialSummary?.meeting_id === meeting.id ? initialSummary : null;
   const [summaryStatus, setSummaryStatus] = useState<SummaryStatus>(() => restoredSummaryStatus(restored));
@@ -101,6 +104,9 @@ export function useSummaryGeneration({
       ? restored?.error || 'Summary generation failed. Please retry.'
       : null,
   );
+  // A ref, because the polling keeps the callbacks from when it started
+  const isSummaryShownRef = useRef(isSummaryShown);
+  isSummaryShownRef.current = isSummaryShown;
   const mountedRef = useRef(true);
   const visibleMeetingIdRef = useRef(meeting.id);
   visibleMeetingIdRef.current = meeting.id;
@@ -114,23 +120,6 @@ export function useSummaryGeneration({
     finished: boolean;
   } | null>(null);
   const { startSummaryPolling, stopSummaryPolling } = useSidebar();
-
-  const getSummaryStatusMessage = useCallback((status: SummaryStatus) => {
-    switch (status) {
-      case 'processing':
-        return 'Processing transcript...';
-      case 'summarizing':
-        return 'Generating summary...';
-      case 'regenerating':
-        return 'Regenerating summary...';
-      case 'completed':
-        return 'Summary completed';
-      case 'error':
-        return 'Error generating summary';
-      default:
-        return '';
-    }
-  }, []);
 
   const finishGeneration = useCallback(async (
     generationId: number,
@@ -162,9 +151,9 @@ export function useSummaryGeneration({
     activeProcessIdRef.current = null;
     setSummaryError(message);
     setSummaryStatus('error');
-    toast.error(`Failed to ${isRegeneration ? 'regenerate' : 'generate'} summary`, {
-      description: message,
-    });
+    if (!isSummaryShownRef.current) {
+      toast.error(`Failed to ${isRegeneration ? 'regenerate' : 'generate'} summary`, { description: message });
+    }
     await finishGeneration(generationId, outcome);
   }, [finishGeneration, meeting.id]);
 
@@ -257,13 +246,10 @@ export function useSummaryGeneration({
         toast.warning('Summary generated with fallback', {
           description: 'English normalization failed, so the original sanitized summary was kept.',
         });
-      } else {
-        toast.success('Summary generated successfully!', {
-          description: metadata.reasoningStripped
-            ? 'Your meeting summary is ready. Model reasoning was filtered out of the notes.'
-            : 'Your meeting summary is ready',
-          duration: 4000,
-        });
+      } else if (metadata.reasoningStripped) {
+        toast.info('The reasoning of the model was removed from the summary');
+      } else if (!isSummaryShownRef.current) {
+        toast.success('The summary is ready');
       }
       if (meetingName && onMeetingUpdated) {
         await onMeetingUpdated();
@@ -349,10 +335,6 @@ export function useSummaryGeneration({
       if (customPrompt.trim()) {
         await Analytics.trackCustomPromptUsed(customPrompt.trim().length);
       }
-      toast.info(`${isRegeneration ? 'Regenerating' : 'Generating'} summary...`, {
-        description: `Using ${modelConfig.provider}/${modelConfig.model}`,
-        duration: 3000,
-      });
 
       const summaryLanguage = await resolveSummaryLanguage(
         meeting.id,
@@ -542,10 +524,6 @@ export function useSummaryGeneration({
       setSummaryStatus('idle');
       setSummaryError(null);
       await finishGeneration(generationId, 'cancelled');
-      toast.info('Summary generation stopped', {
-        description: 'You can generate a new summary anytime',
-        duration: 3000,
-      });
       return;
     }
 
@@ -564,10 +542,6 @@ export function useSummaryGeneration({
         setSummaryStatus('idle');
         setSummaryError(null);
         await finishGeneration(generationId, 'cancelled');
-        toast.info('Summary generation stopped', {
-          description: 'You can generate a new summary anytime',
-          duration: 3000,
-        });
       } else if (activeProcessIdRef.current === processId) {
         toast.info('Summary is already finishing', {
           description: 'Waiting for the latest result.',
@@ -592,6 +566,5 @@ export function useSummaryGeneration({
     handleGenerateSummary,
     handleRegenerateSummary,
     handleStopGeneration,
-    getSummaryStatusMessage,
   };
 }

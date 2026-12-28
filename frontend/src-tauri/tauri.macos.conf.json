@@ -1,0 +1,33 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "meetily",
+        "width": 1100,
+        "height": 700,
+        "preventOverflow": true,
+        "minWidth": 860,
+        "minHeight": 560,
+        "resizable": true,
+        "fullscreen": false,
+        "theme": "Dark",
+        "decorations": true,
+        "visible": false,
+        "backgroundThrottling": "disabled",
+        "transparent": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 24
+        },
+        "windowEffects": {
+          "effects": [
+            "hudWindow"
+          ],
+          "state": "active"
+        }
+      }
+    ]
+  }
+}

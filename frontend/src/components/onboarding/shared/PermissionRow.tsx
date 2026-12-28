@@ -1,81 +1,35 @@
 import React from 'react';
-import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { Check, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { PermissionRowProps } from '@/types/onboarding';
+import { OnboardingRow } from './OnboardingRow';
 
-export function PermissionRow({ icon, title, description, status, isPending = false, onAction }: PermissionRowProps) {
-  const isAuthorized = status === 'authorized';
+export function PermissionRow({ icon, title, description, status, isPending, disabled, onAction }: PermissionRowProps) {
   const isDenied = status === 'denied';
-  const isChecking = isPending;
-
-  const getButtonText = () => {
-    if (isChecking) return 'Checking...';
-    if (isDenied) return 'Open Settings';
-    return 'Enable';
-  };
 
   return (
-    <div
-      className={cn(
-        'flex items-center justify-between rounded-2xl border px-6 py-5',
-        'transition-all duration-200',
-        isAuthorized ? 'border-gray-900 bg-gray-100' : isDenied ? 'border-red-300 bg-red-50' : 'bg-white border-neutral-200'
-      )}
+    <OnboardingRow
+      icon={icon}
+      title={title}
+      description={isDenied
+        ? <span className="text-danger-ink">Not allowed in System Settings.</span>
+        : description}
     >
-      {/* Left side: Icon + Info */}
-      <div className="flex items-center gap-3 flex-1 min-w-0">
-        {/* Icon */}
-        <div
-          className={cn(
-            'flex size-10 items-center justify-center rounded-full flex-shrink-0',
-            isAuthorized ? 'bg-gray-200' : isDenied ? 'bg-red-100' : 'bg-neutral-50'
-          )}
+      {status === 'authorized' ? (
+        <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium text-sky">
+          <Check aria-hidden="true" className="size-4" /> Allowed
+        </span>
+      ) : (
+        <Button
+          variant="secondary"
+          className="min-w-[72px] shrink-0"
+          aria-label={isPending ? undefined : `${isDenied ? 'Open Settings' : 'Enable'}: ${title}`}
+          onClick={onAction}
+          disabled={disabled}
         >
-          <div className={cn(isAuthorized ? 'text-gray-900' : isDenied ? 'text-red-500' : 'text-neutral-500')}>{icon}</div>
-        </div>
-
-        {/* Title + Description */}
-        <div className="min-w-0 flex-1">
-          <div className="font-medium truncate text-neutral-900">{title}</div>
-          <div className="text-sm text-muted-foreground">
-            {isAuthorized ? (
-              <span className="text-green-600 flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Access Granted
-              </span>
-            ) : isDenied ? (
-              <span className="text-red-500 flex items-center gap-1">
-                <XCircle className="w-3.5 h-3.5" />
-                Access Denied - Please grant in System Settings
-              </span>
-            ) : (
-              <span>{description}</span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Right side: Action button or checkmark */}
-      <div className="flex items-center gap-2 flex-shrink-0 ml-3">
-        {!isAuthorized && (
-          <Button
-            variant={isDenied ? "destructive" : "outline"}
-            size="sm"
-            onClick={onAction}
-            disabled={isChecking}
-            className="min-w-[100px]"
-          >
-            {isChecking && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {getButtonText()}
-          </Button>
-        )}
-        {isAuthorized && (
-          <div className="flex size-8 items-center justify-center rounded-full bg-green-100">
-            <CheckCircle2 className="w-4 h-4 text-green-600" />
-          </div>
-        )}
-      </div>
-    </div>
+          {isPending ? <><Loader2 className="animate-spin" /> Checking...</> : isDenied ? 'Open Settings' : 'Enable'}
+        </Button>
+      )}
+    </OnboardingRow>
   );
 }

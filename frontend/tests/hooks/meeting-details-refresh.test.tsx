@@ -49,6 +49,7 @@ const transcriptPage = {
   transcripts: [{ id: 'transcript', text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1, has_more: false,
 };
 let savedSummary: SummaryProcessResponse;
+let saveSummary: () => Promise<void>;
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
   if (command === 'api_get_meetings') return [];
   if (command === 'doodle_sync') return null;
@@ -58,6 +59,7 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   if (command === 'api_get_model_config') return { model: 'test' };
   if (command === 'api_process_transcript') return { process_id: 'attempt-b' };
   if (command === 'api_cancel_summary') return { cancelled: true };
+  if (command === 'api_save_meeting_summary') return saveSummary();
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
@@ -67,17 +69,20 @@ const { useMeetingData } = await import('../../src/hooks/meeting-details/useMeet
 
 // Use a lightweight content view around the actual route, transcript loader, state hooks and polling provider.
 let summaryState: ReturnType<typeof useSummaryGeneration>;
+let data: ReturnType<typeof useMeetingData>;
 let refresh: () => Promise<void>;
 let mounts = 0;
 let page: { transcript: string; autoSummary: boolean };
+let transcriptError: string | null;
 function SummaryView(props: any) {
-  const data = useMeetingData(props);
+  data = useMeetingData(props);
   summaryState = useSummaryGeneration({
     meeting: props.meeting, initialSummary: props.initialSummary, transcripts: data.transcripts,
     modelConfig: { provider: 'ollama', model: 'test', whisperModel: 'base' }, isModelConfigLoading: false,
     selectedTemplate: 'daily_standup', setAiSummary: data.setAiSummary, updateMeetingTitle: data.updateMeetingTitle,
   });
   refresh = props.onRefetchTranscripts;
+  transcriptError = props.transcriptError;
   page = { transcript: props.segments[0]?.text, autoSummary: props.shouldAutoGenerate };
   useEffect(() => { mounts += 1; }, []);
   return <output>{props.meeting.id}:{summaryState.summaryStatus}:{JSON.stringify(data.aiSummary)}</output>;
@@ -106,6 +111,7 @@ beforeEach(() => {
   queue.setPaused(false);
   readMetadata = async id => metadata(id);
   readTranscripts = async () => transcriptPage;
+  saveSummary = async () => {};
   savedSummary = { meeting_id: selectedMeeting, status: 'pending', start: 'attempt-a', end: null, data: null, error: null, meetingName: 'Meeting A' };
   mounts = 0; timers.clear(); invoke.mockClear(); notify.mockClear();
   globalThis.setInterval = ((callback: () => Promise<void>) => {
@@ -198,6 +204,43 @@ describe('meeting route transcript refresh', () => {
     expect(invoke.mock.calls.find(([command]) => command === 'api_cancel_summary')?.[1]?.processId).toBe('attempt-b');
     expect(timers.size).toBe(0);
   });
+});
+
+test('a failed refresh leaves the page open, and only a meeting that was never loaded is replaced by the error', async () => {
+  const fail = async () => { throw new Error('Database is locked'); };
+  await show();
+  readTranscripts = fail;
+  await act(async () => { await refresh(); });
+  expect(transcriptError).toBe('Failed to load transcripts');
+  expect(mounts).toBe(1);
+  readTranscripts = async () => transcriptPage;
+  await act(async () => { await refresh(); });
+  expect(transcriptError).toBe(null);
+  expect(page.transcript).toBe('Meeting transcript');
+  expect(mounts).toBe(1);
+
+  selectedMeeting = 'meeting-b';
+  readTranscripts = fail;
+  await show();
+  expect(renderer!.root.findAllByType('output')).toHaveLength(0);
+  expect(text()).toContain('Failed to load transcripts');
+});
+
+test('an edit made while the summary is being saved is still unsaved', async () => {
+  const summary = (content: string) => ({
+    notes: { title: 'Notes', blocks: [{ id: '1', type: 'text', content, color: 'default' }] },
+  }) as unknown as Parameters<typeof data.handleSummaryChange>[0];
+  await show();
+  await act(async () => { data.handleSummaryChange(summary('First')); });
+  let finishSaving!: () => void;
+  saveSummary = () => new Promise<void>((resolve) => { finishSaving = resolve; });
+  await act(async () => { void data.saveAllChanges(); });
+  await act(async () => { data.handleSummaryChange(summary('Second')); });
+  await act(async () => { finishSaving(); });
+  expect(data.isSummaryDirty).toBe(true);
+  saveSummary = async () => {};
+  await act(async () => { await data.saveAllChanges(); });
+  expect(data.isSummaryDirty).toBe(false);
 });
 
 describe('a new recording that waits for its speakers', () => {

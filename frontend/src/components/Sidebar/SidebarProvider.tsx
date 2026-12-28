@@ -1,32 +1,16 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { toast } from 'sonner';
 import { usePathname, useRouter } from 'next/navigation';
 import Analytics from '@/lib/analytics';
 import { invoke } from '@tauri-apps/api/core';
-import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import type { SummaryProcessResponse } from '@/types';
-
-
-
-interface SidebarItem {
-  id: string;
-  title: string;
-  type: 'folder' | 'file';
-  children?: SidebarItem[];
-}
 
 export interface CurrentMeeting {
   id: string;
   title: string;
-}
-
-// Search result type for transcript search
-interface TranscriptSearchResult {
-  id: string;
-  title: string;
-  matchContext: string;
-  timestamp: string;
 }
 
 interface SummaryPoll {
@@ -38,23 +22,17 @@ interface SummaryPoll {
 interface SidebarContextType {
   currentMeeting: CurrentMeeting | null;
   setCurrentMeeting: (meeting: CurrentMeeting | null) => void;
-  sidebarItems: SidebarItem[];
-  isCollapsed: boolean;
   doodlePath: string | null;
   doodleDate: string | null;
-  toggleCollapse: () => void;
   meetings: CurrentMeeting[];
   setMeetings: (meetings: CurrentMeeting[]) => void;
+  /** Text of the search in the list of meetings, which stays while a found meeting is open. Null if the search is closed */
+  meetingSearch: string | null;
+  setMeetingSearch: (text: string | null) => void;
   isMeetingActive: boolean;
   setIsMeetingActive: (active: boolean) => void;
   handleRecordingToggle: () => void;
-  searchTranscripts: (query: string) => Promise<void>;
-  searchResults: TranscriptSearchResult[];
-  isSearching: boolean;
-  setServerAddress: (address: string) => void;
   serverAddress: string;
-  transcriptServerAddress: string;
-  setTranscriptServerAddress: (address: string) => void;
   // Summary polling management
   startSummaryPolling: (
     meetingId: string,
@@ -64,8 +42,15 @@ interface SidebarContextType {
   stopSummaryPolling: (meetingId: string, processId?: string) => void;
   // Refetch meetings from backend
   refetchMeetings: () => Promise<void>;
-
 }
+
+/** The last recording is being finished. Its transcript is still in the memory that a new one would use. */
+const FINISHING: RecordingStatus[] = [
+  RecordingStatus.STOPPING,
+  RecordingStatus.PROCESSING_TRANSCRIPTS,
+  RecordingStatus.SAVING,
+  RecordingStatus.COMPLETED,
+];
 
 const SidebarContext = createContext<SidebarContextType | null>(null);
 
@@ -79,20 +64,18 @@ export const useSidebar = () => {
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [currentMeeting, setCurrentMeeting] = useState<CurrentMeeting | null>({ id: 'intro-call', title: '+ New Call' });
-  const [isCollapsed, setIsCollapsed] = useState(true);
   const [doodlePath, setDoodlePath] = useState<string | null>(null);
   const [doodleDate, setDoodleDate] = useState<string | null>(null);
   const [meetings, setMeetings] = useState<CurrentMeeting[]>([]);
-  const [sidebarItems, setSidebarItems] = useState<SidebarItem[]>([]);
+  const [meetingSearch, setMeetingSearch] = useState<string | null>(null);
   const [isMeetingActive, setIsMeetingActive] = useState(false);
-  const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
   const [serverAddress, setServerAddress] = useState('');
-  const [transcriptServerAddress, setTranscriptServerAddress] = useState('');
   const summaryPollsRef = React.useRef(new Map<string, SummaryPoll>());
 
   // Use recording state from RecordingStateContext (single source of truth)
-  const { isRecording } = useRecordingState();
+  const { isRecording, status } = useRecordingState();
+  const isFinishing = FINISHING.includes(status);
+  const isStartWaiting = useRef(false);
 
   const pathname = usePathname();
   const router = useRouter();
@@ -134,53 +117,32 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   }, [serverAddress, fetchMeetings]);
 
   useEffect(() => {
-    const fetchSettings = async () => {
-      setServerAddress('http://localhost:5167');
-      setTranscriptServerAddress('http://127.0.0.1:8178/stream');
-    };
-    fetchSettings();
+    setServerAddress('http://localhost:5167');
   }, []);
-
-  const baseItems: SidebarItem[] = [
-    {
-      id: 'meetings',
-      title: 'Meeting Notes',
-      type: 'folder' as const,
-      children: [
-        ...meetings.map(meeting => ({ id: meeting.id, title: meeting.title, type: 'file' as const }))
-      ]
-    },
-  ];
-
-
-  const toggleCollapse = () => {
-    setIsCollapsed(!isCollapsed);
-  };
 
   // Update current meeting when on home page
   useEffect(() => {
     if (pathname === '/') {
       setCurrentMeeting({ id: 'intro-call', title: '+ New Call' });
     }
-    setSidebarItems(baseItems);
   }, [pathname]);
 
-  // Update sidebar items when meetings change
-  useEffect(() => {
-    setSidebarItems(baseItems);
-  }, [meetings]);
-
-  // Function to handle recording toggle from sidebar
+  /** Starts a recording from anywhere: the menu bar, an offer to record a call, the list of meetings. */
   const handleRecordingToggle = () => {
-    if (!isRecording) {
+    if (isFinishing) {
+      if (!isStartWaiting.current) toast.info('The recording starts when the last one is saved');
+      isStartWaiting.current = true;
+      // Home starts it, and useRecordingStop does not open the saved meeting then
+      sessionStorage.setItem('autoStartRecording', 'true');
+      return;
+    }
+    if (!isRecording && status !== RecordingStatus.STARTING) {
       // Check if already on home page
       if (pathname === '/') {
         // Already on home - trigger recording directly via custom event
-        console.log('Triggering recording from sidebar (already on home page)');
         window.dispatchEvent(new CustomEvent('start-recording-from-sidebar'));
       } else {
         // Not on home - navigate and use auto-start mechanism
-        console.log('Navigating to home page with auto-start flag');
         sessionStorage.setItem('autoStartRecording', 'true');
         router.push('/');
       }
@@ -191,26 +153,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     // The actual recording start/stop is handled in the Home component
   };
 
-  // Function to search through meeting transcripts
-  const searchTranscripts = async (query: string) => {
-    if (!query.trim()) {
-      setSearchResults([]);
-      return;
-    }
-
-    try {
-      setIsSearching(true);
-
-
-      const results = await invoke('api_search_transcripts', { query }) as TranscriptSearchResult[];
-      setSearchResults(results);
-    } catch (error) {
-      console.error('Error searching transcripts:', error);
-      setSearchResults([]);
-    } finally {
-      setIsSearching(false);
-    }
-  };
+  useEffect(() => {
+    if (isFinishing || !isStartWaiting.current) return;
+    isStartWaiting.current = false;
+    router.push('/');
+  }, [isFinishing]);
 
   // Summary polling management
   const stopSummaryPolling = React.useCallback((meetingId: string, processId?: string) => {
@@ -309,33 +256,23 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     summaryPollsRef.current.clear();
   }, []);
 
-
-
   return (
     <SidebarContext.Provider value={{
       currentMeeting,
       setCurrentMeeting,
-      sidebarItems,
-      isCollapsed,
       doodlePath,
       doodleDate,
-      toggleCollapse,
       meetings,
       setMeetings,
+      meetingSearch,
+      setMeetingSearch,
       isMeetingActive,
       setIsMeetingActive,
       handleRecordingToggle,
-      searchTranscripts,
-      searchResults,
-      isSearching,
-      setServerAddress,
       serverAddress,
-      transcriptServerAddress,
-      setTranscriptServerAddress,
       startSummaryPolling,
       stopSummaryPolling,
       refetchMeetings: fetchMeetings,
-
     }}>
       {children}
     </SidebarContext.Provider>

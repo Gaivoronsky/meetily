@@ -12,6 +12,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 import { speakerJobFor } from '@/lib/speakerQueue';
 import Analytics from '@/lib/analytics';
+import { errorText } from '@/lib/utils';
 import {
   applyPinnedSummaryLanguageToMeeting,
   detectAndCacheSummaryLanguage,
@@ -349,10 +350,10 @@ export function useRecordingStop(
           setStatus(RecordingStatus.COMPLETED);
 
           // Show success toast with navigation option
-          toast.success('Recording saved successfully!', {
-            description: `${freshTranscripts.length} transcript segments saved.`,
+          const savedMessage = toast.success('Recording saved', {
+            description: `${freshTranscripts.length} transcript ${freshTranscripts.length === 1 ? 'segment' : 'segments'}`,
             action: {
-              label: 'View Meeting',
+              label: 'View meeting',
               onClick: () => {
                 router.push(`/meeting-details?id=${meetingId}`);
                 Analytics.trackButtonClick('view_meeting_from_toast', 'recording_complete');
@@ -363,9 +364,14 @@ export function useRecordingStop(
 
           // Auto-navigate after a short delay with source parameter
           setTimeout(() => {
-            router.push(`/meeting-details?id=${meetingId}&source=recording`);
-            clearTranscripts()
-            Analytics.trackPageView('meeting_details');
+            // The next recording was asked for meanwhile: stay with it
+            if (sessionStorage.getItem('autoStartRecording') !== 'true') {
+              router.push(`/meeting-details?id=${meetingId}&source=recording`);
+              // It offers to open the meeting that is open now
+              toast.dismiss(savedMessage);
+              Analytics.trackPageView('meeting_details');
+            }
+            clearTranscripts();
 
             // Reset to IDLE after navigation
             setStatus(RecordingStatus.IDLE);
@@ -423,9 +429,9 @@ export function useRecordingStop(
 
         } catch (saveError) {
           console.error('Failed to save meeting to database:', saveError);
-          setStatus(RecordingStatus.ERROR, saveError instanceof Error ? saveError.message : 'Unknown error');
+          setStatus(RecordingStatus.ERROR, errorText(saveError));
           toast.error('Failed to save meeting', {
-            description: saveError instanceof Error ? saveError.message : 'Unknown error'
+            description: errorText(saveError)
           });
           throw saveError;
         }
@@ -439,7 +445,7 @@ export function useRecordingStop(
       setIsRecordingDisabled(false);
     } catch (error) {
       console.error('Error in handleRecordingStop:', error);
-      setStatus(RecordingStatus.ERROR, error instanceof Error ? error.message : 'Unknown error');
+      setStatus(RecordingStatus.ERROR, errorText(error));
       // isRecording already set to false at function start
       setIsRecordingDisabled(false);
     } finally {

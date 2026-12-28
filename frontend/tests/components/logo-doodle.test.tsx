@@ -5,9 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 // Load originals before mocking, then load consumers after their native/UI boundaries are mocked.
 const originals = await Promise.all([
   '@tauri-apps/api/core',
-  '../../src/components/ui/dialog',
-  '../../src/components/About',
-  'next/image',
+  '../../src/contexts/SettingsContext',
   'next/navigation',
   '../../src/contexts/RecordingStateContext',
   '../../src/lib/analytics',
@@ -24,14 +22,8 @@ mock.module('@tauri-apps/api/core', () => ({
   convertFileSrc: (path: string) => `asset://localhost${path}`,
   invoke,
 }));
-const Container = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
-mock.module('../../src/components/ui/dialog', () => ({
-  Dialog: Container, DialogContent: Container, DialogTitle: Container, DialogTrigger: Container,
-}));
-mock.module('../../src/components/About', () => ({ About: () => null }));
-mock.module('next/image', () => ({
-  default: ({ priority, ...props }: React.ImgHTMLAttributes<HTMLImageElement> & { priority?: boolean }) => <img {...props} />,
-}));
+const openSettings = mock((_section?: string) => {});
+mock.module('../../src/contexts/SettingsContext', () => ({ useSettings: () => ({ openSettings }) }));
 mock.module('next/navigation', () => ({ usePathname: () => '/', useRouter: () => ({}) }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({
   useRecordingState: () => ({ isRecording: false }),
@@ -42,7 +34,7 @@ const { SidebarProvider, useSidebar } = await import('../../src/components/Sideb
 
 function SidebarLogo() {
   const { doodlePath, doodleDate } = useSidebar();
-  return <Logo isCollapsed doodlePath={doodlePath} doodleDate={doodleDate} />;
+  return <Logo doodlePath={doodlePath} doodleDate={doodleDate} />;
 }
 
 let renderer: ReactTestRenderer | undefined;
@@ -55,33 +47,34 @@ afterEach(async () => {
   else Reflect.deleteProperty(globalThis, 'document');
 });
 
-test('collapsed logo uses the bundled pencil without a doodle', async () => {
-  await act(async () => { renderer = create(<Logo isCollapsed doodlePath={null} />); });
+test('the logo uses the bundled pencil without a doodle', async () => {
+  await act(async () => { renderer = create(<Logo doodlePath={null} />); });
   expect(renderer!.root.findByType('img').props.src).toBe('/logo-collapsed.png');
   expect(JSON.stringify(renderer!.toJSON())).not.toContain('asset://');
 });
 
-test('collapsed logo shows the local doodle and falls back on image failure', async () => {
-  await act(async () => { renderer = create(<Logo isCollapsed doodlePath="/tmp/doodle.png" doodleDate="2026-11-09" />); });
+test('the logo shows the local doodle and falls back on image failure', async () => {
+  await act(async () => { renderer = create(<Logo doodlePath="/tmp/doodle.png" doodleDate="2026-11-09" />); });
   const image = renderer!.root.findByType('img');
   expect(image.props.src).toMatch(/^asset:\/\/localhost\/tmp\/doodle\.png\?d=\d{4}-\d{2}-\d{2}$/);
-  expect(image.props.alt).toBe('Meetily');
   await act(async () => image.props.onError());
   expect(renderer!.root.findByType('img').props.src).toBe('/logo-collapsed.png');
 });
 
 test('a new doodle path retries after an image failure', async () => {
-  await act(async () => { renderer = create(<Logo isCollapsed doodlePath="/tmp/old-doodle.png" doodleDate="2026-11-09" />); });
+  await act(async () => { renderer = create(<Logo doodlePath="/tmp/old-doodle.png" doodleDate="2026-11-09" />); });
   await act(async () => renderer!.root.findByType('img').props.onError());
-  await act(async () => { renderer!.update(<Logo isCollapsed doodlePath="/tmp/new-doodle.png" doodleDate="2026-11-09" />); });
+  await act(async () => { renderer!.update(<Logo doodlePath="/tmp/new-doodle.png" doodleDate="2026-11-09" />); });
   expect(renderer!.root.findByType('img').props.src).toStartWith('asset://localhost/tmp/new-doodle.png?d=');
 });
 
-test('expanded logo keeps its text even when a doodle is available', async () => {
-  await act(async () => { renderer = create(<Logo isCollapsed={false} doodlePath="/tmp/doodle.png" doodleDate="2026-11-09" />); });
-  expect(renderer!.root.findAllByType('img')).toHaveLength(0);
-  expect(renderer!.root.findByType('button').props['aria-label']).toBe('About Meetily');
-  expect(renderer!.root.findByType('button').findByType('span').children).toEqual(['Meetily']);
+test('the logo is a button with the name of the app that opens "About"', async () => {
+  await act(async () => { renderer = create(<Logo doodlePath="/tmp/doodle.png" doodleDate="2026-11-09" />); });
+  const button = renderer!.root.findByType('button');
+  expect(button.props['aria-label']).toBe('About Meetily');
+  expect(button.findByType('span').children).toEqual(['Meetily']);
+  await act(async () => button.props.onClick());
+  expect(openSettings).toHaveBeenLastCalledWith('about');
 });
 
 for (const failedYesterday of [false, true]) {

@@ -1,82 +1,65 @@
 'use client';
 
-import { motion } from 'framer-motion';
-import { FileQuestion, Sparkles } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import React from 'react';
+import { FileText, Loader2, Sparkles } from 'lucide-react';
 import { Listener } from '@/components/Listener';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
+import { Button } from '@/components/ui/button';
 
 interface EmptyStateSummaryProps {
   onGenerate: () => void;
   hasModel: boolean;
-  isGenerating?: boolean;
+  /** False if there is nothing to summarize */
+  hasTranscript?: boolean;
+  isModelLoading?: boolean;
   error?: string | null;
   /** Claude writes the summary */
   isClaude?: boolean;
+  /** Between the text and the button */
+  children?: React.ReactNode;
 }
 
 export function EmptyStateSummary({
   onGenerate,
   hasModel,
-  isGenerating = false,
+  hasTranscript = true,
+  isModelLoading = false,
   error = null,
   isClaude = false,
+  children,
 }: EmptyStateSummaryProps) {
   return (
-    <motion.div
-      initial={{ opacity: 0, scale: 0.95 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.3, ease: 'easeOut' }}
-      className="flex flex-col items-center justify-center h-full p-8 text-center"
-    >
-      {isClaude
-        ? <Listener className="w-8 h-8 mb-4" />
-        : <FileQuestion className="w-16 h-16 text-gray-300 mb-4" />}
-      <h3 className="text-lg font-semibold text-gray-900 mb-2">
-        No Summary Generated Yet
-      </h3>
-      <p className="text-sm text-gray-500 mb-6 max-w-md">
-        Generate an AI-powered summary of your meeting transcript to get key points, action items, and decisions.
+    <div className="flex min-h-full flex-col items-center justify-center p-8 text-center">
+      {isClaude && hasTranscript
+        ? <Listener className="mb-3 size-8" />
+        : <FileText aria-hidden="true" strokeWidth={1.5} className="mb-3 size-8 text-ink-faint" />}
+      <h2 className="mb-1 text-sm font-medium text-ink">No summary yet</h2>
+      <p className="max-w-sm text-balance text-sm text-ink-muted">
+        {hasTranscript
+          ? 'Get the key points, decisions and action items from the transcript.'
+          : 'This meeting has no transcript, so there is nothing to summarize.'}
       </p>
 
       {error && (
-        <p role="alert" className="mb-4 max-w-md rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p role="alert" className="selectable mt-4 max-w-sm break-words rounded-lg bg-danger-soft px-3 py-2 text-left text-sm text-danger-ink">
           {error}
         </p>
       )}
 
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div>
-              <Button
-                onClick={onGenerate}
-                disabled={!hasModel || isGenerating}
-                className={isClaude ? 'gap-2 bg-clay-600 hover:bg-clay-700' : 'gap-2'}
-              >
-                <Sparkles className="w-4 h-4" />
-                {isGenerating ? 'Generating...' : error ? 'Retry summary' : 'Generate Summary'}
-              </Button>
-            </div>
-          </TooltipTrigger>
-          {!hasModel && (
-            <TooltipContent>
-              <p>Please select a model in Settings first</p>
-            </TooltipContent>
-          )}
-        </Tooltip>
-      </TooltipProvider>
-
-      {!hasModel && (
-        <p className="text-xs text-amber-600 mt-3">
-          Please select a model in Settings first
-        </p>
+      {hasTranscript && (
+        <>
+          {children && <div className="mt-5 w-full max-w-sm">{children}</div>}
+          <Button
+            variant={isClaude ? 'clay' : 'default'}
+            className="mt-4"
+            onClick={onGenerate}
+            disabled={!hasModel || isModelLoading}
+          >
+            {isModelLoading ? <Loader2 className="animate-spin" /> : <Sparkles />}
+            {error ? 'Retry summary' : 'Generate summary'}
+          </Button>
+          {!hasModel && <p className="mt-3 text-xs text-warn-ink">Please select a model in Settings first</p>}
+        </>
       )}
-    </motion.div>
+    </div>
   );
 }

@@ -63,7 +63,7 @@ export function Listener({ isWriting = false, className }: ListenerProps) {
     <svg viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true" className={cn('listener shrink-0', className)}>
       <path className="fill-clay-500" d={pixels(sprite, 'B')} />
       <path className="fill-clay-600" d={pixels(sprite, 'F')} />
-      <path className="fill-blue-600" d={pixels(sprite, 'H')} />
+      <path className="fill-brand-bright" d={pixels(sprite, 'H')} />
       <path fill="#3A2A25" className="listener-eyes" d={pixels(sprite, 'E')} />
       {isWriting && (
         <>

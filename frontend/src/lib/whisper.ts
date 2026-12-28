@@ -132,28 +132,12 @@ export const MODEL_CONFIGS: Record<string, Partial<ModelInfo>> = {
 };
 
 // Helper functions
-export function getModelIcon(accuracy: ModelAccuracy): string {
-  switch (accuracy) {
-    case 'High': return '🔥';
-    case 'Good': return '⚡';
-    case 'Decent': return '🚀';
-    default: return '📊';
-  }
-}
-
 export function getStatusColor(status: ModelStatus): string {
   if (status === 'Available') return 'green';
   if (status === 'Missing') return 'gray';
   if (typeof status === 'object' && 'Downloading' in status) return 'blue';
   if (typeof status === 'object' && 'Error' in status) return 'red';
   return 'gray';
-}
-
-export function formatFileSize(sizeMb: number): string {
-  if (sizeMb >= 1000) {
-    return `${(sizeMb / 1000).toFixed(1)}GB`;
-  }
-  return `${sizeMb}MB`;
 }
 
 // Helper function to get model type (f16, q5_1, q5_0, q4_0)
@@ -167,79 +151,6 @@ export function getModelType(modelName: string): 'f16' | 'q5_1' | 'q5_0' | 'q4_0
 // Helper function to get model base name (without quantization suffix)
 export function getModelBaseName(modelName: string): string {
   return modelName.replace(/-q[45]_[01]$/, '');
-}
-
-// Helper function to check if model is quantized
-export function isQuantizedModel(modelName: string): boolean {
-  return modelName.includes('-q');
-}
-
-// Helper function to get model performance badge
-export function getModelPerformanceBadge(modelName: string): { label: string; color: string } {
-  const type = getModelType(modelName);
-  switch (type) {
-    case 'f16':
-      return { label: 'Full Precision', color: 'blue' };
-    case 'q5_1':
-      return { label: 'Balanced+', color: 'green' };
-    case 'q5_0':
-      return { label: 'Balanced', color: 'green' };
-    case 'q4_0':
-      return { label: 'Fast', color: 'orange' };
-    default:
-      return { label: 'Standard', color: 'gray' };
-  }
-}
-
-// Helper function to get concise tagline for model (similar to Parakeet style)
-export function getModelTagline(modelName: string, speed: ProcessingSpeed, accuracy: ModelAccuracy): string {
-  const isQuantized = isQuantizedModel(modelName);
-  const baseName = getModelBaseName(modelName);
-
-  // Speed prefix
-  let speedText = '';
-  switch (speed) {
-    case 'Very Fast':
-      speedText = 'Real time';
-      break;
-    case 'Fast':
-      speedText = 'Fast processing';
-      break;
-    case 'Medium':
-      speedText = 'Moderate speed';
-      break;
-    case 'Slow':
-      speedText = 'Slower processing';
-      break;
-  }
-
-  // Key feature based on model and accuracy
-  let featureText = '';
-  if (baseName === 'large-v3') {
-    featureText = 'Most accurate';
-  } else if (baseName === 'large-v3-turbo') {
-    featureText = 'Best accuracy with speed';
-  } else if (baseName === 'medium') {
-    featureText = accuracy === 'High' ? 'Professional quality' : 'Balanced quality';
-  } else if (baseName === 'small') {
-    featureText = 'Good accuracy';
-  } else if (baseName === 'base') {
-    featureText = 'Balanced quality';
-  } else if (baseName === 'tiny') {
-    featureText = 'Fastest option';
-  }
-
-  // Add quantization note if applicable
-  if (isQuantized) {
-    const quantType = getModelType(modelName);
-    if (quantType === 'q5_0') {
-      featureText += ', optimized';
-    } else if (quantType === 'q4_0') {
-      featureText += ', ultra fast';
-    }
-  }
-
-  return `${speedText} • ${featureText}`;
 }
 
 // Group models by their base name for better UI organization
@@ -334,3 +245,12 @@ export class WhisperAPI {
     await invoke('open_models_folder');
   }
 }
+
+/** The models that are offered first, in this order */
+export const WHISPER_MODEL_NAMES: Record<string, string> = {
+  'small': 'Small',
+  'medium-q5_0': 'Medium',
+  'large-v3-q5_0': 'Large V3 Compressed',
+  'large-v3-turbo': 'Large V3 Turbo',
+  'large-v3': 'Large V3',
+};

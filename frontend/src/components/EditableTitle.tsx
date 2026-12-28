@@ -1,112 +1,101 @@
 'use client';
 
-import { useRef, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pencil } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface EditableTitleProps {
   title: string;
-  isEditing: boolean;
-  onStartEditing: () => void;
-  onFinishEditing: () => void;
-  onChange: (value: string) => void;
-  onDelete?: () => void;
+  /** Rejects if the title was not saved: the text stays in the field */
+  onSave: (title: string) => void | Promise<void>;
+  /** What the field is called for a screen reader */
+  label: string;
+  className?: string;
 }
 
-export const EditableTitle: React.FC<EditableTitleProps> = ({
-  title,
-  isEditing,
-  onStartEditing,
-  onFinishEditing,
-  onChange,
-  onDelete,
-}) => {
-  const titleInputRef = useRef<HTMLTextAreaElement>(null);
+/** A title that becomes a field when it is clicked. Enter and a click elsewhere save, Escape cancels. */
+export function EditableTitle({ title, onSave, label, className }: EditableTitleProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const isEditing = draft !== null;
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const isKeyboard = useRef(false);
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      onFinishEditing();
+  // Enter and Escape remove the field that has the focus
+  useEffect(() => {
+    if (!isEditing && isKeyboard.current) buttonRef.current?.focus();
+    isKeyboard.current = false;
+  }, [isEditing]);
+
+  // A press on a part that moves the window does not take the focus from the field
+  useEffect(() => {
+    if (!isEditing) return;
+    const finish = (event: PointerEvent) => {
+      if (event.target !== inputRef.current) inputRef.current?.blur();
+    };
+    document.addEventListener('pointerdown', finish);
+    return () => document.removeEventListener('pointerdown', finish);
+  }, [isEditing]);
+
+  if (draft === null) {
+    return (
+      <button
+        ref={buttonRef}
+        type="button"
+        title={title}
+        onClick={() => setDraft(title)}
+        className={cn(
+          'group/title flex max-w-full items-center gap-1.5 rounded-sm border border-transparent px-1 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+          className,
+        )}
+      >
+        <span className="truncate">{title}</span>
+        <Pencil
+          aria-hidden="true"
+          className="size-3 shrink-0 text-ink-muted opacity-0 group-hover/title:opacity-100 group-focus-visible/title:opacity-100"
+        />
+      </button>
+    );
+  }
+
+  const isEmpty = !draft.trim();
+  const save = async () => {
+    const next = draft.trim();
+    try {
+      if (next && next !== title) await onSave(next);
+      setDraft(null);
+    } catch {
+      // The caller has shown the reason
     }
   };
-
-  // Auto-resize textarea height based on content
-  useEffect(() => {
-    if (titleInputRef.current && isEditing) {
-      titleInputRef.current.style.height = 'auto';
-      titleInputRef.current.style.height = `${titleInputRef.current.scrollHeight}px`;
-    }
-  }, [title, isEditing]);
-
-  return isEditing ? (
-    <div className="flex-1">
-      <textarea
-        ref={titleInputRef}
-        value={title}
-        onChange={(e) => onChange(e.target.value)}
-        onBlur={onFinishEditing}
-        onKeyDown={(e) => {
-          // Allow Enter for new line only with Shift key
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            onFinishEditing();
-          }
-        }}
-        className="text-2xl font-bold bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded px-3 py-1 w-full resize-none overflow-hidden"
-        style={{ minWidth: '300px', minHeight: '40px' }}
-        autoFocus
-        rows={1}
-      />
-    </div>
-  ) : (
-    <div className="group flex items-center space-x-2 flex-1">
-      <h1
-        className="text-2xl font-bold cursor-pointer hover:bg-gray-50 rounded px-1 flex-1 whitespace-pre-wrap"
-        onClick={onStartEditing}
-      >
-        {title}
-      </h1>
-      <div className="flex space-x-1">
-        <button 
-          onClick={onStartEditing}
-          className="opacity-0 group-hover:opacity-100 transition-opacity duration-200 p-1 hover:bg-gray-100 rounded"
-          title="Edit section title"
-        >
-          <svg 
-            xmlns="http://www.w3.org/2000/svg" 
-            width="16" 
-            height="16" 
-            viewBox="0 0 24 24" 
-            fill="none" 
-            stroke="currentColor" 
-            strokeWidth="2" 
-            strokeLinecap="round" 
-            strokeLinejoin="round"
-          >
-            <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-          </svg>
-        </button>
-        {onDelete && (
-          <button 
-            onClick={onDelete}
-            className="opacity-0 group-hover:opacity-100 transition-opacity duration-200 p-1 hover:bg-gray-100 rounded text-red-600"
-            title="Delete section"
-          >
-            <svg 
-              xmlns="http://www.w3.org/2000/svg" 
-              width="16" 
-              height="16" 
-              viewBox="0 0 24 24" 
-              fill="none" 
-              stroke="currentColor" 
-              strokeWidth="2" 
-              strokeLinecap="round" 
-              strokeLinejoin="round"
-            >
-              <path d="M3 6h18" />
-              <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-              <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-            </svg>
-          </button>
-        )}
-      </div>
-    </div>
+  return (
+    <input
+      ref={inputRef}
+      autoFocus
+      value={draft}
+      aria-label={label}
+      aria-invalid={isEmpty}
+      placeholder={label}
+      onFocus={(event) => event.target.select()}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={save}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          isKeyboard.current = true;
+          setDraft(null);
+        }
+        // Enter also confirms a word in some input methods
+        if (event.key === 'Enter' && !isEmpty && !event.nativeEvent.isComposing) {
+          isKeyboard.current = true;
+          // Otherwise the same key press clicks the button that takes the place of the field
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
+      }}
+      className={cn(
+        'w-full max-w-2xl rounded-sm border border-line-strong bg-[var(--field)] px-1 placeholder:text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[invalid=true]:ring-danger-ink',
+        className,
+      )}
+    />
   );
-};
+}

@@ -1,122 +1,82 @@
 "use client";
 
-import { Transcript, TranscriptSegmentData } from '@/types';
-import { TranscriptView } from '@/components/TranscriptView';
+import { AlertCircle, AudioLines, Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
-import { TranscriptButtonGroup } from './TranscriptButtonGroup';
+import type { MeetingSpeaker } from '@/lib/speakers';
+import type { TranscriptSegmentData } from '@/types';
 import { SpeakerBar } from './SpeakerBar';
 import { SpeakerProgress } from './SpeakerProgress';
-import { useMeetingSpeakers } from '@/hooks/useMeetingSpeakers';
-import { useMemo } from 'react';
 
 interface TranscriptPanelProps {
-  transcripts: Transcript[];
-  customPrompt: string;
-  onPromptChange: (value: string) => void;
-  onCopyTranscript: () => void;
-  onOpenMeetingFolder: () => Promise<void>;
-  isRecording: boolean;
-  disableAutoScroll?: boolean;
-
-  // Optional pagination props (when using virtualization)
-  usePagination?: boolean;
-  segments?: TranscriptSegmentData[];
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
-  totalCount?: number;
-  loadedCount?: number;
-  onLoadMore?: () => void;
-
-  // Retranscription props
-  meetingId?: string;
-  meetingFolderPath?: string | null;
-  onRefetchTranscripts?: () => Promise<void>;
+  meetingId: string;
+  segments: TranscriptSegmentData[];
+  speakers: MeetingSpeaker[];
+  onRenameSpeaker: (key: string, name: string) => Promise<void>;
+  onMergeSpeakers: (fromKey: string, intoKey: string) => Promise<void>;
+  /** The first lines are being read again, for example after new speakers */
+  isLoading: boolean;
+  /** They could not be read again */
+  error: string | null;
+  onRetry: () => Promise<void>;
+  hasMore: boolean;
+  isLoadingMore: boolean;
+  loadMoreFailed: boolean;
+  totalCount: number;
+  loadedCount: number;
+  onLoadMore: () => void;
 }
 
 export function TranscriptPanel({
-  transcripts,
-  customPrompt,
-  onPromptChange,
-  onCopyTranscript,
-  onOpenMeetingFolder,
-  isRecording,
-  disableAutoScroll = false,
-  usePagination = false,
+  meetingId,
   segments,
+  speakers,
+  onRenameSpeaker,
+  onMergeSpeakers,
+  isLoading,
+  error,
+  onRetry,
   hasMore,
   isLoadingMore,
+  loadMoreFailed,
   totalCount,
   loadedCount,
   onLoadMore,
-  meetingId,
-  meetingFolderPath,
-  onRefetchTranscripts,
 }: TranscriptPanelProps) {
-  // Convert transcripts to segments if pagination is not used but we want virtualization
-  const convertedSegments = useMemo(() => {
-    if (usePagination && segments) {
-      return segments;
-    }
-    // Convert transcripts to segments for virtualization
-    return transcripts.map(t => ({
-      id: t.id,
-      timestamp: t.audio_start_time ?? 0,
-      endTime: t.audio_end_time,
-      text: t.text,
-      confidence: t.confidence,
-      speaker: t.speaker,
-    }));
-  }, [transcripts, usePagination, segments]);
-  const { speakers, rename, merge } = useMeetingSpeakers(meetingId, convertedSegments, onRefetchTranscripts);
-
   return (
-    <div className="flex h-full min-w-0 w-full bg-white flex-col relative @container">
-      {/* Title area */}
-      <div className="p-4 border-b border-gray-200">
-        <TranscriptButtonGroup
-          transcriptCount={usePagination ? (totalCount ?? convertedSegments.length) : (transcripts?.length || 0)}
-          onCopyTranscript={onCopyTranscript}
-          onOpenMeetingFolder={onOpenMeetingFolder}
-          meetingId={meetingId}
-          meetingFolderPath={meetingFolderPath}
-          onRefetchTranscripts={onRefetchTranscripts}
-        />
-      </div>
-
+    <div className="flex h-full min-w-0 flex-col">
       <SpeakerProgress meetingId={meetingId} />
-      <SpeakerBar speakers={speakers} onRename={rename} onMerge={merge} />
-
-      {/* Transcript content - use virtualized view for better performance */}
-      <div className="flex-1 overflow-hidden pb-4">
+      <SpeakerBar speakers={speakers} onRename={onRenameSpeaker} onMerge={onMergeSpeakers} />
+      <div className="min-h-0 flex-1">
         <VirtualizedTranscriptView
-          segments={convertedSegments}
+          segments={segments}
           speakers={speakers}
-          isRecording={isRecording}
-          isPaused={false}
-          isProcessing={false}
-          isStopping={false}
-          enableStreaming={false}
-          showConfidence={true}
-          disableAutoScroll={disableAutoScroll}
+          disableAutoScroll
           hasMore={hasMore}
           isLoadingMore={isLoadingMore}
+          loadMoreFailed={loadMoreFailed}
           totalCount={totalCount}
           loadedCount={loadedCount}
           onLoadMore={onLoadMore}
+          emptyState={isLoading ? (
+            <p role="status" className="flex items-center justify-center gap-2 text-sm">
+              <Loader2 className="size-3.5 animate-spin" /> Loading the transcript...
+            </p>
+          ) : error ? (
+            <>
+              <AlertCircle aria-hidden="true" strokeWidth={1.5} className="mx-auto mb-3 size-8 text-ink-faint" />
+              <p role="alert" className="mb-3 text-sm font-medium text-ink">{error}</p>
+              <Button variant="secondary" onClick={() => void onRetry()}>Try again</Button>
+            </>
+          ) : (
+            <>
+              <AudioLines aria-hidden="true" strokeWidth={1.5} className="mx-auto mb-3 size-8 text-ink-faint" />
+              <p className="text-sm font-medium text-ink">No transcript</p>
+              <p className="mt-1 text-sm">Nothing was transcribed in this meeting.</p>
+            </>
+          )}
         />
       </div>
-
-      {/* Custom prompt input at bottom of transcript section */}
-      {!isRecording && convertedSegments.length > 0 && (
-        <div className="p-1 border-t border-gray-200">
-          <textarea
-            placeholder="Add context for AI summary. For example people involved, meeting overview, objective etc..."
-            className="w-full px-3 py-2 border border-gray-200 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 bg-white shadow-sm min-h-[80px] resize-y"
-            value={customPrompt}
-            onChange={(e) => onPromptChange(e.target.value)}
-          />
-        </div>
-      )}
     </div>
   );
 }

@@ -8,6 +8,8 @@ afterAll(() => { for (const [path, exports] of originals) mock.module(path, () =
 
 let outcome = 'stopped';
 let globalStopping = false;
+let recording = { isPaused: false, activeDuration: 0 };
+const listeners = new Map<string, (event: { payload: unknown }) => void>();
 let releaseStop: (() => void) | undefined;
 const invoke = mock(async (command: string) => {
   if (command !== 'stop_recording') return true;
@@ -20,12 +22,17 @@ const invoke = mock(async (command: string) => {
 });
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
 mock.module('@tauri-apps/api/path', () => ({ appDataDir: async () => '/tmp' }));
-mock.module('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
+mock.module('@tauri-apps/api/event', () => ({
+  listen: async (event: string, handler: (event: { payload: unknown }) => void) => {
+    listeners.set(event, handler);
+    return () => {};
+  },
+}));
 mock.module('../../src/contexts/RecordingStateContext', () => ({
-  useRecordingState: () => ({ isPaused: false, isStartingRecording: false, isStopping: globalStopping }),
+  useRecordingState: () => ({ ...recording, isStartingRecording: false, isStopping: globalStopping }),
 }));
 mock.module('../../src/lib/analytics', () => ({ default: {
-  trackButtonClick: () => {}, trackTranscriptionSuccess: () => {},
+  trackButtonClick: () => {}, trackTranscriptionSuccess: () => {}, trackTranscriptionError: () => {},
 } }));
 const Container = ({ children }: any) => <div>{children}</div>;
 mock.module('../../src/components/ui/tooltip', () => ({
@@ -41,9 +48,9 @@ for (const result of ['stopped', 'already_stopping', 'not_active']) {
     const postprocess = mock(() => {});
     const initiate = mock(() => {});
     await act(async () => {
-      renderer = create(<RecordingControls isRecording barHeights={[]} onRecordingStop={postprocess}
-        onRecordingStart={() => {}} onTranscriptReceived={() => {}}
-        isRecordingDisabled={false} isParentProcessing={false} onStopInitiated={initiate} />);
+      renderer = create(<RecordingControls isRecording onRecordingStop={postprocess}
+        onRecordingStart={() => {}}
+        isRecordingDisabled={false} onStopInitiated={initiate} />);
     });
     await act(async () => {
       renderer!.root.findAllByType('button')[1].props.onClick();
@@ -61,9 +68,9 @@ test('owner completion waits for the native stop and preserves errors', async ()
     releaseStop = undefined;
     const postprocess = mock(() => {});
     await act(async () => {
-      renderer = create(<RecordingControls isRecording barHeights={[]} onRecordingStop={postprocess}
-        onRecordingStart={() => {}} onTranscriptReceived={() => {}}
-        isRecordingDisabled={false} isParentProcessing={false} />);
+      renderer = create(<RecordingControls isRecording onRecordingStop={postprocess}
+        onRecordingStart={() => {}}
+        isRecordingDisabled={false} />);
     });
     await act(async () => { renderer!.root.findAllByType('button')[1].props.onClick(); });
     if (result === 'pending') {
@@ -84,22 +91,32 @@ for (const message of [
 ]) {
   test(`Start preserves migration repair guidance: ${message}`, async () => {
     await act(async () => {
-      renderer = create(<RecordingControls isRecording={false} barHeights={[]} onRecordingStop={() => {}}
-        onRecordingStart={() => { throw new Error(message); }} onTranscriptReceived={() => {}}
-        isRecordingDisabled={false} isParentProcessing={false} />);
+      renderer = create(<RecordingControls isRecording={false} onRecordingStop={() => {}}
+        onRecordingStart={() => { throw new Error(message); }}
+        isRecordingDisabled={false} />);
     });
     await act(async () => { renderer!.root.findAllByType('button')[0].props.onClick(); });
     expect(JSON.stringify(renderer!.toJSON())).toContain(message);
   });
 }
 
+test('an unknown error of Start is shown with its reason', async () => {
+  await act(async () => {
+    renderer = create(<RecordingControls isRecording={false} onRecordingStop={() => {}}
+      onRecordingStart={() => { throw 'Stream configuration is not supported'; }}
+      isRecordingDisabled={false} />);
+  });
+  await act(async () => { renderer!.root.findAllByType('button')[0].props.onClick(); });
+  const shown = JSON.stringify(renderer!.toJSON());
+  for (const text of ['The recording did not start', 'Stream configuration is not supported']) expect(shown).toContain(text);
+});
+
 test('global stopping keeps the processing indicator after a losing Stop', async () => {
   outcome = 'already_stopping';
   globalStopping = false;
   const postprocess = mock(() => {});
-  const props = { isRecording: true, barHeights: [], onRecordingStop: postprocess,
-    onRecordingStart: () => {}, onTranscriptReceived: () => {},
-    isRecordingDisabled: false, isParentProcessing: false };
+  const props = { isRecording: true, onRecordingStop: postprocess,
+    onRecordingStart: () => {}, isRecordingDisabled: false };
   await act(async () => { renderer = create(<RecordingControls {...props} />); });
   await act(async () => { renderer!.root.findAllByType('button')[1].props.onClick(); });
   globalStopping = true;
@@ -107,4 +124,61 @@ test('global stopping keeps the processing indicator after a losing Stop', async
   expect(JSON.stringify(renderer!.toJSON())).toContain('Processing recording...');
   expect(postprocess).not.toHaveBeenCalled();
   globalStopping = false;
+});
+
+test('a paused recording shows its hours, says so and offers to resume', async () => {
+  recording = { isPaused: true, activeDuration: 7530 };
+  await act(async () => {
+    renderer = create(<RecordingControls isRecording microphone="AirPods Pro" onRecordingStop={() => {}}
+      onRecordingStart={() => {}} isRecordingDisabled={false} />);
+  });
+  const shown = JSON.stringify(renderer!.toJSON());
+  for (const text of ['2:05:30', 'Paused', 'Resume', 'Stop', 'AirPods Pro']) expect(shown).toContain(text);
+  invoke.mockClear();
+  await act(async () => { renderer!.root.findAllByType('button')[0].props.onClick(); });
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['resume_recording']);
+  recording = { isPaused: false, activeDuration: 0 };
+});
+
+test('a start is visible and cannot be repeated until it ends', async () => {
+  const { promise, resolve: finishStart } = Promise.withResolvers<void>();
+  const start = mock(() => promise);
+  await act(async () => {
+    renderer = create(<RecordingControls isRecording={false} onRecordingStop={() => {}}
+      onRecordingStart={start} isRecordingDisabled={false} />);
+  });
+  const button = () => renderer!.root.findAllByType('button')[0];
+  await act(async () => { button().props.onClick(); });
+  expect(button().props.disabled).toBe(true);
+  expect(JSON.stringify(renderer!.toJSON())).toContain('Starting...');
+  await act(async () => { button().props.onClick(); });
+  expect(start).toHaveBeenCalledTimes(1);
+  await act(async () => finishStart());
+  expect(button().props.disabled).toBe(false);
+});
+
+test('the reason of a failed recording stays until it is closed', async () => {
+  const dismiss = mock(() => {});
+  await act(async () => {
+    renderer = create(<RecordingControls isRecording={false} error="Restart Meetily." onDismissError={dismiss}
+      onRecordingStop={() => {}} onRecordingStart={() => {}} isRecordingDisabled={false} />);
+  });
+  expect(JSON.stringify(renderer!.toJSON())).toContain('Restart Meetily.');
+  await act(async () => { renderer!.root.findAllByType('button').find(({ props }) => props['aria-label'] === 'Close alert')!.props.onClick(); });
+  expect(dismiss).toHaveBeenCalledTimes(1);
+});
+
+test('only an error of a running transcription ends the recording, with the newest handler', async () => {
+  const [first, newest] = [mock(() => {}), mock(() => {})];
+  const props = { isRecording: true, onRecordingStart: () => {}, isRecordingDisabled: false };
+  await act(async () => { renderer = create(<RecordingControls {...props} onRecordingStop={first} />); });
+  await act(async () => { renderer!.update(<RecordingControls {...props} onRecordingStop={newest} />); });
+  const fail = (phase: string) => act(async () => {
+    listeners.get('transcription-error')!({ payload: { error: 'x', userMessage: 'x', actionable: false, phase } });
+  });
+  await fail('startup');
+  expect(newest).not.toHaveBeenCalled();
+  await fail('active');
+  expect(newest).toHaveBeenCalledWith(false);
+  expect(first).not.toHaveBeenCalled();
 });

@@ -5,7 +5,6 @@ import type { PartialBlock, Block } from "@blocknote/core";
 import { useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/shadcn";
 import "@blocknote/shadcn/style.css";
-import "@blocknote/core/fonts/inter.css";
 
 interface EditorProps {
   initialContent?: Block[];
@@ -14,38 +13,19 @@ interface EditorProps {
 }
 
 export default function Editor({ initialContent, onChange, editable = true }: EditorProps) {
-  console.log('📝 EDITOR: Initializing BlockNote editor with blocks:', {
-    hasContent: !!initialContent,
-    blocksCount: initialContent?.length || 0,
-    editable
-  });
-
   const editor = useCreateBlockNote({
     initialContent: initialContent as PartialBlock[] | undefined,
+    domAttributes: { editor: { 'aria-label': 'Summary' } },
   });
-
-  console.log('📝 EDITOR: BlockNote editor created successfully');
 
   // Handle content changes
   useEffect(() => {
     if (!onChange) return;
-
-    const handleChange = () => {
-      console.log('📝 EDITOR: Content changed, notifying parent...', {
-        blocksCount: editor.document.length
-      });
-      onChange(editor.document);
-    };
-
-    const unsubscribe = editor.onChange(handleChange);
-
+    const unsubscribe = editor.onChange(() => onChange(editor.document));
     return () => {
-      if (typeof unsubscribe === 'function') {
-        console.log('📝 EDITOR: Cleaning up onChange listener');
-        unsubscribe();
-      }
+      if (typeof unsubscribe === 'function') unsubscribe();
     };
   }, [editor, onChange]);
 
-  return <BlockNoteView editor={editor} editable={editable} theme="light" />;
+  return <BlockNoteView editor={editor} editable={editable} theme="dark" />;
 }

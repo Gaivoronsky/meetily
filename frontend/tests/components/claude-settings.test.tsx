@@ -29,7 +29,7 @@ const { Select } = await import('../../src/components/ui/select');
 
 let view: ReactTestRenderer;
 const text = () => JSON.stringify(view.toJSON());
-const allow = () => view.root.findByProps({ 'aria-label': 'Let Claude Read Meetings', role: 'switch' });
+const allow = () => view.root.findByProps({ id: 'claude-access', role: 'switch' });
 beforeEach(async () => {
   fail = null;
   model = { provider: 'openai', model: 'gpt', whisperModel: 'base', apiKey: 'secret' };
@@ -41,7 +41,7 @@ beforeEach(async () => {
 
 test('ways to connect appear only after access is allowed', async () => {
   expect(text()).not.toContain('claude mcp add');
-  await act(async () => { view.root.findByProps({ 'aria-label': 'Let Claude Read Meetings' }).props.onCheckedChange(true); });
+  await act(async () => { view.root.findByProps({ id: 'claude-access' }).props.onCheckedChange(true); });
   expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { enabled: true });
   expect(text()).toContain('claude mcp add meetily');
   expect(allow().props['aria-checked']).toBe(true);
@@ -49,13 +49,13 @@ test('ways to connect appear only after access is allowed', async () => {
 
 test('access stays off if the choice cannot be saved', async () => {
   fail = 'set_claude_access';
-  await act(async () => { view.root.findByProps({ 'aria-label': 'Let Claude Read Meetings' }).props.onCheckedChange(true); });
+  await act(async () => { view.root.findByProps({ id: 'claude-access' }).props.onCheckedChange(true); });
   expect(allow().props['aria-checked']).toBe(false);
   expect(showError).toHaveBeenCalledTimes(1);
 });
 
 const useForSummaries = () => view.root.findAll((node) =>
-  node.type === 'button' && node.props.children === 'Use for Summaries');
+  node.type === 'button' && node.props.children === 'Use for summaries');
 
 test('Claude becomes the summary model in one click, and its model can be changed', async () => {
   await act(async () => { useForSummaries()[0].props.onClick(); });
@@ -85,4 +85,19 @@ test('shows the model that is already in use', async () => {
   let settings!: ReactTestRenderer;
   await act(async () => { settings = create(<ClaudeSummarySettings />); });
   expect(settings.root.findByType(Select).props.value).toBe('sonnet');
+});
+
+test('says what could not be loaded, and loads it again', async () => {
+  fail = 'get_claude_access';
+  await act(async () => { view = create(<ClaudeSettings />); });
+  expect(text()).toContain('Could not load the Claude settings');
+  // The other half of the page still works
+  expect(useForSummaries()).toHaveLength(1);
+
+  fail = null;
+  await act(async () => {
+    view.root.findAll((node) => node.type === 'button' && node.props.children === 'Try again')[0].props.onClick();
+  });
+  expect(text()).not.toContain('Could not load the Claude settings');
+  expect(allow().props['aria-checked']).toBe(false);
 });

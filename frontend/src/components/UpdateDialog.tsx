@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Download, X, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import { Download } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import { Button } from './ui/button';
+import { Progress } from './ui/progress';
 import { updateService, UpdateInfo, UpdateProgress } from '@/services/updateService';
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
@@ -90,7 +91,6 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
         switch (event.event) {
           case 'Started':
             contentLength = event.data.contentLength || 0;
-            console.log(`[UpdateDialog] Started downloading ${contentLength} bytes`);
             setProgress({
               downloaded: 0,
               total: contentLength,
@@ -103,7 +103,6 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
             const percentage = contentLength > 0
               ? Math.round((downloaded / contentLength) * 100)
               : 0;
-            console.log(`[UpdateDialog] Progress: ${downloaded} / ${contentLength} bytes (${percentage}%)`);
             setProgress({
               downloaded,
               total: contentLength,
@@ -112,7 +111,6 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
             break;
 
           case 'Finished':
-            console.log('[UpdateDialog] Download finished');
             setProgress({
               downloaded: contentLength,
               total: contentLength,
@@ -122,7 +120,6 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
         }
       });
 
-      console.log('[UpdateDialog] Update installed successfully');
       toast.success('Update installed successfully. The app will restart...');
 
       // Mark download as complete before closing
@@ -178,120 +175,75 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
     return null;
   }
 
+  const details = [
+    { label: 'Current version', value: updateInfo.currentVersion },
+    { label: 'New version', value: updateInfo.version },
+    ...(updateInfo.date ? [{ label: 'Release date', value: formatDate(updateInfo.date) }] : []),
+  ];
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-[500px]"
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            {isDownloading ? (
-              <>
-                <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-                Downloading Update
-              </>
-            ) : error ? (
-              <>
-                <AlertCircle className="h-5 w-5 text-red-600" />
-                Update Error
-              </>
-            ) : (
-              <>
-                <Download className="h-5 w-5 text-blue-600" />
-                Update Available
-              </>
-            )}
+          <DialogTitle>
+            {isDownloading ? 'Downloading the update' : error ? 'The update failed' : 'Update available'}
           </DialogTitle>
           <DialogDescription>
             {isDownloading
-              ? 'Downloading the latest version...'
+              ? 'The app restarts by itself after the installation.'
               : error
-              ? 'An error occurred while updating'
-              : `A new version (${updateInfo.version}) is available`}
+              ? 'Your current version keeps working.'
+              : `Version ${updateInfo.version} is available.`}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
-          {!isDownloading && !error && (
-            <>
-              <div className="space-y-2">
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Current Version:</span>
-                  <span className="font-medium">{updateInfo.currentVersion}</span>
+        {!isDownloading && !error && (
+          <>
+            <dl className="space-y-1.5 text-sm">
+              {details.map(({ label, value }) => (
+                <div key={label} className="flex justify-between gap-4">
+                  <dt className="text-ink-muted">{label}</dt>
+                  <dd>{value}</dd>
                 </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">New Version:</span>
-                  <span className="font-medium text-blue-600">{updateInfo.version}</span>
-                </div>
-                {updateInfo.date && (
-                  <div className="flex justify-between text-sm">
-                    <span className="text-muted-foreground">Release Date:</span>
-                    <span className="font-medium">{formatDate(updateInfo.date)}</span>
-                  </div>
-                )}
-              </div>
-
-              {updateInfo.body && (
-                <div className="bg-gray-50 rounded-lg p-3 max-h-40 overflow-y-auto">
-                  <p className="text-sm text-gray-700 whitespace-pre-wrap">
-                    {updateInfo.body}
-                  </p>
-                </div>
-              )}
-            </>
-          )}
-
-          {isDownloading && progress && (
-            <div className="space-y-2">
-              <div className="relative">
-                <div className="w-full bg-gray-200 rounded-full h-3">
-                  <div
-                    className="bg-blue-600 h-3 rounded-full transition-all duration-300 ease-out"
-                    style={{ width: `${Math.min(progress.percentage, 100)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-xs text-gray-600 mt-1">
-                  <span>{Math.round(progress.percentage)}% complete</span>
-                  {progress.total > 0 && (
-                    <span>
-                      {formatBytes(progress.downloaded)} / {formatBytes(progress.total)}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <p className="text-sm text-muted-foreground text-center">
-                The app will restart automatically after installation
+              ))}
+            </dl>
+            {updateInfo.body && (
+              <p className="selectable max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-card p-3 text-sm">
+                {updateInfo.body}
               </p>
-            </div>
-          )}
+            )}
+          </>
+        )}
 
-          {error && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-              <p className="text-sm text-red-800">{error}</p>
+        {isDownloading && progress && (
+          <div className="space-y-1.5">
+            <Progress value={Math.min(progress.percentage, 100)} aria-label="Download" />
+            <div className="flex justify-between text-xs tabular-nums text-ink-muted">
+              <span>{Math.round(progress.percentage)}%</span>
+              {progress.total > 0 && (
+                <span>{formatBytes(progress.downloaded)} / {formatBytes(progress.total)}</span>
+              )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
-        <DialogFooter>
-          {!isDownloading && !error && (
-            <>
-              <Button variant="outline" onClick={() => handleOpenChange(false)}>
-                Later
-              </Button>
-              <Button onClick={handleDownloadAndInstall} className="bg-blue-600 hover:bg-blue-700">
-                <Download className="h-4 w-4 mr-2" />
-                Download & Install
-              </Button>
-            </>
-          )}
-          {error && (
-            <Button variant="outline" onClick={() => handleOpenChange(false)}>
-              Close
-            </Button>
-          )}
-        </DialogFooter>
+        {error && <p className="selectable break-words text-sm text-danger-ink">{error}</p>}
+
+        {!isDownloading && (
+          <DialogFooter>
+            {error ? (
+              <Button variant="secondary" onClick={() => handleOpenChange(false)}>Close</Button>
+            ) : (
+              <>
+                <Button variant="secondary" onClick={() => handleOpenChange(false)}>Later</Button>
+                <Button onClick={handleDownloadAndInstall}><Download /> Download and install</Button>
+              </>
+            )}
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -1,14 +1,14 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
-import { Input } from './ui/input';
-import { Button } from './ui/button';
-import { Label } from './ui/label';
-import { Eye, EyeOff, Lock, Unlock } from 'lucide-react';
+import { SettingsGroup, SettingsRow } from './ui/settings-group';
+import { useConfig } from '@/contexts/ConfigContext';
+import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { ApiKeyInput } from './ApiKeyInput';
+import { LanguageSelection } from './LanguageSelection';
 import { ModelManager } from './WhisperModelManager';
 import { ParakeetModelManager } from './ParakeetModelManager';
 import { TinyAsrModelManager } from './TinyAsrModelManager';
-
 
 export interface TranscriptModelProps {
     provider: 'localWhisper' | 'parakeet' | 'tinyasr' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
@@ -17,7 +17,12 @@ export interface TranscriptModelProps {
 }
 
 /** Engines that run on this device and need no API key */
-const LOCAL_PROVIDERS: ReadonlyArray<TranscriptModelProps['provider']> = ['localWhisper', 'parakeet', 'tinyasr'];
+const LOCAL_ENGINES: Array<{ provider: TranscriptModelProps['provider']; name: string; about: string }> = [
+    { provider: 'parakeet', name: 'Parakeet', about: 'Recommended. Real time and accurate.' },
+    { provider: 'localWhisper', name: 'Whisper', about: 'High accuracy. You can set the language.' },
+    { provider: 'tinyasr', name: 'TinyASR', about: 'The smallest models, 75 languages.' },
+];
+const isLocal = (provider: TranscriptModelProps['provider']) => LOCAL_ENGINES.some((engine) => engine.provider === provider);
 
 export interface TranscriptSettingsProps {
     transcriptModelConfig: TranscriptModelProps;
@@ -27,10 +32,10 @@ export interface TranscriptSettingsProps {
 
 export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelConfig, onModelSelect }: TranscriptSettingsProps) {
     const [apiKey, setApiKey] = useState<string | null>(transcriptModelConfig.apiKey || null);
-    const [showApiKey, setShowApiKey] = useState<boolean>(false);
     const [isApiKeyLocked, setIsApiKeyLocked] = useState<boolean>(true);
-    const [isLockButtonVibrating, setIsLockButtonVibrating] = useState<boolean>(false);
     const [uiProvider, setUiProvider] = useState<TranscriptModelProps['provider']>(transcriptModelConfig.provider);
+    const { selectedLanguage } = useConfig();
+    const { isRecording } = useRecordingState();
 
     // Sync uiProvider when backend config changes (e.g., after model selection or initial load)
     useEffect(() => {
@@ -38,16 +43,14 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
     }, [transcriptModelConfig.provider]);
 
     useEffect(() => {
-        if (LOCAL_PROVIDERS.includes(transcriptModelConfig.provider)) {
+        if (isLocal(transcriptModelConfig.provider)) {
             setApiKey(null);
         }
     }, [transcriptModelConfig.provider]);
 
     const fetchApiKey = async (provider: string) => {
         try {
-
             const data = await invoke('api_get_transcript_api_key', { provider }) as string;
-
             setApiKey(data || '');
         } catch (err) {
             console.error('Error fetching API key:', err);
@@ -64,13 +67,6 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
         openai: ['gpt-4o'],
     };
     const requiresApiKey = transcriptModelConfig.provider === 'deepgram' || transcriptModelConfig.provider === 'elevenLabs' || transcriptModelConfig.provider === 'openai' || transcriptModelConfig.provider === 'groq';
-
-    const handleInputClick = () => {
-        if (isApiKeyLocked) {
-            setIsLockButtonVibrating(true);
-            setTimeout(() => setIsLockButtonVibrating(false), 500);
-        }
-    };
 
     const handleWhisperModelSelect = (modelName: string) => {
         // Always update config when model is selected, regardless of current provider
@@ -111,151 +107,111 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
         }
     };
 
+    const engineName = (provider: TranscriptModelProps['provider']) =>
+        LOCAL_ENGINES.find((engine) => engine.provider === provider)?.name ?? provider;
+    // Looking at the models of another engine changes nothing until one of them is chosen
+    const isEngineInUse = uiProvider === transcriptModelConfig.provider;
+
     return (
-        <div>
-            <div>
-                {/* <div className="flex justify-between items-center mb-4">
-                    <h3 className="text-lg font-semibold text-gray-900">Transcript Settings</h3>
-                </div> */}
-                <div className="space-y-4 pb-6">
-                    <div>
-                        <Label className="block text-sm font-medium text-gray-700 mb-1">
-                            Transcript Model
-                        </Label>
-                        <div className="flex space-x-2 mx-1">
-                            <Select
-                                value={uiProvider}
-                                onValueChange={(value) => {
-                                    const provider = value as TranscriptModelProps['provider'];
-                                    setUiProvider(provider);
-                                    if (!LOCAL_PROVIDERS.includes(provider)) {
-                                        fetchApiKey(provider);
-                                    }
-                                }}
-                            >
-                                <SelectTrigger className='focus:ring-1 focus:ring-blue-500 focus:border-blue-500'>
-                                    <SelectValue placeholder="Select provider" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="parakeet">⚡ Parakeet (Recommended - Real-time / Accurate)</SelectItem>
-                                    <SelectItem value="localWhisper">🏠 Local Whisper (High Accuracy)</SelectItem>
-                                    <SelectItem value="tinyasr">🪶 TinyASR (Smallest - 75 Languages)</SelectItem>
-                                    {/* <SelectItem value="deepgram">☁️ Deepgram (Backup)</SelectItem>
-                                    <SelectItem value="elevenLabs">☁️ ElevenLabs</SelectItem>
-                                    <SelectItem value="groq">☁️ Groq</SelectItem>
-                                    <SelectItem value="openai">☁️ OpenAI</SelectItem> */}
-                                </SelectContent>
-                            </Select>
+        <div className="space-y-6">
+            <SettingsGroup>
+                <SettingsRow
+                    label="Engine"
+                    htmlFor="transcription-engine"
+                    description={isEngineInUse
+                        ? LOCAL_ENGINES.find(({ provider }) => provider === uiProvider)?.about
+                        : `${engineName(transcriptModelConfig.provider)} is in use until you choose a model below.`}
+                >
+                    <Select
+                        value={uiProvider}
+                        onValueChange={(value) => {
+                            const provider = value as TranscriptModelProps['provider'];
+                            setUiProvider(provider);
+                            if (!isLocal(provider)) {
+                                fetchApiKey(provider);
+                            }
+                        }}
+                    >
+                        <SelectTrigger id="transcription-engine" className="w-56">
+                            <SelectValue placeholder="Select engine">{engineName(uiProvider)}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent align="end">
+                            {LOCAL_ENGINES.map(({ provider, name, about }) => (
+                                <SelectItem key={provider} value={provider}>
+                                    <span className="block">{name}</span>
+                                    <span className="block text-xs text-ink-muted">{about}</span>
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </SettingsRow>
 
-                            {!LOCAL_PROVIDERS.includes(uiProvider) && (
-                                <Select
-                                    value={transcriptModelConfig.model}
-                                    onValueChange={(value) => {
-                                        const model = value as TranscriptModelProps['model'];
-                                        setTranscriptModelConfig({ ...transcriptModelConfig, provider: uiProvider, model });
-                                    }}
-                                >
-                                    <SelectTrigger className='focus:ring-1 focus:ring-blue-500 focus:border-blue-500'>
-                                        <SelectValue placeholder="Select model" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {modelOptions[uiProvider].map((model) => (
-                                            <SelectItem key={model} value={model}>{model}</SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            )}
+                {isEngineInUse && isLocal(uiProvider) && (
+                    <LanguageSelection
+                        selectedLanguage={selectedLanguage}
+                        disabled={isRecording}
+                        provider={transcriptModelConfig.provider}
+                        model={transcriptModelConfig.model}
+                    />
+                )}
 
-                        </div>
-                    </div>
+                {!isLocal(uiProvider) && (
+                    <SettingsRow label="Model" htmlFor="transcription-model">
+                        <Select
+                            value={transcriptModelConfig.model}
+                            onValueChange={(value) => {
+                                const model = value as TranscriptModelProps['model'];
+                                setTranscriptModelConfig({ ...transcriptModelConfig, provider: uiProvider, model });
+                            }}
+                        >
+                            <SelectTrigger id="transcription-model" className="w-56">
+                                <SelectValue placeholder="Select model" />
+                            </SelectTrigger>
+                            <SelectContent align="end">
+                                {modelOptions[uiProvider].map((model) => (
+                                    <SelectItem key={model} value={model}>{model}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </SettingsRow>
+                )}
 
-                    {uiProvider === 'localWhisper' && (
-                        <div className="mt-6">
-                            <ModelManager
-                                selectedModel={transcriptModelConfig.provider === 'localWhisper' ? transcriptModelConfig.model : undefined}
-                                onModelSelect={handleWhisperModelSelect}
-                                autoSave={true}
-                            />
-                        </div>
-                    )}
+                {requiresApiKey && (
+                    <SettingsRow label="API key" htmlFor="transcription-api-key">
+                        <ApiKeyInput
+                            id="transcription-api-key"
+                            value={apiKey || ''}
+                            onChange={setApiKey}
+                            isLocked={isApiKeyLocked}
+                            onLockedChange={setIsApiKeyLocked}
+                        />
+                    </SettingsRow>
+                )}
+            </SettingsGroup>
 
-                    {uiProvider === 'parakeet' && (
-                        <div className="mt-6">
-                            <ParakeetModelManager
-                                selectedModel={transcriptModelConfig.provider === 'parakeet' ? transcriptModelConfig.model : undefined}
-                                onModelSelect={handleParakeetModelSelect}
-                                autoSave={true}
-                            />
-                        </div>
-                    )}
+            {uiProvider === 'localWhisper' && (
+                <ModelManager
+                    selectedModel={transcriptModelConfig.provider === 'localWhisper' ? transcriptModelConfig.model : undefined}
+                    onModelSelect={handleWhisperModelSelect}
+                    autoSave={true}
+                />
+            )}
 
-                    {uiProvider === 'tinyasr' && (
-                        <div className="mt-6">
-                            <TinyAsrModelManager
-                                selectedModel={transcriptModelConfig.provider === 'tinyasr' ? transcriptModelConfig.model : undefined}
-                                onModelSelect={handleTinyAsrModelSelect}
-                                autoSave={true}
-                            />
-                        </div>
-                    )}
+            {uiProvider === 'parakeet' && (
+                <ParakeetModelManager
+                    selectedModel={transcriptModelConfig.provider === 'parakeet' ? transcriptModelConfig.model : undefined}
+                    onModelSelect={handleParakeetModelSelect}
+                    autoSave={true}
+                />
+            )}
 
-
-                    {requiresApiKey && (
-                        <div>
-                            <Label className="block text-sm font-medium text-gray-700 mb-1">
-                                API Key
-                            </Label>
-                            <div className="relative mx-1">
-                                <Input
-                                    type={showApiKey ? "text" : "password"}
-                                    className={`pr-24 focus:ring-1 focus:ring-blue-500 focus:border-blue-500 ${isApiKeyLocked ? 'bg-gray-100 cursor-not-allowed' : ''
-                                        }`}
-                                    value={apiKey || ''}
-                                    onChange={(e) => setApiKey(e.target.value)}
-                                    disabled={isApiKeyLocked}
-                                    onClick={handleInputClick}
-                                    placeholder="Enter your API key"
-                                />
-                                {isApiKeyLocked && (
-                                    <div
-                                        onClick={handleInputClick}
-                                        className="absolute inset-0 flex items-center justify-center bg-gray-100 bg-opacity-50 rounded-md cursor-not-allowed"
-                                    />
-                                )}
-                                <div className="absolute inset-y-0 right-0 pr-1 flex items-center">
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => setIsApiKeyLocked(!isApiKeyLocked)}
-                                        className={`transition-colors duration-200 ${isLockButtonVibrating ? 'animate-vibrate text-red-500' : ''
-                                            }`}
-                                        title={isApiKeyLocked ? "Unlock to edit" : "Lock to prevent editing"}
-                                    >
-                                        {isApiKeyLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => setShowApiKey(!showApiKey)}
-                                    >
-                                        {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                    </Button>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </div>
-        </div >
-    )
+            {uiProvider === 'tinyasr' && (
+                <TinyAsrModelManager
+                    selectedModel={transcriptModelConfig.provider === 'tinyasr' ? transcriptModelConfig.model : undefined}
+                    onModelSelect={handleTinyAsrModelSelect}
+                    autoSave={true}
+                />
+            )}
+        </div>
+    );
 }
-
-
-
-
-
-
-
-

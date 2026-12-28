@@ -19,7 +19,10 @@ interface UsePaginatedTranscriptsReturn {
     hasMore: boolean;
     totalCount: number;
     loadedCount: number;
+    /** The meeting could not be read */
     error: string | null;
+    /** The next page could not be read. The lines before it stay. */
+    loadMoreFailed: boolean;
 
     // Actions
     loadMore: () => Promise<void>;
@@ -52,6 +55,7 @@ export function usePaginatedTranscripts({
     const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [hasMore, setHasMore] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [loadMoreFailed, setLoadMoreFailed] = useState(false);
 
     const offsetRef = useRef(0);
     const activeMeetingIdRef = useRef<string | null>(null);
@@ -76,6 +80,7 @@ export function usePaginatedTranscripts({
         setIsLoadingMore(false);
         setHasMore(false);
         setError(null);
+        setLoadMoreFailed(false);
         offsetRef.current = 0;
     }, []);
 
@@ -142,7 +147,8 @@ export function usePaginatedTranscripts({
         } catch (err) {
             if (!isCurrentRequest(requestId)) return [];
             console.error('Failed to load transcripts:', err);
-            setError('Failed to load transcripts');
+            if (append) setLoadMoreFailed(true);
+            else setError('Failed to load transcripts');
             return [];
         }
     }, [meetingId, isCurrentRequest]);
@@ -162,6 +168,7 @@ export function usePaginatedTranscripts({
         lastLoadTimeRef.current = now;
         isLoadingRef.current = true;
         setIsLoadingMore(true);
+        setLoadMoreFailed(false);
         try {
             await loadTranscriptsAtOffset(requestId, offsetRef.current, true);
         } finally {
@@ -217,6 +224,7 @@ export function usePaginatedTranscripts({
         totalCount,
         loadedCount: transcripts.length,
         error,
+        loadMoreFailed,
         loadMore,
         reset,
         refetch,

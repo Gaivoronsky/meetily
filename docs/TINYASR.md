@@ -22,9 +22,9 @@ Prefer Parakeet when it supports your language. TinyASR is useful when download 
 ## Behavior
 
 - **Settings:** Settings → Transcription → TinyASR. Models are downloaded from a pinned Hugging Face revision and verified with SHA-256 before use. Two small shared files (voice activity and language detection, 5.5 MB together) come with the first model.
-- **Language:** TinyASR recognizes exactly one language at a time. Select one language, or several if the meeting mixes them (for example Russian and English): the `tinylid` model then picks one of the selected languages for every speech segment. *Auto Detect* chooses among all languages of the model. Short or unclear segments keep the language detected before.
+- **Language:** TinyASR recognizes exactly one language at a time. Select one language, or several if the meeting mixes them (for example Russian and English): the `tinylid` model then picks one of the selected languages for every speech segment. *Auto-detect* chooses among all languages of the model. Short or unclear segments keep the language detected before.
 - **Unsupported language:** a recording or import does not start if the selected language is not in the model.
-- **Translation:** TinyASR cannot translate. *Translate to English* transcribes in the spoken language.
+- **Translation:** TinyASR cannot translate. *Auto-detect, translate to English* transcribes in the spoken language.
 - **Confidence:** TinyASR does not report confidence scores.
 
 ## Updates

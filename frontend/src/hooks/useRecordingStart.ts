@@ -54,7 +54,8 @@ export function useRecordingStart(
   const { clearTranscripts, setMeetingTitle } = useTranscripts();
   const { setIsMeetingActive } = useSidebar();
   const { selectedDevices } = useConfig();
-  const { setStatus } = useRecordingState();
+  const { status, setStatus } = useRecordingState();
+  const canStart = status === RecordingStatus.IDLE || status === RecordingStatus.ERROR;
 
   // Generate meeting title with timestamp
   const generateMeetingTitle = useCallback(() => {
@@ -136,10 +137,6 @@ export function useRecordingStart(
           });
           Analytics.trackButtonClick('start_recording_blocked_downloading', 'home_page');
         } else {
-          toast.error('Transcription model not ready', {
-            description: 'Please download a transcription model before recording.',
-            duration: 5000,
-          });
           showModal?.('modelSelector', 'Transcription model setup required');
           Analytics.trackButtonClick('start_recording_blocked_missing', 'home_page');
         }
@@ -212,7 +209,7 @@ export function useRecordingStart(
     const checkAutoStartRecording = async () => {
       if (typeof window !== 'undefined') {
         const shouldAutoStart = sessionStorage.getItem('autoStartRecording');
-        if (shouldAutoStart === 'true' && !isRecording && !isAutoStarting) {
+        if (shouldAutoStart === 'true' && !isRecording && !isAutoStarting && canStart) {
           console.log('Auto-starting recording from navigation...');
           setIsAutoStarting(true);
           sessionStorage.removeItem('autoStartRecording'); // Clear the flag
@@ -228,10 +225,6 @@ export function useRecordingStart(
               });
               Analytics.trackButtonClick('start_recording_blocked_downloading', 'sidebar_auto');
             } else {
-              toast.error('Transcription model not ready', {
-                description: 'Please download a transcription model before recording.',
-                duration: 5000,
-              });
               showModal?.('modelSelector', 'Transcription model setup required');
               Analytics.trackButtonClick('start_recording_blocked_missing', 'sidebar_auto');
             }
@@ -277,9 +270,6 @@ export function useRecordingStart(
               setStatus(RecordingStatus.ERROR, isRuntimeError
                 ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
                 : errorMsg);
-              if (!isRuntimeError) {
-                alert(`Failed to start recording.\n\n${errorMsg}`);
-              }
             }
             Analytics.trackButtonClick('start_recording_error', 'sidebar_auto');
           } finally {
@@ -293,6 +283,7 @@ export function useRecordingStart(
   }, [
     isRecording,
     isAutoStarting,
+    canStart,
     selectedDevices,
     generateMeetingTitle,
     setMeetingTitle,
@@ -308,8 +299,8 @@ export function useRecordingStart(
   // Listen for direct recording trigger from sidebar when already on home page
   useEffect(() => {
     const handleDirectStart = async () => {
-      if (isRecording || isAutoStarting) {
-        console.log('Recording already in progress, ignoring direct start event');
+      if (isRecording || isAutoStarting || !canStart) {
+        console.log('A recording goes on or is being saved, ignoring direct start event');
         return;
       }
 
@@ -327,10 +318,6 @@ export function useRecordingStart(
           });
           Analytics.trackButtonClick('start_recording_blocked_downloading', 'sidebar_direct');
         } else {
-          toast.error('Transcription model not ready', {
-            description: 'Please download a transcription model before recording.',
-            duration: 5000,
-          });
           showModal?.('modelSelector', 'Transcription model setup required');
           Analytics.trackButtonClick('start_recording_blocked_missing', 'sidebar_direct');
         }
@@ -375,9 +362,6 @@ export function useRecordingStart(
           setStatus(RecordingStatus.ERROR, isRuntimeError
             ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
             : errorMsg);
-          if (!isRuntimeError) {
-            alert(`Failed to start recording.\n\n${errorMsg}`);
-          }
         }
         Analytics.trackButtonClick('start_recording_error', 'sidebar_direct');
       } finally {
@@ -393,6 +377,7 @@ export function useRecordingStart(
   }, [
     isRecording,
     isAutoStarting,
+    canStart,
     selectedDevices,
     generateMeetingTitle,
     setMeetingTitle,

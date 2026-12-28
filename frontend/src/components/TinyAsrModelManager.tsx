@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
-import { Trash2 } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
-import { Button } from './ui/button';
+import { errorText } from '@/lib/utils';
+import { ModelList, ModelRow } from './ModelList';
 import { Input } from './ui/input';
 import {
   TinyAsrAPI,
@@ -21,8 +22,6 @@ interface TinyAsrModelManagerProps {
   autoSave?: boolean;
 }
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 export function TinyAsrModelManager({
   selectedModel,
   onModelSelect,
@@ -33,6 +32,7 @@ export function TinyAsrModelManager({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   const setStatus = useCallback((modelName: string, status: TinyAsrModelStatus) => {
     setModels((previous) => previous.map((model) => (
@@ -57,11 +57,9 @@ export function TinyAsrModelManager({
     // Recording refuses to start with a language the pack does not have.
     const languageSupported = supportsLanguage(model.languages, selectedLanguage);
     if (!languageSupported) setSelectedLanguage('auto');
-    toast.success(`Switched to TinyASR: ${model.title}`, {
-      description: languageSupported
-        ? undefined
-        : 'This model does not support your transcription language, so it was set to Auto Detect.',
-    });
+    if (!languageSupported) {
+      toast.info('The language is now Auto-detect', { description: 'This model does not support the one you had chosen.' });
+    }
     onModelSelect?.(model.name);
   };
 
@@ -95,7 +93,7 @@ export function TinyAsrModelManager({
             if (model) void latest.current.selectModel(model);
           }),
           await listen<{ modelName: string; error: string }>('tinyasr-model-download-error', ({ payload }) => {
-            setStatus(payload.modelName, 'Missing');
+            setStatus(payload.modelName, { Error: payload.error });
             toast.error(`Failed to download TinyASR: ${titleOf(payload.modelName)}`, {
               description: payload.error,
               duration: 6000,
@@ -117,7 +115,13 @@ export function TinyAsrModelManager({
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [setStatus]);
+  }, [setStatus, attempt]);
+
+  const retryLoading = () => {
+    setError(null);
+    setLoading(true);
+    setAttempt(attempt + 1);
+  };
 
   const downloadModel = async (model: TinyAsrModelInfo) => {
     setStatus(model.name, { Downloading: { progress: 0 } });
@@ -126,7 +130,7 @@ export function TinyAsrModelManager({
     } catch (err) {
       // The error event has already told the user what went wrong.
       console.error('TinyASR download failed:', err);
-      setStatus(model.name, 'Missing');
+      setStatus(model.name, { Error: errorText(err) });
     }
   };
 
@@ -134,7 +138,6 @@ export function TinyAsrModelManager({
     try {
       await TinyAsrAPI.deleteModel(model.name);
       setStatus(model.name, 'Missing');
-      toast.success(`TinyASR: ${model.title} deleted`);
     } catch (err) {
       toast.error('Failed to delete the model', { description: errorText(err) });
     }
@@ -142,114 +145,41 @@ export function TinyAsrModelManager({
 
   const visibleModels = useMemo(() => filterModels(models, query), [models, query]);
 
-  if (loading) {
-    return <div className="h-40 bg-gray-100 rounded-lg animate-pulse" />;
-  }
-
-  if (error) {
-    return (
-      <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-        <p className="text-sm text-red-800">Failed to load models</p>
-        <p className="text-xs text-red-600 mt-1">{error}</p>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-gray-600">
-        Small models for one group of languages each. Less accurate than Parakeet, but about 20 times smaller.
-      </p>
-      <Input
-        type="search"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        placeholder="Find a language"
-        aria-label="Find a language"
-      />
-      <ul className="border border-gray-200 rounded-lg divide-y divide-gray-200 max-h-96 overflow-y-auto">
-        {visibleModels.map((model) => (
-          <ModelRow
-            key={model.name}
-            model={model}
-            isSelected={model.name === selectedModel}
-            onSelect={() => selectModel(model)}
-            onDownload={() => downloadModel(model)}
-            onCancel={() => TinyAsrAPI.cancelDownload(model.name)}
-            onDelete={() => deleteModel(model)}
+    <ModelList
+      title="TinyASR models"
+      description="About 20 times smaller than Parakeet, but less accurate."
+      action={models.length > 0 && (
+        <div className="relative w-44 shrink-0">
+          <Search aria-hidden="true" className="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-ink-muted" />
+          <Input
+            type="search"
+            className="pl-7"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Find a language"
+            aria-label="Find a language"
           />
-        ))}
-        {visibleModels.length === 0 && (
-          <li className="p-4 text-sm text-gray-500">No TinyASR model for this language</li>
-        )}
-      </ul>
-    </div>
-  );
-}
-
-interface ModelRowProps {
-  model: TinyAsrModelInfo;
-  isSelected: boolean;
-  onSelect: () => void;
-  onDownload: () => void;
-  onCancel: () => void;
-  onDelete: () => void;
-}
-
-function ModelRow({ model, isSelected, onSelect, onDownload, onCancel, onDelete }: ModelRowProps) {
-  const isAvailable = model.status === 'Available';
-  const progress = typeof model.status === 'object' ? model.status.Downloading.progress : null;
-  const isActive = isSelected && isAvailable;
-
-  return (
-    <li className={`p-3 ${isActive ? 'bg-blue-50' : 'bg-white'}`}>
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-gray-900">{model.title}</p>
-          <p className="text-xs text-gray-500">{model.size_mb} MB</p>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {isActive && <span className="text-xs font-medium text-blue-700">In use</span>}
-          {isAvailable && !isSelected && (
-            <>
-              <Button type="button" size="sm" variant="outline" onClick={onSelect}>Use</Button>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={onDelete}
-                title="Delete model to free up space"
-                aria-label={`Delete ${model.title}`}
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            </>
-          )}
-          {progress !== null && (
-            <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
-          )}
-          {model.status === 'Missing' && (
-            <Button type="button" size="sm" variant="blue" onClick={onDownload}>Download</Button>
-          )}
-        </div>
-      </div>
-
-      {progress !== null && (
-        <div className="mt-2 flex items-center gap-2">
-          <div
-            className="h-1.5 flex-1 bg-gray-200 rounded-full overflow-hidden"
-            role="progressbar"
-            aria-valuenow={progress}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label={`Downloading ${model.title}`}
-          >
-            <div className="h-full bg-blue-600 transition-all" style={{ width: `${progress}%` }} />
-          </div>
-          <span className="text-xs text-gray-600 tabular-nums">{progress}%</span>
         </div>
       )}
-    </li>
+      isLoading={loading}
+      error={error}
+      onRetry={retryLoading}
+      empty={query ? 'No TinyASR model for this language' : 'No models found'}
+    >
+      {visibleModels.map((model) => (
+        <ModelRow
+          key={model.name}
+          name={model.title}
+          size={model.size_mb}
+          status={model.status}
+          isSelected={model.name === selectedModel}
+          onSelect={() => selectModel(model)}
+          onDownload={() => downloadModel(model)}
+          onCancel={() => TinyAsrAPI.cancelDownload(model.name)}
+          onDelete={model.name === selectedModel ? undefined : () => deleteModel(model)}
+        />
+      ))}
+    </ModelList>
   );
 }

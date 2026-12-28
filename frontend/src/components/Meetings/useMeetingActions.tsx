@@ -1,0 +1,85 @@
+import React, { useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { invoke } from '@tauri-apps/api/core';
+import { toast } from 'sonner';
+import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
+import { type CurrentMeeting, useSidebar } from '@/components/Sidebar/SidebarProvider';
+import { useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
+import { forgetMeetingCard } from '@/hooks/useMeetingCards';
+import Analytics from '@/lib/analytics';
+import { errorText } from '@/lib/utils';
+import { RenameDialog } from './RenameDialog';
+
+/** Rename and delete a meeting, wherever it is shown. `dialogs` has to be rendered. */
+export function useMeetingActions() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const speakerQueue = useSpeakerQueue();
+  const { currentMeeting, setCurrentMeeting, meetings, setMeetings } = useSidebar();
+  const [renamed, setRenamed] = useState<CurrentMeeting | null>(null);
+  const [deleted, setDeleted] = useState<CurrentMeeting | null>(null);
+  // Apart from the meeting, whose title is still read while the question fades out
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+
+  const rename = async ({ id }: CurrentMeeting, title: string) => {
+    if (!title) {
+      toast.error('Meeting title cannot be empty');
+      return;
+    }
+    try {
+      await invoke('api_save_meeting_title', { meetingId: id, title });
+      setMeetings(meetings.map((meeting) => (meeting.id === id ? { ...meeting, title } : meeting)));
+      if (currentMeeting?.id === id) setCurrentMeeting({ id, title });
+      Analytics.trackButtonClick('edit_meeting_title', 'sidebar');
+      setRenamed(null);
+    } catch (error) {
+      console.error('Failed to update meeting title:', error);
+      toast.error('Failed to update meeting title', { description: errorText(error) });
+    }
+  };
+
+  const remove = async ({ id }: CurrentMeeting) => {
+    try {
+      await invoke('api_delete_meeting', { meetingId: id });
+      speakerQueue?.skip(id);
+      setMeetings(meetings.filter((meeting) => meeting.id !== id));
+      Analytics.trackMeetingDeleted(id);
+      forgetMeetingCard(id);
+      toast.success('Meeting deleted', { description: 'Files in its recording folder were not deleted.' });
+      if (currentMeeting?.id === id) setCurrentMeeting({ id: 'intro-call', title: '+ New Call' });
+      // On this page only the open meeting can be deleted
+      if (pathname === '/meeting-details') router.push('/meetings');
+    } catch (error) {
+      console.error('Failed to delete meeting:', error);
+      toast.error('Failed to delete meeting', { description: errorText(error) });
+    }
+  };
+
+  const startDelete = (meeting: CurrentMeeting) => {
+    setDeleted(meeting);
+    setIsDeleteOpen(true);
+  };
+
+  const dialogs = (
+    <>
+      {renamed && (
+        <RenameDialog
+          title={renamed.title}
+          onSave={(title) => rename(renamed, title)}
+          onClose={() => setRenamed(null)}
+        />
+      )}
+      <ConfirmationModal
+        isOpen={isDeleteOpen}
+        text={`Delete “${deleted?.title}” with its transcript and summary from Meetily? Files in its recording folder, such as the audio and a copy of the transcript, stay on this computer. This action cannot be undone.`}
+        onConfirm={() => {
+          if (deleted) void remove(deleted);
+          setIsDeleteOpen(false);
+        }}
+        onCancel={() => setIsDeleteOpen(false)}
+      />
+    </>
+  );
+
+  return { startRename: setRenamed, startDelete, dialogs };
+}

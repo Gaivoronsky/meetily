@@ -1,9 +1,19 @@
 import { clsx, type ClassValue } from "clsx"
-import { twMerge } from "tailwind-merge"
+import { extendTailwindMerge } from "tailwind-merge"
+
+// The names that tailwind.config.js adds. Without them `text-ctl` counts as a color and removes the real one.
+const twMerge = extendTailwindMerge({
+  extend: {
+    theme: { text: ["2xs", "ctl"], radius: ["card"], shadow: ["glass", "float"] },
+  },
+})
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
+
+/** Tauri rejects with a string, everything else throws an Error */
+export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /**
  * Detects if an error message indicates that Ollama is not installed or not running

@@ -3,10 +3,14 @@ import { useSidebar } from "@/components/Sidebar/SidebarProvider";
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { MeetingSummary, SummaryProcessResponse, Transcript } from "@/types";
 import PageContent from "./page-content";
-import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import Analytics from "@/lib/analytics";
 import { invoke } from "@tauri-apps/api/core";
-import { LoaderIcon } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
+import { BackToMeetings } from "@/components/MeetingDetails/MeetingHeader";
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
 import { useConfig } from "@/contexts/ConfigContext";
 import { useSpeakerJob, useSpeakerQueue } from "@/contexts/SpeakerQueueContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
@@ -21,6 +25,24 @@ interface MeetingDetailsResponse {
   folder_path?: string;
 }
 
+/** The page before a meeting is shown. */
+function EmptyPage({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader className="border-b pl-3" leading={<BackToMeetings />} />
+      <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">{children}</div>
+    </div>
+  );
+}
+
+const LOADING = (
+  <EmptyPage>
+    <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
+      <Loader2 className="size-4 animate-spin" /> Loading the meeting...
+    </p>
+  </EmptyPage>
+);
+
 function MeetingDetailsContent() {
   const searchParams = useSearchParams();
   const meetingId = searchParams.get('id');
@@ -29,7 +51,6 @@ function MeetingDetailsContent() {
   const { isAutoSummary } = useConfig(); // Get auto-summary toggle state
   const speakerQueue = useSpeakerQueue();
   const waitsForSpeakers = useSpeakerJob(meetingId) !== null;
-  const router = useRouter();
   const [meetingDetails, setMeetingDetails] = useState<MeetingDetailsResponse | null>(null);
   const [summaryResponse, setSummaryResponse] = useState<SummaryProcessResponse | null>(null);
   const [meetingSummary, setMeetingSummary] = useState<MeetingSummary | null>(null);
@@ -49,6 +70,7 @@ function MeetingDetailsContent() {
     totalCount,
     loadedCount,
     loadMore,
+    loadMoreFailed,
     refetch,
     error: transcriptError,
   } = usePaginatedTranscripts({ meetingId: meetingId || '' });
@@ -136,14 +158,12 @@ function MeetingDetailsContent() {
 
   // Sync meeting metadata from pagination hook to meeting details state
   useEffect(() => {
-    if (isLoadingTranscripts || !meetingId || meetingId === 'intro-call' || metadata?.id !== meetingId) {
+    if (isLoadingTranscripts || transcriptError || !meetingId || meetingId === 'intro-call' || metadata?.id !== meetingId) {
       // Keep the current view until the selected meeting's first transcript page is ready.
       return;
     }
 
     if (metadata) {
-      console.log('Meeting metadata loaded:', metadata);
-
       // Build meeting details from metadata and paginated transcripts
       setMeetingDetails({
         id: metadata.id,
@@ -157,7 +177,7 @@ function MeetingDetailsContent() {
       // Sync with sidebar context
       setCurrentMeeting({ id: metadata.id, title: metadata.title });
     }
-  }, [metadata, transcripts, meetingId, isLoadingTranscripts, setCurrentMeeting]);
+  }, [metadata, transcripts, meetingId, isLoadingTranscripts, transcriptError, setCurrentMeeting]);
 
   // Handle transcript loading errors
   useEffect(() => {
@@ -265,27 +285,32 @@ function MeetingDetailsContent() {
     checkAutoGen();
   }, [meetingDetails, meetingSummary, summaryResponse, isLoading, hasCheckedAutoGen, setupAutoGeneration, waitsForSpeakers]);
 
-  if (error) {
+  // An open meeting stays, because it can hold unsaved edits: the transcript shows the error itself
+  if (error && !meetingDetails) {
     return (
-      <div className="flex items-center justify-center h-screen">
-        <div className="text-center">
-          <p className="text-red-500 mb-4">{error}</p>
-          <button
-            onClick={() => router.push('/')}
-            className="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600"
-          >
-            Go Back
-          </button>
+      <EmptyPage>
+        <AlertCircle aria-hidden="true" strokeWidth={1.5} className="mb-3 size-8 text-ink-faint" />
+        <p role="alert" className="text-sm font-medium text-ink">{error}</p>
+        <div className="mt-4 flex gap-2">
+          {transcriptError && (
+            <Button
+              onClick={() => {
+                setError(null);
+                void refetch();
+              }}
+            >
+              Try again
+            </Button>
+          )}
+          <Button asChild variant="secondary"><Link href="/meetings">Back to meetings</Link></Button>
         </div>
-      </div>
+      </EmptyPage>
     );
   }
 
   // Show loading spinner while initial data loads
   if (isLoading || !meetingDetails || meetingDetails.id !== meetingId) {
-    return <div className="flex items-center justify-center h-screen">
-      <LoaderIcon className="animate-spin size-6 " />
-    </div>;
+    return LOADING;
   }
 
   return <PageContent
@@ -304,8 +329,11 @@ function MeetingDetailsContent() {
     onRefetchTranscripts={refetch}
     // Pagination props for efficient transcript loading
     segments={segments}
+    isLoadingTranscripts={isLoadingTranscripts}
+    transcriptError={transcriptError}
     hasMore={hasMore}
     isLoadingMore={isLoadingMore}
+    loadMoreFailed={loadMoreFailed}
     totalCount={totalCount}
     loadedCount={loadedCount}
     onLoadMore={loadMore}
@@ -314,11 +342,7 @@ function MeetingDetailsContent() {
 
 export default function MeetingDetails() {
   return (
-    <Suspense fallback={
-      <div className="flex items-center justify-center h-screen">
-        <LoaderIcon className="animate-spin size-6" />
-      </div>
-    }>
+    <Suspense fallback={LOADING}>
       <MeetingDetailsContent />
     </Suspense>
   );

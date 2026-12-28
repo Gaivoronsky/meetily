@@ -5,7 +5,9 @@ import { invoke } from '@tauri-apps/api/core';
 export type TinyAsrModelStatus =
   | 'Available'
   | 'Missing'
-  | { Downloading: { progress: number } };
+  | { Downloading: { progress: number } }
+  // Set by the model list: the backend forgets a failed download
+  | { Error: string };
 
 export interface TinyAsrModelInfo {
   name: string;
@@ -28,9 +30,9 @@ export interface LanguageOption {
   name: string;
 }
 
-const AUTO_DETECT: LanguageOption = { code: 'auto', name: 'Auto Detect (Original Language)' };
+const AUTO_DETECT: LanguageOption = { code: 'auto', name: 'Auto-detect' };
 
-const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
+export const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 
 /** TinyASR packs know a few languages and cannot translate, so only those are offered. */
 export function tinyAsrLanguageOptions(languages: string[]): LanguageOption[] {

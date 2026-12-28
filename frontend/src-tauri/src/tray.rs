@@ -44,8 +44,9 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
         "open_window" => focus_main_window(app),
         "settings" => {
             focus_main_window(app);
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.eval("window.location.assign('/settings')");
+            // Not a page load: that would lose the frontend state, such as waiting speaker jobs.
+            if let Err(e) = app.emit("open-settings", ()) {
+                log::error!("Tray: Failed to open the settings: {}", e);
             }
         }
         "quit" => app.exit(0),
@@ -66,6 +67,11 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
             // Not a page load: that would lose the frontend state, such as waiting speaker jobs.
             if let Err(e) = app_clone.emit("start-recording-requested", ()) {
                 log::error!("Tray toggle: Failed to request a recording: {}", e);
+            }
+            // The interface can refuse, for example without a model. Then nothing else changes the menu.
+            tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+            if !crate::is_recording().await {
+                update_tray_menu_async(&app_clone).await;
             }
         }
     });
@@ -109,6 +115,12 @@ fn resume_recording_handler<R: Runtime>(app: &AppHandle<R>) {
 fn stop_recording_handler<R: Runtime>(app: &AppHandle<R>) {
     focus_main_window(app);
     stop_recording(app);
+}
+
+/// Stop and save the recording from any page. The page is told by `recording-stop-complete`.
+#[tauri::command]
+pub fn stop_recording_from_any_page<R: Runtime>(app: AppHandle<R>) {
+    stop_recording(&app);
 }
 
 /// Stop and save the recording without opening the main window.

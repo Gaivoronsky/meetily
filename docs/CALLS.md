@@ -4,8 +4,8 @@ Meetily can stay in the background and offer to record when a call starts. It wo
 
 ## Use
 
-1. Open **Settings > Recordings** and turn on **Offer to Record Calls**. It is off by default.
-2. Turn on **Open Meetily at Login** if Meetily should always be ready. It starts without a window, with an icon in the menu bar.
+1. Open **Settings > Recording** and turn on **Offer to record calls**. It is off by default.
+2. Turn on **Open Meetily at login** if Meetily should always be ready. It starts without a window, with an icon in the menu bar.
 
 When a call starts, a card appears in the corner of the screen, also over a full-screen call:
 

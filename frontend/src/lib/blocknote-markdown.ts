@@ -37,3 +37,8 @@ export async function blocksToMarkdownSafely(
     };
   }
 }
+
+/** Models write the title of a section as a line of bold text. In the editor it becomes a heading. */
+export function boldLinesToHeadings(markdown: string): string {
+  return markdown.replace(/^\*\*([^*\n]+)\*\*[ \t]*$/gm, '## $1');
+}

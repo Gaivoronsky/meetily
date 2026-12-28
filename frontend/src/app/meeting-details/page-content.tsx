@@ -1,17 +1,21 @@
 "use client";
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { motion } from 'framer-motion';
-import { MeetingSummary, SummaryProcessResponse } from '@/types';
-import { useSidebar } from '@/components/Sidebar/SidebarProvider';
+import { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Copy, PanelRight } from 'lucide-react';
+import { MeetingSummary, SummaryProcessResponse, TranscriptSegmentData } from '@/types';
+import { Button } from '@/components/ui/button';
 import Analytics from '@/lib/analytics';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
+import { MeetingActions } from '@/components/MeetingDetails/MeetingActions';
+import { MeetingHeader } from '@/components/MeetingDetails/MeetingHeader';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
+import { SummaryToolbar } from '@/components/MeetingDetails/SummaryToolbar';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
 import { ChatPanel } from '@/components/MeetingDetails/ChatPanel';
 import { CLAUDE_CODE_MODELS } from '@/components/ClaudeCodeStatus';
 import { MeetingDetailsSplitView, type MeetingDetailsTab } from '@/components/MeetingDetails/MeetingDetailsSplitView';
 import { ModelConfig } from '@/components/ModelSettingsModal';
+import { hasVisibleSummaryContent } from '@/lib/summary-content';
 
 // Custom hooks
 import { useMeetingData } from '@/hooks/meeting-details/useMeetingData';
@@ -19,7 +23,12 @@ import { useSummaryGeneration } from '@/hooks/meeting-details/useSummaryGenerati
 import { useTemplates } from '@/hooks/meeting-details/useTemplates';
 import { useCopyOperations } from '@/hooks/meeting-details/useCopyOperations';
 import { useMeetingOperations } from '@/hooks/meeting-details/useMeetingOperations';
+import { useMeetingSpeakers } from '@/hooks/useMeetingSpeakers';
 import { useConfig } from '@/contexts/ConfigContext';
+
+/** A narrower page shows the transcript as a tab. The sidebar is not a part of the page. */
+const WIDE_PAGE = 760;
+const TRANSCRIPT_OPEN_KEY = 'meetily.meetingDetails.transcriptOpen';
 
 export default function PageContent({
   meeting,
@@ -31,8 +40,11 @@ export default function PageContent({
   onRefetchTranscripts,
   // Pagination props for efficient transcript loading
   segments,
+  isLoadingTranscripts,
+  transcriptError,
   hasMore,
   isLoadingMore,
+  loadMoreFailed,
   totalCount,
   loadedCount,
   onLoadMore,
@@ -43,34 +55,41 @@ export default function PageContent({
   shouldAutoGenerate?: boolean;
   onAutoGenerateComplete?: () => void;
   onMeetingUpdated?: () => Promise<void>;
-  onRefetchTranscripts?: () => Promise<void>;
+  onRefetchTranscripts: () => Promise<void>;
   // Pagination props
-  segments?: any[];
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
-  totalCount?: number;
-  loadedCount?: number;
-  onLoadMore?: () => void;
+  segments: TranscriptSegmentData[];
+  isLoadingTranscripts: boolean;
+  transcriptError: string | null;
+  hasMore: boolean;
+  isLoadingMore: boolean;
+  loadMoreFailed: boolean;
+  totalCount: number;
+  loadedCount: number;
+  onLoadMore: () => void;
 }) {
-  console.log('📄 PAGE CONTENT: Initializing with data:', {
-    meetingId: meeting.id,
-    summaryDataKeys: summaryData ? Object.keys(summaryData) : null,
-    transcriptsCount: meeting.transcripts?.length
-  });
-
   // State
   const [customPrompt, setCustomPrompt] = useState<string>('');
-  const isRecording = false;
   const [activeTab, setActiveTab] = useState<MeetingDetailsTab>('transcript');
+  const [isTranscriptOpen, setIsTranscriptOpen] = useState(() => localStorage.getItem(TRANSCRIPT_OPEN_KEY) !== 'false');
 
-  // Ref to store the modal open function from SummaryGeneratorButtonGroup
+  // Ref to store the modal open function from SummaryToolbar
   const openModelSettingsRef = useRef<(() => void) | null>(null);
   const autoSwitchedSummaryMeetingIdsRef = useRef(new Set<string>());
   const manuallySelectedTabMeetingIdsRef = useRef(new Set<string>());
   const autoGenerationStartedMeetingIdRef = useRef<string | null>(null);
 
-  // Sidebar context
-  const { serverAddress } = useSidebar();
+  const pageRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const isWide = width >= WIDE_PAGE;
+  useLayoutEffect(() => {
+    const page = pageRef.current;
+    if (!page) return;
+    const measure = () => setWidth(page.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, []);
 
   // Get model config from ConfigContext
   const { modelConfig, setModelConfig, isModelConfigLoading } = useConfig();
@@ -85,22 +104,17 @@ export default function PageContent({
   // Custom hooks
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
   const templates = useTemplates();
+  const { speakers, rename, merge } = useMeetingSpeakers(meeting.id, segments, onRefetchTranscripts);
 
   // Callback to register the modal open function
-  const handleRegisterModalOpen = (openFn: () => void) => {
-    console.log('📝 Registering modal open function in PageContent');
+  const handleRegisterModalOpen = useCallback((openFn: () => void) => {
     openModelSettingsRef.current = openFn;
-  };
+  }, []);
 
   // Callback to trigger modal open (called from error handler)
-  const handleOpenModelSettings = () => {
-    console.log('🔔 Opening model settings from PageContent');
-    if (openModelSettingsRef.current) {
-      openModelSettingsRef.current();
-    } else {
-      console.warn('⚠️ Modal open function not yet registered');
-    }
-  };
+  const handleOpenModelSettings = useCallback(() => {
+    openModelSettingsRef.current?.();
+  }, []);
 
   // Save model config to backend database and sync via event
   const handleSaveModelConfig = async (config?: ModelConfig) => {
@@ -137,6 +151,8 @@ export default function PageContent({
     updateMeetingTitle: meetingData.updateMeetingTitle,
     setAiSummary: meetingData.setAiSummary,
     onOpenModelSettings: handleOpenModelSettings,
+    // A wide page shows the transcript next to it
+    isSummaryShown: isWide ? activeTab !== 'chat' : activeTab === 'summary',
   });
 
   const copyOperations = useCopyOperations({
@@ -195,83 +211,152 @@ export default function PageContent({
     onAutoGenerateComplete,
   ]);
 
+  const { summaryStatus, summaryError } = summaryGeneration;
+  const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
+  const hasSummary = hasVisibleSummaryContent(meetingData.aiSummary);
+  const hasTranscript = meetingData.transcripts.length > 0;
+  const isClaude = summaryModelConfig.provider === 'claude-code';
+
+  const generateSummary = () => {
+    Analytics.trackButtonClick('generate_summary', 'meeting_details');
+    void summaryGeneration.handleGenerateSummary(customPrompt);
+  };
+
+  const copyTranscript = () => {
+    Analytics.trackButtonClick('copy_transcript', 'meeting_details');
+    void copyOperations.handleCopyTranscript();
+  };
+
+  const toggleTranscript = () => {
+    localStorage.setItem(TRANSCRIPT_OPEN_KEY, String(!isTranscriptOpen));
+    setIsTranscriptOpen(!isTranscriptOpen);
+  };
+  const toggleTitle = isTranscriptOpen ? 'Hide transcript' : 'Show transcript';
+
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: 'easeOut' }}
-      className="flex flex-col h-screen min-w-0 bg-gray-50"
-    >
-      <div className="flex flex-1 min-w-0 overflow-hidden">
-        <MeetingDetailsSplitView
-          activeTab={activeTab}
-          onTabChange={(tab) => {
-            manuallySelectedTabMeetingIdsRef.current.add(meeting.id);
-            setActiveTab(tab);
-          }}
-          transcript={
-            <TranscriptPanel
-              transcripts={meetingData.transcripts}
-              customPrompt={customPrompt}
-              onPromptChange={setCustomPrompt}
-              onCopyTranscript={copyOperations.handleCopyTranscript}
-              onOpenMeetingFolder={meetingOperations.handleOpenMeetingFolder}
-              isRecording={isRecording}
-              disableAutoScroll={true}
-              usePagination={true}
-              segments={segments}
-              hasMore={hasMore}
-              isLoadingMore={isLoadingMore}
-              totalCount={totalCount}
-              loadedCount={loadedCount}
-              onLoadMore={onLoadMore}
-              meetingId={meeting.id}
-              meetingFolderPath={meeting.folder_path}
-              onRefetchTranscripts={onRefetchTranscripts}
-            />
-          }
-          chat={
-            <ChatPanel
-              meetingId={meeting.id}
-              defaultModel={modelConfig.provider === 'claude-code' ? modelConfig.model : CLAUDE_CODE_MODELS[0]}
-              isOpen={activeTab === 'chat'}
-            />
-          }
-          summary={
-            <SummaryPanel
-              meeting={meeting}
-              meetingTitle={meetingData.meetingTitle}
-              summaryRef={meetingData.blockNoteSummaryRef}
-              isSaving={meetingData.isSaving}
-              isSummaryDirty={meetingData.isSummaryDirty}
-              onSaveAll={meetingData.saveAllChanges}
-              onCopySummary={copyOperations.handleCopySummary}
-              aiSummary={meetingData.aiSummary}
-              summaryStatus={summaryGeneration.summaryStatus}
-              transcripts={meetingData.transcripts}
-              modelConfig={modelConfig}
-              setModelConfig={setModelConfig}
-              claudeModel={claudeModel}
-              onClaudeModelChange={setClaudeModel}
-              onSaveModelConfig={handleSaveModelConfig}
-              onGenerateSummary={summaryGeneration.handleGenerateSummary}
-              onStopGeneration={summaryGeneration.handleStopGeneration}
-              customPrompt={customPrompt}
-              onSaveSummary={meetingData.handleSaveSummary}
-              onSummaryChange={meetingData.handleSummaryChange}
-              onDirtyChange={meetingData.setIsSummaryDirty}
-              summaryError={summaryGeneration.summaryError}
-              onRegenerateSummary={summaryGeneration.handleRegenerateSummary}
-              getSummaryStatusMessage={summaryGeneration.getSummaryStatusMessage}
-              availableTemplates={templates.availableTemplates}
-              selectedTemplate={templates.selectedTemplate}
-              onTemplateSelect={templates.handleTemplateSelection}
-              isModelConfigLoading={isModelConfigLoading}
-              onOpenModelSettings={handleRegisterModalOpen}
-            />
-          }
+    <div ref={pageRef} className="flex h-full min-w-0 flex-col">
+      <MeetingHeader
+        meeting={meeting}
+        title={meetingData.meetingTitle}
+        onRename={meetingData.renameMeeting}
+        speakers={speakers}
+      >
+        <MeetingActions
+          meetingId={meeting.id}
+          title={meetingData.meetingTitle}
+          folderPath={meeting.folder_path}
+          hasTranscript={totalCount > 0}
+          onCopyTranscript={copyTranscript}
+          onOpenFolder={meetingOperations.handleOpenMeetingFolder}
+          onRefetchTranscripts={onRefetchTranscripts}
         />
-      </div>
-    </motion.div>
+        {isWide && (
+          <Button
+            variant="glass"
+            size="icon"
+            title={toggleTitle}
+            aria-label={toggleTitle}
+            onClick={toggleTranscript}
+          >
+            <PanelRight />
+          </Button>
+        )}
+      </MeetingHeader>
+
+      <MeetingDetailsSplitView
+        width={width}
+        isWide={isWide}
+        isTranscriptOpen={isTranscriptOpen}
+        activeTab={activeTab}
+        onTabChange={(tab) => {
+          manuallySelectedTabMeetingIdsRef.current.add(meeting.id);
+          setActiveTab(tab);
+        }}
+        summaryToolbar={
+          <SummaryToolbar
+            meetingId={meeting.id}
+            hasTranscript={hasTranscript}
+            hasSummary={hasSummary}
+            isGenerating={isGenerating}
+            isClaude={isClaude}
+            onGenerate={generateSummary}
+            onStop={summaryGeneration.handleStopGeneration}
+            context={customPrompt}
+            onContextChange={setCustomPrompt}
+            templates={templates.availableTemplates}
+            selectedTemplate={templates.selectedTemplate}
+            onTemplateSelect={templates.handleTemplateSelection}
+            modelConfig={modelConfig}
+            setModelConfig={setModelConfig}
+            onSaveModelConfig={handleSaveModelConfig}
+            isModelConfigLoading={isModelConfigLoading}
+            claudeModel={claudeModel}
+            onClaudeModelChange={setClaudeModel}
+            onOpenModelSettings={handleRegisterModalOpen}
+            isDirty={meetingData.isSummaryDirty}
+            isSaving={meetingData.isSaving}
+            onSave={meetingData.saveAllChanges}
+            onCopy={copyOperations.handleCopySummary}
+          />
+        }
+        summary={
+          <SummaryPanel
+            summary={meetingData.aiSummary}
+            summaryVersion={meetingData.summaryVersion}
+            summaryRef={meetingData.blockNoteSummaryRef}
+            hasSummary={hasSummary}
+            hasTranscript={hasTranscript}
+            hasModel={modelConfig.provider !== null && modelConfig.model !== null}
+            isModelLoading={isModelConfigLoading}
+            isGenerating={isGenerating}
+            isClaude={isClaude}
+            error={summaryError}
+            context={customPrompt}
+            onContextChange={setCustomPrompt}
+            onGenerate={generateSummary}
+            onSave={meetingData.handleSaveSummary}
+            onChange={meetingData.handleSummaryChange}
+            onDirtyChange={meetingData.setIsSummaryDirty}
+          />
+        }
+        chat={
+          <ChatPanel
+            meetingId={meeting.id}
+            defaultModel={modelConfig.provider === 'claude-code' ? modelConfig.model : CLAUDE_CODE_MODELS[0]}
+            isOpen={activeTab === 'chat'}
+          />
+        }
+        transcriptToolbar={
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Copy transcript"
+            aria-label="Copy transcript"
+            disabled={totalCount === 0}
+            onClick={copyTranscript}
+          >
+            <Copy />
+          </Button>
+        }
+        transcript={
+          <TranscriptPanel
+            meetingId={meeting.id}
+            segments={segments}
+            speakers={speakers}
+            onRenameSpeaker={rename}
+            onMergeSpeakers={merge}
+            isLoading={isLoadingTranscripts}
+            error={transcriptError}
+            onRetry={onRefetchTranscripts}
+            hasMore={hasMore}
+            isLoadingMore={isLoadingMore}
+            loadMoreFailed={loadMoreFailed}
+            totalCount={totalCount}
+            loadedCount={loadedCount}
+            onLoadMore={onLoadMore}
+          />
+        }
+      />
+    </div>
   );
 }

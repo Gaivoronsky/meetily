@@ -3,16 +3,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { type MeetingSpeaker, speakerColor, speakerName } from '@/lib/speakers';
+import { formatDuration } from '@/lib/time';
 
 interface SpeakerBarProps {
   speakers: MeetingSpeaker[];
   onRename: (key: string, name: string) => Promise<void>;
   onMerge: (fromKey: string, intoKey: string) => Promise<void>;
-}
-
-function formatDuration(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${Math.floor(seconds % 60).toString().padStart(2, '0')}`;
 }
 
 /** The speakers of a meeting. Selecting one lets the user name it or merge it with another. */
@@ -21,7 +17,7 @@ export function SpeakerBar({ speakers, onRename, onMerge }: SpeakerBarProps) {
   if (speakers.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap gap-1 px-3 py-2 max-h-24 overflow-y-auto border-b border-gray-200" aria-label="Speakers">
+    <div role="group" aria-label="Speakers" className="flex max-h-28 shrink-0 flex-wrap gap-1.5 overflow-y-auto px-5 pb-1 pt-0.5">
       {speakers.map((speaker) => (
         <Popover
           key={speaker.key}
@@ -31,15 +27,14 @@ export function SpeakerBar({ speakers, onRename, onMerge }: SpeakerBarProps) {
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="flex items-center gap-1 px-1.5 py-0.5 text-xs rounded-full border border-gray-200 hover:bg-gray-50"
-              title="Rename or merge"
+              className="flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-xs hover:brightness-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              style={{ backgroundColor: `color-mix(in srgb, ${speakerColor(speaker.key)} 14%, transparent)` }}
+              title={`${speakerName(speaker.key, speakers)}: rename or merge`}
             >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: speakerColor(speaker.key) }}
-              />
-              <span className="font-medium text-gray-800">{speakerName(speaker.key, speakers)}</span>
-              <span className="text-gray-400 tabular-nums">{formatDuration(speaker.seconds)}</span>
+              <span className="truncate font-semibold" style={{ color: speakerColor(speaker.key) }}>
+                {speakerName(speaker.key, speakers)}
+              </span>
+              <span className="tabular-nums text-ink-muted">{formatDuration(speaker.seconds)}</span>
             </button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-64 space-y-3">
@@ -90,11 +85,11 @@ export function SpeakerEditor({ speaker, speakers, onRename, onMerge }: SpeakerE
           aria-label="Speaker name"
           maxLength={80}
         />
-        <Button type="submit" size="sm" variant="blue">Save</Button>
+        <Button type="submit">Save</Button>
       </form>
       {others.length > 0 && (
         <div className="space-y-1">
-          <p className="text-xs text-gray-500">Same person as:</p>
+          <p className="text-xs text-ink-muted">Same person as:</p>
           <div className="flex flex-wrap gap-1">
             {others.map(({ key }) => (
               <Button key={key} type="button" size="sm" variant="outline" onClick={() => void onMerge(key)}>

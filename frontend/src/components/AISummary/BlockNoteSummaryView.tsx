@@ -1,13 +1,13 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, forwardRef, useImperativeHandle } from 'react';
+import React, { useState, useEffect, useCallback, useRef, forwardRef, useImperativeHandle } from 'react';
 import dynamic from 'next/dynamic';
 import { Summary, SummaryDataResponse, SummaryFormat, BlockNoteBlock } from '@/types';
 import { AISummary } from './index';
 import { Block } from '@blocknote/core';
 import { useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/shadcn';
-import { blocksToMarkdownSafely } from '@/lib/blocknote-markdown';
+import { blocksToMarkdownSafely, boldLinesToHeadings } from '@/lib/blocknote-markdown';
 import "@blocknote/shadcn/style.css";
 
 // Dynamically import BlockNote Editor to avoid SSR issues
@@ -15,16 +15,10 @@ const Editor = dynamic(() => import('../BlockNoteEditor/Editor'), { ssr: false }
 
 interface BlockNoteSummaryViewProps {
   summaryData: SummaryDataResponse | Summary | null;
+  /** False while another summary is being written */
+  editable?: boolean;
   onSave?: (data: { markdown?: string; summary_json?: BlockNoteBlock[] }) => Promise<void>;
   onSummaryChange?: (summary: Summary) => void;
-  status?: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
-  error?: string | null;
-  onRegenerateSummary?: () => void;
-  meeting?: {
-    id: string;
-    title: string;
-    created_at: string;
-  };
   onDirtyChange?: (isDirty: boolean) => void;
 }
 
@@ -36,54 +30,60 @@ export interface BlockNoteSummaryViewRef {
 
 // Format detection helper
 function detectSummaryFormat(data: any): { format: SummaryFormat; data: any } {
-  if (!data) {
-    return { format: 'legacy', data: null };
-  }
-
   // Priority 1: BlockNote format (has summary_json)
-  if (data.summary_json && Array.isArray(data.summary_json)) {
-    console.log('✅ FORMAT: BLOCKNOTE (summary_json exists)');
+  if (Array.isArray(data?.summary_json)) {
     return { format: 'blocknote', data };
   }
-
   // Priority 2: Markdown format
-  if (data.markdown && typeof data.markdown === 'string') {
-    console.log('✅ FORMAT: MARKDOWN (will parse to BlockNote)');
+  if (data?.markdown && typeof data.markdown === 'string') {
     return { format: 'markdown', data };
   }
+  // Sections of old versions
+  return { format: 'legacy', data };
+}
 
-  // Priority 3: Legacy JSON
-  const hasLegacyStructure = data.MeetingName || Object.keys(data).some(key =>
-    typeof data[key] === 'object' && data[key]?.title && data[key]?.blocks
+const CONTROL_KEYS = ['Shift', 'Control', 'Alt', 'Meta', 'Escape'];
+
+/**
+ * Tab moves on through the page until somebody really edits the summary. The editor takes every Tab
+ * to indent, which would change the text of everyone who only passes by.
+ */
+function PassTabs({ children }: { children: React.ReactNode }) {
+  const isEditing = useRef(false);
+  return (
+    <div
+      onPointerDownCapture={() => { isEditing.current = true; }}
+      onBlurCapture={() => { isEditing.current = false; }}
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Tab') {
+          if (!isEditing.current) event.stopPropagation();
+        } else if (!CONTROL_KEYS.includes(event.key)) {
+          isEditing.current = true;
+        }
+      }}
+    >
+      {children}
+    </div>
   );
-
-  if (hasLegacyStructure) {
-    console.log('✅ FORMAT: LEGACY (custom JSON)');
-    return { format: 'legacy', data };
-  }
-
-  return { format: 'legacy', data: null };
 }
 
 export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNoteSummaryViewProps>(({
   summaryData,
+  editable = true,
   onSave,
   onSummaryChange,
-  status = 'idle',
-  error = null,
-  onRegenerateSummary,
-  meeting,
   onDirtyChange
 }, ref) => {
   const { format, data } = detectSummaryFormat(summaryData);
   const [isDirty, setIsDirty] = useState(false);
   const [currentBlocks, setCurrentBlocks] = useState<Block[]>([]);
-  const [isSaving, setIsSaving] = useState(false);
   const isContentLoaded = useRef(false);
+  const editCount = useRef(0);
 
   // Create BlockNote editor for markdown parsing
   const editor = useCreateBlockNote({
-    initialContent: undefined
+    initialContent: undefined,
+    domAttributes: { editor: { 'aria-label': 'Summary' } },
   });
 
   // Parse markdown to blocks when format is markdown
@@ -91,17 +91,15 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
     if (format === 'markdown' && data?.markdown && editor) {
       const loadMarkdown = async () => {
         try {
-          console.log('📝 Parsing markdown to BlockNote blocks...');
-          const blocks = await editor.tryParseMarkdownToBlocks(data.markdown);
+          const blocks = await editor.tryParseMarkdownToBlocks(boldLinesToHeadings(data.markdown));
           editor.replaceBlocks(editor.document, blocks);
-          console.log('✅ Markdown parsed successfully');
 
           // Delay to ensure editor has finished rendering before allowing onChange
           setTimeout(() => {
             isContentLoaded.current = true;
           }, 100);
         } catch (err) {
-          console.error('❌ Failed to parse markdown:', err);
+          console.error('Failed to parse the summary:', err);
         }
       };
       loadMarkdown();
@@ -121,6 +119,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
   const handleEditorChange = useCallback((blocks: Block[]) => {
     // Only set dirty flag if content has finished loading
     if (isContentLoaded.current) {
+      editCount.current += 1;
       setCurrentBlocks(blocks);
       setIsDirty(true);
     }
@@ -135,33 +134,24 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
 
   const handleSave = useCallback(async () => {
     if (!onSave || !isDirty) return;
+    const savedEdits = editCount.current;
 
-    setIsSaving(true);
-    try {
-      console.log('💾 Saving BlockNote content...');
+    // Generate markdown from current blocks; preserve BlockNote JSON even if markdown conversion fails.
+    const markdownResult = await blocksToMarkdownSafely(editor, currentBlocks, {
+      source: 'BlockNoteSummaryView.handleSave',
+    });
 
-      // Generate markdown from current blocks; preserve BlockNote JSON even if markdown conversion fails.
-      const markdownResult = await blocksToMarkdownSafely(editor, currentBlocks, {
-        source: 'BlockNoteSummaryView.handleSave',
-      });
+    const saveData: { markdown?: string; summary_json?: BlockNoteBlock[] } = {
+      summary_json: currentBlocks as unknown as BlockNoteBlock[]
+    };
 
-      const saveData: { markdown?: string; summary_json?: BlockNoteBlock[] } = {
-        summary_json: currentBlocks as unknown as BlockNoteBlock[]
-      };
-
-      if (markdownResult.markdown !== undefined) {
-        saveData.markdown = markdownResult.markdown;
-      }
-
-      await onSave(saveData);
-      setIsDirty(false);
-      console.log('✅ Save successful');
-    } catch (error) {
-      console.error('❌ Save failed:', error);
-      throw error;
-    } finally {
-      setIsSaving(false);
+    if (markdownResult.markdown !== undefined) {
+      saveData.markdown = markdownResult.markdown;
     }
+
+    await onSave(saveData);
+    // What was typed meanwhile is not saved yet
+    if (editCount.current === savedEdits) setIsDirty(false);
   }, [onSave, isDirty, currentBlocks, editor]);
 
   // Expose methods to parent via ref
@@ -169,24 +159,17 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
     saveSummary: handleSave,
     getMarkdown: async () => {
       try {
-        console.log('🔍 getMarkdown called, format:', format);
-        console.log('🔍 currentBlocks length:', currentBlocks.length);
-        console.log('🔍 data:', data);
-
         // For markdown format - use the main editor
         if (format === 'markdown' && editor) {
-          console.log('📝 Using markdown editor, blocks:', editor.document.length);
           const markdownResult = await blocksToMarkdownSafely(editor, editor.document, {
             source: 'BlockNoteSummaryView.getMarkdown.markdown',
             fallbackMarkdown: data?.markdown,
           });
-          console.log('📝 Generated markdown length:', markdownResult.markdown?.length || 0);
           return markdownResult.markdown || '';
         }
 
         // For blocknote format - use currentBlocks state
         if (format === 'blocknote') {
-          console.log('📝 BlockNote format, currentBlocks:', currentBlocks.length);
           const blocks = currentBlocks.length > 0
             ? currentBlocks
             : (data?.summary_json as unknown as Block[] | undefined) || [];
@@ -196,83 +179,52 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
               source: 'BlockNoteSummaryView.getMarkdown.blocknote',
               fallbackMarkdown: data?.markdown,
             });
-            console.log('📝 Generated markdown from blocks, length:', markdownResult.markdown?.length || 0);
             return markdownResult.markdown || '';
           }
           // Fallback: if we have the original data with markdown
           if (data?.markdown) {
-            console.log('📝 Using fallback markdown from data');
             return data.markdown;
           }
         }
 
         // For legacy format - return empty (handled by parent)
-        console.warn('⚠️ Cannot generate markdown for legacy format, returning empty');
         return '';
       } catch (err) {
-        console.error('❌ Failed to generate markdown:', err);
+        console.error('Failed to generate markdown:', err);
         return '';
       }
     },
     isDirty
   }), [handleSave, isDirty, editor, format, currentBlocks, data]);
 
-  // Render legacy format
   if (format === 'legacy') {
-    console.log('🎨 Rendering LEGACY format');
     return (
-      <AISummary
-        summary={summaryData as Summary}
-        status={status}
-        error={error}
-        onSummaryChange={onSummaryChange || (() => { })}
-        onRegenerateSummary={onRegenerateSummary || (() => { })}
-        meeting={meeting}
-      />
+      <fieldset disabled={!editable} className="min-w-0">
+        <AISummary summary={summaryData as Summary} onSummaryChange={onSummaryChange || (() => { })} />
+      </fieldset>
     );
   }
 
   // Render BlockNote format (has summary_json)
   if (format === 'blocknote') {
-    console.log('🎨 Rendering BLOCKNOTE format (direct)');
-    return (
-      <div className="flex flex-col w-full">
-        <div className="w-full">
-          <Editor
-            initialContent={data.summary_json}
-            onChange={(blocks) => {
-              console.log('📝 Editor blocks changed:', blocks.length);
-              handleEditorChange(blocks);
-            }}
-            editable={true}
-          />
-        </div>
-      </div>
-    );
+    return <PassTabs><Editor initialContent={data.summary_json} onChange={handleEditorChange} editable={editable} /></PassTabs>;
   }
 
   // Render Markdown format (parse and display in BlockNote)
-  if (format === 'markdown') {
-    console.log('🎨 Rendering MARKDOWN format (parsed to BlockNote)');
-    return (
-      <div className="flex flex-col w-full">
-        <div className="w-full">
-          <BlockNoteView
-            editor={editor}
-            editable={true}
-            onChange={() => {
-              if (isContentLoaded.current) {
-                handleEditorChange(editor.document);
-              }
-            }}
-            theme="light"
-          />
-        </div>
-      </div>
-    );
-  }
-
-  return null;
+  return (
+    <PassTabs>
+      <BlockNoteView
+        editor={editor}
+        editable={editable}
+        onChange={() => {
+          if (isContentLoaded.current) {
+            handleEditorChange(editor.document);
+          }
+        }}
+        theme="dark"
+      />
+    </PassTabs>
+  );
 });
 
 BlockNoteSummaryView.displayName = 'BlockNoteSummaryView';

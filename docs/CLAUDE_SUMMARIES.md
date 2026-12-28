@@ -1,16 +1,16 @@
 # Claude in Meetily
 
-Meetily can write summaries and answer questions about a meeting with the [Claude Code](https://claude.com/claude-code) that is installed on your computer, using your own Claude account. No API key is needed. Every request that uses a summary model goes the same way: new summaries, regenerated ones, templates, and the context that you add below the transcript.
+Meetily can write summaries and answer questions about a meeting with the [Claude Code](https://claude.com/claude-code) that is installed on your computer, using your own Claude account. No API key is needed. Every request that uses a summary model goes the same way: new summaries, regenerated ones, templates, and the context that you add on the summary page.
 
 ## Use
 
 1. Install Claude Code, run `claude` in a terminal and sign in.
-2. In Meetily, open **Settings > Claude** and select **Use for Summaries**. Next to it you can choose the default model: Opus, Sonnet, Haiku or Fable, always the latest of that family. **Settings > Summary** changes the same setting.
-3. Open a meeting and select **Generate Summary**. The result is saved with the meeting.
+2. In Meetily, open **Settings > Claude** and select **Use for summaries**. Next to it you can choose the default model: Opus, Sonnet, Haiku or Fable, always the latest of that family. **Settings > Summary** changes the same setting.
+3. Open a meeting and select **Generate summary**. The result is saved with the meeting.
 
-To use another model once, select **AI Model** (the gear) in the meeting. The choice applies to the summaries of that meeting until you leave it, and the default stays. It also works if the default is not Claude.
+To use another model once, select the model above the summary. The choice applies to the summaries of that meeting until you leave it, and the default stays. It also works if the default is not Claude.
 
-On a new installation the setup screen offers Claude if Claude Code is installed. Claude stays off, and no transcript is sent, until you select **Use for Summaries**. Meetily no longer downloads a local model for summaries by itself. You can download one in **Settings > Summary** under **Built-in AI**.
+On a new installation the setup screen offers Claude if Claude Code is installed. Claude stays off, and no transcript is sent, until you select **Use for summaries**. Meetily no longer downloads a local model for summaries by itself. You can download one in **Settings > Summary** under **Built-in AI**.
 
 The transcript is sent to Anthropic and counts toward the limits of your plan. For summaries without a network, use Built-in AI or Ollama.
 

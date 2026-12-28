@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
 import { ClaudeSummarySettings } from '@/components/ClaudeSummarySettings';
 
@@ -15,13 +16,15 @@ interface ClaudeAccess {
 /** Lets Claude read the meetings, see src-tauri/src/claude. */
 export function ClaudeSettings() {
   const [access, setAccess] = useState<ClaudeAccess | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     invoke<ClaudeAccess>('get_claude_access')
-      .then(setAccess)
-      .catch((error) => toast.error('Could not load the Claude settings', { description: String(error) }));
+      .then((access) => { setAccess(access); setError(null); })
+      .catch((error) => setError(String(error)));
   }, []);
+  useEffect(load, [load]);
 
   const setEnabled = async (enabled: boolean) => {
     try {
@@ -41,70 +44,66 @@ export function ClaudeSettings() {
   };
 
   const copyCommand = async () => {
-    await navigator.clipboard.writeText(access!.claude_code_command);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(access!.claude_code_command);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (error) {
+      toast.error('Could not copy the command', { description: String(error) });
+    }
   };
 
-  if (!access) return null;
-
   return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-semibold mb-4">Claude</h3>
-        <p className="text-sm text-gray-600">
-          Claude can write the summaries in Meetily, and answer questions about your meetings in its own app.
-        </p>
-      </div>
+    <div className="space-y-5">
+      <ClaudeSummarySettings title="Summaries and chat" />
 
-      <ClaudeSummarySettings />
-
-      <div className="flex items-center justify-between gap-4 p-4 border rounded-lg">
-        <div className="flex-1">
-          <div className="font-medium">Let Claude Read Meetings</div>
-          <div className="text-sm text-gray-600">
-            Claude can list, search and read all meetings on this computer, but cannot change or delete
-            them. The parts it reads are sent to Anthropic with your conversation.
-          </div>
-        </div>
-        <Switch
-          aria-label="Let Claude Read Meetings"
-          checked={access.enabled}
-          onCheckedChange={setEnabled}
-        />
-      </div>
-
-      {access.enabled && (
-        <>
-          <div className="flex items-center justify-between gap-4 p-4 border rounded-lg">
-            <div className="flex-1">
-              <div className="font-medium">Claude Desktop</div>
-              <div className="text-sm text-gray-600">
-                Claude opens and asks you to install the Meetily extension. This is needed once.
-              </div>
-            </div>
-            <Button variant="outline" onClick={connectDesktop}>Add to Claude</Button>
-          </div>
-
-          <div className="p-4 border rounded-lg space-y-3">
-            <div>
-              <div className="font-medium">Claude Code in a Terminal</div>
-              <div className="text-sm text-gray-600">Run this command once.</div>
-            </div>
-            <div className="flex items-start gap-2">
-              <code className="flex-1 p-3 text-xs bg-gray-100 rounded-md break-all select-text">
-                {access.claude_code_command}
-              </code>
-              <Button variant="outline" size="sm" onClick={copyCommand} title="Copy the command">
-                {copied ? <Check /> : <Copy />}
-              </Button>
-            </div>
-          </div>
-
-          <p className="text-sm text-gray-600">
-            Meetily does not have to be open. If you move or rename the app, connect it again.
-          </p>
-        </>
+      {(access || error) && (
+        <SettingsGroup
+          title="Claude apps"
+          description="Ask Claude about your meetings in its own app."
+          footer={access?.enabled
+            && 'Meetily does not have to be open. If you move or rename the app, connect it again.'}
+        >
+          {error && (
+            <SettingsError message="Could not load the Claude settings" error={error} onRetry={load} />
+          )}
+          {access && (
+            <SettingsRow
+              htmlFor="claude-access"
+              label="Let Claude read meetings"
+              description="Claude can list, search and read all meetings on this computer, but cannot change or delete them. The parts it reads are sent to Anthropic with your conversation."
+            >
+              <Switch id="claude-access" aria-describedby="claude-access-about" checked={access.enabled} onCheckedChange={setEnabled} />
+            </SettingsRow>
+          )}
+          {access?.enabled && (
+            <>
+              <SettingsRow
+                label="Claude Desktop"
+                description="Claude opens and asks you to install the Meetily extension. This is needed once."
+              >
+                <Button variant="outline" onClick={connectDesktop}>Add to Claude</Button>
+              </SettingsRow>
+              <SettingsRow
+                className="items-start"
+                label="Claude Code in a terminal"
+                description={
+                  <>
+                    Run this command once.
+                    <code className="selectable mt-1.5 block break-words rounded-md border border-line-strong bg-[var(--field)] px-2.5 py-2 text-ink">
+                      {access.claude_code_command}
+                    </code>
+                  </>
+                }
+              >
+                <Button variant="outline" size="icon" onClick={copyCommand} title="Copy the command">
+                  {copied ? <Check className="text-ok-ink" /> : <Copy />}
+                </Button>
+                <span role="status" className="sr-only">{copied ? 'Copied' : ''}</span>
+              </SettingsRow>
+            </>
+          )}
+        </SettingsGroup>
       )}
     </div>
   );

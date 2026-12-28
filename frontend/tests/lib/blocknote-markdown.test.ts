@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { blocksToMarkdownSafely } from "../../src/lib/blocknote-markdown";
+import { blocksToMarkdownSafely, boldLinesToHeadings } from "../../src/lib/blocknote-markdown";
 
 describe("blocksToMarkdownSafely", () => {
   afterEach(() => {
@@ -69,4 +69,9 @@ describe("blocksToMarkdownSafely", () => {
       ok: false,
     });
   });
+});
+
+test("lines of bold text become headings, bold words in a text do not", () => {
+  expect(boldLinesToHeadings("**Key decisions**\n\n**Ship** on Thursday\n- **Anna**\n**Tasks** \n| **a** | b |"))
+    .toBe("## Key decisions\n\n**Ship** on Thursday\n- **Anna**\n## Tasks\n| **a** | b |");
 });

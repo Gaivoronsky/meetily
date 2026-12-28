@@ -1,0 +1,161 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef } from 'react';
+import { FileAudio, Loader2, Mic, Plus, Search, X } from 'lucide-react';
+import { EmptyState, MeetingsPending } from '@/components/Meetings/EmptyState';
+import { MeetingsTimeline } from '@/components/Meetings/MeetingsTimeline';
+import { findMeetings } from '@/components/Meetings/search';
+import { useMeetingActions } from '@/components/Meetings/useMeetingActions';
+import { useMeetingSearch } from '@/components/Meetings/useMeetingSearch';
+import { useSidebar } from '@/components/Sidebar/SidebarProvider';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { PageHeader } from '@/components/ui/page-header';
+import { useConfig } from '@/contexts/ConfigContext';
+import { useImportDialog } from '@/contexts/ImportDialogContext';
+import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
+import { useMeetingCards } from '@/hooks/useMeetingCards';
+
+/** A new recording can start: nothing is being recorded or saved, and no saved meeting is about to open. */
+const READY = [RecordingStatus.IDLE, RecordingStatus.ERROR];
+
+export default function MeetingsPage() {
+  const { cards, error, reload } = useMeetingCards();
+  const { currentMeeting, setCurrentMeeting, meetingSearch, setMeetingSearch, handleRecordingToggle } = useSidebar();
+  const { isRecording, status } = useRecordingState();
+  const { betaFeatures } = useConfig();
+  const { openImportDialog } = useImportDialog();
+  const { startRename, startDelete, dialogs } = useMeetingActions();
+  const canRecord = !isRecording && READY.includes(status);
+
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
+  const isSearchOpen = meetingSearch !== null;
+  const { query, matches, isSearching, isReady, error: searchError } = useMeetingSearch(meetingSearch ?? '');
+  const shown = useMemo(
+    () => (cards && isReady ? findMeetings(cards, query, matches) : null),
+    [cards, isReady, query, matches],
+  );
+
+  const closeSearch = () => {
+    setMeetingSearch(null);
+    searchButtonRef.current?.focus();
+  };
+
+  useEffect(() => { listRef.current?.scrollTo({ top: 0 }); }, [query]);
+
+  // Back from a meeting: the list shows the place where it was opened. After the effect above, which would lose it
+  const isLoaded = shown !== null;
+  useEffect(() => {
+    if (isLoaded && currentMeeting) document.getElementById(currentMeeting.id)?.scrollIntoView({ block: 'center' });
+  }, [isLoaded]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      // Another key on some keyboard layouts, such as the Russian one
+      const isF = event.key.toLowerCase() === 'f' || event.code === 'KeyF';
+      if ((event.metaKey || event.ctrlKey) && isF) {
+        if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
+        event.preventDefault();
+        if (isSearchOpen) {
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        } else {
+          setMeetingSearch('');
+        }
+      } else if (event.key === 'Escape' && isSearchOpen && !event.defaultPrevented) {
+        // Menus and dialogs prevent the default when they close
+        closeSearch();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSearchOpen, setMeetingSearch]);
+
+  const importButton = betaFeatures.importAndRetranscribe && (
+    <Button variant="secondary" onClick={() => openImportDialog()}><FileAudio /> Import audio</Button>
+  );
+
+  let content: React.ReactNode;
+  if (!cards || !shown) {
+    content = <MeetingsPending error={error} reload={reload} />;
+  } else if (cards.length === 0) {
+    content = (
+      <EmptyState
+        title="No meetings yet"
+        description="Everything you record or import appears here, with its transcript, summary and speakers."
+      >
+        {importButton}
+        <Button disabled={!canRecord} onClick={handleRecordingToggle}><Mic /> Start recording</Button>
+      </EmptyState>
+    );
+  } else if (shown.length === 0) {
+    content = (
+      <EmptyState title={`Nothing found for “${query}”`} description="The search looks in the titles and in what was said.">
+        <Button variant="secondary" onClick={closeSearch}>Show all meetings</Button>
+      </EmptyState>
+    );
+  } else {
+    content = (
+      <MeetingsTimeline
+        cards={shown} query={query} matches={matches}
+        onOpen={setCurrentMeeting} onRename={startRename} onDelete={startDelete}
+      />
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader title="Meetings">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="glass" size="icon" title="New meeting"><Plus /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem disabled={!canRecord} onSelect={handleRecordingToggle}><Mic /> Start recording</DropdownMenuItem>
+            {betaFeatures.importAndRetranscribe && (
+              <DropdownMenuItem onSelect={() => openImportDialog()}><FileAudio /> Import audio</DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {isSearchOpen && (
+          <div className="relative w-64">
+            {isSearching
+              ? <Loader2 className="absolute left-2.5 top-[7px] size-3.5 animate-spin text-ink-muted" />
+              : <Search className="absolute left-2.5 top-[7px] size-3.5 text-ink-muted" />}
+            <Input
+              ref={searchRef}
+              // Not on the way back from a found meeting
+              autoFocus={meetingSearch === ''}
+              aria-label="Search meetings"
+              placeholder="Titles and transcripts"
+              value={meetingSearch}
+              onChange={(event) => setMeetingSearch(event.target.value)}
+              className="rounded-full pl-8 pr-3"
+            />
+          </div>
+        )}
+        <Button
+          ref={searchButtonRef} variant="glass" size="icon" title={isSearchOpen ? 'Close search' : 'Search meetings'}
+          onClick={isSearchOpen ? closeSearch : () => setMeetingSearch('')}
+        >
+          {isSearchOpen ? <X /> : <Search />}
+        </Button>
+      </PageHeader>
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-scroll px-5 pb-6 pt-3">
+        {searchError && (
+          <p role="alert" className="selectable mx-auto max-w-[720px] break-words pb-3 text-center text-warn-ink">
+            Only the titles were searched. {searchError}
+          </p>
+        )}
+        {content}
+      </div>
+      <p role="status" className="sr-only">
+        {shown && query && !isSearching ? `${shown.length} ${shown.length === 1 ? 'meeting' : 'meetings'} found` : ''}
+      </p>
+      {dialogs}
+    </div>
+  );
+}

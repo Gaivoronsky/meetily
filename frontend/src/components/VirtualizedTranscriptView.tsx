@@ -1,15 +1,18 @@
 'use client';
 
-import { useCallback, useRef, useReducer, startTransition, useEffect, useState, memo } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import React, { useRef, useReducer, startTransition, useEffect, memo } from "react";
+import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import { useAutoScroll } from "@/hooks/useAutoScroll";
 import { useTranscriptStreaming } from "@/hooks/useTranscriptStreaming";
 import { ConfidenceIndicator } from "./ConfidenceIndicator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { RecordingStatusBar } from "./RecordingStatusBar";
-import { motion, AnimatePresence } from "framer-motion";
+import { Button } from "./ui/button";
+import { motion } from "framer-motion";
+import { Loader2 } from "lucide-react";
 import { TranscriptSegmentData } from "@/types";
 import { type MeetingSpeaker, speakerColor, speakerName } from "@/lib/speakers";
+import { formatDuration } from "@/lib/time";
+import { cn } from "@/lib/utils";
 
 export interface VirtualizedTranscriptViewProps {
     /** Transcript segments to display */
@@ -30,10 +33,14 @@ export interface VirtualizedTranscriptViewProps {
     showConfidence?: boolean;
     /** Completely disable auto-scroll behavior (for meeting details page) */
     disableAutoScroll?: boolean;
+    /** Shown without segments while nothing is recorded */
+    emptyState?: React.ReactNode;
 
     // Pagination props (infinite scroll)
     hasMore?: boolean;
     isLoadingMore?: boolean;
+    /** The next page could not be read: it is not requested again by itself */
+    loadMoreFailed?: boolean;
     totalCount?: number;
     loadedCount?: number;
     onLoadMore?: () => void;
@@ -41,17 +48,7 @@ export interface VirtualizedTranscriptViewProps {
 
 // Threshold for enabling virtualization (below this, use simple rendering)
 const VIRTUALIZATION_THRESHOLD = 10;
-
-// Helper function to format seconds as recording-relative time [MM:SS]
-function formatRecordingTime(seconds: number | undefined): string {
-    if (seconds === undefined) return '[--:--]';
-
-    const totalSeconds = Math.floor(seconds);
-    const minutes = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-
-    return `[${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}]`;
-}
+const ESTIMATED_ROW_HEIGHT = 60;
 
 // Helper function to remove filler words and repetitions
 function cleanStopWords(text: string): string {
@@ -66,17 +63,39 @@ function cleanStopWords(text: string): string {
     return cleanedText.replace(/\s+/g, ' ').trim();
 }
 
-/** Speaker of a segment: the color for every one, the name where the speaker changes. */
+/** The name and color of the speaker where the speaker changes. */
 function speakerProps(segments: TranscriptSegmentData[], index: number, speakers: MeetingSpeaker[]) {
     const { speaker } = segments[index];
-    if (!speaker) return {};
-    return {
-        color: speakerColor(speaker),
-        speakerLabel: segments[index - 1]?.speaker === speaker ? undefined : speakerName(speaker, speakers),
-    };
+    const previous = segments[index - 1]?.speaker;
+    if ((speaker ?? null) === (previous ?? null)) return {};
+    return speaker
+        ? { speakerLabel: speakerName(speaker, speakers), color: speakerColor(speaker) }
+        // Otherwise the line would look like one of the speaker before it
+        : { speakerLabel: 'Unknown speaker' };
 }
 
 const NO_SPEAKERS: MeetingSpeaker[] = [];
+
+const WELCOME = (
+    <>
+        <p className="text-lg font-semibold text-ink">Welcome to meetily!</p>
+        <p className="mt-1 text-xs">Start recording to see live transcription</p>
+    </>
+);
+
+function SegmentTime({ timestamp, confidence }: { timestamp: number; confidence?: number }) {
+    const className = "shrink-0 rounded-sm text-xs tabular-nums text-ink-muted";
+    if (confidence === undefined) return <span className={className}>{formatDuration(timestamp)}</span>;
+    return (
+        <Tooltip>
+            {/* Not a stop for Tab: there is one in every line, before the buttons of the recorder */}
+            <TooltipTrigger tabIndex={-1} className={cn(className, "hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}>
+                {formatDuration(timestamp)}
+            </TooltipTrigger>
+            <TooltipContent><ConfidenceIndicator confidence={confidence} /></TooltipContent>
+        </Tooltip>
+    );
+}
 
 // Memoized transcript segment component
 const TranscriptSegment = memo(function TranscriptSegment({
@@ -84,8 +103,6 @@ const TranscriptSegment = memo(function TranscriptSegment({
     timestamp,
     text,
     confidence,
-    isStreaming,
-    showConfidence,
     speakerLabel,
     color,
 }: {
@@ -93,45 +110,28 @@ const TranscriptSegment = memo(function TranscriptSegment({
     timestamp: number;
     text: string;
     confidence?: number;
-    isStreaming: boolean;
-    showConfidence: boolean;
     /** Set on the first segment of a speaker's remark */
     speakerLabel?: string;
     color?: string;
 }) {
-    const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
+    const displayText = cleanStopWords(text) || text.trim();
+    const time = <SegmentTime timestamp={timestamp} confidence={confidence} />;
 
     return (
-        <div id={`segment-${id}`} className="mb-3">
-            <div className="flex items-start gap-2">
-                <Tooltip>
-                    <TooltipTrigger>
-                        <span className="text-xs text-gray-400 mt-1 flex-shrink-0 min-w-[50px]">
-                            {formatRecordingTime(timestamp)}
-                        </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                        {confidence !== undefined && showConfidence && (
-                            <ConfidenceIndicator confidence={confidence} showIndicator={showConfidence} />
-                        )}
-                    </TooltipContent>
-                </Tooltip>
-                <div
-                    className={color ? "flex-1 border-l-2 pl-3" : "flex-1"}
-                    style={color ? { borderColor: color } : undefined}
-                >
-                    {speakerLabel && (
-                        <p className="text-sm font-semibold" style={{ color }}>{speakerLabel}</p>
-                    )}
-                    {isStreaming ? (
-                        <div className="bg-gray-100 border border-gray-200 rounded-lg px-3 py-2">
-                            <p className="text-base text-gray-800 leading-relaxed">{displayText}</p>
-                        </div>
-                    ) : (
-                        <p className="text-base text-gray-800 leading-relaxed">{displayText}</p>
-                    )}
+        // Padding, because the list measures the row without its margin
+        <div id={`segment-${id}`} className={speakerLabel ? "pt-4" : "pt-2"}>
+            {speakerLabel ? (
+                <div className="mb-0.5 flex items-baseline justify-between gap-3">
+                    <p title={speakerLabel} className="truncate text-xs font-semibold text-ink-muted" style={{ color }}>{speakerLabel}</p>
+                    {time}
                 </div>
-            </div>
+            ) : (
+                <div className="float-right pl-3 leading-[18px]">{time}</div>
+            )}
+            <p className="selectable break-words text-sm">
+                {/* Not on the paragraph: it would lie over the time */}
+                {displayText ? <span className="opacity-80">{displayText}</span> : <span className="text-ink-muted">Silence</span>}
+            </p>
         </div>
     );
 });
@@ -146,8 +146,10 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     enableStreaming = false,
     showConfidence = true,
     disableAutoScroll = false,
+    emptyState = WELCOME,
     hasMore = false,
     isLoadingMore = false,
+    loadMoreFailed = false,
     totalCount = 0,
     loadedCount = 0,
     onLoadMore,
@@ -164,7 +166,13 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     const virtualizer = useVirtualizer({
         count: segments.length,
         getScrollElement: () => scrollRef.current,
-        estimateSize: () => 60, // Estimated height per segment
+        estimateSize: () => ESTIMATED_ROW_HEIGHT,
+        // Under another tab the rows have no height: the known one stays, and with it the place in the text
+        measureElement: (row, entry, instance) => (
+            measureElement(row, entry, instance)
+            || instance.measurementsCache[instance.indexFromElement(row)]?.size
+            || ESTIMATED_ROW_HEIGHT
+        ),
         overscan: 10, // Render extra items above/below viewport
         onChange: () => {
             startTransition(() => {
@@ -185,7 +193,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     });
 
     // Streaming text effect hook (typewriter animation for new transcripts)
-    const { streamingSegmentId, getDisplayText } = useTranscriptStreaming(
+    const { getDisplayText } = useTranscriptStreaming(
         segments,
         isRecording,
         enableStreaming
@@ -193,7 +201,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
 
     // Infinite scroll: IntersectionObserver to trigger loading more
     useEffect(() => {
-        if (!onLoadMore || !hasMore || isLoadingMore || isRecording || segments.length === 0) {
+        if (!onLoadMore || !hasMore || isLoadingMore || loadMoreFailed || isRecording || segments.length === 0) {
             return;
         }
 
@@ -216,11 +224,11 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         observer.observe(triggerElement);
 
         return () => observer.disconnect();
-    }, [hasMore, isLoadingMore, onLoadMore, isRecording, segments.length]);
+    }, [hasMore, isLoadingMore, loadMoreFailed, onLoadMore, isRecording, segments.length]);
 
     // Scroll-based fallback for fast scrolling
     useEffect(() => {
-        if (!onLoadMore || !hasMore || isLoadingMore || isRecording) return;
+        if (!onLoadMore || !hasMore || isLoadingMore || loadMoreFailed || isRecording) return;
 
         const scrollElement = scrollRef.current;
         if (!scrollElement) return;
@@ -245,179 +253,93 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
 
         scrollElement.addEventListener('scroll', handleScroll, { passive: true });
         return () => scrollElement.removeEventListener('scroll', handleScroll);
-    }, [onLoadMore, hasMore, isLoadingMore, isRecording]);
+    }, [onLoadMore, hasMore, isLoadingMore, loadMoreFailed, isRecording]);
 
     // Use simple rendering for small lists, virtualization for large lists
     const useVirtualization = segments.length >= VIRTUALIZATION_THRESHOLD;
 
-    return (
-        <div ref={scrollRef} className="flex flex-col h-full overflow-y-auto px-4 py-2">
-            {/* Recording Status Bar - Sticky at top, always visible when recording */}
-            <AnimatePresence>
-                {isRecording && (
-                    <div className="sticky top-0 z-10 bg-white pb-2">
-                        <RecordingStatusBar isPaused={isPaused} />
-                    </div>
-                )}
-            </AnimatePresence>
+    const renderSegment = (segment: TranscriptSegmentData, index: number) => (
+        <TranscriptSegment
+            id={segment.id}
+            timestamp={segment.timestamp}
+            text={getDisplayText(segment)}
+            confidence={showConfidence ? segment.confidence : undefined}
+            {...speakerProps(segments, index, speakers)}
+        />
+    );
 
-            {/* Content - add padding when recording to prevent overlap */}
-            <div className={isRecording ? 'pt-2' : ''}>
+    return (
+        <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto px-5 pb-4 pt-2">
             {segments.length === 0 ? (
-                // Empty state
-                <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    className="text-center text-gray-500 mt-8"
-                >
+                <div className="my-auto py-8 text-center text-ink-muted">
                     {isRecording ? (
                         <>
-                            <div className="flex items-center justify-center mb-3">
-                                <div className={`w-3 h-3 rounded-full ${isPaused ? 'bg-orange-500' : 'bg-blue-500 animate-pulse'}`}></div>
-                            </div>
-                            <p className="text-sm text-gray-600">
+                            <span
+                                className={cn(
+                                    "mx-auto mb-3 block size-2.5 rounded-full",
+                                    isPaused ? "bg-warn-ink" : "animate-pulse bg-brand-bright",
+                                )}
+                            />
+                            <p className="text-sm font-medium text-ink">
                                 {isPaused ? 'Recording paused' : 'Listening for speech...'}
                             </p>
-                            <p className="text-xs mt-1 text-gray-400">
+                            <p className="mt-1 text-xs">
                                 {isPaused ? 'Click resume to continue recording' : 'Speak to see live transcription'}
                             </p>
                         </>
-                    ) : (
-                        <>
-                            <p className="text-lg font-semibold">Welcome to meetily!</p>
-                            <p className="text-xs mt-1">Start recording to see live transcription</p>
-                        </>
-                    )}
-                </motion.div>
+                    ) : emptyState}
+                </div>
             ) : useVirtualization ? (
                 // Virtualized rendering for large lists
-                <>
-                    <div
-                        style={{
-                            height: virtualizer.getTotalSize(),
-                            width: "100%",
-                            position: "relative",
-                        }}
-                    >
-                        {virtualizer.getVirtualItems().map((virtualRow) => {
-                            const segment = segments[virtualRow.index];
-                            const isStreaming = streamingSegmentId === segment.id;
-
-                            return (
-                                <div
-                                    key={segment.id}
-                                    data-index={virtualRow.index}
-                                    ref={virtualizer.measureElement}
-                                    style={{
-                                        position: "absolute",
-                                        top: 0,
-                                        left: 0,
-                                        width: "100%",
-                                        transform: `translateY(${virtualRow.start}px)`,
-                                    }}
-                                >
-                                    <TranscriptSegment
-                                        id={segment.id}
-                                        timestamp={segment.timestamp}
-                                        text={getDisplayText(segment)}
-                                        confidence={segment.confidence}
-                                        isStreaming={isStreaming}
-                                        showConfidence={showConfidence}
-                                        {...speakerProps(segments, virtualRow.index, speakers)}
-                                    />
-                                </div>
-                            );
-                        })}
-                    </div>
-
-                    {/* Infinite scroll trigger and loading indicator */}
-                    {(hasMore || isLoadingMore) && !isRecording && segments.length > 0 && (
-                        <div ref={loadMoreTriggerRef} className="flex justify-center items-center py-4 mt-2">
-                            {isLoadingMore ? (
-                                <div className="flex items-center gap-2 text-gray-500">
-                                    <div className="w-4 h-4 border-2 border-gray-300 border-t-gray-600 rounded-full animate-spin" />
-                                    <span className="text-sm">Loading more...</span>
-                                </div>
-                            ) : hasMore && totalCount > 0 ? (
-                                <span className="text-sm text-gray-400">
-                                    Showing {loadedCount} of {totalCount} segments
-                                </span>
-                            ) : null}
-                        </div>
-                    )}
-
-                    {/* Listening indicator when recording */}
-                    {!isStopping && isRecording && !isPaused && !isProcessing && segments.length > 0 && (
-                        <motion.div
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            className="flex items-center gap-2 mt-4 text-gray-500"
+                <div className="relative w-full shrink-0" style={{ height: virtualizer.getTotalSize() }}>
+                    {virtualizer.getVirtualItems().map((virtualRow) => (
+                        <div
+                            key={segments[virtualRow.index].id}
+                            data-index={virtualRow.index}
+                            ref={virtualizer.measureElement}
+                            className="absolute left-0 top-0 w-full"
+                            style={{ transform: `translateY(${virtualRow.start}px)` }}
                         >
-                            <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
-                            <span className="text-sm">Listening...</span>
-                        </motion.div>
-                    )}
-                </>
+                            {renderSegment(segments[virtualRow.index], virtualRow.index)}
+                        </div>
+                    ))}
+                </div>
             ) : (
-                // Simple rendering for small lists (better animations)
-                <>
-                    <div className="space-y-1">
-                        {segments.map((segment, index) => {
-                            const isStreaming = streamingSegmentId === segment.id;
-
-                            return (
-                                <motion.div
-                                    key={segment.id}
-                                    initial={{ opacity: 0, y: 5 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    transition={{ duration: 0.15 }}
-                                >
-                                    <TranscriptSegment
-                                        id={segment.id}
-                                        timestamp={segment.timestamp}
-                                        text={getDisplayText(segment)}
-                                        confidence={segment.confidence}
-                                        isStreaming={isStreaming}
-                                        showConfidence={showConfidence}
-                                        {...speakerProps(segments, index, speakers)}
-                                    />
-                                </motion.div>
-                            );
-                        })}
-                    </div>
-
-                    {/* Infinite scroll trigger (for small lists that grow) */}
-                    {(hasMore || isLoadingMore) && !isRecording && segments.length > 0 && (
-                        <div ref={loadMoreTriggerRef} className="flex justify-center items-center py-4 mt-2">
-                            {isLoadingMore ? (
-                                <div className="flex items-center gap-2 text-gray-500">
-                                    <div className="w-4 h-4 border-2 border-gray-300 border-t-gray-600 rounded-full animate-spin" />
-                                    <span className="text-sm">Loading more...</span>
-                                </div>
-                            ) : hasMore && totalCount > 0 ? (
-                                <span className="text-sm text-gray-400">
-                                    Showing {loadedCount} of {totalCount} segments
-                                </span>
-                            ) : null}
-                        </div>
-                    )}
-
-                    {/* Listening indicator when recording */}
-                    {!isStopping && isRecording && !isPaused && !isProcessing && segments.length > 0 && (
-                        <motion.div
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            className="flex items-center gap-2 mt-4 text-gray-500"
-                        >
-                            <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
-                            <span className="text-sm">Listening...</span>
-                        </motion.div>
-                    )}
-                </>
+                // Simple rendering for small lists: new lines appear smoothly
+                segments.map((segment, index) => (
+                    <motion.div
+                        key={segment.id}
+                        initial={isRecording ? { opacity: 0, y: 5 } : false}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.15 }}
+                    >
+                        {renderSegment(segment, index)}
+                    </motion.div>
+                ))
             )}
-            </div>
+
+            {/* Infinite scroll trigger and loading indicator */}
+            {(hasMore || isLoadingMore) && !isRecording && segments.length > 0 && (
+                <div ref={loadMoreTriggerRef} className="flex items-center justify-center gap-2 pt-6 text-xs text-ink-muted">
+                    {isLoadingMore ? (
+                        <><Loader2 className="size-3.5 animate-spin" /> Loading more...</>
+                    ) : loadMoreFailed ? (
+                        <>
+                            Could not load the rest
+                            <Button variant="secondary" size="sm" onClick={onLoadMore}>Try again</Button>
+                        </>
+                    ) : totalCount > 0 && (
+                        <span className="tabular-nums">Showing {loadedCount} of {totalCount} segments</span>
+                    )}
+                </div>
+            )}
+
+            {/* Listening indicator when recording */}
+            {!isStopping && isRecording && !isPaused && !isProcessing && segments.length > 0 && (
+                <p className="flex items-center gap-2 pt-4 text-xs text-ink-muted">
+                    <span className="size-2 animate-pulse rounded-full bg-brand-bright" /> Listening...
+                </p>
+            )}
         </div>
     );
 };

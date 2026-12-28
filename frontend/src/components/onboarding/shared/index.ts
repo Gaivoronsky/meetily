@@ -1,3 +1,3 @@
-export { ProgressIndicator } from './ProgressIndicator';
+export { ProgressBar } from './ProgressBar';
+export { OnboardingRow } from './OnboardingRow';
 export { PermissionRow } from './PermissionRow';
-export { StatusIndicator } from './StatusIndicator';

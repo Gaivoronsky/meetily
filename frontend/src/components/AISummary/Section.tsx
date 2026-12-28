@@ -3,8 +3,8 @@
 import { Section as SectionType, Block } from '@/types';
 import { BlockComponent } from './Block';
 import { EditableTitle } from '../EditableTitle';
-import { useState, useRef } from 'react';
-import { motion } from 'framer-motion';
+import { Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 interface SectionProps {
   section: SectionType;
@@ -41,84 +41,56 @@ export const Section: React.FC<SectionProps> = ({
   onBlockNavigate,
   onCreateNewBlock,
 }) => {
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const titleInputRef = useRef<HTMLInputElement>(null);
-
-  const handleTitleChange = (newTitle: string) => {
-    if (onTitleChange) {
-      onTitleChange(sectionKey, newTitle);
-    }
-  };
-
-  const handleTitleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      setIsEditingTitle(false);
-    }
-  };
-
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5 }}
-      className="mb-8"
-    >
-      <div className="flex items-center justify-between mb-4">
-        <EditableTitle
-          title={section.title}
-          isEditing={isEditingTitle}
-          onStartEditing={() => setIsEditingTitle(true)}
-          onFinishEditing={() => setIsEditingTitle(false)}
-          onChange={handleTitleChange}
-          onDelete={onSectionDelete ? () => onSectionDelete(sectionKey) : undefined}
-        />
+    <section className="mb-6">
+      <div className="group mb-1 flex items-center gap-1">
+        <div className="min-w-0 flex-1">
+          <EditableTitle
+            title={section.title}
+            onSave={(title) => onTitleChange?.(sectionKey, title)}
+            label="Section title"
+            className="-ml-[5px] h-7 text-lg font-bold"
+          />
+        </div>
         {onSectionDelete && (
-          <button
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Delete section"
+            aria-label={`Delete the section ${section.title}`}
+            className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
             onClick={() => onSectionDelete(sectionKey)}
-            className="text-gray-400 hover:text-gray-600"
           >
-            Delete
-          </button>
+            <Trash2 />
+          </Button>
         )}
       </div>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.5, delay: 0.2 }}
-      >
-        {(section.blocks || []).map((block, index) => (
-          <motion.div
-            key={block.id}
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.3, delay: index * 0.1 }}
-          >
-            <BlockComponent
-              block={block}
-              isSelected={selectedBlocks.includes(block.id)}
-              onTypeChange={(type) => onBlockTypeChange(block.id, type)}
-              onChange={(content) => onBlockChange(block.id, content)}
-              onMouseDown={(e) => onBlockMouseDown(block.id, e)}
-              onMouseEnter={() => onBlockMouseEnter(block.id)}
-              onMouseUp={(e) => onBlockMouseUp(block.id, e)}
-              onKeyDown={(e) => {
-                const newBlockContent = (e.currentTarget as HTMLTextAreaElement).dataset.newBlockContent;
-                onKeyDown(e, block.id, newBlockContent);
-              }}
-              onDelete={() => {
-                const textarea = document.querySelector(`[data-block-id="${block.id}"]`) as HTMLTextAreaElement;
-                const mergeContent = textarea?.dataset.mergeContent;
-                onBlockDelete(block.id, mergeContent);
-              }}
-              onContextMenu={onContextMenu}
-              onNavigate={onBlockNavigate ? 
-                (direction, cursorPosition) => onBlockNavigate(block.id, direction, cursorPosition)
-                : undefined}
-              onCreateNewBlock={onCreateNewBlock}
-            />
-          </motion.div>
-        ))}
-      </motion.div>
-    </motion.div>
+      {(section.blocks || []).map((block) => (
+        <BlockComponent
+          key={block.id}
+          block={block}
+          isSelected={selectedBlocks.includes(block.id)}
+          onTypeChange={(type) => onBlockTypeChange(block.id, type)}
+          onChange={(content) => onBlockChange(block.id, content)}
+          onMouseDown={(e) => onBlockMouseDown(block.id, e)}
+          onMouseEnter={() => onBlockMouseEnter(block.id)}
+          onMouseUp={(e) => onBlockMouseUp(block.id, e)}
+          onKeyDown={(e) => {
+            const newBlockContent = (e.currentTarget as HTMLTextAreaElement).dataset.newBlockContent;
+            onKeyDown(e, block.id, newBlockContent);
+          }}
+          onDelete={() => {
+            const textarea = document.querySelector(`[data-block-id="${block.id}"]`) as HTMLTextAreaElement;
+            const mergeContent = textarea?.dataset.mergeContent;
+            onBlockDelete(block.id, mergeContent);
+          }}
+          onContextMenu={onContextMenu}
+          onNavigate={onBlockNavigate ?
+            (direction, cursorPosition) => onBlockNavigate(block.id, direction, cursorPosition)
+            : undefined}
+          onCreateNewBlock={onCreateNewBlock}
+        />
+      ))}
+    </section>
   );
 };

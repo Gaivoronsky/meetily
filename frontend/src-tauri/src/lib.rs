@@ -51,6 +51,7 @@ pub mod onboarding;
 pub mod openai;
 pub mod anthropic;
 pub mod groq;
+pub mod meeting_cards;
 pub mod meeting_chat;
 pub mod openrouter;
 pub mod parakeet_engine;
@@ -767,6 +768,7 @@ pub fn run() {
             read_audio_file,
             save_transcript,
             doodle::doodle_sync,
+            tray::stop_recording_from_any_page,
             analytics::commands::init_analytics,
             analytics::commands::disable_analytics,
             analytics::commands::track_event,
@@ -832,6 +834,7 @@ pub fn run() {
             diarization::commands::merge_meeting_speakers,
             claude::commands::get_claude_access,
             summary::claude_code::get_claude_code_status,
+            meeting_cards::get_meeting_cards,
             meeting_chat::get_meeting_chat,
             meeting_chat::ask_meeting,
             meeting_chat::stop_meeting_chat,

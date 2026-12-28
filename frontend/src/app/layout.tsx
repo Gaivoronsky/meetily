@@ -1,13 +1,12 @@
 'use client'
 
 import './globals.css'
-import { Source_Sans_3 } from 'next/font/google'
 import Sidebar from '@/components/Sidebar'
 import { SidebarProvider } from '@/components/Sidebar/SidebarProvider'
-import MainContent from '@/components/MainContent'
 import AnalyticsProvider from '@/components/AnalyticsProvider'
 import { Toaster, toast } from 'sonner'
 import "sonner/dist/styles.css"
+import { usePathname } from 'next/navigation'
 import { useState, useEffect, useCallback } from 'react'
 import { listen, UnlistenFn } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
@@ -19,21 +18,30 @@ import { ConfigProvider, useConfig } from '@/contexts/ConfigContext'
 import { OnboardingProvider } from '@/contexts/OnboardingContext'
 import { OnboardingFlow } from '@/components/onboarding'
 import { loadBetaFeatures } from '@/types/betaFeatures'
-import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast'
 import { UpdateCheckProvider } from '@/components/UpdateCheckProvider'
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider'
+import { RecordingAnnouncer } from '@/components/RecordingAnnouncer'
 import { RecordingRequestListener } from '@/components/RecordingRequestListener'
 import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
+import { SettingsProvider } from '@/contexts/SettingsContext'
+import { SettingsDialog } from '@/components/Settings/SettingsDialog'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
 
 
-const sourceSans3 = Source_Sans_3({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-source-sans-3',
-})
+// Runs before the first paint: the window has no title bar and is translucent only on macOS.
+const SET_PLATFORM = `document.documentElement.dataset.platform = /Mac/.test(navigator.userAgent) ? 'macos' : /Win/.test(navigator.userAgent) ? 'windows' : 'linux'`
+
+// Toasts look like other floating panels
+const TOAST_COLORS = {
+  '--normal-bg': '#282725', '--normal-border': 'var(--line-strong)', '--normal-text': 'var(--ink)',
+  '--success-bg': '#282725', '--success-border': 'var(--line-strong)', '--success-text': '#63e16a',
+  '--error-bg': '#282725', '--error-border': 'var(--line-strong)', '--error-text': '#ff8a80',
+  '--warning-bg': '#282725', '--warning-border': 'var(--line-strong)', '--warning-text': '#ffc45c',
+  '--info-bg': '#282725', '--info-border': 'var(--line-strong)', '--info-text': '#6cb4ff',
+  '--border-radius': '12px',
+} as React.CSSProperties
 
 // Module-level component — stable reference across RootLayout re-renders.
 // Defined here (not inside RootLayout) so React never sees a new function type
@@ -41,11 +49,11 @@ const sourceSans3 = Source_Sans_3({
 function ConditionalImportDialog({
   showImportDialog,
   handleImportDialogClose,
-  importFilePath,
+  importFile,
 }: {
   showImportDialog: boolean;
   handleImportDialogClose: (open: boolean) => void;
-  importFilePath: string | null;
+  importFile: { path: string } | null;
 }) {
   const { betaFeatures } = useConfig();
 
@@ -58,7 +66,7 @@ function ConditionalImportDialog({
     <ImportAudioDialog
       open={showImportDialog}
       onOpenChange={handleImportDialogClose}
-      preselectedFile={importFilePath}
+      preselectedFile={importFile}
     />
   );
 }
@@ -70,13 +78,14 @@ export default function RootLayout({
 }: {
   children: React.ReactNode
 }) {
-  const [showOnboarding, setShowOnboarding] = useState(false)
+  const pathname = usePathname()
+  const [showOnboarding, setShowOnboarding] = useState<boolean | null>(null)
   const [onboardingCompleted, setOnboardingCompleted] = useState(false)
 
   // Import audio state
   const [showDropOverlay, setShowDropOverlay] = useState(false)
   const [showImportDialog, setShowImportDialog] = useState(false)
-  const [importFilePath, setImportFilePath] = useState<string | null>(null)
+  const [importFile, setImportFile] = useState<{ path: string } | null>(null)
 
   useEffect(() => {
     // Check onboarding status first
@@ -85,12 +94,7 @@ export default function RootLayout({
         const isComplete = status?.completed ?? false
         setOnboardingCompleted(isComplete)
 
-        if (!isComplete) {
-          console.log('[Layout] Onboarding not completed, showing onboarding flow')
-          setShowOnboarding(true)
-        } else {
-          console.log('[Layout] Onboarding completed, showing main app')
-        }
+        setShowOnboarding(!isComplete)
       })
       .catch((error) => {
         console.error('[Layout] Failed to check onboarding status:', error)
@@ -149,7 +153,7 @@ export default function RootLayout({
 
     if (audioFile) {
       console.log('[Layout] Audio file dropped:', audioFile);
-      setImportFilePath(audioFile);
+      setImportFile({ path: audioFile });
       setShowImportDialog(true);
     } else if (paths.length > 0) {
       toast.error('Please drop an audio file', {
@@ -160,7 +164,7 @@ export default function RootLayout({
 
   // Listen for drag-drop events
   useEffect(() => {
-    if (showOnboarding) return; // Don't handle drops during onboarding
+    if (showOnboarding !== false) return; // Don't handle drops during onboarding
 
     const unlisteners: UnlistenFn[] = [];
     const cleanedUpRef = { current: false };
@@ -214,13 +218,13 @@ export default function RootLayout({
   const handleImportDialogClose = useCallback((open: boolean) => {
     setShowImportDialog(open);
     if (!open) {
-      setImportFilePath(null);
+      setImportFile(null);
     }
   }, []);
 
   // Handler for ImportDialogProvider - opens import dialog from any child component
   const handleOpenImportDialog = useCallback((filePath?: string | null) => {
-    setImportFilePath(filePath ?? null);
+    setImportFile(filePath ? { path: filePath } : null);
     setShowImportDialog(true);
   }, []);
 
@@ -233,8 +237,11 @@ export default function RootLayout({
   }
 
   return (
-    <html lang="en">
-      <body className={`${sourceSans3.variable} font-sans antialiased`}>
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: SET_PLATFORM }} />
+      </head>
+      <body className="font-sans antialiased">
         <AnalyticsProvider>
           <RecordingStateProvider>
             <TranscriptProvider>
@@ -247,17 +254,16 @@ export default function RootLayout({
                         <TooltipProvider>
                           <RecordingPostProcessingProvider>
                             <ImportDialogProvider onOpen={handleOpenImportDialog}>
-                              {/* Download progress toast provider - listens for background downloads */}
-                              <DownloadProgressToastProvider />
-
-                              {/* Show onboarding or main app */}
-                              {showOnboarding ? (
-                                <OnboardingFlow onComplete={handleOnboardingComplete} />
-                              ) : (
-                                <div className="flex">
+                            <SettingsProvider>
+                              {/* Nothing until the backend answers, so that the main app does not flash before the setup */}
+                              {showOnboarding && <OnboardingFlow onComplete={handleOnboardingComplete} />}
+                              {showOnboarding === false && (
+                                <div className="flex h-screen">
                                   <RecordingRequestListener />
+                                  <RecordingAnnouncer />
                                   <Sidebar />
-                                  <MainContent>{children}</MainContent>
+                                  <main className="h-full min-w-0 flex-1 overflow-hidden bg-surface">{children}</main>
+                                  <SettingsDialog />
                                 </div>
                               )}
                               {/* Import audio overlay and dialog */}
@@ -265,8 +271,9 @@ export default function RootLayout({
                               <ConditionalImportDialog
                                 showImportDialog={showImportDialog}
                                 handleImportDialogClose={handleImportDialogClose}
-                                importFilePath={importFilePath}
+                                importFile={importFile}
                               />
+                            </SettingsProvider>
                             </ImportDialogProvider>
                           </RecordingPostProcessingProvider>
                         </TooltipProvider>
@@ -281,7 +288,10 @@ export default function RootLayout({
           </RecordingStateProvider>
         </AnalyticsProvider>
 
-        <Toaster position="bottom-center" richColors closeButton />
+        {/* Below the header, and in a meeting below the toolbar too: a message under the pointer does not go away.
+            At the bottom are the controls of a recording and the field of the chat */}
+        <Toaster theme="dark" position="top-center" offset={{ top: pathname === '/meeting-details' ? 106 : 58 }} richColors closeButton style={TOAST_COLORS}
+          toastOptions={{ actionButtonStyle: { background: 'var(--raised)', color: 'var(--ink)', height: 28, borderRadius: 8, padding: '0 12px', fontSize: 13, fontWeight: 400 } }} />
       </body>
     </html>
   )

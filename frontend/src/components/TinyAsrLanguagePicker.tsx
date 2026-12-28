@@ -1,4 +1,5 @@
 import React from 'react';
+import { Check } from 'lucide-react';
 import { type LanguageOption, selectedLanguages, toggleLanguage } from '@/lib/tinyasr';
 
 interface TinyAsrLanguagePickerProps {
@@ -20,30 +21,33 @@ export function TinyAsrLanguagePicker({
   const selected = selectedLanguages(value);
 
   return (
-    <fieldset disabled={disabled} className="space-y-1">
+    <fieldset disabled={disabled} className="disabled:opacity-40">
       <legend className="sr-only">Transcription languages</legend>
-      <div className="grid grid-cols-2 gap-1">
-      {options.map(({ code, name }) => {
-        const isAuto = code === 'auto';
-        return (
-          <label
-            key={code}
-            className={`${isAuto ? 'col-span-2 ' : ''}flex items-center gap-2 px-3 py-2 text-sm rounded-md border border-gray-200 ${
-              disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-gray-50'
-            }`}
-          >
-            <input
-              type="checkbox"
-              className="h-4 w-4 accent-blue-600"
-              checked={isAuto ? selected.length === 0 : selected.includes(code)}
-              onChange={() => onChange(isAuto ? 'auto' : toggleLanguage(value, code))}
-            />
-            {name}
-          </label>
-        );
-      })}
+      <div className="flex flex-wrap gap-1.5">
+        {options.map(({ code, name }) => {
+          const isAuto = code === 'auto';
+          const isChecked = isAuto ? selected.length === 0 : selected.includes(code);
+          return (
+            <label key={code} className="relative">
+              <input
+                type="checkbox"
+                className="peer sr-only"
+                checked={isChecked}
+                onChange={() => onChange(isAuto ? 'auto' : toggleLanguage(value, code))}
+              />
+              <span
+                className={`flex h-7 items-center gap-1 rounded-md border px-2.5 text-ctl peer-focus-visible:ring-2 peer-focus-visible:ring-ring ${
+                  isChecked ? 'border-brand-bright bg-brand-soft text-ink' : 'border-line bg-control text-ink-muted hover:text-ink'
+                }`}
+              >
+                {isChecked && <Check aria-hidden="true" className="size-3 text-brand-ink" />}
+                {name}
+              </span>
+            </label>
+          );
+        })}
       </div>
-      <p className="text-xs text-gray-500 pt-1">
+      <p className="mt-2 text-xs text-ink-muted">
         Select every language spoken in the meeting. Only these will be recognized.
       </p>
     </fieldset>

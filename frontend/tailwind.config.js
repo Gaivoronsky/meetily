@@ -1,100 +1,110 @@
+const plugin = require('tailwindcss/plugin');
+
+// Opaque colors hold channels, so that `/50` works. Translucent ones are complete colors.
+const solid = (name) => `hsl(var(--${name}) / <alpha-value>)`;
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
-    darkMode: ['class'],
-    content: [
-    './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
-    './src/components/**/*.{js,ts,jsx,tsx,mdx}',
-    './src/app/**/*.{js,ts,jsx,tsx,mdx}',
-  ],
+  darkMode: ['class'],
+  content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
   theme: {
-  	extend: {
-  		fontFamily: {
-  			sans: [
-  				'var(--font-source-sans-3)'
-  			]
-  		},
-  		colors: {
-  			background: 'hsl(var(--background))',
-  			foreground: 'hsl(var(--foreground))',
-  			border: 'hsl(var(--border))',
-  			input: 'hsl(var(--input))',
-  			ring: 'hsl(var(--ring))',
-  			primary: {
-  				DEFAULT: 'hsl(var(--primary))',
-  				foreground: 'hsl(var(--primary-foreground))'
-  			},
-  			secondary: {
-  				DEFAULT: 'hsl(var(--secondary))',
-  				foreground: 'hsl(var(--secondary-foreground))'
-  			},
-  			tertiary: '#64748b',
-  			// Where Claude works. White text needs 600 or darker.
-  			clay: {
-  				'50': '#FAEFE9',
-  				'500': '#D97757',
-  				'600': '#B4532F',
-  				'700': '#9C4526'
-  			},
-  			card: {
-  				DEFAULT: 'hsl(var(--card))',
-  				foreground: 'hsl(var(--card-foreground))'
-  			},
-  			popover: {
-  				DEFAULT: 'hsl(var(--popover))',
-  				foreground: 'hsl(var(--popover-foreground))'
-  			},
-  			muted: {
-  				DEFAULT: 'hsl(var(--muted))',
-  				foreground: 'hsl(var(--muted-foreground))'
-  			},
-  			accent: {
-  				DEFAULT: 'hsl(var(--accent))',
-  				foreground: 'hsl(var(--accent-foreground))'
-  			},
-  			destructive: {
-  				DEFAULT: 'hsl(var(--destructive))',
-  				foreground: 'hsl(var(--destructive-foreground))'
-  			},
-  			chart: {
-  				'1': 'hsl(var(--chart-1))',
-  				'2': 'hsl(var(--chart-2))',
-  				'3': 'hsl(var(--chart-3))',
-  				'4': 'hsl(var(--chart-4))',
-  				'5': 'hsl(var(--chart-5))'
-  			}
-  		},
-  		borderRadius: {
-  			lg: 'var(--radius)',
-  			md: 'calc(var(--radius) - 2px)',
-  			sm: 'calc(var(--radius) - 4px)'
-  		},
-  		keyframes: {
-  			'accordion-down': {
-  				from: {
-  					height: '0'
-  				},
-  				to: {
-  					height: 'var(--radix-accordion-content-height)'
-  				}
-  			},
-  			'accordion-up': {
-  				from: {
-  					height: 'var(--radix-accordion-content-height)'
-  				},
-  				to: {
-  					height: '0'
-  				}
-  			}
-  		},
-  		animation: {
-  			'accordion-down': 'accordion-down 0.2s ease-out',
-  			'accordion-up': 'accordion-up 0.2s ease-out'
-  		}
-  	}
+    extend: {
+      fontFamily: {
+        sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'system-ui', 'sans-serif'],
+      },
+      // Sizes of macOS controls: the body text is 13 px
+      fontSize: {
+        '2xs': ['10px', '13px'],
+        xs: ['11px', '14px'],
+        ctl: ['12px', '16px'],
+        sm: ['13px', '18px'],
+        base: ['13px', '19px'],
+        lg: ['15px', '20px'],
+        xl: ['20px', '26px'],
+        '2xl': ['26px', '32px'],
+        '3xl': ['26px', '32px'],
+      },
+      colors: {
+        // Layers, from the back to the front. See docs/DESIGN.md
+        surface: 'var(--surface)',
+        sidebar: 'var(--sidebar)',
+        modal: 'var(--modal)',
+        control: 'var(--control)',
+        hover: 'var(--hover)',
+        raised: 'var(--raised)',
+        line: { DEFAULT: 'var(--line)', strong: 'var(--line-strong)' },
+        // Text
+        ink: { DEFAULT: 'var(--ink)', muted: 'var(--ink-muted)', faint: 'var(--ink-faint)' },
+        // Meaning. DEFAULT is a fill under white text, `ink` is text, `soft` is a background
+        brand: { DEFAULT: '#0a6fe8', bright: '#0a84ff', ink: '#6cb4ff', soft: 'rgba(10, 132, 255, 0.16)' },
+        danger: { DEFAULT: '#d63a30', ink: '#ff8a80', soft: 'rgba(255, 69, 58, 0.14)' },
+        ok: { DEFAULT: '#1d8238', ink: '#63e16a', soft: 'rgba(48, 209, 88, 0.14)' },
+        warn: { DEFAULT: '#a35c00', ink: '#ffc45c', soft: 'rgba(255, 179, 64, 0.13)' },
+        clay: { 500: '#D97757', 600: '#B4532F', soft: 'rgba(217, 119, 87, 0.18)' },
+        sky: '#66c6fb',
+
+        // Names that the shadcn components use
+        background: solid('background'),
+        foreground: solid('foreground'),
+        ring: solid('ring'),
+        primary: { DEFAULT: solid('primary'), foreground: solid('primary-foreground') },
+        destructive: { DEFAULT: solid('destructive'), foreground: solid('primary-foreground') },
+        popover: { DEFAULT: solid('popover'), foreground: solid('foreground') },
+        card: { DEFAULT: 'var(--card)', foreground: solid('foreground') },
+        secondary: { DEFAULT: 'var(--raised)', foreground: solid('foreground') },
+        muted: { DEFAULT: 'var(--control)', foreground: 'var(--ink-muted)' },
+        accent: { DEFAULT: 'var(--raised)', foreground: solid('foreground') },
+        border: 'var(--line)',
+        input: 'var(--line-strong)',
+      },
+      backgroundImage: {
+        'tile-orange': 'linear-gradient(#f7783a, #ed6a2b)',
+        'tile-blue': 'linear-gradient(#2895f8, #0d77f2)',
+        'tile-grey': 'linear-gradient(#6f6e6d, #4a4949)',
+      },
+      borderRadius: { sm: '6px', md: '8px', lg: '10px', xl: '12px', '2xl': '16px', card: '18px' },
+      boxShadow: {
+        // The light edge of a round glass button
+        glass: 'inset 0 1px 0 rgba(255,255,255,.26), inset 0 -1px 0 rgba(255,255,255,.12)',
+        float: '0 12px 36px rgba(0,0,0,.5)',
+      },
+      ringOffsetColor: { DEFAULT: 'transparent' },
+      keyframes: {
+        'accordion-down': { from: { height: '0' }, to: { height: 'var(--radix-accordion-content-height)' } },
+        'accordion-up': { from: { height: 'var(--radix-accordion-content-height)' }, to: { height: '0' } },
+      },
+      animation: {
+        'accordion-down': 'accordion-down 0.2s ease-out',
+        'accordion-up': 'accordion-up 0.2s ease-out',
+      },
+      typography: {
+        DEFAULT: {
+          css: {
+            '--tw-prose-body': 'var(--ink)',
+            '--tw-prose-headings': 'var(--ink)',
+            '--tw-prose-bold': 'var(--ink)',
+            '--tw-prose-links': '#6cb4ff',
+            '--tw-prose-bullets': 'var(--ink-muted)',
+            '--tw-prose-counters': 'var(--ink-muted)',
+            '--tw-prose-quotes': 'var(--ink-muted)',
+            '--tw-prose-quote-borders': 'var(--line-strong)',
+            '--tw-prose-captions': 'var(--ink-muted)',
+            '--tw-prose-code': 'var(--ink)',
+            '--tw-prose-pre-code': 'var(--ink)',
+            '--tw-prose-pre-bg': 'var(--field)',
+            '--tw-prose-hr': 'var(--line)',
+            '--tw-prose-th-borders': 'var(--line-strong)',
+            '--tw-prose-td-borders': 'var(--line)',
+          },
+        },
+      },
+    },
   },
   plugins: [
-    require("tailwindcss-animate"),
-    require("@tailwindcss/typography"),
-    require("@tailwindcss/container-queries"),
+    require('tailwindcss-animate'),
+    require('@tailwindcss/typography'),
+    require('@tailwindcss/container-queries'),
+    // The window has no title bar there: the buttons of the window are over the sidebar
+    plugin(({ addVariant }) => addVariant('macos', 'html[data-platform="macos"] &')),
   ],
-}
+};

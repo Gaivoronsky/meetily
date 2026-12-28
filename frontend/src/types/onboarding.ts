@@ -1,3 +1,5 @@
+import type { LucideIcon } from 'lucide-react';
+
 export type OnboardingStep = 1 | 2 | 3 | 4;
 
 export type PermissionStatus = 'checking' | 'not_determined' | 'authorized' | 'denied';
@@ -9,31 +11,21 @@ export interface OnboardingPermissions {
 }
 
 export interface OnboardingContainerProps {
+  step: OnboardingStep;
   title: string;
-  description?: React.ReactNode;
+  description: React.ReactNode;
   children: React.ReactNode;
-  step?: number;
-  totalSteps?: number;
-  stepOffset?: number;
-  hideProgress?: boolean;
-  className?: string;
-  showNavigation?: boolean;
-  onNext?: () => void;
-  onPrevious?: () => void;
-  canGoNext?: boolean;
-  canGoPrevious?: boolean;
+  /** The main button and what is under it */
+  footer: React.ReactNode;
 }
 
 export interface PermissionRowProps {
-  icon: React.ReactNode;
+  icon: LucideIcon;
   title: string;
   description: string;
   status: PermissionStatus;
-  isPending?: boolean;
+  /** The system is asking for this permission */
+  isPending: boolean;
+  disabled: boolean;
   onAction: () => void;
-}
-
-export interface StatusIndicatorProps {
-  status: 'idle' | 'checking' | 'success' | 'error';
-  size?: 'sm' | 'md' | 'lg';
 }

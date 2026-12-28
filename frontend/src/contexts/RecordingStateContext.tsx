@@ -101,10 +101,11 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         activeDuration: backendState.active_duration,
       }));
 
-      console.log('[RecordingStateContext] Synced with backend:', backendState);
+      return backendState.is_recording;
     } catch (error) {
       console.error('[RecordingStateContext] Failed to sync with backend:', error);
       // Don't update state on error - keep current state
+      return false;
     }
   };
 
@@ -359,7 +360,12 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
    */
   useEffect(() => {
     console.log('[RecordingStateContext] Initial mount - syncing with backend');
-    syncWithBackend();
+    let cancelled = false;
+    // Without the event `recording-started` nothing else would keep the time running
+    syncWithBackend().then((isRecording) => {
+      if (isRecording && !cancelled) startPolling();
+    });
+    return () => { cancelled = true; };
   }, []);
 
   // NEW: Computed helpers from status

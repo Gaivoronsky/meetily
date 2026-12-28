@@ -4,9 +4,9 @@ Meetily can find who said what in a recorded meeting. It runs on your device aft
 
 ## Use
 
-1. Open a saved meeting and select **Speakers** (the button with two people) above the transcript.
+1. Open a saved meeting and select **Identify speakers...** in the **...** menu of the header.
 2. Select the number of people if you know it. Automatic detection sometimes finds too many.
-3. Select **Start Retranscription**. The recording is transcribed again, so the current transcript and speaker names are replaced. The first use downloads 36 MB of models.
+3. Select **Start**. The recording is transcribed again, so the current transcript and speaker names are replaced. The first use downloads 36 MB of models.
 
 Every speaker gets a color and a label above the transcript. Select the label to give a name, or to merge two labels that are the same person. Names are used in the transcript, in copied text, in `transcripts.json`, and in the text that the summary model receives.
 
@@ -14,14 +14,14 @@ For an imported recording, import it first and then open it.
 
 ## Automatically after a recording
 
-Turn on **Settings > Recordings > Identify Speakers After Recording**. It is off by default and needs **Save Audio Recordings**.
+Turn on **Settings > Recording > Identify speakers after recording**. It is off by default and needs **Save audio recordings**.
 
 - The meeting opens at once with the text from the recording. The text with speakers replaces it when it is ready; 17 minutes of audio took about 40 seconds on an Apple silicon Mac. **Skip** keeps the current text.
 - The number of people is always detected, so an extra speaker may need to be merged.
 - The model and languages are those of the recording. Cloud transcription providers are not supported.
 - An automatic summary waits for the speakers. If you leave the meeting page before that, the summary starts when you open the meeting again.
 - A new recording interrupts the work. It starts again after the recording, the newest meeting first.
-- If it fails, the text does not change. Work that is not finished when you quit the app is not continued; use the **Speakers** button.
+- If it fails, the text does not change. Work that is not finished when you quit the app is not continued; use **Identify speakers...** in the menu.
 
 ## Accuracy
 

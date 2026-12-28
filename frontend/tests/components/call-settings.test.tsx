@@ -6,9 +6,13 @@ const originalCore = { ...await import('@tauri-apps/api/core') };
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 afterAll(() => { mock.module('@tauri-apps/api/core', () => originalCore); });
 
-let settings: { supported: boolean; enabled: boolean; muted: Array<{ id: string; name: string }>; open_at_login: boolean };
+type Settings = { supported: boolean; enabled: boolean; muted: Array<{ id: string; name: string }>; open_at_login: boolean };
+let settings: Settings;
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
-  if (command === 'get_call_settings') return structuredClone(settings);
+  if (command === 'get_call_settings') {
+    if (!settings) throw 'Application data is unavailable';
+    return structuredClone(settings);
+  }
   if (command === 'set_call_offers') settings.enabled = args!.enabled as boolean;
   if (command === 'unmute_call_app') settings.muted = settings.muted.filter(({ id }) => id !== args!.id);
   return null;
@@ -18,7 +22,7 @@ const { CallSettings } = await import('../../src/components/CallSettings');
 
 let view: ReactTestRenderer;
 const text = () => JSON.stringify(view.toJSON());
-const offers = () => view.root.findByProps({ 'aria-label': 'Offer to Record Calls', role: 'switch' }).props;
+const offers = () => view.root.findByProps({ id: 'offer-calls', role: 'switch' }).props;
 const show = () => act(async () => { view = create(<CallSettings />); });
 beforeEach(() => {
   settings = { supported: true, enabled: false, muted: [{ id: 'us.zoom.xos', name: 'Zoom' }], open_at_login: false };
@@ -34,7 +38,7 @@ test('offers can be turned on, and a muted app offered again', async () => {
   await show();
   expect(offers()['aria-checked']).toBe(false);
   expect(text()).not.toContain('Never offered');
-  await act(async () => { view.root.findByProps({ 'aria-label': 'Offer to Record Calls' }).props.onCheckedChange(true); });
+  await act(async () => { view.root.findByProps({ id: 'offer-calls' }).props.onCheckedChange(true); });
   expect(offers()['aria-checked']).toBe(true);
   await act(async () => { view.root.findAllByProps({ title: 'Offer calls in Zoom again' })[0].props.onClick(); });
   expect(settings.muted).toEqual([]);
@@ -54,4 +58,15 @@ test('an old macOS cannot turn offers on', async () => {
   await show();
   expect(offers().disabled).toBe(true);
   expect(text()).toContain('macOS 14.2');
+});
+
+test('settings that could not be loaded can be loaded again', async () => {
+  const saved = settings;
+  settings = null as unknown as Settings;
+  await show();
+  expect(text()).toContain('Application data is unavailable');
+  settings = saved;
+  await act(async () => { view.root.findByType('button').props.onClick(); });
+  expect(offers()['aria-checked']).toBe(false);
+  expect(text()).not.toContain('Application data is unavailable');
 });

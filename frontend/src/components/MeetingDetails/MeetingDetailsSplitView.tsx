@@ -1,28 +1,33 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { FileText, MessageSquare, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
+
 const STORAGE_KEY = 'meetily.meetingDetails.transcriptPaneRatio';
-const DEFAULT_RATIO = 0.3;
+/** Until the user moves the divider */
+const DEFAULT_TRANSCRIPT_WIDTH = 360;
 const MIN_RATIO = 0.3;
 const MAX_RATIO = 0.5;
+/** Room for the tabs and the toolbar */
+const MIN_SUMMARY_WIDTH = 440;
 
-const TABS = [
-  { value: 'transcript' as const, label: 'Transcript', icon: FileText },
-  { value: 'summary' as const, label: 'Summary', icon: Sparkles },
-  { value: 'chat' as const, label: 'Chat', icon: MessageSquare },
+export type MeetingDetailsTab = 'transcript' | 'summary' | 'chat';
+
+const TABS: Array<{ value: MeetingDetailsTab; label: string }> = [
+  { value: 'summary', label: 'Summary' },
+  { value: 'chat', label: 'Chat' },
+  { value: 'transcript', label: 'Transcript' },
 ];
 
-function readStoredRatio(): number {
-  if (typeof window === 'undefined') return DEFAULT_RATIO;
+/** Part of the page that the transcript takes, or null if the user has not chosen it. */
+function readStoredRatio(): number | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const n = raw == null ? NaN : Number(raw);
-    return Number.isFinite(n) && n >= MIN_RATIO && n <= MAX_RATIO ? n : DEFAULT_RATIO;
+    return Number.isFinite(n) && n >= MIN_RATIO && n <= MAX_RATIO ? n : null;
   } catch {
-    return DEFAULT_RATIO;
+    return null;
   }
 }
 
@@ -34,166 +39,147 @@ function writeStoredRatio(value: number): void {
   }
 }
 
-export type MeetingDetailsTab = 'transcript' | 'summary' | 'chat';
-
-/** `activeTab` marks a tab that is shown although another one is selected. */
-function MeetingTabs({ tabs, activeTab }: { tabs: typeof TABS; activeTab?: MeetingDetailsTab }) {
-  return (
-    <TabsList className="relative h-auto w-full justify-center rounded-none border-b border-gray-200 bg-transparent p-0">
-      {tabs.map(({ value, label, icon: Icon }) => (
-        <TabsTrigger
-          key={value}
-          value={value}
-          className={cn(
-            'relative z-10 flex items-center gap-2 rounded-none border-0 bg-transparent px-6 py-3 text-gray-600 data-[state=active]:bg-transparent data-[state=active]:text-blue-600 data-[state=active]:shadow-none hover:text-gray-900',
-            value === activeTab && 'text-blue-600',
-          )}
-        >
-          <Icon className="h-4 w-4" />
-          {label}
-        </TabsTrigger>
-      ))}
-    </TabsList>
-  );
-}
-
 interface MeetingDetailsSplitViewProps {
-  transcript: ReactNode;
   summary: ReactNode;
+  /** Right of the tabs while the summary is shown */
+  summaryToolbar: ReactNode;
   chat: ReactNode;
+  transcript: ReactNode;
+  /** Above the transcript */
+  transcriptToolbar: ReactNode;
+  /** Width of the page */
+  width: number;
+  /** The transcript has its own place on the right. Otherwise it is one of the tabs. */
+  isWide: boolean;
+  /** Only for a wide page */
+  isTranscriptOpen: boolean;
   activeTab: MeetingDetailsTab;
   onTabChange: (tab: MeetingDetailsTab) => void;
 }
 
 export function MeetingDetailsSplitView({
-  transcript,
   summary,
+  summaryToolbar,
   chat,
+  transcript,
+  transcriptToolbar,
+  width,
+  isWide,
+  isTranscriptOpen,
   activeTab,
   onTabChange,
 }: MeetingDetailsSplitViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [ratio, setRatio] = useState(DEFAULT_RATIO);
-  const [isDesktop, setIsDesktop] = useState(true);
+  const [chosenRatio, setChosenRatio] = useState<number | null>(null);
+  const maxRatio = Math.max(MIN_RATIO, Math.min(MAX_RATIO, 1 - MIN_SUMMARY_WIDTH / (width || 1)));
+  const clampRatio = (value: number) => Math.min(maxRatio, Math.max(MIN_RATIO, value));
+  const ratio = clampRatio(chosenRatio ?? DEFAULT_TRANSCRIPT_WIDTH / (width || 1));
   const dragging = useRef(false);
-  const clampRatio = (value: number) => Math.min(MAX_RATIO, Math.max(MIN_RATIO, value));
 
   useEffect(() => {
-    setRatio(readStoredRatio());
+    setChosenRatio(readStoredRatio());
   }, []);
 
-  useEffect(() => {
-    const mediaQuery = window.matchMedia('(min-width: 768px)');
-    const updateLayout = () => setIsDesktop(mediaQuery.matches);
-    updateLayout();
-    mediaQuery.addEventListener('change', updateLayout);
-    return () => mediaQuery.removeEventListener('change', updateLayout);
-  }, []);
-
-  const onPointerDown = useCallback((event: React.PointerEvent) => {
+  const onPointerDown = (event: React.PointerEvent) => {
     event.preventDefault();
     dragging.current = true;
     event.currentTarget.setPointerCapture(event.pointerId);
-  }, []);
+  };
 
-  const onPointerMove = useCallback((event: React.PointerEvent) => {
+  const onPointerMove = (event: React.PointerEvent) => {
     if (!dragging.current || !containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
-    setRatio(clampRatio((event.clientX - rect.left) / rect.width));
-  }, []);
+    setChosenRatio(clampRatio((rect.right - event.clientX) / rect.width));
+  };
 
-  const onPointerUp = useCallback(() => {
+  const onPointerUp = () => {
     if (!dragging.current) return;
     dragging.current = false;
-    setRatio((current) => {
-      writeStoredRatio(current);
-      return current;
-    });
-  }, []);
+    writeStoredRatio(ratio);
+  };
 
-  const onSeparatorKeyDown = useCallback((event: React.KeyboardEvent) => {
-    const current = ratio;
+  const onSeparatorKeyDown = (event: React.KeyboardEvent) => {
+    // The transcript is on the right: moving the divider to the left makes it wider
     const next =
-      event.key === 'ArrowLeft' ? clampRatio(current - 0.05) :
-      event.key === 'ArrowRight' ? clampRatio(current + 0.05) :
+      event.key === 'ArrowLeft' ? clampRatio(ratio + 0.05) :
+      event.key === 'ArrowRight' ? clampRatio(ratio - 0.05) :
       event.key === 'Home' ? MIN_RATIO :
-      event.key === 'End' ? MAX_RATIO :
+      event.key === 'End' ? maxRatio :
       null;
     if (next === null) return;
     event.preventDefault();
-    setRatio(next);
+    setChosenRatio(next);
     writeStoredRatio(next);
-  }, [ratio]);
+  };
 
-  const transcriptPanelProps = isDesktop
-    ? { role: 'region' as const, 'aria-label': 'Transcript', tabIndex: -1 }
-    : {};
-  const summaryPanelProps = isDesktop
-    ? { role: 'region' as const, 'aria-label': 'Summary', tabIndex: -1 }
-    : {};
+  // A wide page shows the transcript anyway, and the summary next to it
+  const shownTab = isWide && activeTab === 'transcript' ? 'summary' : activeTab;
+  const hasTranscriptPane = isWide && isTranscriptOpen;
+  // All parts stay mounted: they hold edits, a typed question and the place in the transcript
+  const panel = (isShown: boolean) => cn('mt-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden', isShown ? 'flex' : 'hidden');
 
   return (
     <Tabs
-      value={activeTab}
+      ref={containerRef}
+      value={shownTab}
       onValueChange={(value) => onTabChange(value as MeetingDetailsTab)}
-      className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
+      className={cn('flex min-h-0 min-w-0 flex-1', !isWide && 'flex-col')}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
     >
-      <div className="shrink-0 bg-white px-2 md:hidden">
-        <MeetingTabs tabs={TABS} />
-      </div>
-      <div
-        ref={containerRef}
-        className="flex flex-1 min-h-0 min-w-0 flex-col md:flex-row"
-        style={{ '--transcript-pane-width': `${ratio * 100}%` } as CSSProperties}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-      >
-        <TabsContent
-          value="transcript"
-          forceMount
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:w-[var(--transcript-pane-width)] md:flex-none md:data-[state=inactive]:flex"
-          {...transcriptPanelProps}
-        >
-          {transcript}
+      <div className={cn('flex min-h-0 min-w-0 flex-col', shownTab === 'transcript' ? 'flex-none' : 'flex-1')}>
+        <div className="shrink-0 @container">
+          <div className="flex h-12 items-center justify-between gap-3 px-4">
+            <TabsList>
+              {TABS.filter(({ value }) => !isWide || value !== 'transcript').map(({ value, label }) => (
+                <TabsTrigger key={value} value={value}>{label}</TabsTrigger>
+              ))}
+            </TabsList>
+            <div className={cn('min-w-0', shownTab !== 'summary' && 'hidden')}>{summaryToolbar}</div>
+            {shownTab === 'transcript' && transcriptToolbar}
+          </div>
+        </div>
+        <TabsContent value="summary" forceMount tabIndex={-1} className={panel(shownTab === 'summary')}>
+          {summary}
         </TabsContent>
+        <TabsContent value="chat" forceMount tabIndex={-1} className={panel(shownTab === 'chat')}>
+          {chat}
+        </TabsContent>
+      </div>
+
+      {hasTranscriptPane && (
         <div
           role="separator"
           aria-orientation="vertical"
           aria-valuenow={Math.round(ratio * 100)}
           aria-valuemin={Math.round(MIN_RATIO * 100)}
-          aria-valuemax={Math.round(MAX_RATIO * 100)}
+          aria-valuemax={Math.round(maxRatio * 100)}
           aria-valuetext={`Transcript panel ${Math.round(ratio * 100)} percent`}
           aria-label="Resize transcript and summary"
           tabIndex={0}
-          className="group relative z-10 hidden w-2 flex-shrink-0 cursor-col-resize items-stretch justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-inset md:flex"
+          // The line is thin, the place to grab it is not
+          className="relative z-10 w-px shrink-0 cursor-col-resize bg-line transition-colors before:absolute before:inset-y-0 before:-left-1 before:w-[9px] hover:bg-line-strong focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:bg-brand-bright"
           onPointerDown={onPointerDown}
           onKeyDown={onSeparatorKeyDown}
-        >
-          <div className="h-full w-px bg-gray-200 transition-[width,background-color] duration-150 ease-out group-hover:w-1 group-hover:bg-blue-400 group-active:w-1 group-active:bg-blue-500" />
-        </div>
-        {/* On a wide screen the transcript stays, and the summary and the chat share the other side */}
-        <div className={cn('min-h-0 min-w-0 flex-1 flex-col', activeTab === 'transcript' ? 'hidden md:flex' : 'flex')}>
-          <div className="hidden shrink-0 bg-white px-2 md:block">
-            <MeetingTabs tabs={TABS.slice(1)} activeTab={activeTab === 'transcript' ? 'summary' : activeTab} />
+        />
+      )}
+      <TabsContent
+        value="transcript"
+        forceMount
+        tabIndex={-1}
+        className={cn(panel(hasTranscriptPane || shownTab === 'transcript'), hasTranscriptPane && 'flex-none')}
+        style={hasTranscriptPane ? { width: `${ratio * 100}%` } : undefined}
+        {...(isWide && { role: 'region', 'aria-label': 'Transcript' })}
+      >
+        {hasTranscriptPane && (
+          <div className="flex h-12 shrink-0 items-center justify-between pl-5 pr-3">
+            <h2 className="text-sm font-medium">Transcript</h2>
+            {transcriptToolbar}
           </div>
-          <TabsContent
-            value="summary"
-            forceMount
-            className={cn('mt-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden', activeTab === 'chat' ? 'hidden' : 'flex')}
-            {...summaryPanelProps}
-          >
-            {summary}
-          </TabsContent>
-          <TabsContent
-            value="chat"
-            forceMount
-            className={cn('mt-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden', activeTab === 'chat' ? 'flex' : 'hidden')}
-          >
-            {chat}
-          </TabsContent>
-        </div>
-      </div>
+        )}
+        {transcript}
+      </TabsContent>
     </Tabs>
   );
 }

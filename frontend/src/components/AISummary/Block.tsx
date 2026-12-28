@@ -2,6 +2,7 @@
 
 import { Block } from '@/types';
 import { useRef, useState, useEffect } from 'react';
+import { cn } from '@/lib/utils';
 
 interface BlockProps {
   block: Block;
@@ -76,13 +77,6 @@ export const BlockComponent: React.FC<BlockProps> = ({
   const [selectedCommandIndex, setSelectedCommandIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const commandsRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = textareaRef.current.scrollHeight + 'px';
-    }
-  }, [block.content]);
 
   useEffect(() => {
     if (isSelected && textareaRef.current) {
@@ -212,26 +206,31 @@ export const BlockComponent: React.FC<BlockProps> = ({
     }
     
     onChange(value);
-    
-    // Auto-resize
-    e.target.style.height = 'auto';
-    e.target.style.height = e.target.scrollHeight + 'px';
   };
 
+  const textClass = cn(
+    '[grid-area:1/1] whitespace-pre-wrap break-words',
+    block.color === 'gray' && 'text-ink-muted',
+    block.type === 'heading1' && 'text-lg font-bold',
+    block.type === 'heading2' && 'font-semibold',
+  );
+
   return (
-    <div 
-      className={`group relative min-h-[24px] flex items-start rounded transition-all duration-150 ease-in-out
-        ${isSelected ? 'bg-blue-50 ring-1 ring-blue-200 shadow-sm' : 'hover:bg-gray-50'}`}
+    <div
+      className={cn(
+        'relative flex items-start rounded-sm text-[14px] leading-[21px]',
+        isSelected ? 'bg-brand-soft' : 'hover:bg-hover',
+      )}
       onMouseDown={onMouseDown}
       onMouseEnter={onMouseEnter}
       onMouseUp={onMouseUp}
       onContextMenu={onContextMenu}
     >
-      {block.type === 'bullet' && (
-        <div className="flex-shrink-0 mr-2 select-none mt-[2px]">•</div>
-      )}
+      {block.type === 'bullet' && <div aria-hidden="true" className="w-6 shrink-0 py-[3px] text-center">•</div>}
 
-      <div className="relative flex-1 py-0.5 px-1">
+      <div className="relative grid min-w-0 flex-1 py-[3px]">
+        {/* The same text gives the field its height at any width */}
+        <div aria-hidden="true" className={cn(textClass, 'invisible')}>{block.content}{' '}</div>
         <textarea
           ref={textareaRef}
           value={block.content}
@@ -243,39 +242,36 @@ export const BlockComponent: React.FC<BlockProps> = ({
           onMouseUp={(e) => onMouseUp(e as unknown as React.MouseEvent<HTMLDivElement>)}
           onContextMenu={onContextMenu}
           rows={1}
-          className={`
-            w-full resize-none overflow-hidden bg-transparent border-none p-0 focus:outline-none focus:ring-0
-            transition-all duration-150 ease-in-out
-            ${block.color === 'gray' ? 'text-gray-500' : ''}
-            ${block.type === 'heading1' ? 'text-xl font-bold' : ''}
-            ${block.type === 'heading2' ? 'text-lg font-semibold' : ''}
-          `}
+          className={cn(
+            textClass,
+            'w-full resize-none overflow-hidden border-none bg-transparent p-0 placeholder:text-ink-muted focus:outline-none',
+          )}
           placeholder="Type '/' for commands..."
         />
 
         {showCommands && (
-          <div 
+          <div
             ref={commandsRef}
-            className="absolute left-0 top-full mt-1 w-64 bg-white rounded-lg shadow-lg border border-gray-200 py-2 z-50
-                       animate-in fade-in slide-in-from-top-2 duration-150"
+            className="absolute left-0 top-full z-50 mt-1 w-64 rounded-lg border border-line-strong bg-popover p-1 shadow-float animate-in fade-in duration-150"
           >
             {filteredCommands.map((cmd, index) => (
               <button
                 key={cmd.id}
-                className={`
-                  w-full text-left px-3 py-2 flex items-center space-x-3 hover:bg-gray-50
-                  ${index === selectedCommandIndex ? 'bg-gray-50' : ''}
-                `}
+                type="button"
+                className={cn(
+                  'flex w-full items-center gap-2.5 rounded-sm px-2 py-1.5 text-left',
+                  index === selectedCommandIndex && 'bg-raised',
+                )}
                 onClick={() => handleCommandSelect(cmd)}
                 onMouseEnter={() => setSelectedCommandIndex(index)}
               >
-                <span className="flex-shrink-0 w-6 h-6 flex items-center justify-center bg-gray-100 rounded text-gray-600">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-raised text-xs text-ink-muted">
                   {cmd.icon}
                 </span>
-                <div className="flex-1">
-                  <div className="font-medium">{cmd.label}</div>
-                  <div className="text-sm text-gray-500">{cmd.description}</div>
-                </div>
+                <span>
+                  <span className="block text-sm">{cmd.label}</span>
+                  <span className="block text-xs text-ink-muted">{cmd.description}</span>
+                </span>
               </button>
             ))}
           </div>

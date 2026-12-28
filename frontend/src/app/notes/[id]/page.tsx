@@ -1,5 +1,6 @@
 import React from 'react';
-import { Clock, Users, Calendar, Tag } from 'lucide-react';
+import { Clock, Users, Calendar } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
 
 interface PageProps {
   params: {
@@ -129,58 +130,55 @@ Quarterly product review session with stakeholders.
   const note = sampleData[params.id as keyof typeof sampleData];
 
   if (!note) {
-    return <div className="p-8">Note not found</div>;
+    return (
+      <div className="flex h-full flex-col">
+        <PageHeader title="Note" />
+        <p className="m-auto text-sm text-ink-muted">This note does not exist.</p>
+      </div>
+    );
   }
 
   return (
-    <div className="p-8 max-w-4xl mx-auto">
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold mb-4">{note.title}</h1>
-        
-        <div className="flex flex-wrap gap-4 text-gray-600">
-          {note.date && (
-            <div className="flex items-center gap-1">
-              <Calendar className="w-4 h-4" />
-              <span>{note.date}</span>
-            </div>
-          )}
-          
-          {note.time && (
-            <div className="flex items-center gap-1">
-              <Clock className="w-4 h-4" />
-              <span>{note.time}</span>
-            </div>
-          )}
-          
-          {note.attendees && (
-            <div className="flex items-center gap-1">
-              <Users className="w-4 h-4" />
-              <span>{note.attendees.join(', ')}</span>
-            </div>
-          )}
-        </div>
+    <div className="flex h-full flex-col">
+      <PageHeader title="Note" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-4">
+        <article className="selectable mx-auto max-w-[640px]">
+          <h1 className="text-xl font-semibold">{note.title}</h1>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-muted">
+            <span className="flex items-center gap-1.5">
+              <Calendar aria-hidden="true" className="size-3.5" /> {note.date}
+            </span>
+            {note.time && (
+              <span className="flex items-center gap-1.5">
+                <Clock aria-hidden="true" className="size-3.5" /> {note.time}
+              </span>
+            )}
+            {note.attendees && (
+              <span className="flex items-center gap-1.5">
+                <Users aria-hidden="true" className="size-3.5" /> {note.attendees.join(', ')}
+              </span>
+            )}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {note.tags.map((tag) => (
+              <span key={tag} className="rounded-sm bg-raised px-2 py-0.5 text-xs">{tag}</span>
+            ))}
+          </div>
 
-        <div className="flex gap-2 mt-4">
-          {note.tags.map((tag) => (
-            <div key={tag} className="flex items-center gap-1 bg-blue-100 text-blue-800 px-2 py-1 rounded-full text-sm">
-              <Tag className="w-3 h-3" />
-              {tag}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="prose prose-blue max-w-none">
-        <div dangerouslySetInnerHTML={{ __html: note.content.split('\n').map(line => {
-          if (line.startsWith('# ')) {
-            return `<h1>${line.slice(2)}</h1>`;
-          } else if (line.startsWith('## ')) {
-            return `<h2>${line.slice(3)}</h2>`;
-          } else if (line.startsWith('- ')) {
-            return `<li>${line.slice(2)}</li>`;
-          }
-          return line;
-        }).join('\n') }} />
+          <div
+            className="prose prose-sm mt-6 max-w-none prose-headings:font-semibold prose-h1:text-lg prose-h2:text-sm"
+            dangerouslySetInnerHTML={{ __html: note.content.split('\n').map(line => {
+              if (line.startsWith('# ')) {
+                return `<h1>${line.slice(2)}</h1>`;
+              } else if (line.startsWith('## ')) {
+                return `<h2>${line.slice(3)}</h2>`;
+              } else if (line.startsWith('- ')) {
+                return `<li>${line.slice(2)}</li>`;
+              }
+              return line;
+            }).join('\n') }}
+          />
+        </article>
       </div>
     </div>
   );

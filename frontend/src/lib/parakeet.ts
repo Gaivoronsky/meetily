@@ -45,7 +45,6 @@ export interface ParakeetEngineState {
 // User-friendly model display configuration
 export interface ModelDisplayInfo {
   friendlyName: string;
-  icon: string;
   tagline: string;
   recommended?: boolean;
   tier: 'fastest' | 'balanced' | 'precise';
@@ -54,21 +53,18 @@ export interface ModelDisplayInfo {
 export const MODEL_DISPLAY_CONFIG: Record<string, ModelDisplayInfo> = {
   'parakeet-tdt-0.6b-v3-int8': {
     friendlyName: 'Lightning',
-    icon: '⚡',
-    tagline: 'Real time • Best for speed, great accuracy',
+    tagline: 'Version 3. Real time, great accuracy',
     recommended: true,
     tier: 'fastest'
   },
   'parakeet-tdt-0.6b-v2-int8': {
     friendlyName: 'Compact',
-    icon: '📦',
-    tagline: 'Real time • Smaller size',
+    tagline: 'Version 2. Real time, a little smaller',
     tier: 'balanced'
   },
   'parakeet-tdt-0.6b-v3-fp32': {
     friendlyName: 'Precise',
-    icon: '🎯',
-    tagline: '20x real-time • Higher accuracy',
+    tagline: 'Version 3. 20 times faster than speech, higher accuracy',
     tier: 'precise'
   }
 };
@@ -101,22 +97,13 @@ export const PARAKEET_MODEL_CONFIGS: Record<string, Partial<ParakeetModelInfo>> 
 };
 
 // Helper functions
-export function getModelIcon(accuracy: ModelAccuracy): string {
-  switch (accuracy) {
-    case 'High': return '🔥';
-    case 'Good': return '⚡';
-    case 'Decent': return '🚀';
-    default: return '📊';
-  }
-}
-
 // Get user-friendly display name for a model
 export function getModelDisplayName(modelName: string): string {
   const displayInfo = MODEL_DISPLAY_CONFIG[modelName];
   return displayInfo?.friendlyName || modelName;
 }
 
-// Get model display info (icon, tagline, etc.)
+// Get model display info (tagline, etc.)
 export function getModelDisplayInfo(modelName: string): ModelDisplayInfo | null {
   return MODEL_DISPLAY_CONFIG[modelName] || null;
 }
@@ -127,13 +114,6 @@ export function getStatusColor(status: ModelStatus): string {
   if (typeof status === 'object' && 'Downloading' in status) return 'blue';
   if (typeof status === 'object' && 'Error' in status) return 'red';
   return 'gray';
-}
-
-export function formatFileSize(sizeMb: number): string {
-  if (sizeMb >= 1000) {
-    return `${(sizeMb / 1000).toFixed(1)}GB`;
-  }
-  return `${sizeMb}MB`;
 }
 
 // Helper function to check if model is quantized

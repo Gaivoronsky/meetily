@@ -462,7 +462,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       const [dbDir, modelsDir, recordingsDir] = await Promise.all([
         invoke<string>('get_database_directory'),
         invoke<string>('whisper_get_models_directory'),
-        invoke<string>('get_default_recordings_folder_path')
+        invoke<{ save_folder: string }>('get_recording_preferences').then(({ save_folder }) => save_folder)
       ]);
 
       setStorageLocations({
@@ -471,8 +471,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         recordings: recordingsDir
       });
 
-      // Mark as loaded
-      preferencesLoadedRef.current = true;
+      // Loaded again the next time if a part is missing
+      preferencesLoadedRef.current = settings !== null;
     } catch (error) {
       console.error('[ConfigContext] Failed to load preferences:', error);
     } finally {

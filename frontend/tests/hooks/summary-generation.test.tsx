@@ -55,6 +55,7 @@ const response = (overrides: Partial<SummaryProcessResponse> = {}): SummaryProce
   data: null, error: null, meetingName: 'Meeting A', ...overrides,
 });
 let configuredModel = 'test';
+let isSummaryShown = false;
 let state: ReturnType<typeof useSummaryGeneration>;
 function Status({ initialSummary, meetingId = 'meeting-a' }: {
   initialSummary: SummaryProcessResponse; meetingId?: string;
@@ -65,7 +66,7 @@ function Status({ initialSummary, meetingId = 'meeting-a' }: {
     meeting: { id: meetingId, created_at: '2026-09-01T00:00:00Z' },
     transcripts: [], modelConfig: { provider: 'ollama', model: configuredModel, whisperModel: 'base' },
     isModelConfigLoading: false, selectedTemplate: 'daily_standup',
-    setAiSummary, updateMeetingTitle, initialSummary,
+    setAiSummary, updateMeetingTitle, initialSummary, isSummaryShown,
   });
   return <output>{state.summaryStatus}:{state.summaryError}:{title}:{JSON.stringify(summary)}</output>;
 }
@@ -83,6 +84,7 @@ beforeEach(() => {
   });
   renderer = undefined as unknown as ReactTestRenderer;
   configuredModel = 'test';
+  isSummaryShown = false;
   timers.clear(); notify.mockClear(); trackCompletion.mockClear(); invoke.mockClear();
   getSummary = async () => response();
   startProcess = async () => ({ process_id: 'attempt-a' });
@@ -123,6 +125,20 @@ describe('speakers in the summary request', () => {
     expect(request?.[1]?.text).toBe(
       '[00:01] Anna: Shall we begin?\n[01:02] Speaker 2: Yes.\n[01:10] (noise)'
     );
+  });
+});
+
+describe('the end of a generation', () => {
+  test.each([true, false])('is told in a message only if the summary is not on the screen: shown=%s', async (shown) => {
+    isSummaryShown = true;
+    await show(response());
+    // Another tab was opened while the model was writing
+    isSummaryShown = shown;
+    await show(response());
+    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary' } });
+    await tick();
+    expect(text()).toContain('Finished summary');
+    expect(notify.mock.calls as unknown[][]).toEqual(shown ? [] : [['The summary is ready']]);
   });
 });
 

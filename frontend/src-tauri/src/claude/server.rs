@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 const PAGE_CHARS: usize = 30_000;
 
 const ACCESS_OFF: &str = "The user has not allowed Claude to read their meetings. They can turn it on in Meetily: \
-    Settings > Claude > Let Claude Read Meetings.";
+    Settings > Claude > Let Claude read meetings.";
 
 #[derive(Clone)]
 struct MeetilyServer {

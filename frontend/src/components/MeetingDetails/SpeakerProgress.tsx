@@ -1,32 +1,24 @@
 import React from 'react';
 import { Loader2, Users } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useSpeakerJob, useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 
 /** Shown while a new recording waits for its speakers. */
-export function SpeakerProgress({ meetingId }: { meetingId?: string }) {
+export function SpeakerProgress({ meetingId }: { meetingId: string }) {
   const queue = useSpeakerQueue();
   const job = useSpeakerJob(meetingId);
-  if (!meetingId || !job) return null;
+  if (!job) return null;
 
   return (
-    <div
-      role="status"
-      className="flex items-center gap-2 px-4 py-2 text-xs border-b border-gray-200 bg-blue-50 text-blue-800"
-    >
-      {job.running
-        ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-        : <Users className="h-4 w-4 shrink-0" />}
+    <div className="flex shrink-0 items-center gap-2 pb-2 pl-5 pr-3 text-xs text-ink-muted">
+      {job.running ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : <Users className="size-3.5 shrink-0" />}
       <span className="flex-1 tabular-nums">
-        {job.running ? `Identifying speakers... ${job.percent}%` : 'Waiting to identify speakers'}
+        <span role="status">{job.running ? 'Identifying speakers...' : 'Waiting to identify speakers'}</span>
+        {job.running && <span aria-hidden="true"> {job.percent}%</span>}
       </span>
-      <button
-        type="button"
-        className="font-medium hover:underline"
-        title="Keep the current transcript"
-        onClick={() => queue?.skip(meetingId)}
-      >
+      <Button variant="ghost" size="sm" title="Keep the current transcript" onClick={() => queue?.skip(meetingId)}>
         Skip
-      </button>
+      </Button>
     </div>
   );
 }

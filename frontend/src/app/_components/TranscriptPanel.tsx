@@ -1,41 +1,77 @@
+import { type RefObject, useEffect, useMemo, useRef } from 'react';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
-import { PermissionWarning } from '@/components/PermissionWarning';
-import { Button } from '@/components/ui/button';
-import { ButtonGroup } from '@/components/ui/button-group';
-import { Copy, GlobeIcon } from 'lucide-react';
-import { useTranscripts } from '@/contexts/TranscriptContext';
-import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
-import { usePermissionCheck } from '@/hooks/usePermissionCheck';
-import { ModalType } from '@/hooks/useModalState';
-import { useIsLinux } from '@/hooks/usePlatform';
-import { useMemo } from 'react';
+import { useTranscripts } from '@/contexts/TranscriptContext';
+import { cn } from '@/lib/utils';
 
 /**
- * TranscriptPanel Component
- *
- * Displays transcript content with controls for copying and language settings.
- * Uses TranscriptContext, ConfigContext, and RecordingStateContext internally.
+ * Keeps the end in view while text is added and typed, until the user scrolls up.
+ * The element scrolls its first child.
  */
+function useFollowEnd(ref: RefObject<HTMLElement>, isOn: boolean) {
+  useEffect(() => {
+    const scroller = ref.current?.firstElementChild;
+    if (!scroller || !isOn) return;
 
-interface TranscriptPanelProps {
-  // indicates stop-processing state for transcripts; derived from backend statuses.
-  isProcessingStop: boolean;
-  isStopping: boolean;
-  showModal: (name: ModalType, message?: string) => void;
+    let isAtEnd = true;
+    let lastTop = 0;
+    let lastInput = 0;
+    // The list moves the position up too, when its rows are lower than it expected, so only input counts
+    const isUser = () => Date.now() - lastInput < 1000;
+    const onInput = ({ type }: Event) => { lastInput = type === 'pointerdown' ? Infinity : Date.now(); };
+    const look = () => {
+      const { scrollTop, scrollHeight, clientHeight } = scroller;
+      const rest = scrollHeight - scrollTop - clientHeight;
+      if (scrollTop < lastTop && isUser()) {
+        isAtEnd = rest < 2;
+        // A scroll that goes on after the last input: momentum, or a drag of the scroll bar
+        lastInput = Math.max(lastInput, Date.now());
+      } else if (scrollTop > lastTop && rest < 40) {
+        isAtEnd = true;
+      }
+      lastTop = scrollTop;
+    };
+    const follow = () => {
+      // The user may have scrolled since the last event
+      look();
+      if (!isAtEnd) return;
+      scroller.scrollTop = scroller.scrollHeight;
+      lastTop = scroller.scrollTop;
+    };
+
+    const listeners = new AbortController();
+    const options = { passive: true, signal: listeners.signal };
+    scroller.addEventListener('scroll', look, options);
+    for (const type of ['wheel', 'touchmove', 'keydown', 'pointerdown']) scroller.addEventListener(type, onInput, options);
+    window.addEventListener('pointerup', onInput, options);
+    // Sizes, not changes of the text: a new height can take effect a frame after the change
+    const sizes = new ResizeObserver(follow);
+    const watch = () => { for (const element of [scroller, ...scroller.children]) sizes.observe(element); };
+    const additions = new MutationObserver(watch);
+    additions.observe(scroller, { childList: true });
+    watch();
+    return () => {
+      listeners.abort();
+      additions.disconnect();
+      sizes.disconnect();
+    };
+  }, [ref, isOn]);
 }
 
-export function TranscriptPanel({
-  isProcessingStop,
-  isStopping,
-  showModal
-}: TranscriptPanelProps) {
-  // Contexts
-  const { transcripts, transcriptContainerRef, copyTranscript } = useTranscripts();
-  const { transcriptModelConfig } = useConfig();
+interface TranscriptPanelProps {
+  isProcessing: boolean;
+  isStopping: boolean;
+  /** A recording that goes on or has just ended: its newest text stays in view */
+  isLive: boolean;
+}
+
+/** The transcript in memory. It scrolls inside, so the parent decides the height. */
+export function TranscriptPanel({ isProcessing, isStopping, isLive }: TranscriptPanelProps) {
+  const { transcripts } = useTranscripts();
   const { isRecording, isPaused } = useRecordingState();
-  const { checkPermissions, isChecking, hasSystemAudio, hasMicrophone } = usePermissionCheck();
-  const isLinux = useIsLinux();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const hasView = isRecording || transcripts.length > 0;
+  useFollowEnd(panelRef, isLive && hasView);
 
   // Convert transcripts to segments for virtualized view
   const segments = useMemo(() =>
@@ -50,73 +86,25 @@ export function TranscriptPanel({
   );
 
   return (
-    <div ref={transcriptContainerRef} className="w-full border-r border-gray-200 bg-white flex flex-col overflow-y-auto">
-      {/* Title area - Sticky header */}
-      <div className="sticky top-0 z-10 bg-white p-4 border-gray-200">
-        <div className="flex flex-col space-y-3">
-          <div className="flex  flex-col space-y-2">
-            <div className="flex justify-center  items-center space-x-2">
-              <ButtonGroup>
-                {transcripts?.length > 0 && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={copyTranscript}
-                    title="Copy Transcript"
-                  >
-                    <Copy />
-                    <span className='hidden md:inline'>
-                      Copy
-                    </span>
-                  </Button>
-                )}
-                {(transcriptModelConfig.provider === "localWhisper" || transcriptModelConfig.provider === "tinyasr") &&
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => showModal('languageSettings')}
-                    title="Language"
-                  >
-                    <GlobeIcon />
-                    <span className='hidden md:inline'>
-                      Language
-                    </span>
-                  </Button>
-                }
-              </ButtonGroup>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Permission Warning - Not needed on Linux */}
-      {!isRecording && !isChecking && !isLinux && (
-        <div className="flex justify-center px-4 pt-4">
-          <PermissionWarning
-            hasMicrophone={hasMicrophone}
-            hasSystemAudio={hasSystemAudio}
-            onRecheck={checkPermissions}
-            isRechecking={isChecking}
-          />
-        </div>
+    <div
+      ref={panelRef}
+      className={cn('selectable h-full [&>div]:overflow-y-scroll', isLive
+        // As wide as the page, so that the scroll bar is at the edge. The text is a column of 720 px, as on the other pages
+        ? '[&>div]:px-[max(20px,calc(50%-365px))] [&>div]:py-5'
+        : '[&>div]:px-4 [&>div]:pb-4 [&>div]:pt-1')}
+    >
+      {hasView && (
+        <VirtualizedTranscriptView
+          segments={segments}
+          isRecording={isRecording}
+          isPaused={isPaused}
+          isProcessing={isProcessing}
+          isStopping={isStopping}
+          enableStreaming={isRecording && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches}
+          // The backend makes the number up: from the length of the text for Whisper, 0.85 for the other engines
+          showConfidence={false}
+        />
       )}
-
-      {/* Transcript content */}
-      <div className="pb-20">
-        <div className="flex justify-center">
-          <div className="w-2/3 max-w-[750px]">
-            <VirtualizedTranscriptView
-              segments={segments}
-              isRecording={isRecording}
-              isPaused={isPaused}
-              isProcessing={isProcessingStop}
-              isStopping={isStopping}
-              enableStreaming={isRecording}
-              showConfidence={true}
-            />
-          </div>
-        </div>
-      </div>
     </div>
   );
 }

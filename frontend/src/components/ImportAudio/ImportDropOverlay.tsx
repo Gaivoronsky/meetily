@@ -1,5 +1,5 @@
 import React from 'react';
-import { Upload } from 'lucide-react';
+import { FileAudio } from 'lucide-react';
 import { getAudioFormatsDisplayList } from '@/constants/audioFormats';
 
 interface ImportDropOverlayProps {
@@ -10,17 +10,11 @@ export function ImportDropOverlay({ visible }: ImportDropOverlayProps) {
   if (!visible) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm
-                 flex items-center justify-center pointer-events-none
-                 transition-opacity duration-200"
-    >
-      <div className="border-2 border-dashed border-blue-400 rounded-2xl
-                      p-12 text-center bg-blue-950/50 shadow-2xl
-                      transform scale-100 transition-transform">
-        <Upload className="h-16 w-16 text-blue-400 mx-auto mb-4" />
-        <p className="text-xl font-medium text-white">Drop audio file to import</p>
-        <p className="text-sm text-blue-300 mt-2">{getAudioFormatsDisplayList()}</p>
+    <div className="pointer-events-none fixed inset-0 z-[60] bg-black/75 p-4 backdrop-blur-md duration-150 animate-in fade-in-0">
+      <div className="flex h-full flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-ink-faint text-center">
+        <FileAudio aria-hidden="true" className="mb-3 size-10 text-brand-ink" strokeWidth={1.5} />
+        <p className="text-xl font-semibold">Drop the file to import it</p>
+        <p className="text-sm text-ink-muted">{getAudioFormatsDisplayList()}</p>
       </div>
     </div>
   );

@@ -1,342 +1,107 @@
 "use client";
 
-import { MeetingSummary, Summary, Transcript } from '@/types';
+import { RefObject } from 'react';
+import { AlertCircle, Loader2 } from 'lucide-react';
 import { BlockNoteSummaryView, BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummaryView';
 import { EmptyStateSummary } from '@/components/EmptyStateSummary';
 import { Listener } from '@/components/Listener';
-import { ModelConfig } from '@/components/ModelSettingsModal';
-import { SummaryGeneratorButtonGroup } from './SummaryGeneratorButtonGroup';
-import { SummaryUpdaterButtonGroup } from './SummaryUpdaterButtonGroup';
-import Analytics from '@/lib/analytics';
-import { useEffect, useRef, useState, RefObject } from 'react';
-import { toast } from 'sonner';
-import { Languages, ChevronDown } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
-import { LanguagePickerPopover } from '@/components/LanguagePickerPopover';
-import { useRecentLanguages } from '@/hooks/useRecentLanguages';
-import { labelForCode } from '@/lib/summary-languages';
-import {
-  readMeetingSummaryLanguage,
-  saveMeetingSummaryLanguage,
-  SummaryLanguageStorage,
-} from '@/lib/summary-language-preferences';
-import { hasVisibleSummaryContent } from '@/lib/summary-content';
+import { cn } from '@/lib/utils';
+import { MeetingSummary, Summary } from '@/types';
+import { SummaryContextField } from './SummaryContextField';
 
 interface SummaryPanelProps {
-  meeting: {
-    id: string;
-    title: string;
-    created_at: string;
-  };
-  meetingTitle: string;
-  isSummaryDirty: boolean;
+  summary: MeetingSummary | null;
+  /** Changes when another summary replaces the shown one and its edits */
+  summaryVersion: number;
   summaryRef: RefObject<BlockNoteSummaryViewRef>;
-  isSaving: boolean;
-  onSaveAll: () => Promise<void>;
-  onCopySummary: () => Promise<void>;
-  aiSummary: MeetingSummary | null;
-  summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
-  transcripts: Transcript[];
-  modelConfig: ModelConfig;
-  claudeModel: string | null;
-  onClaudeModelChange: (model: string | null) => void;
-  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
-  onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
-  onGenerateSummary: (customPrompt: string) => Promise<void>;
-  onStopGeneration: () => void;
-  customPrompt: string;
-  onSaveSummary: (summary: MeetingSummary) => Promise<void>;
-  onSummaryChange: (summary: Summary) => void;
+  hasSummary: boolean;
+  hasTranscript: boolean;
+  hasModel: boolean;
+  isModelLoading: boolean;
+  isGenerating: boolean;
+  /** Claude writes the summary, by default or for this meeting */
+  isClaude: boolean;
+  error: string | null;
+  context: string;
+  onContextChange: (context: string) => void;
+  onGenerate: () => void;
+  onSave: (summary: MeetingSummary) => Promise<void>;
+  onChange: (summary: Summary) => void;
   onDirtyChange: (isDirty: boolean) => void;
-  summaryError: string | null;
-  onRegenerateSummary: () => Promise<void>;
-  getSummaryStatusMessage: (status: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error') => string;
-  availableTemplates: Array<{ id: string, name: string, description: string }>;
-  selectedTemplate: string;
-  onTemplateSelect: (templateId: string, templateName: string) => void;
-  isModelConfigLoading?: boolean;
-  onOpenModelSettings?: (openFn: () => void) => void;
 }
 
 export function SummaryPanel({
-  meeting,
-  meetingTitle,
-  isSummaryDirty,
+  summary,
+  summaryVersion,
   summaryRef,
-  isSaving,
-  onSaveAll,
-  onCopySummary,
-  aiSummary,
-  summaryStatus,
-  transcripts,
-  modelConfig,
-  claudeModel,
-  onClaudeModelChange,
-  setModelConfig,
-  onSaveModelConfig,
-  onGenerateSummary,
-  onStopGeneration,
-  customPrompt,
-  onSaveSummary,
-  onSummaryChange,
+  hasSummary,
+  hasTranscript,
+  hasModel,
+  isModelLoading,
+  isGenerating,
+  isClaude,
+  error,
+  context,
+  onContextChange,
+  onGenerate,
+  onSave,
+  onChange,
   onDirtyChange,
-  summaryError,
-  onRegenerateSummary,
-  getSummaryStatusMessage,
-  availableTemplates,
-  selectedTemplate,
-  onTemplateSelect,
-  isModelConfigLoading = false,
-  onOpenModelSettings,
 }: SummaryPanelProps) {
-  const [summaryLang, setSummaryLang] = useState<string | null>(null);
-  const [summaryLangStorage, setSummaryLangStorage] = useState<SummaryLanguageStorage>('metadata');
-  const [langPickerOpen, setLangPickerOpen] = useState(false);
-  const languageLoadVersionRef = useRef(0);
-  const activeMeetingIdRef = useRef(meeting.id);
-  const languageSaveVersionRef = useRef(0);
-  const languageSaveLoopRunningRef = useRef(false);
-  const latestLanguageSaveRequestRef = useRef<{
-    version: number;
-    meetingId: string;
-    language: string | null;
-    rollback: {
-      language: string | null;
-      storage: SummaryLanguageStorage;
-    };
-  } | null>(null);
-  activeMeetingIdRef.current = meeting.id;
-  const { addRecent } = useRecentLanguages();
-
-  const effectiveLangLabel = summaryLang ? labelForCode(summaryLang) : 'Auto';
-  const isLocalFallbackLanguage = summaryLangStorage === 'local_fallback';
-  const autoSubtitle = isLocalFallbackLanguage
-    ? 'Saved on this device for folderless meetings'
-    : 'Uses dominant transcript language';
-
-  useEffect(() => {
-    let cancelled = false;
-    const loadVersion = languageLoadVersionRef.current + 1;
-    languageLoadVersionRef.current = loadVersion;
-
-    const loadSummaryLanguage = async () => {
-      try {
-        const stored = await readMeetingSummaryLanguage(meeting.id);
-        if (!cancelled && languageLoadVersionRef.current === loadVersion) {
-          setSummaryLang(stored.language);
-          setSummaryLangStorage(stored.storage);
-        }
-      } catch (err) {
-        console.error('Failed to load summary language:', err);
-        toast.warning('Could not load saved summary language', {
-          description: 'Using Auto until meeting metadata can be read.',
-        });
-        if (!cancelled && languageLoadVersionRef.current === loadVersion) setSummaryLang(null);
-      }
-    };
-
-    loadSummaryLanguage();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [meeting.id]);
-
-  const persistLatestLanguageSelection = async () => {
-    if (languageSaveLoopRunningRef.current) return;
-    languageSaveLoopRunningRef.current = true;
-
-    try {
-      while (true) {
-        const request = latestLanguageSaveRequestRef.current;
-        if (!request) return;
-
-        try {
-          const saved = await saveMeetingSummaryLanguage(request.meetingId, request.language);
-          const latest = latestLanguageSaveRequestRef.current;
-          if (
-            latest?.version === request.version &&
-            activeMeetingIdRef.current === request.meetingId
-          ) {
-            setSummaryLang(saved.language);
-            setSummaryLangStorage(saved.storage);
-            if (saved.storage === 'local_fallback') {
-              toast.info('Summary language saved on this device', {
-                description: 'This meeting has no recording folder, so the preference cannot be written to meeting metadata.',
-              });
-            }
-            if (request.language) {
-              addRecent(request.language);
-            }
-            return;
-          }
-
-          if (latest?.version === request.version) return;
-        } catch (err) {
-          const latest = latestLanguageSaveRequestRef.current;
-          if (
-            latest?.version === request.version &&
-            activeMeetingIdRef.current === request.meetingId
-          ) {
-            console.error('Failed to persist summary language:', err);
-            toast.error('Failed to save summary language');
-            setSummaryLang(request.rollback.language);
-            setSummaryLangStorage(request.rollback.storage);
-            return;
-          }
-
-          console.warn('Ignoring failed stale summary language save:', err);
-          if (latest?.version === request.version) return;
-        }
-      }
-    } finally {
-      languageSaveLoopRunningRef.current = false;
-    }
-  };
-
-  const handleLangChange = (code: string | null) => {
-    const previous = summaryLang;
-    const previousStorage = summaryLangStorage;
-    const nextStored = code;
-    languageLoadVersionRef.current += 1;
-    latestLanguageSaveRequestRef.current = {
-      version: languageSaveVersionRef.current + 1,
-      meetingId: meeting.id,
-      language: nextStored,
-      rollback: {
-        language: previous,
-        storage: previousStorage,
-      },
-    };
-    languageSaveVersionRef.current += 1;
-    setSummaryLang(nextStored);
-    setLangPickerOpen(false);
-    void persistLatestLanguageSelection();
-  };
-
-  const isClaude = claudeModel !== null || modelConfig.provider === 'claude-code';
-  const isSummaryLoading = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
-  const hasSummary = hasVisibleSummaryContent(aiSummary);
-
-  const languageSlot = (
-    <Popover open={langPickerOpen} onOpenChange={setLangPickerOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          title={`Summary language: ${effectiveLangLabel}${isLocalFallbackLanguage ? ' (saved on this device)' : ''}`}
-          aria-label="Set summary language"
+  if (!hasSummary && isGenerating) {
+    return (
+      <div role="status" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm text-ink-muted">
+        {isClaude ? <Listener isWriting className="size-8" /> : <Loader2 className="size-5 animate-spin" />}
+        {isClaude ? 'Claude is writing the summary...' : 'Writing the summary...'}
+      </div>
+    );
+  }
+  if (!hasSummary) {
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <EmptyStateSummary
+          onGenerate={onGenerate}
+          hasModel={hasModel}
+          hasTranscript={hasTranscript}
+          isModelLoading={isModelLoading}
+          error={error}
+          isClaude={isClaude}
         >
-          <Languages size={18} />
-          <span className="hidden @[40rem]:inline">{effectiveLangLabel}</span>
-          <ChevronDown size={14} className="text-gray-400" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="w-auto p-0 border-0 shadow-none bg-transparent"
-      >
-        <LanguagePickerPopover
-          value={summaryLang}
-          onChange={handleLangChange}
-          onClose={() => setLangPickerOpen(false)}
-          autoSubtitle={autoSubtitle}
-        />
-      </PopoverContent>
-    </Popover>
-  );
-
+          <SummaryContextField value={context} onChange={onContextChange} />
+        </EmptyStateSummary>
+      </div>
+    );
+  }
   return (
-    <div className="flex-1 min-w-0 flex flex-col bg-white overflow-hidden h-full w-full @container">
-      {/* Top-level actions — always visible, same pattern as TranscriptPanel */}
-      <div className="p-4 border-b border-gray-200">
-        <div className="flex items-center justify-center w-full min-w-0 gap-2 flex-wrap">
-          <div className="flex-shrink-0 min-w-0">
-            <SummaryGeneratorButtonGroup
-              modelConfig={modelConfig}
-              setModelConfig={setModelConfig}
-              onSaveModelConfig={onSaveModelConfig}
-              claudeModel={claudeModel}
-              isClaude={isClaude}
-              onClaudeModelChange={onClaudeModelChange}
-              onGenerateSummary={onGenerateSummary}
-              onStopGeneration={onStopGeneration}
-              customPrompt={customPrompt}
-              summaryStatus={summaryStatus}
-              availableTemplates={availableTemplates}
-              selectedTemplate={selectedTemplate}
-              onTemplateSelect={onTemplateSelect}
-              hasTranscripts={transcripts.length > 0}
-              hasSummary={hasSummary}
-              isModelConfigLoading={isModelConfigLoading}
-              onOpenModelSettings={onOpenModelSettings}
-              languageSlot={transcripts.length > 0 || hasSummary ? languageSlot : undefined}
-            />
-          </div>
-
-          {hasSummary && !isSummaryLoading && (
-            <div className="flex-shrink-0">
-              <SummaryUpdaterButtonGroup
-                isSaving={isSaving}
-                isDirty={isSummaryDirty}
-                onSave={onSaveAll}
-                onCopy={onCopySummary}
-              />
+    <div className="flex min-h-0 flex-1 flex-col">
+      {isGenerating && (
+        <p role="status" className="flex shrink-0 items-center justify-center gap-2 px-4 pb-2 text-xs text-ink-muted">
+          {isClaude ? <Listener isWriting className="size-4" /> : <Loader2 className="size-3.5 animate-spin" />}
+          {isClaude ? 'Claude is writing a new summary...' : 'Writing a new summary...'}
+        </p>
+      )}
+      <div className="min-h-0 flex-1 overflow-auto">
+        {/* 54 px on both sides are the place for the menu of a block in the editor */}
+        <div className="mx-auto w-full max-w-[828px] pb-10 pt-2">
+          {error && !isGenerating && (
+            <div role="alert" className="mx-[54px] mb-4 flex gap-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-ink">
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+              <p className="selectable min-w-0 break-words">Could not write a new summary. {error}</p>
             </div>
           )}
+          <div className={cn('selectable transition-opacity', isGenerating && 'opacity-50')} aria-busy={isGenerating}>
+            <BlockNoteSummaryView
+              key={summaryVersion}
+              ref={summaryRef}
+              summaryData={summary}
+              editable={!isGenerating}
+              onSave={onSave}
+              onSummaryChange={onChange}
+              onDirtyChange={onDirtyChange}
+            />
+          </div>
         </div>
       </div>
-
-      {isSummaryLoading ? (
-        <div className="flex items-center justify-center flex-1">
-          <div className="text-center">
-            {isClaude
-              ? <Listener isWriting className="mx-auto h-8 w-8 mb-3" />
-              : <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500 mb-4"></div>}
-            <p className="text-gray-600">{isClaude ? 'Claude is writing the summary...' : 'Generating AI Summary...'}</p>
-          </div>
-        </div>
-      ) : !hasSummary ? (
-        <EmptyStateSummary
-          onGenerate={() => onGenerateSummary(customPrompt)}
-          hasModel={modelConfig.provider !== null && modelConfig.model !== null}
-          isGenerating={isSummaryLoading}
-          error={summaryError}
-          isClaude={isClaude}
-        />
-      ) : (
-        <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0">
-          <div className="p-6 w-full">
-            <BlockNoteSummaryView
-              ref={summaryRef}
-              summaryData={aiSummary}
-              onSave={onSaveSummary}
-              onSummaryChange={onSummaryChange}
-              onDirtyChange={onDirtyChange}
-              status={summaryStatus}
-              error={summaryError}
-              onRegenerateSummary={() => {
-                Analytics.trackButtonClick('regenerate_summary', 'meeting_details');
-                onRegenerateSummary();
-              }}
-              meeting={{
-                id: meeting.id,
-                title: meetingTitle,
-                created_at: meeting.created_at
-              }}
-            />
-          </div>
-          {summaryStatus !== 'idle' && (
-            <div className={`mt-4 p-4 rounded-lg ${summaryStatus === 'error' ? 'bg-red-100 text-red-700' :
-              summaryStatus === 'completed' ? 'bg-green-100 text-green-700' :
-                'bg-blue-100 text-blue-700'
-              }`}>
-              <p className="text-sm font-medium">{getSummaryStatusMessage(summaryStatus)}</p>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

@@ -1,18 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import {
-  Upload,
-  Globe,
-  Loader2,
-  AlertCircle,
-  CheckCircle2,
-  X,
-  Cpu,
-  FileAudio,
-  Clock,
-  HardDrive,
-  ChevronDown,
-  ChevronUp,
-} from 'lucide-react';
+import { ChevronDown, FileAudio, Loader2 } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -22,41 +9,28 @@ import {
   DialogTitle,
 } from '../ui/dialog';
 import { Button } from '../ui/button';
+import { IconTile } from '../ui/icon-tile';
 import { Input } from '../ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '../ui/select';
+import { SettingsGroup, SettingsRow } from '../ui/settings-group';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useImportAudio, ImportResult } from '@/hooks/useImportAudio';
 import { useRouter } from 'next/navigation';
 import { useSidebar } from '../Sidebar/SidebarProvider';
-import { LANGUAGES } from '@/constants/languages';
-import { languageForModel, languageOptionsForModel } from '@/lib/tinyasr';
-import { TinyAsrLanguagePicker } from '@/components/TinyAsrLanguagePicker';
+import { JobError, JobProgress } from '../shared/JobState';
+import { LanguageRow, ModelRow } from '../shared/TranscriptionOptions';
+import { getAudioFormatsDisplayList } from '@/constants/audioFormats';
+import { languageForModel } from '@/lib/tinyasr';
+import { formatDuration } from '@/lib/time';
+import { cn } from '@/lib/utils';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
-
 
 interface ImportAudioDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  preselectedFile?: string | null;
+  /** An object, so that the same file dropped again is a new request */
+  preselectedFile?: { path: string } | null;
   onComplete?: () => void;
-}
-
-function formatDuration(seconds: number): string {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const secs = Math.floor(seconds % 60);
-
-  if (hours > 0) {
-    return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  }
-  return `${minutes}:${secs.toString().padStart(2, '0')}`;
 }
 
 function formatFileSize(bytes: number): string {
@@ -85,6 +59,7 @@ export function ImportAudioDialog({
   // Do NOT initialize from the `open` prop: if the component mounts with open=true
   // (e.g. drag-drop path), we still need the initialization effect to run.
   const prevOpenRef = useRef(false);
+  const prevFileRef = useRef<ImportAudioDialogProps['preselectedFile']>(null);
 
   // Use centralized model fetching hook
   const {
@@ -97,7 +72,11 @@ export function ImportAudioDialog({
   } = useTranscriptionModels(transcriptModelConfig);
 
   const handleImportComplete = useCallback((result: ImportResult) => {
-    toast.success(`Import complete! ${result.segments_count} segments created.`);
+    if (result.segments_count === 0) {
+      toast.warning('No speech was found in this file', { description: 'The meeting was created without a transcript.' });
+    } else {
+      toast.success('Import complete', { description: `${result.segments_count} transcript ${result.segments_count === 1 ? 'segment' : 'segments'}` });
+    }
 
     // Refresh meetings list then navigate to the imported meeting
     refetchMeetings();
@@ -106,17 +85,12 @@ export function ImportAudioDialog({
     router.push(`/meeting-details?id=${result.meeting_id}`);
   }, [router, refetchMeetings, onComplete, onOpenChange]);
 
-  const handleImportError = useCallback((error: string) => {
-    toast.error('Import failed', { description: error });
-  }, []);
-
   const {
     status,
     fileInfo,
     progress,
     error,
     isProcessing,
-    isBusy,
     selectFile,
     validateFile,
     startImport,
@@ -124,14 +98,23 @@ export function ImportAudioDialog({
     reset,
   } = useImportAudio({
     onComplete: handleImportComplete,
-    onError: handleImportError,
   });
+
+  const loadFile = useCallback((path: string) => {
+    validateFile(path).then((info) => {
+      if (info) {
+        setTitle(info.filename);
+      }
+    });
+  }, [validateFile]);
 
   // Reset state only when dialog transitions from closed to open
   // This prevents re-initialization when config changes while dialog is already open (Bug #4 & #5)
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = open;
+    const previousFile = prevFileRef.current;
+    prevFileRef.current = preselectedFile;
 
     // Only initialize when transitioning from closed (false) to open (true)
     if (open && !wasOpen) {
@@ -144,17 +127,17 @@ export function ImportAudioDialog({
 
       // Validate preselected file if provided
       if (preselectedFile) {
-        validateFile(preselectedFile).then((info) => {
-          if (info) {
-            setTitle(info.filename);
-          }
-        });
+        loadFile(preselectedFile.path);
       }
 
       // Fetch available models using centralized hook
       fetchModels();
+    } else if (open && preselectedFile && preselectedFile !== previousFile) {
+      // Dropped on the window while the dialog is open
+      if (isProcessing) toast.info('Another file is being imported', { description: 'Drop this one again when it is ready.' });
+      else loadFile(preselectedFile.path);
     }
-  }, [open, preselectedFile, selectedLanguage, transcriptModelConfig, reset, resetSelection, validateFile, fetchModels]);
+  }, [open, preselectedFile, selectedLanguage, transcriptModelConfig, isProcessing, reset, resetSelection, loadFile, fetchModels]);
 
   // Update title when fileInfo changes
   useEffect(() => {
@@ -172,7 +155,6 @@ export function ImportAudioDialog({
     return availableModels.find((m) => m.provider === provider && m.name === name);
   }, [selectedModelKey, availableModels]);
   const isParakeetModel = selectedModel?.provider === 'parakeet';
-  const languageOptions = useMemo(() => languageOptionsForModel(selectedModel, LANGUAGES), [selectedModel]);
 
   useEffect(() => {
     const usableLang = languageForModel(selectedLang, selectedModel);
@@ -226,257 +208,121 @@ export function ImportAudioDialog({
     }
   };
 
+  const isValidating = status === 'validating';
+  const isComplete = status === 'complete';
+  const isChoosing = !isProcessing && !isComplete && !error;
+  const [heading, description] = isProcessing
+    ? ['Importing audio', 'Keep Meetily open until the transcript is ready.']
+    : error
+      ? ['Import failed', 'Meetily could not import this file.']
+      : isComplete
+        ? ['Import complete', 'Opening the meeting...']
+        : ['Import audio', 'Make a meeting with a transcript from an audio or video file.'];
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="sm:max-w-[500px]"
+        // The cross, the last button here, does nothing while the import runs
+        className={cn('flex max-w-[540px] flex-col', isProcessing && '[&>button:last-child]:hidden')}
         onEscapeKeyDown={handleEscapeKeyDown}
         onInteractOutside={handleInteractOutside}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            {isProcessing ? (
-              <>
-                <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-                Importing Audio...
-              </>
-            ) : error ? (
-              <>
-                <AlertCircle className="h-5 w-5 text-red-600" />
-                Import Failed
-              </>
-            ) : status === 'complete' ? (
-              <>
-                <CheckCircle2 className="h-5 w-5 text-green-600" />
-                Import Complete
-              </>
-            ) : (
-              <>
-                <Upload className="h-5 w-5 text-blue-600" />
-                Import Audio File
-              </>
-            )}
-          </DialogTitle>
-          <DialogDescription>
-            {isProcessing
-              ? progress?.message || 'Processing audio...'
-              : error
-              ? 'An error occurred during import'
-              : 'Import an audio file to create a new meeting with transcripts'}
-          </DialogDescription>
+          <DialogTitle>{heading}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
-          {/* File selection / info */}
-          {!isProcessing && !error && (
-            <>
-              {fileInfo ? (
-                <div className="bg-gray-50 rounded-lg p-4 space-y-3">
-                  <div className="flex items-start gap-3">
-                    <FileAudio className="h-8 w-8 text-blue-600 flex-shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-gray-900 truncate">{fileInfo.filename}</p>
-                      <div className="flex items-center gap-4 text-sm text-gray-500 mt-1">
-                        <span className="flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5" />
-                          {formatDuration(fileInfo.duration_seconds)}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <HardDrive className="h-3.5 w-3.5" />
-                          {formatFileSize(fileInfo.size_bytes)}
-                        </span>
-                        <span className="text-blue-600 font-medium">{fileInfo.format}</span>
-                      </div>
-                    </div>
-                  </div>
+        <div className="-mx-5 min-h-0 space-y-3 overflow-y-auto px-5">
+          {isProcessing && <JobProgress progress={progress} />}
+          {error && <JobError>{error}</JobError>}
 
-                  {/* Editable title */}
-                  <div className="space-y-1">
-                    <label className="text-sm font-medium text-gray-700">Meeting Title</label>
-                    <Input
-                      value={title}
-                      onChange={(e) => {
-                        setTitle(e.target.value);
-                        setTitleModifiedByUser(true);
-                      }}
-                      placeholder="Enter meeting title"
-                    />
-                  </div>
-
-                  <Button variant="outline" size="sm" onClick={handleSelectFile} className="w-full">
-                    Choose Different File
-                  </Button>
-                </div>
+          {isChoosing && !fileInfo && (
+            <div className="flex flex-col items-center rounded-card border border-dashed border-line-strong bg-card px-6 py-8 text-center">
+              <FileAudio aria-hidden="true" className="mb-3 size-8 text-ink-muted" strokeWidth={1.5} />
+              {isValidating ? (
+                <p className="flex h-7 items-center gap-2 text-sm">
+                  <Loader2 className="size-3.5 animate-spin" /> Checking the file...
+                </p>
               ) : (
-                <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center">
-                  <FileAudio className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                  <Button onClick={handleSelectFile} disabled={status === 'validating'}>
-                    {status === 'validating' ? (
-                      <>
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                        Validating...
-                      </>
-                    ) : (
-                      <>
-                        <Upload className="h-4 w-4 mr-2" />
-                        Select Audio File
-                      </>
-                    )}
-                  </Button>
-                  <p className="text-sm text-gray-500 mt-2">MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA</p>
-                </div>
+                <Button variant="secondary" onClick={handleSelectFile}>Choose file</Button>
               )}
+              <p className="mt-3 text-sm text-ink-muted">or drop it on the window</p>
+              <p className="text-xs text-ink-muted">{getAudioFormatsDisplayList()}</p>
+            </div>
+          )}
 
-              {/* Advanced options (collapsible) */}
-              {fileInfo && (
-                <div className="border rounded-lg">
-                  <button
-                    onClick={() => setShowAdvanced(!showAdvanced)}
-                    className="w-full flex items-center justify-between p-3 text-sm font-medium text-gray-700 hover:bg-gray-50"
-                  >
-                    <span>Advanced Options</span>
-                    {showAdvanced ? (
-                      <ChevronUp className="h-4 w-4" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4" />
-                    )}
-                  </button>
-
-                  {showAdvanced && (
-                    <div className="p-3 pt-0 space-y-4 border-t">
-                      {/* Language selector */}
-                      {!isParakeetModel ? (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2">
-                            <Globe className="h-4 w-4 text-muted-foreground" />
-                            <span className="text-sm font-medium">Language</span>
-                          </div>
-                          {selectedModel?.provider === 'tinyasr' ? (
-                            <TinyAsrLanguagePicker
-                              value={selectedLang}
-                              onChange={setSelectedLang}
-                              options={languageOptions}
-                            />
-                          ) : <Select value={selectedLang} onValueChange={setSelectedLang}>
-                            <SelectTrigger className="w-full">
-                              <SelectValue placeholder="Select language" />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-60">
-                              {languageOptions.map((lang) => (
-                                <SelectItem key={lang.code} value={lang.code}>
-                                  {lang.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>}
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2">
-                            <Globe className="h-4 w-4 text-muted-foreground" />
-                            <span className="text-sm font-medium">Language</span>
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            Language selection isn't supported for Parakeet. It always uses automatic detection.
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Model selector */}
-                      {availableModels.length > 0 && (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2">
-                            <Cpu className="h-4 w-4 text-muted-foreground" />
-                            <span className="text-sm font-medium">Model</span>
-                          </div>
-                          <Select
-                            value={selectedModelKey}
-                            onValueChange={setSelectedModelKey}
-                            disabled={loadingModels}
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue placeholder={loadingModels ? 'Loading models...' : 'Select model'} />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {availableModels.map((model) => (
-                                <SelectItem
-                                  key={`${model.provider}:${model.name}`}
-                                  value={`${model.provider}:${model.name}`}
-                                >
-                                  {model.displayName} ({Math.round(model.size_mb)} MB)
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      )}
-                    </div>
+          {isChoosing && fileInfo && (
+            <>
+              <SettingsGroup>
+                <SettingsRow
+                  icon={<IconTile icon={FileAudio} color="blue" />}
+                  label={<span className="block truncate" title={fileInfo.filename}>{fileInfo.filename}</span>}
+                  description={(
+                    <span className="tabular-nums">
+                      {formatDuration(fileInfo.duration_seconds)} · {formatFileSize(fileInfo.size_bytes)} · {fileInfo.format}
+                    </span>
                   )}
-                </div>
+                >
+                  <Button variant="secondary" onClick={handleSelectFile} disabled={isValidating}>
+                    {isValidating && <Loader2 className="animate-spin" />}
+                    Change
+                  </Button>
+                </SettingsRow>
+                <SettingsRow label="Title" htmlFor="import-title">
+                  <Input
+                    id="import-title"
+                    className="w-80"
+                    value={title}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      setTitleModifiedByUser(true);
+                    }}
+                    placeholder="Title of the meeting"
+                  />
+                </SettingsRow>
+              </SettingsGroup>
+
+              <button
+                type="button"
+                aria-expanded={showAdvanced}
+                onClick={() => setShowAdvanced(!showAdvanced)}
+                className="flex items-center gap-1 rounded-sm px-1 text-sm text-ink-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                Language and model
+                <ChevronDown aria-hidden="true" className={cn('size-3.5 transition-transform', showAdvanced && 'rotate-180')} />
+              </button>
+              {showAdvanced && (
+                <SettingsGroup>
+                  <LanguageRow model={selectedModel} value={selectedLang} onChange={setSelectedLang} />
+                  <ModelRow
+                    models={availableModels}
+                    value={selectedModelKey}
+                    onChange={setSelectedModelKey}
+                    isLoading={loadingModels}
+                  />
+                </SettingsGroup>
               )}
             </>
-          )}
-
-          {/* Progress display */}
-          {isProcessing && progress && (
-            <div className="space-y-2">
-              <div className="relative">
-                <div className="w-full bg-gray-200 rounded-full h-3">
-                  <div
-                    className="bg-blue-600 h-3 rounded-full transition-all duration-300 ease-out"
-                    style={{ width: `${Math.min(progress.progress_percentage, 100)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-xs text-gray-600 mt-1">
-                  <span>{progress.stage}</span>
-                  <span>{Math.round(progress.progress_percentage)}%</span>
-                </div>
-              </div>
-              <p className="text-sm text-muted-foreground text-center">{progress.message}</p>
-            </div>
-          )}
-
-          {/* Error display */}
-          {error && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-              <p className="text-sm text-red-800">{error}</p>
-            </div>
           )}
         </div>
 
-        <DialogFooter>
-          {!isProcessing && !error && (
-            <>
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Cancel
-              </Button>
-              <Button
-                onClick={handleStartImport}
-                className="bg-blue-600 hover:bg-blue-700"
-                disabled={!fileInfo}
-              >
-                <Upload className="h-4 w-4 mr-2" />
-                Import
-              </Button>
-            </>
-          )}
-          {isProcessing && (
-            <Button variant="outline" onClick={handleCancel}>
-              <X className="h-4 w-4 mr-2" />
-              Cancel
-            </Button>
-          )}
-          {error && (
-            <>
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Close
-              </Button>
-              <Button onClick={reset} variant="outline">
-                Try Again
-              </Button>
-            </>
-          )}
-        </DialogFooter>
+        {!isComplete && (
+          <DialogFooter>
+            {isProcessing ? (
+              <Button variant="secondary" onClick={handleCancel}>Cancel</Button>
+            ) : error ? (
+              <>
+                <Button variant="secondary" onClick={() => onOpenChange(false)}>Close</Button>
+                <Button onClick={reset}>Try again</Button>
+              </>
+            ) : (
+              <>
+                <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
+                <Button onClick={handleStartImport} disabled={!fileInfo || isValidating}>Import</Button>
+              </>
+            )}
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

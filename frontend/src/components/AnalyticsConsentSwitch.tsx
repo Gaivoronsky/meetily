@@ -1,10 +1,12 @@
 import React, { useContext, useState, useEffect } from 'react';
+import { SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
-import { Info, Loader2, Copy, Check } from 'lucide-react';
+import { Loader2, Copy, Check } from 'lucide-react';
 import { AnalyticsContext } from './AnalyticsProvider';
 import { load } from '@tauri-apps/plugin-store';
 import { invoke } from '@tauri-apps/api/core';
+import { toast } from 'sonner';
 import { Analytics } from '@/lib/analytics';
 import AnalyticsDataModal from './AnalyticsDataModal';
 
@@ -49,10 +51,12 @@ export default function AnalyticsConsentSwitch() {
       });
     } catch (error) {
       console.error('Failed to copy user ID:', error);
+      toast.error('Could not copy the user ID', { description: String(error) });
     }
   };
 
   const handleToggle = async (enabled: boolean) => {
+    if (isProcessing) return;
     // If user is trying to DISABLE, show the modal first
     if (!enabled) {
       setShowModal(true);
@@ -113,7 +117,6 @@ export default function AnalyticsConsentSwitch() {
           console.error('Failed to track analytics enabled:', error);
         }
 
-        console.log('Analytics re-enabled successfully');
       } else {
         // Track that user disabled analytics BEFORE disabling
         try {
@@ -123,13 +126,12 @@ export default function AnalyticsConsentSwitch() {
         }
 
         await Analytics.disable();
-        console.log('Analytics disabled successfully');
       }
     } catch (error) {
       console.error('Failed to toggle analytics:', error);
       // Revert the optimistic update on error
       setIsAnalyticsOptedIn(!enabled);
-      // You could also show a toast notification here to inform the user
+      toast.error('Could not change usage analytics', { description: String(error) });
     } finally {
       setIsProcessing(false);
     }
@@ -150,91 +152,57 @@ export default function AnalyticsConsentSwitch() {
       await invoke('open_external_url', { url: 'https://github.com/Zackriya-Solutions/meeting-minutes/blob/main/PRIVACY_POLICY.md' });
     } catch (error) {
       console.error('Failed to open privacy policy link:', error);
+      toast.error('Could not open the link', { description: String(error) });
     }
   };
 
   return (
     <>
-      <div className="space-y-4">
-        <div>
-          <h3 className="text-base font-semibold text-gray-800 mb-2">Usage Analytics</h3>
-          <p className="text-sm text-gray-600 mb-4">
-            Usage analytics is off by default. You can turn it on to share anonymous product and performance data; no personal content is collected.
-          </p>
-        </div>
-
-        <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200">
-          <div>
-            <h4 className="font-semibold text-gray-800">Enable Analytics</h4>
-            <p className="text-sm text-gray-600">
-              {isProcessing ? 'Updating...' : 'Off unless you choose to enable it'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2 ml-4">
-            {isProcessing && (
-              <Loader2 className="w-4 h-4 animate-spin text-gray-500" />
-            )}
-            <Switch
-              checked={isAnalyticsOptedIn}
-              onCheckedChange={handleToggle}
-              disabled={isProcessing}
-            />
-          </div>
-        </div>
-
-        {/* User ID Display */}
+      <SettingsGroup
+        title="Privacy"
+        footer={
+          <button
+            type="button"
+            onClick={handlePrivacyPolicyClick}
+            className="rounded-sm text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Privacy policy
+          </button>
+        }
+      >
+        <SettingsRow
+          htmlFor="usage-analytics"
+          label="Share usage analytics"
+          description="Anonymous data about features and performance. Meetings, transcripts and recordings are never included. Off by default."
+        >
+          {isProcessing && <Loader2 aria-label="Updating" className="size-3.5 animate-spin text-ink-muted" />}
+          <Switch
+            id="usage-analytics"
+            aria-describedby="usage-analytics-about"
+            checked={isAnalyticsOptedIn}
+            onCheckedChange={handleToggle}
+            // Not disabled: the focus returns here when the dialog closes
+            aria-disabled={isProcessing}
+            className={isProcessing ? 'opacity-40' : undefined}
+          />
+        </SettingsRow>
         {isAnalyticsOptedIn && userId && (
-          <div className="p-4 border rounded-lg bg-gray-50">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex-1 min-w-0">
-                <div className="font-medium text-gray-800 mb-1">Your User ID</div>
-                <p className="text-xs text-gray-600 mb-2">
-                  Share this ID when reporting issues to help us investigate your issue logs
-                </p>
-                <div className="flex items-center gap-2">
-                  <code className="text-xs text-gray-700 bg-white px-2 py-1 rounded border border-gray-300 font-mono flex-1 truncate">
-                    {userId}
-                  </code>
-                  <Button
-                    onClick={handleCopyUserId}
-                    variant="outline"
-                    size="sm"
-                    className="flex-shrink-0"
-                    title="Copy User ID"
-                  >
-                    {isCopied ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-green-600" />
-                        <span className="text-green-600">Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <SettingsRow
+            label="Your user ID"
+            description={
+              <>
+                Add it when you report a problem, so that the logs can be found.
+                <code className="selectable mt-0.5 block break-all">{userId}</code>
+              </>
+            }
+          >
+            <Button onClick={handleCopyUserId} variant="outline" size="icon" title="Copy the user ID">
+              {isCopied ? <Check className="text-ok-ink" /> : <Copy />}
+            </Button>
+            <span role="status" className="sr-only">{isCopied ? 'Copied' : ''}</span>
+          </SettingsRow>
         )}
-
-        <div className="flex items-start gap-2 p-2 bg-blue-50 rounded border border-blue-200">
-          <Info className="w-4 h-4 text-blue-600 mt-0.5 flex-shrink-0" />
-          <div className="text-xs text-blue-700">
-            <p className="mb-1">
-              Your meetings, transcripts, and recordings remain completely private and local.
-            </p>
-            <button
-              onClick={handlePrivacyPolicyClick}
-              className="text-blue-600 hover:text-blue-800 underline hover:no-underline"
-            >
-              View Privacy Policy
-            </button>
-          </div>
-        </div>
-      </div>
+      </SettingsGroup>
 
       {/* 2-Step Opt-Out Modal */}
       <AnalyticsDataModal

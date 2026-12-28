@@ -7,7 +7,6 @@ const originals = await Promise.all([
   '@tauri-apps/plugin-process',
   '@tauri-apps/api/app',
   'next/image',
-  '../../src/components/AnalyticsConsentSwitch',
 ].map(async (path) => [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
@@ -17,7 +16,6 @@ mock.module('@tauri-apps/plugin-updater', () => ({ check }));
 mock.module('@tauri-apps/plugin-process', () => ({ relaunch: mock(async () => {}) }));
 mock.module('@tauri-apps/api/app', () => ({ getVersion: async () => '0.5.0' }));
 mock.module('next/image', () => ({ default: () => null }));
-mock.module('../../src/components/AnalyticsConsentSwitch', () => ({ default: () => null }));
 
 const { UpdateService } = await import('../../src/services/updateService');
 const { About } = await import('../../src/components/About');

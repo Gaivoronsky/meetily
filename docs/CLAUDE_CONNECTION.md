@@ -4,7 +4,7 @@ Claude can answer questions about the meetings recorded on this computer: "What 
 
 ## Connect
 
-1. In Meetily, open **Settings > Claude** and turn on **Let Claude Read Meetings**. It is off by default.
+1. In Meetily, open **Settings > Claude** and turn on **Let Claude read meetings**. It is off by default.
 2. Connect the Claude app you use:
    - **Claude Desktop:** select **Add to Claude** and confirm the installation in Claude.
    - **Claude Code in a terminal:** copy the command from the same page and run it.

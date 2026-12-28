@@ -1,18 +1,28 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { Copy, FileAudio, Globe, RotateCcw } from 'lucide-react';
 import { RecordingControls } from '@/components/RecordingControls';
+import { RecordingStatusBar } from '@/components/RecordingStatusBar';
+import { PermissionWarning } from '@/components/PermissionWarning';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
+import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ui/page-header';
 import { usePermissionCheck } from '@/hooks/usePermissionCheck';
 import { useRecordingState, RecordingStatus } from '@/contexts/RecordingStateContext';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { StatusOverlays } from '@/app/_components/StatusOverlays';
+import { useImportDialog } from '@/contexts/ImportDialogContext';
 import Analytics from '@/lib/analytics';
+import { HomeSummary } from './_components/HomeSummary';
+import { RecentMeetings } from './_components/RecentMeetings';
+import { SavingProgress } from './_components/SavingProgress';
 import { SettingsModals } from './_components/SettingsModal';
 import { TranscriptPanel } from './_components/TranscriptPanel';
+import { UnsavedTranscript } from './_components/UnsavedTranscript';
+import { useMicrophoneName } from './_components/useMicrophoneName';
+import { useMeetingCards } from '@/hooks/useMeetingCards';
 import { useModalState } from '@/hooks/useModalState';
-import { useRecordingStateSync } from '@/hooks/useRecordingStateSync';
 import { useRecordingStart } from '@/hooks/useRecordingStart';
 import { useRecordingStop } from '@/hooks/useRecordingStop';
 import { useTranscriptRecovery } from '@/hooks/useTranscriptRecovery';
@@ -21,38 +31,42 @@ import { indexedDBService } from '@/services/indexedDBService';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 
+/** After a recording has stopped, until its meeting opens */
+const SAVING = [RecordingStatus.PROCESSING_TRANSCRIPTS, RecordingStatus.SAVING, RecordingStatus.COMPLETED];
+
+// RecordingStateContext follows the backend, so the hooks below have nothing to report
+const ignore = () => {};
+
+function describeSources(hasMicrophone: boolean, hasSystemAudio: boolean): string {
+  if (hasMicrophone) return hasSystemAudio ? 'Microphone and system audio' : 'Microphone only: system audio is not available';
+  return hasSystemAudio ? 'System audio only: no microphone found' : 'No microphone and no system audio found';
+}
+
 export default function Home() {
-  // Local page state (not moved to contexts)
-  const [isRecording, setIsRecordingState] = useState(false);
-  const [barHeights, setBarHeights] = useState(['58%', '76%', '58%']);
+  const [isRecordingDisabled, setIsRecordingDisabled] = useState(false);
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
 
   // Use contexts for state management
-  const { meetingTitle } = useTranscripts();
-  const { transcriptModelConfig, selectedDevices } = useConfig();
-  const recordingState = useRecordingState();
-
-  // Extract status from global state
-  const { status, isStopping, isProcessing, isSaving } = recordingState;
+  const { meetingTitle, transcripts, copyTranscript, clearTranscripts, currentMeetingId } = useTranscripts();
+  const { transcriptModelConfig, betaFeatures } = useConfig();
+  const { openImportDialog } = useImportDialog();
+  const { isRecording, isPaused, isStopping, isProcessing, status, statusMessage, setStatus } = useRecordingState();
 
   // Hooks
-  const { hasMicrophone } = usePermissionCheck();
-  const { setIsMeetingActive, isCollapsed: sidebarCollapsed, refetchMeetings } = useSidebar();
-  const { modals, messages, showModal, hideModal } = useModalState(transcriptModelConfig);
-  const { isRecordingDisabled, setIsRecordingDisabled } = useRecordingStateSync(isRecording, setIsRecordingState, setIsMeetingActive);
-  const { handleRecordingStart } = useRecordingStart(isRecording, setIsRecordingState, showModal);
+  const { hasMicrophone, hasSystemAudio, isChecking, checkPermissions } = usePermissionCheck();
+  const [hasChecked, setHasChecked] = useState(false);
+  const { refetchMeetings } = useSidebar();
+  const meetingCards = useMeetingCards();
+  const microphone = useMicrophoneName();
+  const { modals, showModal, hideModal } = useModalState(transcriptModelConfig);
+  const { handleRecordingStart, isAutoStarting } = useRecordingStart(isRecording, ignore, showModal);
 
   // Get handleRecordingStop function and setIsStopping (state comes from global context)
-  const { handleRecordingStop, setIsStopping } = useRecordingStop(
-    setIsRecordingState,
-    setIsRecordingDisabled
-  );
+  const { handleRecordingStop, setIsStopping } = useRecordingStop(ignore, setIsRecordingDisabled);
 
   // Recovery hook
   const {
     recoverableMeetings,
-    isLoading: isLoadingRecovery,
-    isRecovering,
     checkForRecoverableTranscripts,
     recoverMeeting,
     loadMeetingTranscripts,
@@ -60,6 +74,11 @@ export default function Home() {
   } = useTranscriptRecovery();
 
   const router = useRouter();
+
+  // The warning stays while the devices are checked again
+  useEffect(() => {
+    if (!isChecking) setHasChecked(true);
+  }, [isChecking]);
 
   useEffect(() => {
     // Track page view
@@ -70,13 +89,11 @@ export default function Home() {
   useEffect(() => {
     const performStartupChecks = async () => {
       try {
-        // Skip recovery check if currently recording or processing stop
-        // This prevents the recovery dialog from showing when:
-        if (recordingState.isRecording ||
+        // A recording that goes on or is being saved is not an interrupted one
+        if (isRecording ||
           status === RecordingStatus.STOPPING ||
           status === RecordingStatus.PROCESSING_TRANSCRIPTS ||
           status === RecordingStatus.SAVING) {
-          console.log('Skipping recovery check - recording in progress or processing');
           return;
         }
 
@@ -103,7 +120,7 @@ export default function Home() {
     };
 
     performStartupChecks();
-  }, [checkForRecoverableTranscripts, recordingState.isRecording, status]);
+  }, [checkForRecoverableTranscripts, isRecording, status]);
 
   // Watch for recoverable meetings changes and show dialog once per session
   useEffect(() => {
@@ -117,18 +134,31 @@ export default function Home() {
     }
   }, [recoverableMeetings]);
 
+  const isSaving = SAVING.includes(status);
+  const isLive = isRecording || isStopping || isSaving;
+
+  // After a reload the current recording looks interrupted until its state is known
+  useEffect(() => {
+    if (isLive) setShowRecoveryDialog(false);
+  }, [isLive]);
+
   // Handle recovery with toast notifications and navigation
   const handleRecovery = async (meetingId: string) => {
     try {
       const result = await recoverMeeting(meetingId);
 
       if (result.success) {
-        toast.success('Meeting recovered successfully!', {
+        // It was the last recording, which Home shows as not saved
+        if (meetingId === currentMeetingId) {
+          clearTranscripts();
+          setStatus(RecordingStatus.IDLE);
+        }
+        const recoveredMessage = toast.success('Meeting recovered', {
           description: result.audioRecoveryStatus?.status === 'success'
             ? 'Transcripts and audio recovered'
             : 'Transcripts recovered (no audio available)',
           action: result.meetingId ? {
-            label: 'View Meeting',
+            label: 'View meeting',
             onClick: () => {
               router.push(`/meeting-details?id=${result.meetingId}`);
             }
@@ -148,6 +178,8 @@ export default function Home() {
         if (result.meetingId) {
           setTimeout(() => {
             router.push(`/meeting-details?id=${result.meetingId}`);
+            // It offers to open the meeting that is open now
+            toast.dismiss(recoveredMessage);
           }, 2000);
         }
       }
@@ -169,90 +201,92 @@ export default function Home() {
     }
   };
 
-  useEffect(() => {
-    if (recordingState.isRecording) {
-      const interval = setInterval(() => {
-        setBarHeights(prev => {
-          const newHeights = [...prev];
-          newHeights[0] = Math.random() * 20 + 10 + 'px';
-          newHeights[1] = Math.random() * 20 + 10 + 'px';
-          newHeights[2] = Math.random() * 20 + 10 + 'px';
-          return newHeights;
-        });
-      }, 300);
-
-      return () => clearInterval(interval);
-    }
-  }, [recordingState.isRecording]);
-
-  // Computed values using global status
-  const isProcessingStop = status === RecordingStatus.PROCESSING_TRANSCRIPTS || isProcessing;
+  const hasLanguages = transcriptModelConfig.provider === 'localWhisper' || transcriptModelConfig.provider === 'tinyasr';
 
   return (
-    <div className="flex flex-col h-screen bg-gray-50">
-      {/* All Modals supported*/}
-      <SettingsModals
-        modals={modals}
-        messages={messages}
-        onClose={hideModal}
-      />
-
-      {/* Recovery Dialog */}
+    <div className="flex h-full flex-col">
+      <SettingsModals modals={modals} onClose={hideModal} />
       <TranscriptRecovery
-        isOpen={showRecoveryDialog}
+        isOpen={showRecoveryDialog && !isLive}
         onClose={handleDialogClose}
         recoverableMeetings={recoverableMeetings}
         onRecover={handleRecovery}
         onDelete={deleteRecoverableMeeting}
         onLoadPreview={loadMeetingTranscripts}
       />
-      <div className="flex flex-1 overflow-hidden">
-        <TranscriptPanel
-          isProcessingStop={isProcessingStop}
-          isStopping={isStopping}
-          showModal={showModal}
-        />
 
-        {/* Recording controls - only show when permissions are granted or already recording and not showing status messages */}
-        {(hasMicrophone || isRecording) &&
-          status !== RecordingStatus.PROCESSING_TRANSCRIPTS &&
-          status !== RecordingStatus.SAVING && (
-            <div className="fixed bottom-12 left-0 right-0 z-10">
-              <div
-                className="flex justify-center pl-8 transition-[margin] duration-300"
-                style={{
-                  marginLeft: sidebarCollapsed ? '4rem' : '16rem'
-                }}
-              >
-                <div className="w-2/3 max-w-[750px] flex justify-center">
-                  <div className="bg-white rounded-full shadow-lg flex items-center">
-                    <RecordingControls
-                      isRecording={recordingState.isRecording}
-                      onRecordingStop={(callApi = true) => handleRecordingStop(callApi)}
-                      onRecordingStart={handleRecordingStart}
-                      onTranscriptReceived={() => { }} // Not actually used by RecordingControls
-                      onStopInitiated={() => setIsStopping(true)}
-                      barHeights={barHeights}
-                      onTranscriptionError={(message) => {
-                        showModal('errorAlert', message);
-                      }}
-                      isRecordingDisabled={isRecordingDisabled}
-                      isParentProcessing={isProcessingStop}
-                      selectedDevices={selectedDevices}
-                      meetingName={meetingTitle}
-                    />
-                  </div>
-                </div>
-              </div>
+      <PageHeader title={isLive ? <span title={meetingTitle}>{meetingTitle}</span> : 'Home'}>
+        {isRecording && !isStopping && <RecordingStatusBar isPaused={isPaused} />}
+        {isLive && transcripts.length > 0 && (
+          <Button variant="glass" size="icon" onClick={copyTranscript} title="Copy transcript"><Copy /></Button>
+        )}
+        {isLive && hasLanguages && (
+          <Button variant="glass" size="icon" onClick={() => showModal('languageSettings')} title="Language"><Globe /></Button>
+        )}
+      </PageHeader>
+
+      {/* RecordingControls has the same place in both layouts, so that it keeps its state and listeners
+          when a recording starts */}
+      <div className={isLive ? 'min-h-0 flex-1' : 'min-h-0 flex-1 overflow-y-scroll px-5 pb-6 pt-3'}>
+        {/* 10 px on the right are the scroll bar of the text, so that the recorder is in the middle of the column */}
+        <div className={isLive ? 'flex h-full flex-col pb-4 pr-2.5' : 'mx-auto max-w-[720px] space-y-1'}>
+          {isLive ? (
+            <div className="-mr-2.5 min-h-0 flex-1 [mask-image:linear-gradient(transparent,black_16px,black_calc(100%-24px),transparent)]">
+              <TranscriptPanel isProcessing={isProcessing} isStopping={isStopping} isLive />
             </div>
+          ) : (
+            <HomeSummary
+              cards={meetingCards.cards}
+              hasMicrophone={!hasChecked || hasMicrophone}
+              onLanguage={() => showModal('languageSettings')}
+            />
           )}
 
-        {/* Status Overlays - Processing and Saving */}
-        <StatusOverlays
-          isProcessing={status === RecordingStatus.PROCESSING_TRANSCRIPTS && !recordingState.isRecording}
-          isSaving={status === RecordingStatus.SAVING}
-          sidebarCollapsed={sidebarCollapsed}
-        />
+          {isSaving ? <SavingProgress status={status} /> : (
+            <RecordingControls
+              isRecording={isRecording}
+              onRecordingStop={(callApi = true) => handleRecordingStop(callApi)}
+              onRecordingStart={handleRecordingStart}
+              onStopInitiated={() => setIsStopping(true)}
+              isRecordingDisabled={isRecordingDisabled || (hasChecked && !hasMicrophone && !hasSystemAudio)}
+              isAutoStarting={isAutoStarting}
+              sources={hasChecked ? describeSources(hasMicrophone, hasSystemAudio) : undefined}
+              microphone={microphone}
+              error={status === RecordingStatus.ERROR ? statusMessage : undefined}
+              onDismissError={() => setStatus(RecordingStatus.IDLE)}
+            >
+              {betaFeatures.importAndRetranscribe && (
+                <Button variant="secondary" onClick={() => openImportDialog()}><FileAudio /> Import audio</Button>
+              )}
+            </RecordingControls>
+          )}
+
+          {!isLive && (
+            <div className="space-y-6 pt-5">
+              {hasChecked && (
+                <PermissionWarning
+                  hasMicrophone={hasMicrophone}
+                  hasSystemAudio={hasSystemAudio}
+                  onRecheck={checkPermissions}
+                  isRechecking={isChecking}
+                />
+              )}
+              {recoverableMeetings.length > 0 && (
+                <div className="flex items-center gap-4 rounded-card border border-line bg-card px-4 py-3">
+                  <RotateCcw className="size-4 shrink-0 text-warn-ink" />
+                  <p className="flex-1">
+                    {recoverableMeetings.length === 1
+                      ? 'One recording was interrupted and can be recovered.'
+                      : `${recoverableMeetings.length} recordings were interrupted and can be recovered.`}
+                  </p>
+                  <Button variant="secondary" onClick={() => setShowRecoveryDialog(true)}>Review</Button>
+                </div>
+              )}
+              <UnsavedTranscript />
+              <RecentMeetings {...meetingCards} />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

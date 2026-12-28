@@ -5,10 +5,12 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 const originalCore = { ...await import('@tauri-apps/api/core') };
 const originalEvent = { ...await import('@tauri-apps/api/event') };
 const originalToast = { ...await import('sonner') };
+const originalDialog = { ...await import('../../src/components/ui/dialog') };
 afterAll(() => {
   mock.module('@tauri-apps/api/core', () => originalCore);
   mock.module('@tauri-apps/api/event', () => originalEvent);
   mock.module('sonner', () => originalToast);
+  mock.module('../../src/components/ui/dialog', () => originalDialog);
 });
 
 type Exchange = { question: string; answer: string; model: string };
@@ -31,6 +33,12 @@ mock.module('@tauri-apps/api/event', () => ({
   ...originalEvent, listen: async (_event: string, handler: typeof report) => { report = handler; return () => {}; },
 }));
 mock.module('sonner', () => ({ ...originalToast, toast: { error: showError } }));
+// The real dialog needs a browser
+const Pass = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
+mock.module('../../src/components/ui/dialog', () => ({
+  Dialog: ({ open, children }: { open: boolean; children?: React.ReactNode }) => (open ? <>{children}</> : null),
+  DialogContent: Pass, DialogDescription: Pass, DialogFooter: Pass, DialogHeader: Pass, DialogTitle: Pass,
+}));
 const { ChatPanel } = await import('../../src/components/MeetingDetails/ChatPanel');
 const { Select } = await import('../../src/components/ui/select');
 

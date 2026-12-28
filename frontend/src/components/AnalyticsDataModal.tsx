@@ -1,127 +1,47 @@
 'use client';
 
 import React from 'react';
-import { X, Info, Shield } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { SettingsBlock, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 
-interface AnalyticsDataModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onConfirmDisable: () => void;
-}
+const COLLECTED = [
+  {
+    label: 'A random user ID',
+    description: 'Made up on this computer to tell installations apart. It is not connected with your name or an account.',
+  },
+  {
+    label: 'Models',
+    description: 'Transcription and summary model and their provider, for example "Parakeet" or "Ollama". Shows which models people prefer.',
+  },
+  {
+    label: 'Meetings in numbers',
+    description: 'Length of the recording and of pauses, number of transcript segments and audio chunks. Helps to improve performance.',
+  },
+  {
+    label: 'Types of audio devices',
+    description: 'Only "Bluetooth", "Wired" or "Unknown" for the microphone and the system audio, never the names. Helps to improve compatibility.',
+  },
+  {
+    label: 'Use of the app',
+    description: 'Starts and stops, length of a session, used features such as "settings changed", and errors. Helps to fix problems.',
+  },
+  {
+    label: 'Platform',
+    description: 'Operating system, version of the app and architecture, for example "macOS" and "aarch64". Shows what to support.',
+  },
+];
 
-export default function AnalyticsDataModal({ isOpen, onClose, onConfirmDisable }: AnalyticsDataModalProps) {
-  if (!isOpen) return null;
+const NEVER_COLLECTED = [
+  'Meeting names or titles',
+  'File names, file paths or meeting folders',
+  'Transcripts or other content of meetings',
+  'Audio recordings',
+  'Names of devices',
+  'Personal information or anything that identifies you',
+];
 
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-200">
-          <div className="flex items-center gap-3">
-            <Shield className="w-6 h-6 text-blue-600" />
-            <h2 className="text-xl font-semibold text-gray-900">What Analytics Collects</h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-6 space-y-6">
-          {/* Privacy Notice */}
-          <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-            <div className="flex items-start gap-3">
-              <Info className="w-5 h-5 text-green-600 mt-0.5 flex-shrink-0" />
-              <div className="text-sm text-green-800">
-                <p className="font-semibold mb-1">Your Privacy is Protected</p>
-                <p>Analytics is off by default. If you enable it, we collect <strong>anonymous usage data only</strong>. No meeting content, names, file paths, or personal information is ever collected.</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Data Categories */}
-          <div className="space-y-4">
-            <h3 className="text-lg font-semibold text-gray-900">Data We Collect When Enabled:</h3>
-
-            {/* Model Preferences */}
-            <div className="border border-gray-200 rounded-lg p-4">
-              <h4 className="font-semibold text-gray-900 mb-2">1. Model Preferences</h4>
-              <ul className="text-sm text-gray-700 space-y-1 ml-4">
-                <li>• Transcription model (e.g., "Whisper large-v3", "Parakeet")</li>
-                <li>• Summary model (e.g., "Llama 3.2", "Claude Sonnet")</li>
-                <li>• Model provider (e.g., "Local", "Ollama", "OpenRouter")</li>
-              </ul>
-              <p className="text-xs text-gray-500 mt-2 italic">Helps us understand which models users prefer</p>
-            </div>
-
-            {/* Meeting Metrics */}
-            <div className="border border-gray-200 rounded-lg p-4">
-              <h4 className="font-semibold text-gray-900 mb-2">2. Anonymous Meeting Metrics</h4>
-              <ul className="text-sm text-gray-700 space-y-1 ml-4">
-                <li>• Recording duration (e.g., "125 seconds")</li>
-                <li>• Pause duration (e.g., "5 seconds")</li>
-                <li>• Number of transcript segments</li>
-                <li>• Number of audio chunks processed</li>
-              </ul>
-              <p className="text-xs text-gray-500 mt-2 italic">Helps us optimize performance and understand usage patterns</p>
-            </div>
-
-            {/* Device Types */}
-            <div className="border border-gray-200 rounded-lg p-4">
-              <h4 className="font-semibold text-gray-900 mb-2">3. Device Types (Not Names)</h4>
-              <ul className="text-sm text-gray-700 space-y-1 ml-4">
-                <li>• Microphone type: "Bluetooth" or "Wired" or "Unknown"</li>
-                <li>• System audio type: "Bluetooth" or "Wired" or "Unknown"</li>
-              </ul>
-              <p className="text-xs text-gray-500 mt-2 italic">Helps us improve compatibility, NOT the actual device names</p>
-            </div>
-
-            {/* Usage Patterns */}
-            <div className="border border-gray-200 rounded-lg p-4">
-              <h4 className="font-semibold text-gray-900 mb-2">4. App Usage Patterns</h4>
-              <ul className="text-sm text-gray-700 space-y-1 ml-4">
-                <li>• App started/stopped events</li>
-                <li>• Session duration</li>
-                <li>• Feature usage (e.g., "settings changed")</li>
-                <li>• Error occurrences (helps us fix bugs)</li>
-              </ul>
-              <p className="text-xs text-gray-500 mt-2 italic">Helps us improve user experience</p>
-            </div>
-
-            {/* Platform Info */}
-            <div className="border border-gray-200 rounded-lg p-4">
-              <h4 className="font-semibold text-gray-900 mb-2">5. Platform Information</h4>
-              <ul className="text-sm text-gray-700 space-y-1 ml-4">
-                <li>• Operating system (e.g., "macOS", "Windows")</li>
-                <li>• App version (automatically included in all events)</li>
-                <li>• Architecture (e.g., "x86_64", "aarch64")</li>
-              </ul>
-              <p className="text-xs text-gray-500 mt-2 italic">Helps us prioritize platform support</p>
-            </div>
-          </div>
-
-          {/* What We DON'T Collect */}
-          <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-            <h4 className="font-semibold text-red-900 mb-2">What We DON'T Collect:</h4>
-            <ul className="text-sm text-red-800 space-y-1 ml-4">
-              <li>• ❌ Meeting names or titles</li>
-              <li>• ❌ File names, file paths, or meeting folders</li>
-              <li>• ❌ Meeting transcripts or content</li>
-              <li>• ❌ Audio recordings</li>
-              <li>• ❌ Device names (only types: Bluetooth/Wired)</li>
-              <li>• ❌ Personal information</li>
-              <li>• ❌ Any identifiable data</li>
-            </ul>
-          </div>
-
-          {/* Example Event */}
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <h4 className="font-semibold text-gray-900 mb-2">Example Event:</h4>
-            <pre className="text-xs text-gray-700 overflow-x-auto">
-              {`{
+const EXAMPLE = `{
   "event": "meeting_ended",
   "app_version": "0.4.1",
   "transcription_provider": "parakeet",
@@ -133,27 +53,49 @@ export default function AnalyticsDataModal({ isOpen, onClose, onConfirmDisable }
   "system_audio_device_type": "Bluetooth",
   "chunks_processed": "150",
   "had_fatal_error": "false"
-}`}
-            </pre>
-          </div>
+}`;
+
+interface AnalyticsDataModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onConfirmDisable: () => void;
+}
+
+export default function AnalyticsDataModal({ isOpen, onClose, onConfirmDisable }: AnalyticsDataModalProps) {
+
+  return (
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="flex max-h-[min(calc(100vh-48px),560px)] flex-col overflow-hidden">
+        <DialogHeader>
+          <DialogTitle>Turn off usage analytics?</DialogTitle>
+          <DialogDescription>
+            Meetily sends this anonymous data while analytics is on.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="-mx-5 -my-3 min-h-0 flex-1 space-y-5 overflow-y-scroll py-3 pl-5 pr-2.5 [mask-image:linear-gradient(transparent,black_12px,black_calc(100%-12px),transparent)]">
+          <SettingsGroup title="Collected">
+            {COLLECTED.map((item) => <SettingsRow key={item.label} {...item} />)}
+          </SettingsGroup>
+          <SettingsGroup title="Never collected">
+            <SettingsBlock>
+              <ul className="list-disc space-y-1 pl-4 text-sm marker:text-ink-muted">
+                {NEVER_COLLECTED.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </SettingsBlock>
+          </SettingsGroup>
+          <SettingsGroup title="Example">
+            <SettingsBlock>
+              <pre className="selectable overflow-x-auto text-xs text-ink-muted">{EXAMPLE}</pre>
+            </SettingsBlock>
+          </SettingsGroup>
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between gap-4 p-6 border-t border-gray-200 bg-gray-50">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors"
-          >
-            Keep Analytics Enabled
-          </button>
-          <button
-            onClick={onConfirmDisable}
-            className="px-4 py-2 text-white bg-red-600 rounded-md hover:bg-red-700 transition-colors"
-          >
-            Confirm: Disable Analytics
-          </button>
-        </div>
-      </div>
-    </div>
+        <DialogFooter>
+          <Button variant="secondary" onClick={onClose}>Keep analytics on</Button>
+          <Button onClick={onConfirmDisable}>Turn off analytics</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -11,10 +11,10 @@ export interface MeetingSpeaker {
   seconds: number;
 }
 
-/** Hex values, because Tailwind does not generate classes used only in src/lib. */
+/** Readable as text on the dark window. */
 const COLORS = [
-  '#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed',
-  '#0891b2', '#dc2626', '#65a30d', '#c026d3', '#475569',
+  '#74befa', '#a8e04a', '#b4a9f7', '#efb968', '#f5a3c7',
+  '#6ad5c9', '#ff9d8f', '#e3d35f', '#e79bf0', '#b9c3d1',
 ];
 
 function speakerIndex(key: string): number {

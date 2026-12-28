@@ -1,104 +1,52 @@
-import React from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { ProgressIndicator } from './shared/ProgressIndicator';
+import React, { useEffect, useRef } from 'react';
+import { ChevronLeft } from 'lucide-react';
+import { Button, type ButtonProps } from '@/components/ui/button';
 import { useOnboarding } from '@/contexts/OnboardingContext';
+import { usePlatform } from '@/hooks/usePlatform';
+import { cn } from '@/lib/utils';
 import type { OnboardingContainerProps } from '@/types/onboarding';
+import { ProgressBar } from './shared';
 
-export function OnboardingContainer({
-  title,
-  description,
-  children,
-  step,
-  totalSteps = 5,
-  stepOffset = 0,
-  hideProgress = false,
-  className,
-  showNavigation = false,
-  onNext,
-  onPrevious,
-  canGoNext = true,
-  canGoPrevious = true,
-}: OnboardingContainerProps) {
-  const { goToStep, goPrevious, goNext } = useOnboarding();
+/** The panel with one step of the setup. Its title and the area around it move the window. */
+export function OnboardingContainer({ step, title, description, children, footer }: OnboardingContainerProps) {
+  const { goPrevious } = useOnboarding();
+  // Only macOS asks for permissions, in the last step
+  const totalSteps = usePlatform() === 'macos' ? 4 : 3;
 
-  const handlePrevious = () => {
-    if (onPrevious) {
-      onPrevious();
-    } else {
-      goPrevious();
-    }
-  };
-
-  const handleNext = () => {
-    if (onNext) {
-      onNext();
-    } else {
-      goNext();
-    }
-  };
-
-  const handleStepClick = (s: number) => {
-    goToStep(s + stepOffset);
-  };
+  // The button that led here is gone
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (step > 1) titleRef.current?.focus();
+  }, [step]);
 
   return (
-    <div className="fixed inset-0 bg-gray-50 flex items-center justify-center z-50 overflow-hidden">
-      <div className={cn('w-full max-w-2xl h-full max-h-screen flex flex-col px-6 py-6', className)}>
-        {/* Progress Indicator with Navigation - Fixed */}
-        {step && !hideProgress && (
-          <div className="mb-2 relative flex-shrink-0">
-            {/* Navigation Buttons */}
-            {showNavigation && (
-              <div className="absolute top-1/2 -translate-y-1/2 left-0 right-0 flex justify-between pointer-events-none">
-                <button
-                  onClick={handlePrevious}
-                  disabled={!canGoPrevious || step === 1}
-                  className={cn(
-                    'pointer-events-auto w-8 h-8 rounded-full bg-white border border-gray-200 shadow-sm flex items-center justify-center transition-all duration-200',
-                    canGoPrevious && step !== 1
-                      ? 'hover:bg-gray-50 hover:shadow-md hover:scale-110 text-gray-700'
-                      : 'opacity-0 cursor-not-allowed'
-                  )}
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-
-                <button
-                  onClick={handleNext}
-                  disabled={!canGoNext || step === totalSteps}
-                  className={cn(
-                    'pointer-events-auto w-8 h-8 rounded-full bg-white border border-gray-200 shadow-sm flex items-center justify-center transition-all duration-200',
-                    canGoNext && step !== totalSteps
-                      ? 'hover:bg-gray-50 hover:shadow-md hover:scale-110 text-gray-700'
-                      : 'opacity-0 cursor-not-allowed'
-                  )}
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            {/* Progress Indicator */}
-            <ProgressIndicator current={step} total={totalSteps} onStepClick={handleStepClick} />
+    <div data-tauri-drag-region className="flex h-screen items-center justify-center bg-surface p-3">
+      <main className="flex h-full max-h-[600px] w-full max-w-[480px] flex-col rounded-3xl border border-line-strong bg-card p-7 [@media(max-height:640px)]:p-5">
+        {step > 1 && (
+          <div className="-ml-2 mb-3 flex items-center gap-2">
+            <Button variant="ghost" size="icon" className="shrink-0" onClick={goPrevious} aria-label="Back" title="Back">
+              <ChevronLeft className="!size-4" />
+            </Button>
+            <ProgressBar value={((step - 1) / totalSteps) * 100} label={`Step ${step} of ${totalSteps}`} />
           </div>
         )}
-
-        {/* Header - Fixed */}
-        <div className="mb-4 text-center space-y-3 flex-shrink-0">
-          <h1 className="text-4xl font-semibold text-gray-900 animate-fade-in-up">{title}</h1>
-          {description && (
-            <p className="text-base text-gray-600 max-w-md mx-auto animate-fade-in-up delay-75">
-              {description}
-            </p>
-          )}
-        </div>
-
-        {/* Content - Scrollable */}
-        <div className="flex-1 overflow-y-auto pr-2">
-          <div className="space-y-6">{children}</div>
-        </div>
-      </div>
+        <header data-tauri-drag-region="deep" className={cn(step === 1 && 'pt-[15%] text-center')}>
+          <h1 ref={titleRef} tabIndex={-1} className="text-2xl font-semibold outline-none">{title}</h1>
+          <p className="mt-1 text-sm text-ink-muted">{description}</p>
+        </header>
+        <div className="-mx-1 my-auto min-h-0 overflow-y-auto px-1 py-2 [@media(max-height:640px)]:py-0">{children}</div>
+        {footer}
+      </main>
     </div>
+  );
+}
+
+/** The one main action of a step. */
+export function MainButton({ className, ...props }: ButtonProps) {
+  return (
+    <Button
+      className={cn('h-[52px] w-full shrink-0 rounded-xl bg-sky text-lg font-medium text-black', className)}
+      {...props}
+    />
   );
 }

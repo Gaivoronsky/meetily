@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Settings } from 'lucide-react';
+import { Check, Cpu } from 'lucide-react';
 import { CLAUDE_CODE_MODELS, claudeModelName } from '@/components/ClaudeCodeStatus';
 import type { ModelConfig } from '@/components/ModelSettingsModal';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { cn } from '@/lib/utils';
+import { ToolbarLabel } from './ToolbarLabel';
 
 interface SummaryModelMenuProps {
   defaultConfig: ModelConfig;
@@ -23,8 +25,10 @@ interface SummaryModelMenuProps {
 /** Chooses the model for the next summaries of the open meeting without changing the default. */
 export function SummaryModelMenu({ defaultConfig, claudeModel, onClaudeModelChange, onOpenSettings }: SummaryModelMenuProps) {
   const isClaudeDefault = defaultConfig.provider === 'claude-code';
+  const defaultName = isClaudeDefault ? claudeModelName(defaultConfig.model) : defaultConfig.model;
+  const currentName = claudeModel ? claudeModelName(claudeModel) : defaultName;
   const choices = [
-    { model: null, label: `${isClaudeDefault ? claudeModelName(defaultConfig.model) : defaultConfig.model} (default)` },
+    { model: null, label: `${defaultName} (default)` },
     ...CLAUDE_CODE_MODELS
       .filter((model) => !isClaudeDefault || model !== defaultConfig.model)
       .map((model) => ({ model, label: claudeModelName(model) })),
@@ -34,11 +38,10 @@ export function SummaryModelMenu({ defaultConfig, claudeModel, onClaudeModelChan
     // Not modal: a modal menu keeps the page blocked while it opens the settings dialog
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" title="Model for this summary">
-          <Settings />
-          {claudeModel
-            ? <span>{claudeModelName(claudeModel)}</span>
-            : <span className="hidden @[40rem]:inline">AI Model</span>}
+        <Button variant="ghost" className="min-w-0 px-2" title={`Model for this summary: ${currentName}`}>
+          {/* The color says that this is not the default, also without the name */}
+          <Cpu className={cn(claudeModel && 'text-clay-500')} />
+          <ToolbarLabel>{currentName}</ToolbarLabel>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
@@ -46,11 +49,13 @@ export function SummaryModelMenu({ defaultConfig, claudeModel, onClaudeModelChan
         {choices.map(({ model, label }) => (
           <DropdownMenuItem
             key={label}
+            role="menuitemradio"
+            aria-checked={claudeModel === model}
             onClick={() => onClaudeModelChange(model)}
-            className="flex items-center justify-between gap-2"
+            className="justify-between gap-4"
           >
             <span>{label}</span>
-            {claudeModel === model && <Check className="h-4 w-4 text-green-600" />}
+            {claudeModel === model && <Check className="text-brand-ink" />}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />

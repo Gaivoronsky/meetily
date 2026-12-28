@@ -32,27 +32,28 @@ export function ClaudeCodeStatus() {
 
   const isReady = status?.installed && status.signed_in;
   return (
-    <div className="space-y-2 text-sm">
+    // The rows are as high as the button, so that nothing below moves when the answer comes
+    <div className="space-y-0.5 text-sm">
       {!status ? (
-        <p className="flex items-center gap-2 text-gray-600">
-          <Loader2 className="h-4 w-4 animate-spin" /> Checking Claude Code...
+        <p className="flex min-h-7 items-center gap-2 text-ink-muted">
+          <Loader2 className="size-4 animate-spin" /> Checking Claude Code...
         </p>
       ) : (
-        <div className="flex items-start gap-2">
+        <div className="flex min-h-7 items-center gap-2">
           {isReady
-            ? <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0 text-green-600" />
-            : <AlertCircle className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />}
+            ? <CheckCircle2 className="size-4 shrink-0 text-ok-ink" />
+            : <AlertCircle className="size-4 shrink-0 text-warn-ink" />}
           <span className="flex-1">
             {isReady && `Claude Code ${status.version ?? ''} is ready.`}
-            {!status.installed && 'Claude Code is not installed. Install it from claude.com/claude-code and sign in.'}
+            {!status.installed && 'Claude Code is not installed. Get it from claude.com/claude-code and sign in.'}
             {status.installed && !status.signed_in
               && 'Claude Code is not signed in. Run "claude" in a terminal and sign in.'}
           </span>
-          {!isReady && <Button variant="outline" size="sm" onClick={check}>Check Again</Button>}
+          {!isReady && <Button variant="outline" onClick={check}>Check again</Button>}
         </div>
       )}
       {/* Always visible: next to it the user agrees to this */}
-      <p className="text-gray-600">
+      <p className="text-xs text-ink-muted">
         Transcripts are sent to Anthropic through your Claude account and count toward its limits.
       </p>
     </div>

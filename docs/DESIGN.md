@@ -1,0 +1,74 @@
+# Design
+
+How the interface looks and which parts to build it from. The colors and sizes are in [tailwind.config.js](../frontend/tailwind.config.js) and [globals.css](../frontend/src/app/globals.css).
+
+## Principles
+
+- **Layers differ by lightness.** The window, a card, a selected item: each is lighter than what is behind it, with a thin light border. No shadows on cards, no gradients, no colored panels.
+- **The window is dark and, on macOS, translucent.** It takes its tint from the wallpaper. Never put an opaque full-size background on a page. Windows and Linux get an opaque dark window.
+- **Color has a meaning.** Blue is a switch, a selected choice or the main button. Clay is Claude. Red is recording or deleting. Speakers have their own colors. Everything else is white with some opacity.
+- **Weight and brightness show what matters**, not size. Most text is 13 px.
+- **Dialogs and settings open over the dimmed window.** The page behind keeps its state.
+- **Text must be readable.** At least 4.5:1. `ink-faint` is only for decoration and disabled things.
+
+There is only a dark theme.
+
+## Colors
+
+| Token | Use |
+| --- | --- |
+| `bg-sidebar`, `bg-surface` | The two parts of the window. Set once, in the layout |
+| `bg-card` + `border-line` | Cards |
+| `bg-control` + `border-line` | Fields of choice inside a card: selects, segmented controls |
+| `bg-[var(--field)]` + `border-line-strong` | Text fields |
+| `bg-hover` | A row under the pointer |
+| `bg-raised` | The selected item, secondary and round buttons |
+| `bg-popover`, `bg-modal` | Menus and dialogs. Opaque |
+| `text-ink`, `text-ink-muted`, `text-ink-faint` | Main text, secondary text, decoration |
+| `brand`, `danger`, `ok`, `warn` | `DEFAULT` is a fill under white text, `-ink` is text or an icon, `-soft` is a background. `brand-bright` for switches and progress |
+| `clay-600`, `clay-500`, `clay-soft` | Claude: fill, text or icon, background |
+
+Do not use the palette of Tailwind (`gray-600`, `blue-50`, `white`). `text-white` is right only on a filled button.
+
+## Text
+
+`text-2xs` 10, `text-xs` 11, `text-ctl` 12, `text-sm` and `text-base` 13, `text-lg` 15, `text-xl` 20, `text-2xl` 26 px. Titles of pages and dialogs are `text-sm`/`text-lg font-semibold`, titles of groups `text-sm font-medium`. Use `tabular-nums` for times. Sentence case, no capitals, no emoji as icons.
+
+The interface is not selectable. Add `selectable` to what people said or wrote: transcripts, summaries, answers, paths, errors.
+
+## Building blocks
+
+| Component | Use |
+| --- | --- |
+| [PageHeader](../frontend/src/components/ui/page-header.tsx) | Top 50 px of every page: title, back button, round buttons on the right. Moves the window |
+| [SettingsGroup, SettingsRow, SettingsBlock](../frontend/src/components/ui/settings-group.tsx) | A titled card with rows: label and description on the left, one control on the right. `footer` is small text below the card. The same file has `SettingsLoading` and `SettingsError` |
+| [Button](../frontend/src/components/ui/button.tsx) | `default` one main action, `secondary` next to it and in lists of models, `outline` inside a settings row, `ghost`, `destructive`, `clay` where Claude works, `glass` with `size="icon"` for round buttons in a header |
+| [Tabs](../frontend/src/components/ui/tabs.tsx) | A segmented control: two to four short choices |
+| [Select](../frontend/src/components/ui/select.tsx), [Switch](../frontend/src/components/ui/switch.tsx), [Input](../frontend/src/components/ui/input.tsx), [Textarea](../frontend/src/components/ui/textarea.tsx) | Controls, 28 px high |
+| [Dialog](../frontend/src/components/ui/dialog.tsx), [ConfirmationModal](../frontend/src/components/ConfirmationModel/confirmation-modal.tsx) | Instead of `alert`, `confirm` and hand-made overlays |
+| [ModelList, ModelRow](../frontend/src/components/ModelList.tsx) | Models to download, choose and delete, with speed and accuracy |
+| [SearchSelect](../frontend/src/components/SearchSelect.tsx), [ApiKeyInput](../frontend/src/components/ApiKeyInput.tsx) | A select with search for long lists, a field for a secret |
+| [JobProgress, JobError](../frontend/src/components/shared/JobState.tsx) | A long job inside a dialog |
+| [IconTile](../frontend/src/components/ui/icon-tile.tsx) | A colored square with an icon in menus and lists |
+| [SpeakerAvatars](../frontend/src/components/SpeakerAvatars.tsx) | Circles with first letters |
+| [Listener](../frontend/src/components/Listener.tsx) | The small character where Claude works: 32 px on an empty page, 16 px next to text. Never bigger |
+| [time.ts](../frontend/src/lib/time.ts) | Durations, days and groups by day |
+
+## Sizes
+
+| Part | Size |
+| --- | --- |
+| Sidebar | 200 px, items 35 px high, radius 12 |
+| Header | 50 px. On macOS the window buttons are over the sidebar |
+| Card | radius `rounded-card` (18), padding 16; rows at least 46 px high, a line between them |
+| List of cards | 8 px between cards |
+| Column of text or cards | at most 720 px wide, centered |
+| Buttons, selects, fields | 28 px high, radius 8 |
+| Dialog | radius 16, padding 20 |
+| Smallest window | 860 x 560 |
+
+## States
+
+Every list and page needs its own empty, loading and error state: one short sentence about what is there or what went wrong, and the action that helps. Loading is a small spinner (`Loader2` with `animate-spin`) with text. Disabled controls are 40% opaque. Focus is a 2 px blue ring, only for the keyboard. Long titles are cut with `truncate` and shown whole in `title`. The operating system setting to reduce motion is respected. Messages (`toast`) appear below the header, and in a meeting below its toolbar. Do not repeat in a message what the page shows itself: a changed setting, a finished summary.
+
+Animations are short (150 ms) and only show what changed. Pages do not fade in.

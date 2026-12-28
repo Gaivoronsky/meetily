@@ -1,23 +1,56 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { X } from 'lucide-react';
 import { toast } from 'sonner';
-import { X, Download, Check, Loader2, ArrowBigDownDash } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
+import { BuiltInAIAPI } from '@/lib/builtin-ai';
 import { getDownloadTotalMb } from '@/lib/onboarding-summary-model';
-import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import { getModelDisplayName, ParakeetAPI, type ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import { languageNames, TinyAsrAPI } from '@/lib/tinyasr';
+import { WHISPER_MODEL_NAMES, WhisperAPI } from '@/lib/whisper';
 
-interface DownloadProgress {
-  modelName: string;
-  displayName: string;
+type Engine = 'parakeet' | 'whisper' | 'tinyasr' | 'builtin-ai' | 'ollama';
+
+interface Download {
+  engine: Engine;
+  model: string;
+  /** 0 to 100 */
   progress: number;
-  downloadedMb: number;
-  totalMb: number;
-  speedMbps: number;
+  /** Only Parakeet and the local summary models tell the size and the speed */
+  downloadedMb?: number;
+  totalMb?: number;
+  speedMbps?: number;
   status: 'downloading' | 'completed' | 'error' | 'cancelled';
-  unitLabel?: string;
   error?: string;
+  isCancelling?: boolean;
+  isHidden?: boolean;
 }
+
+interface EngineInfo {
+  label: string;
+  unit?: string;
+  /** The names that the settings use */
+  nameOf?: (model: string) => string;
+  cancel?: (model: string) => Promise<unknown>;
+}
+
+const ENGINES: Record<Engine, EngineInfo> = {
+  parakeet: { label: 'Parakeet', unit: 'MB', nameOf: getModelDisplayName, cancel: ParakeetAPI.cancelDownload },
+  whisper: { label: 'Whisper', nameOf: (model) => WHISPER_MODEL_NAMES[model] ?? model, cancel: WhisperAPI.cancelDownload },
+  tinyasr: {
+    label: 'TinyASR',
+    nameOf: (model) => model.split('-').map((code) => languageNames.of(code) ?? code).join(', '),
+    cancel: TinyAsrAPI.cancelDownload,
+  },
+  'builtin-ai': { label: 'Summary', unit: 'MiB', cancel: BuiltInAIAPI.cancelDownload },
+  ollama: { label: 'Ollama' },
+};
+
+/** How long a finished download stays in the panel */
+const SHOWN_FOR_MS = { completed: 3000, cancelled: 5000, error: 10000 };
 
 // Categorize error messages for better user experience
 function categorizeError(error: string): string {
@@ -48,304 +81,234 @@ function categorizeError(error: string): string {
   return error;
 }
 
-// Custom toast component for download progress
-function DownloadToastContent({
-  download,
-  onDismiss,
-}: {
-  download: DownloadProgress;
-  onDismiss?: () => void;
-}) {
-  const isComplete = download.status === 'completed';
-  const hasError = download.status === 'error';
-  const isCancelled = download.status === 'cancelled';
-  const unitLabel = download.unitLabel ?? 'MB';
+/** A second request for a model is refused with an error, while the first one goes on */
+const isAlreadyRunning = (error = '') => /already (in progress|downloading)/.test(error);
+
+type DownloadId = Pick<Download, 'engine' | 'model'>;
+const keyOf = ({ engine, model }: DownloadId) => `${engine}:${model}`;
+
+/** Downloads of models, whichever part of the app started them. */
+function useDownloads() {
+  const [downloads, setDownloads] = useState<Map<string, Download>>(new Map());
+
+  const update = useCallback((engine: Engine, model: string, data: Partial<Download> & Pick<Download, 'status'>) => {
+    setDownloads((all) => {
+      const key = keyOf({ engine, model });
+      const known = all.get(key);
+      const isSameRun = known?.status === 'downloading' && data.status === 'downloading';
+      return new Map(all).set(key, {
+        engine,
+        model,
+        progress: 0,
+        ...known,
+        // The end of a hidden download is shown, and so is the next one
+        ...(!isSameRun && { isHidden: false, isCancelling: false, error: undefined }),
+        ...data,
+      });
+    });
+  }, []);
+
+  const remove = useCallback((download: DownloadId) => {
+    setDownloads((all) => {
+      const rest = new Map(all);
+      rest.delete(keyOf(download));
+      return rest;
+    });
+  }, []);
+
+  const hideAll = () => {
+    setDownloads((all) => new Map(Array.from(all)
+      .filter(([, { status }]) => status === 'downloading')
+      .map(([key, download]) => [key, { ...download, isHidden: true }])));
+  };
+
+  // Whisper sends no event when a download is cancelled
+  const checkWhisper = useCallback(async () => {
+    const models = await WhisperAPI.getAvailableModels();
+    setDownloads((all) => new Map(Array.from(all, ([key, download]) => {
+      const state = models.find(({ name }) => name === download.model)?.status;
+      const isRunning = typeof state === 'object' && 'Downloading' in state;
+      if (download.engine !== 'whisper' || download.status !== 'downloading' || isRunning) return [key, download];
+      return [key, { ...download, status: state === 'Available' ? 'completed' : 'cancelled', isHidden: false }];
+    })));
+  }, []);
+
+  // It reports at least every 2 seconds while it is downloading
+  useEffect(() => {
+    if (!Array.from(downloads.values()).some(({ engine, status }) => engine === 'whisper' && status === 'downloading')) return;
+    const timer = setInterval(() => {
+      checkWhisper().catch((error) => console.error('Failed to check the download:', error));
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [downloads, checkWhisper]);
+
+  const cancel = async ({ engine, model }: Download) => {
+    update(engine, model, { status: 'downloading', isCancelling: true });
+    try {
+      await ENGINES[engine].cancel?.(model);
+      if (engine === 'whisper') await checkWhisper();
+    } catch (error) {
+      update(engine, model, { status: 'downloading', isCancelling: false });
+      toast.error('Could not cancel the download', { description: String(error) });
+    }
+  };
+
+  useEffect(() => {
+    const speechEngine = (engine: Engine, prefix: string) => [
+      listen<ParakeetDownloadProgressEvent>(`${prefix}-progress`, ({ payload }) => {
+        update(engine, payload.modelName, {
+          progress: payload.progress,
+          downloadedMb: payload.downloaded_mb,
+          totalMb: payload.total_mb,
+          speedMbps: payload.speed_mbps,
+          status: payload.status ?? 'downloading',
+        });
+      }),
+      listen<{ modelName: string }>(`${prefix}-complete`, ({ payload }) => {
+        update(engine, payload.modelName, { status: 'completed' });
+      }),
+      listen<{ modelName: string; error: string }>(`${prefix}-error`, ({ payload }) => {
+        if (isAlreadyRunning(payload.error)) return;
+        update(engine, payload.modelName, { status: 'error', error: categorizeError(payload.error) });
+      }),
+    ];
+    const removeOllama = ({ payload }: { payload: { modelName: string } }) => {
+      remove({ engine: 'ollama', model: payload.modelName });
+    };
+
+    const listening = [
+      ...speechEngine('parakeet', 'parakeet-model-download'),
+      ...speechEngine('whisper', 'model-download'),
+      ...speechEngine('tinyasr', 'tinyasr-model-download'),
+      listen<{
+        model: string;
+        progress: number;
+        downloaded_mb?: number;
+        total_mb?: number;
+        speed_mbps?: number;
+        status: string;
+        error?: string;
+      }>('builtin-ai-download-progress', ({ payload: { model, progress, downloaded_mb, total_mb, speed_mbps, status, error } }) => {
+        // The list of these models does not tell why it failed, and its dialog may be over the panel
+        if (status === 'error') {
+          if (isAlreadyRunning(error)) return;
+          remove({ engine: 'builtin-ai', model });
+          toast.error(`Could not download ${model}`, {
+            description: categorizeError(error || 'Download failed'),
+            duration: SHOWN_FOR_MS.error,
+          });
+          return;
+        }
+        update('builtin-ai', model, {
+          progress: progress ?? 0,
+          downloadedMb: downloaded_mb,
+          totalMb: getDownloadTotalMb(total_mb, model),
+          speedMbps: speed_mbps,
+          status: status === 'completed' || progress >= 100
+            ? 'completed'
+            : status === 'cancelled' ? 'cancelled' : 'downloading',
+        });
+      }),
+      listen<{ modelName: string; progress: number }>('ollama-model-download-progress', ({ payload }) => {
+        update('ollama', payload.modelName, { progress: payload.progress, status: 'downloading' });
+      }),
+      // OllamaDownloadContext tells how it ended
+      listen<{ modelName: string }>('ollama-model-download-complete', removeOllama),
+      listen<{ modelName: string }>('ollama-model-download-error', removeOllama),
+    ];
+
+    return () => listening.forEach((stop) => { void stop.then((fn) => fn()); });
+  }, [update, remove]);
+
+  return { downloads: Array.from(downloads.values()), cancel, remove, hideAll };
+}
+
+function stateText({ engine, status, error, isCancelling, downloadedMb, totalMb, speedMbps }: Download) {
+  if (status === 'error') return error || 'Download failed';
+  if (status === 'completed') return 'Downloaded';
+  if (status === 'cancelled') return 'Cancelled';
+  if (isCancelling) return 'Cancelling...';
+  if (!totalMb) return 'Downloading...';
+  const { unit } = ENGINES[engine];
+  return [
+    `${(downloadedMb ?? 0).toFixed(0)} of ${totalMb.toFixed(0)} ${unit}`,
+    speedMbps ? `${speedMbps.toFixed(1)} ${unit}/s` : null,
+  ].filter(Boolean).join(' · ');
+}
+
+const STATE_COLOR = { downloading: 'text-ink-muted', cancelled: 'text-ink-muted', completed: 'text-ok-ink', error: 'text-danger-ink' };
+
+interface DownloadItemProps {
+  download: Download;
+  onCancel: (download: Download) => void;
+  onRemove: (download: DownloadId) => void;
+}
+
+function DownloadItem({ download, onCancel, onRemove }: DownloadItemProps) {
+  const { engine, model, progress, status, isCancelling } = download;
+  const { label, nameOf, cancel } = ENGINES[engine];
+  const modelName = nameOf ? nameOf(model) : model;
+  const name = `${label}: ${modelName}`;
+
+  useEffect(() => {
+    if (status === 'downloading') return;
+    const timer = setTimeout(() => onRemove(download), SHOWN_FOR_MS[status]);
+    return () => clearTimeout(timer);
+  }, [status]);
 
   return (
-    <div className="flex items-center gap-3 w-full max-w-sm bg-white rounded-lg shadow-lg border border-gray-200 p-3 relative">
-
-      {/* Icon */}
-      <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${isComplete ? 'bg-green-100' : hasError ? 'bg-red-100' : isCancelled ? 'bg-gray-100' : 'bg-gray-100'
-        }`}>
-        {isComplete ? (
-          <Check className="w-4 h-4 text-green-600" />
-        ) : hasError ? (
-          <X className="w-4 h-4 text-red-600" />
-        ) : isCancelled ? (
-          <X className="w-4 h-4 text-gray-600" />
-        ) : (
-          <ArrowBigDownDash className="size-5 text-gray-600 " />
-        )}
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center justify-between gap-2 mb-1">
-          <p className="text-sm font-medium text-gray-900 truncate">
-            {download.displayName}
-          </p>
+    <li className="border-t border-line py-2">
+      <span className="block truncate text-ctl" title={name}>{name}</span>
+      {status === 'downloading' && (
+        <div className="flex h-5 items-center gap-2">
+          <Progress value={progress} aria-label={name} className="h-1 flex-1" />
+          <span className="text-xs tabular-nums text-ink-muted">{Math.round(progress)}%</span>
+          {cancel && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-mr-1 size-5 rounded-sm"
+              disabled={isCancelling}
+              onClick={() => onCancel(download)}
+              aria-label={`Cancel the download of ${modelName}`}
+              title="Cancel"
+            >
+              <X />
+            </Button>
+          )}
         </div>
-
-        {hasError ? (
-          <p className="text-xs text-red-600">{download.error || 'Download failed'}</p>
-        ) : isComplete ? (
-          <p className="text-xs text-green-600">Download complete</p>
-        ) : isCancelled ? (
-          <p className="text-xs text-gray-600">Download cancelled</p>
-        ) : (
-          <>
-            {/* Progress bar */}
-            <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden mb-1.5">
-              <div
-                className="h-full bg-gray-900 rounded-full transition-all duration-300"
-                style={{ width: `${download.progress}%` }}
-              />
-            </div>
-
-            {/* Progress text */}
-            <div className="flex items-center justify-between text-xs text-gray-500">
-              <span>
-                {download.downloadedMb.toFixed(1)} / {download.totalMb.toFixed(1)} {unitLabel}
-              </span>
-              <span className="flex items-center gap-1">
-                {download.speedMbps > 0 && (
-                  <span>{download.speedMbps.toFixed(1)} {unitLabel}/s</span>
-                )}
-                <span className="text-gray-900 font-medium">
-                  {Math.round(download.progress)}%
-                </span>
-              </span>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+      )}
+      <p
+        // Only the end is read out, not every percent
+        aria-live={status === 'downloading' ? 'off' : 'polite'}
+        className={`break-words text-xs tabular-nums ${STATE_COLOR[status]}`}
+      >
+        {stateText(download)}
+      </p>
+    </li>
   );
 }
 
-// Hook to manage download progress toasts
-export function useDownloadProgressToast() {
-  const [downloads, setDownloads] = useState<Map<string, DownloadProgress>>(new Map());
-  const [dismissedModels, setDismissedModels] = useState<Set<string>>(new Set());
-
-  const updateDownload = useCallback((modelName: string, data: Partial<DownloadProgress>) => {
-    setDownloads((prev) => {
-      const updated = new Map(prev);
-      const existing = updated.get(modelName) || {
-        modelName,
-        displayName: modelName,
-        progress: 0,
-        downloadedMb: 0,
-        totalMb: 0,
-        speedMbps: 0,
-        status: 'downloading' as const,
-      };
-
-      updated.set(modelName, { ...existing, ...data });
-      return updated;
-    });
-  }, []);
-
-  const cleanupDownload = useCallback((modelName: string, delay: number = 4000) => {
-    // Remove download from map after delay (allows toast to show and auto-dismiss)
-    setTimeout(() => {
-      setDownloads((prev) => {
-        const updated = new Map(prev);
-        updated.delete(modelName);
-        return updated;
-      });
-    }, delay);
-  }, []);
-
-  const showDownloadToast = useCallback((download: DownloadProgress) => {
-    const toastId = `download-${download.modelName}`;
-
-    // Determine duration based on status
-    const getDuration = () => {
-      switch (download.status) {
-        case 'completed': return 3000;      // 3 seconds
-        case 'cancelled': return 5000;      // 5 seconds
-        case 'error': return 10000;         // 10 seconds
-        case 'downloading': return Infinity; // Manual dismiss only
-      }
-    };
-
-    // Dismiss handler
-    const dismissToast = () => {
-      toast.dismiss(toastId);
-      setDismissedModels(prev => {
-        const next = new Set(prev);
-        next.add(download.modelName);
-        return next;
-      });
-    };
-
-    toast.custom(
-      (t) => (
-        <DownloadToastContent
-          download={download}
-          onDismiss={dismissToast}
-        />
-      ),
-      {
-        position: 'top-right',
-        id: toastId,
-        duration: getDuration(),
-      }
-    );
-  }, []);
-
-  // Effect to handle toast visibility based on dismissed state
-  useEffect(() => {
-    downloads.forEach((download) => {
-      // If model was dismissed and is still downloading, don't show it
-      if (dismissedModels.has(download.modelName) && download.status === 'downloading') {
-        return;
-      }
-
-      // If status changed to completed or error, we might want to show it even if dismissed previously
-      // (Optional: remove from dismissed set if you want to force show completion)
-      if (download.status === 'completed' || download.status === 'error') {
-        if (dismissedModels.has(download.modelName)) {
-          // Remove from dismissed so we can show the completion/error toast
-          setDismissedModels(prev => {
-            const next = new Set(prev);
-            next.delete(download.modelName);
-            return next;
-          });
-        }
-      }
-
-      showDownloadToast(download);
-    });
-  }, [downloads, dismissedModels, showDownloadToast]);
-
-  // Listen to Parakeet download events
-  useEffect(() => {
-    const unlistenProgress = listen<ParakeetDownloadProgressEvent>(
-      'parakeet-model-download-progress',
-      (event) => {
-        const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
-        const downloadData: DownloadProgress = {
-          modelName,
-          displayName: 'Transcription Model (Parakeet)',
-          progress,
-          downloadedMb: downloaded_mb ?? 0,
-          totalMb: total_mb ?? 670,
-          speedMbps: speed_mbps ?? 0,
-          status: status === 'cancelled'
-            ? 'cancelled'
-            : status === 'completed'
-              ? 'completed'
-              : 'downloading',
-        };
-
-        updateDownload(modelName, downloadData);
-        if (downloadData.status === 'cancelled') {
-          cleanupDownload(modelName, 6000);
-        }
-      }
-    );
-
-    const unlistenComplete = listen<{ modelName: string }>(
-      'parakeet-model-download-complete',
-      (event) => {
-        const { modelName } = event.payload;
-        const downloadData: DownloadProgress = {
-          modelName,
-          displayName: 'Transcription Model (Parakeet)',
-          progress: 100,
-          downloadedMb: 670,
-          totalMb: 670,
-          speedMbps: 0,
-          status: 'completed',
-        };
-        updateDownload(modelName, downloadData);
-        // Clean up after 4 seconds (completion toast duration is 3s + 1s buffer)
-        cleanupDownload(modelName, 4000);
-      }
-    );
-
-    const unlistenError = listen<{ modelName: string; error: string }>(
-      'parakeet-model-download-error',
-      (event) => {
-        const { modelName, error } = event.payload;
-        const downloadData: DownloadProgress = {
-          modelName,
-          displayName: 'Transcription Model (Parakeet)',
-          progress: 0,
-          downloadedMb: 0,
-          totalMb: 670,
-          speedMbps: 0,
-          status: 'error',
-          error: categorizeError(error),
-        };
-        updateDownload(modelName, downloadData);
-        // Clean up after 11 seconds (error toast duration is 10s + 1s buffer)
-        cleanupDownload(modelName, 11000);
-      }
-    );
-
-    return () => {
-      unlistenProgress.then((fn) => fn());
-      unlistenComplete.then((fn) => fn());
-      unlistenError.then((fn) => fn());
-    };
-  }, [updateDownload, cleanupDownload]);
-
-  // Listen to Built-in AI summary model download events
-  useEffect(() => {
-    const unlisten = listen<{
-      model: string;
-      progress: number;
-      downloaded_mb?: number;
-      total_mb?: number;
-      speed_mbps?: number;
-      status: string;
-      error?: string;
-    }>('builtin-ai-download-progress', (event) => {
-      const { model, progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
-
-      const downloadData: DownloadProgress = {
-        modelName: model,
-        displayName: `Summary Model (${model})`,
-        progress: progress ?? 0,
-        downloadedMb: downloaded_mb ?? 0,
-        totalMb: getDownloadTotalMb(total_mb, model),
-        speedMbps: speed_mbps ?? 0,
-        unitLabel: 'MiB',
-        status: status === 'completed' || progress >= 100
-          ? 'completed'
-          : status === 'cancelled'
-            ? 'cancelled'
-            : status === 'error'
-              ? 'error'
-              : 'downloading',
-        error: status === 'error' ? categorizeError(error || 'Download failed') : undefined,
-      };
-
-      updateDownload(model, downloadData);
-
-      // Clean up finished downloads after delay to prevent endless toasts
-      if (downloadData.status === 'completed') {
-        cleanupDownload(model, 4000);  // 3s toast + 1s buffer
-      } else if (downloadData.status === 'error') {
-        cleanupDownload(model, 11000); // 10s toast + 1s buffer
-      } else if (downloadData.status === 'cancelled') {
-        cleanupDownload(model, 6000);  // 5s toast + 1s buffer
-      }
-    });
-
-    return () => {
-      unlisten.then((fn) => fn());
-    };
-  }, [updateDownload, cleanupDownload]);
-
-  return { downloads };
-}
-
-// Component to initialize download toast listeners at app level
+/** All running downloads in one card in the sidebar, where it covers nothing. */
 export function DownloadProgressToastProvider() {
-  useDownloadProgressToast();
-  return null;
+  const { downloads, cancel, remove, hideAll } = useDownloads();
+  const shown = downloads.filter(({ isHidden }) => !isHidden);
+  if (shown.length === 0) return null;
+
+  return (
+    <section
+      aria-label="Downloads"
+      className="my-2 flex min-h-0 flex-col rounded-xl border border-line bg-popover px-3 pb-1 text-ink"
+    >
+      <div className="flex h-9 shrink-0 items-center justify-between">
+        <h2 className="text-sm font-medium">Downloads</h2>
+        <Button variant="ghost" size="sm" className="-mr-2 px-2" onClick={hideAll}>Hide</Button>
+      </div>
+      <ul className="-mx-3 min-h-0 overflow-y-auto px-3">
+        {shown.map((download) => (
+          <DownloadItem key={keyOf(download)} download={download} onCancel={cancel} onRemove={remove} />
+        ))}
+      </ul>
+    </section>
+  );
 }
