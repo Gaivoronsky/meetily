@@ -28,6 +28,13 @@ module.exports = {
   				foreground: 'hsl(var(--secondary-foreground))'
   			},
   			tertiary: '#64748b',
+  			// Where Claude works. White text needs 600 or darker.
+  			clay: {
+  				'50': '#FAEFE9',
+  				'500': '#D97757',
+  				'600': '#B4532F',
+  				'700': '#9C4526'
+  			},
   			card: {
   				DEFAULT: 'hsl(var(--card))',
   				foreground: 'hsl(var(--card-foreground))'

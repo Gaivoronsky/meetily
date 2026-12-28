@@ -3,9 +3,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { CLAUDE_CODE_MODELS, ClaudeCodeStatus, claudeModelName } from '@/components/ClaudeCodeStatus';
+import { ClaudeModelSelect } from '@/components/ClaudeModelSelect';
 import type { ModelConfig } from '@/components/ModelSettingsModal';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 /** Makes Claude Code the default for summaries. The Summary tab changes the same setting. */
 export function ClaudeSummarySettings() {
@@ -47,21 +47,12 @@ export function ClaudeSummarySettings() {
           <div className="font-medium">Write Summaries with Claude</div>
           <div className="text-sm text-gray-600">
             {isUsed
-              ? 'This is the default model. A single meeting can use another one. Other providers are in Settings > Summary.'
+              ? 'This is the default model, also for the chat. A single meeting can use another one. Other providers are in Settings > Summary.'
               : 'Meetily asks the Claude Code on this computer. No API key is needed.'}
           </div>
         </div>
         {isUsed ? (
-          <Select value={config.model} onValueChange={chooseModel}>
-            <SelectTrigger className="w-44" aria-label="Default Claude model">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {CLAUDE_CODE_MODELS.map((model) => (
-                <SelectItem key={model} value={model}>{claudeModelName(model)}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ClaudeModelSelect label="Default Claude model" value={config.model} onChange={chooseModel} />
         ) : (
           <Button variant="outline" onClick={() => chooseModel(CLAUDE_CODE_MODELS[0])}>Use for Summaries</Button>
         )}

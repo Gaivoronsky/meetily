@@ -3,6 +3,7 @@
 import { motion } from 'framer-motion';
 import { FileQuestion, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Listener } from '@/components/Listener';
 import {
   Tooltip,
   TooltipContent,
@@ -15,6 +16,8 @@ interface EmptyStateSummaryProps {
   hasModel: boolean;
   isGenerating?: boolean;
   error?: string | null;
+  /** Claude writes the summary */
+  isClaude?: boolean;
 }
 
 export function EmptyStateSummary({
@@ -22,6 +25,7 @@ export function EmptyStateSummary({
   hasModel,
   isGenerating = false,
   error = null,
+  isClaude = false,
 }: EmptyStateSummaryProps) {
   return (
     <motion.div
@@ -30,7 +34,9 @@ export function EmptyStateSummary({
       transition={{ duration: 0.3, ease: 'easeOut' }}
       className="flex flex-col items-center justify-center h-full p-8 text-center"
     >
-      <FileQuestion className="w-16 h-16 text-gray-300 mb-4" />
+      {isClaude
+        ? <Listener className="w-8 h-8 mb-4" />
+        : <FileQuestion className="w-16 h-16 text-gray-300 mb-4" />}
       <h3 className="text-lg font-semibold text-gray-900 mb-2">
         No Summary Generated Yet
       </h3>
@@ -51,7 +57,7 @@ export function EmptyStateSummary({
               <Button
                 onClick={onGenerate}
                 disabled={!hasModel || isGenerating}
-                className="gap-2"
+                className={isClaude ? 'gap-2 bg-clay-600 hover:bg-clay-700' : 'gap-2'}
               >
                 <Sparkles className="w-4 h-4" />
                 {isGenerating ? 'Generating...' : error ? 'Retry summary' : 'Generate Summary'}

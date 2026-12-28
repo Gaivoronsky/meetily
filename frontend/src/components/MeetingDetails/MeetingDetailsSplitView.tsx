@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { FileText, Sparkles } from 'lucide-react';
+import { FileText, MessageSquare, Sparkles } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
 const STORAGE_KEY = 'meetily.meetingDetails.transcriptPaneRatio';
 const DEFAULT_RATIO = 0.3;
 const MIN_RATIO = 0.3;
@@ -11,6 +12,7 @@ const MAX_RATIO = 0.5;
 const TABS = [
   { value: 'transcript' as const, label: 'Transcript', icon: FileText },
   { value: 'summary' as const, label: 'Summary', icon: Sparkles },
+  { value: 'chat' as const, label: 'Chat', icon: MessageSquare },
 ];
 
 function readStoredRatio(): number {
@@ -32,11 +34,33 @@ function writeStoredRatio(value: number): void {
   }
 }
 
-export type MeetingDetailsTab = 'transcript' | 'summary';
+export type MeetingDetailsTab = 'transcript' | 'summary' | 'chat';
+
+/** `activeTab` marks a tab that is shown although another one is selected. */
+function MeetingTabs({ tabs, activeTab }: { tabs: typeof TABS; activeTab?: MeetingDetailsTab }) {
+  return (
+    <TabsList className="relative h-auto w-full justify-center rounded-none border-b border-gray-200 bg-transparent p-0">
+      {tabs.map(({ value, label, icon: Icon }) => (
+        <TabsTrigger
+          key={value}
+          value={value}
+          className={cn(
+            'relative z-10 flex items-center gap-2 rounded-none border-0 bg-transparent px-6 py-3 text-gray-600 data-[state=active]:bg-transparent data-[state=active]:text-blue-600 data-[state=active]:shadow-none hover:text-gray-900',
+            value === activeTab && 'text-blue-600',
+          )}
+        >
+          <Icon className="h-4 w-4" />
+          {label}
+        </TabsTrigger>
+      ))}
+    </TabsList>
+  );
+}
 
 interface MeetingDetailsSplitViewProps {
   transcript: ReactNode;
   summary: ReactNode;
+  chat: ReactNode;
   activeTab: MeetingDetailsTab;
   onTabChange: (tab: MeetingDetailsTab) => void;
 }
@@ -44,6 +68,7 @@ interface MeetingDetailsSplitViewProps {
 export function MeetingDetailsSplitView({
   transcript,
   summary,
+  chat,
   activeTab,
   onTabChange,
 }: MeetingDetailsSplitViewProps) {
@@ -114,21 +139,7 @@ export function MeetingDetailsSplitView({
       className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
     >
       <div className="shrink-0 bg-white px-2 md:hidden">
-        <TabsList className="relative h-auto w-full justify-center rounded-none border-b border-gray-200 bg-transparent p-0">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <TabsTrigger
-                key={tab.value}
-                value={tab.value}
-                className="relative z-10 flex items-center gap-2 rounded-none border-0 bg-transparent px-6 py-4 text-gray-600 data-[state=active]:bg-transparent data-[state=active]:text-blue-600 data-[state=active]:shadow-none hover:text-gray-900"
-              >
-                <Icon className="h-4 w-4" />
-                {tab.label}
-              </TabsTrigger>
-            );
-          })}
-        </TabsList>
+        <MeetingTabs tabs={TABS} />
       </div>
       <div
         ref={containerRef}
@@ -161,14 +172,27 @@ export function MeetingDetailsSplitView({
         >
           <div className="h-full w-px bg-gray-200 transition-[width,background-color] duration-150 ease-out group-hover:w-1 group-hover:bg-blue-400 group-active:w-1 group-active:bg-blue-500" />
         </div>
-        <TabsContent
-          value="summary"
-          forceMount
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:data-[state=inactive]:flex"
-          {...summaryPanelProps}
-        >
-          {summary}
-        </TabsContent>
+        {/* On a wide screen the transcript stays, and the summary and the chat share the other side */}
+        <div className={cn('min-h-0 min-w-0 flex-1 flex-col', activeTab === 'transcript' ? 'hidden md:flex' : 'flex')}>
+          <div className="hidden shrink-0 bg-white px-2 md:block">
+            <MeetingTabs tabs={TABS.slice(1)} activeTab={activeTab === 'transcript' ? 'summary' : activeTab} />
+          </div>
+          <TabsContent
+            value="summary"
+            forceMount
+            className={cn('mt-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden', activeTab === 'chat' ? 'hidden' : 'flex')}
+            {...summaryPanelProps}
+          >
+            {summary}
+          </TabsContent>
+          <TabsContent
+            value="chat"
+            forceMount
+            className={cn('mt-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden', activeTab === 'chat' ? 'flex' : 'hidden')}
+          >
+            {chat}
+          </TabsContent>
+        </div>
       </div>
     </Tabs>
   );

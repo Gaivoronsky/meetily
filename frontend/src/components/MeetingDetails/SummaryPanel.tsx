@@ -3,6 +3,7 @@
 import { MeetingSummary, Summary, Transcript } from '@/types';
 import { BlockNoteSummaryView, BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummaryView';
 import { EmptyStateSummary } from '@/components/EmptyStateSummary';
+import { Listener } from '@/components/Listener';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { SummaryGeneratorButtonGroup } from './SummaryGeneratorButtonGroup';
 import { SummaryUpdaterButtonGroup } from './SummaryUpdaterButtonGroup';
@@ -214,6 +215,7 @@ export function SummaryPanel({
     void persistLatestLanguageSelection();
   };
 
+  const isClaude = claudeModel !== null || modelConfig.provider === 'claude-code';
   const isSummaryLoading = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
   const hasSummary = hasVisibleSummaryContent(aiSummary);
 
@@ -256,6 +258,7 @@ export function SummaryPanel({
               setModelConfig={setModelConfig}
               onSaveModelConfig={onSaveModelConfig}
               claudeModel={claudeModel}
+              isClaude={isClaude}
               onClaudeModelChange={onClaudeModelChange}
               onGenerateSummary={onGenerateSummary}
               onStopGeneration={onStopGeneration}
@@ -288,8 +291,10 @@ export function SummaryPanel({
       {isSummaryLoading ? (
         <div className="flex items-center justify-center flex-1">
           <div className="text-center">
-            <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500 mb-4"></div>
-            <p className="text-gray-600">Generating AI Summary...</p>
+            {isClaude
+              ? <Listener isWriting className="mx-auto h-8 w-8 mb-3" />
+              : <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500 mb-4"></div>}
+            <p className="text-gray-600">{isClaude ? 'Claude is writing the summary...' : 'Generating AI Summary...'}</p>
           </div>
         </div>
       ) : !hasSummary ? (
@@ -298,6 +303,7 @@ export function SummaryPanel({
           hasModel={modelConfig.provider !== null && modelConfig.model !== null}
           isGenerating={isSummaryLoading}
           error={summaryError}
+          isClaude={isClaude}
         />
       ) : (
         <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0">

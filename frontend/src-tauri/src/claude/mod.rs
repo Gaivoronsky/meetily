@@ -7,7 +7,7 @@
 pub mod access;
 pub mod commands;
 mod extension;
-mod meetings;
+pub(crate) mod meetings;
 mod search;
 mod server;
 

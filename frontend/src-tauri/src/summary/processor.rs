@@ -229,8 +229,9 @@ fn build_combine_summary_user_prompt(combined_text: &str) -> String {
 fn report_language_instruction(language: Option<&str>) -> String {
     let language = language.map_or("the main language of the transcript".to_string(), str::to_string);
     format!(
-        "**Write the whole report in {language}, including the headings, the table columns and the phrase for \
-        sections without information. Keep names of people, products and companies as they are.**"
+        "**Write the whole report in {language}. The template and these instructions are in English only for you: \
+        translate the section headings, the table columns and the phrase for sections without information into the \
+        language of the report too. Keep names of people, products and companies as they are.**"
     )
 }
 
@@ -700,7 +701,8 @@ mod tests {
     #[test]
     fn a_direct_report_names_its_language_and_not_english() {
         let russian = build_final_report_system_prompt(&report_language_instruction(Some("Russian")), "Fill", "# Title");
-        assert!(russian.contains("in Russian, including the headings") && !russian.contains("in English"));
+        assert!(russian.contains("Write the whole report in Russian.") && russian.contains("translate the section headings"));
+        assert!(!russian.contains(ENGLISH_BASE_SUMMARY_INSTRUCTION));
         assert!(report_language_instruction(None).contains("main language of the transcript"));
     }
 
@@ -722,6 +724,9 @@ mod tests {
         let cyrillic = summary.final_markdown.chars().filter(|c| ('а'..='я').contains(&c.to_ascii_lowercase()) || ('А'..='Я').contains(c)).count();
         assert!(cyrillic * 2 > letters, "{} of {}", cyrillic, letters);
         assert!(summary.final_markdown.starts_with("# "));
+        for heading in ["**Summary**", "**Key Decisions**", "**Action Items**"] {
+            assert!(!summary.final_markdown.contains(heading), "{} is not translated", heading);
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
-# Summaries by Claude Code
+# Claude in Meetily
 
-Meetily can write summaries with the [Claude Code](https://claude.com/claude-code) that is installed on your computer, using your own Claude account. No API key is needed. Every request that uses a summary model goes the same way: new summaries, regenerated ones, templates, and the context that you add below the transcript.
+Meetily can write summaries and answer questions about a meeting with the [Claude Code](https://claude.com/claude-code) that is installed on your computer, using your own Claude account. No API key is needed. Every request that uses a summary model goes the same way: new summaries, regenerated ones, templates, and the context that you add below the transcript.
 
 ## Use
 
@@ -14,9 +14,19 @@ On a new installation the setup screen offers Claude if Claude Code is installed
 
 The transcript is sent to Anthropic and counts toward the limits of your plan. For summaries without a network, use Built-in AI or Ollama.
 
+## Ask about a meeting
+
+Open a meeting, select **Chat** next to **Summary**, and ask, for example, who promised what, or for a draft of a message to the participants. The answers are saved with the meeting and deleted with it. You can leave the meeting while Claude is answering.
+
+The chat always uses Claude, also if another model writes the summaries. It starts with the default model from the settings; you can choose another one below the question. Each question sends the transcript, the summary and the chat to Anthropic. Nothing is sent until you ask.
+
+The chat knows only the open meeting. To ask about all meetings, [connect Claude to Meetily](CLAUDE_CONNECTION.md).
+
+The summary button turns to a clay color and a small listener with headphones appears wherever Claude works. The character is Meetily's own, not the mascot of Claude, which belongs to Anthropic.
+
 ## How it works
 
-Meetily runs `claude -p` once per summary, as Anthropic published it, and gives it the transcript through stdin. Claude Code gets no tools, settings, extensions, skills or instruction files, works in an empty temporary directory, and does not save the session.
+Meetily runs `claude -p` once per summary or question, as Anthropic published it, and gives it the transcript through stdin. Claude Code gets no tools, settings, extensions, skills or instruction files, works in an empty temporary directory, and does not save the session.
 
 Claude Code normally attaches a file when a text contains its path after `@`. Meetily prevents this, so nothing said in a meeting can add a file to the request.
 
@@ -25,7 +35,9 @@ Other models write the report in English and translate it with a second request.
 | Part | Location |
 | --- | --- |
 | Running Claude Code | [claude_code.rs](../frontend/src-tauri/src/summary/claude_code.rs) |
-| Prompts and languages | [processor.rs](../frontend/src-tauri/src/summary/processor.rs) |
+| Chat: context, storage | [meeting_chat.rs](../frontend/src-tauri/src/meeting_chat.rs) |
+| Chat: interface | [ChatPanel.tsx](../frontend/src/components/MeetingDetails/ChatPanel.tsx), [useMeetingChat.ts](../frontend/src/hooks/meeting-details/useMeetingChat.ts) |
+| Prompts and languages of summaries | [processor.rs](../frontend/src-tauri/src/summary/processor.rs) |
 | Default model in the settings | [ClaudeSummarySettings.tsx](../frontend/src/components/ClaudeSummarySettings.tsx) |
 | Model for one meeting | [SummaryModelMenu.tsx](../frontend/src/components/MeetingDetails/SummaryModelMenu.tsx) |
 

@@ -18,6 +18,7 @@ import {
 import { SummaryModelMenu } from './SummaryModelMenu';
 import { Sparkles, Loader2, FileText, Check, Square } from 'lucide-react';
 import Analytics from '@/lib/analytics';
+import { cn } from '@/lib/utils';
 import { useState, useEffect, ReactNode } from 'react';
 
 interface SummaryGeneratorButtonGroupProps {
@@ -26,6 +27,8 @@ interface SummaryGeneratorButtonGroupProps {
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
   claudeModel: string | null;
+  /** Claude writes the summary, by default or for this meeting */
+  isClaude: boolean;
   onClaudeModelChange: (model: string | null) => void;
   onGenerateSummary: (customPrompt: string) => Promise<void>;
   onStopGeneration: () => void;
@@ -45,6 +48,7 @@ export function SummaryGeneratorButtonGroup({
   setModelConfig,
   onSaveModelConfig,
   claudeModel,
+  isClaude,
   onClaudeModelChange,
   onGenerateSummary,
   onStopGeneration,
@@ -105,7 +109,9 @@ export function SummaryGeneratorButtonGroup({
         <Button
           variant="outline"
           size="sm"
-          className="bg-gradient-to-r from-blue-50 to-purple-50 hover:from-blue-100 hover:to-purple-100 border-blue-200 px-3 gap-2"
+          className={cn('px-3 gap-2', isClaude
+            ? 'bg-clay-600 hover:bg-clay-700 border-clay-600 text-white hover:text-white'
+            : 'bg-gradient-to-r from-blue-50 to-purple-50 hover:from-blue-100 hover:to-purple-100 border-blue-200')}
           onClick={() => {
             Analytics.trackButtonClick('generate_summary', 'meeting_details');
             void onGenerateSummary(customPrompt);

@@ -51,6 +51,7 @@ pub mod onboarding;
 pub mod openai;
 pub mod anthropic;
 pub mod groq;
+pub mod meeting_chat;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod tinyasr_engine;
@@ -584,6 +585,7 @@ pub fn run() {
             None::<notifications::manager::NotificationManager<tauri::Wry>>,
         )) as NotificationManagerState<tauri::Wry>)
         .manage(audio::init_system_audio_state())
+        .manage(meeting_chat::ChatState::default())
         .manage(summary::summary_engine::ModelManagerState(Arc::new(tokio::sync::Mutex::new(None))))
         .setup(|_app| {
             let verbose = cfg!(debug_assertions)
@@ -830,6 +832,10 @@ pub fn run() {
             diarization::commands::merge_meeting_speakers,
             claude::commands::get_claude_access,
             summary::claude_code::get_claude_code_status,
+            meeting_chat::get_meeting_chat,
+            meeting_chat::ask_meeting,
+            meeting_chat::stop_meeting_chat,
+            meeting_chat::clear_meeting_chat,
             claude::commands::set_claude_access,
             claude::commands::connect_claude_desktop,
             call_detection::commands::get_call_settings,

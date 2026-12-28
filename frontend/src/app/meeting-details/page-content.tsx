@@ -8,6 +8,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
+import { ChatPanel } from '@/components/MeetingDetails/ChatPanel';
+import { CLAUDE_CODE_MODELS } from '@/components/ClaudeCodeStatus';
 import { MeetingDetailsSplitView, type MeetingDetailsTab } from '@/components/MeetingDetails/MeetingDetailsSplitView';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 
@@ -226,6 +228,13 @@ export default function PageContent({
               meetingId={meeting.id}
               meetingFolderPath={meeting.folder_path}
               onRefetchTranscripts={onRefetchTranscripts}
+            />
+          }
+          chat={
+            <ChatPanel
+              meetingId={meeting.id}
+              defaultModel={modelConfig.provider === 'claude-code' ? modelConfig.model : CLAUDE_CODE_MODELS[0]}
+              isOpen={activeTab === 'chat'}
             />
           }
           summary={

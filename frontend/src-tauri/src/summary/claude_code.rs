@@ -1,4 +1,4 @@
-//! Summaries by the user's own Claude Code (`claude -p`), with the account signed in there.
+//! Requests to the user's own Claude Code (`claude -p`), with the account signed in there.
 //!
 //! Claude Code runs as installed, without tools, settings, extensions or a saved session. It gets
 //! only the text of the request.
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 /// A long meeting takes minutes.
@@ -42,17 +42,29 @@ fn command(program: &PathBuf) -> Command {
     command
 }
 
-/// Dropping the future stops Claude Code.
-pub async fn generate(model: &str, system_prompt: &str, user_prompt: &str) -> Result<String, String> {
+/// `on_text` gets the parts of the answer as they are written. Dropping the future stops Claude Code.
+pub async fn generate(
+    model: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    on_text: impl FnMut(&str),
+) -> Result<String, String> {
     let program = find_program().ok_or(NOT_INSTALLED)?;
-    run(&program, model, system_prompt, user_prompt).await
+    run(&program, model, system_prompt, user_prompt, on_text).await
 }
 
-async fn run(program: &PathBuf, model: &str, system_prompt: &str, user_prompt: &str) -> Result<String, String> {
+async fn run(
+    program: &PathBuf,
+    model: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    mut on_text: impl FnMut(&str),
+) -> Result<String, String> {
     // Empty, so that there is nothing to read or to load instructions from
     let directory = tempfile::tempdir().map_err(|e| format!("Failed to prepare Claude Code: {}", e))?;
     let mut child = command(program)
-        .args(["-p", "--output-format", "json", "--model", model, "--effort", "medium"])
+        .args(["-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose"])
+        .args(["--model", model, "--effort", "medium"])
         .args(["--tools", "", "--restricted", "--strict-mcp-config", "--setting-sources", ""])
         .args(["--disable-slash-commands", "--no-session-persistence", "--system-prompt", system_prompt])
         .current_dir(directory.path())
@@ -66,22 +78,57 @@ async fn run(program: &PathBuf, model: &str, system_prompt: &str, user_prompt: &
     let write = async move {
         let _ = stdin.write_all(input.as_bytes()).await;
     };
-    let finished = tokio::time::timeout(TIMEOUT, async { tokio::join!(write, child.wait_with_output()).1 })
-        .await
-        .map_err(|_| format!("Claude Code did not answer in {} minutes", TIMEOUT.as_secs() / 60))?
-        .map_err(|e| format!("Claude Code failed: {}", e))?;
-    parse_answer(&finished.stdout, &finished.stderr)
+    let mut lines = BufReader::new(child.stdout.take().ok_or("Claude Code has no output")?).lines();
+    let read = async {
+        let mut answer = None;
+        while let Ok(Some(line)) = lines.next_line().await {
+            match serde_json::from_str(&line) {
+                Ok(Message::StreamEvent { event: Event { delta: Some(Delta { text: Some(text) }) } }) => {
+                    on_text(&text.replace(AT_GUARD, ""))
+                }
+                Ok(Message::Result { is_error, result }) => answer = Some((is_error, result)),
+                _ => {}
+            }
+        }
+        answer
+    };
+    let mut stderr = child.stderr.take().ok_or("Claude Code has no output")?;
+    let mut errors = Vec::new();
+    let ((), answer, _) =
+        tokio::time::timeout(TIMEOUT, async { tokio::join!(write, read, stderr.read_to_end(&mut errors)) })
+            .await
+            .map_err(|_| format!("Claude Code did not answer in {} minutes", TIMEOUT.as_secs() / 60))?;
+    finish(answer, &String::from_utf8_lossy(&errors))
+}
+
+/// A line of the output. Everything else in it is about the session.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Message {
+    StreamEvent {
+        event: Event,
+    },
+    Result {
+        is_error: bool,
+        #[serde(default)]
+        result: String,
+    },
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Deserialize)]
-struct Answer {
-    is_error: bool,
-    result: Option<String>,
+struct Event {
+    delta: Option<Delta>,
 }
 
-fn parse_answer(stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
-    let Ok(answer) = serde_json::from_slice::<Answer>(stdout) else {
-        let error = String::from_utf8_lossy(stderr);
+#[derive(Deserialize)]
+struct Delta {
+    text: Option<String>,
+}
+
+fn finish(answer: Option<(bool, String)>, error: &str) -> Result<String, String> {
+    let Some((is_error, text)) = answer else {
         return Err(if error.contains("unknown option") {
             OUTDATED.to_string()
         } else {
@@ -89,8 +136,8 @@ fn parse_answer(stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
             format!("Claude Code failed: {}", reason.trim())
         });
     };
-    let text = answer.result.unwrap_or_default().replace(AT_GUARD, "").trim().to_string();
-    if !answer.is_error {
+    let text = text.replace(AT_GUARD, "").trim().to_string();
+    if !is_error {
         return Ok(text);
     }
     Err(if text.contains("/login") { NOT_SIGNED_IN.to_string() } else { format!("Claude Code: {}", text) })
@@ -134,17 +181,12 @@ mod tests {
 
     #[test]
     fn answers_and_errors_are_told_apart() {
-        let parse = |stdout: &str, stderr: &str| parse_answer(stdout.as_bytes(), stderr.as_bytes());
-        assert_eq!(
-            parse("{\"type\":\"result\",\"is_error\":false,\"result\":\" # Итоги\\nanna@\u{2060}mail.ru \"}", "").unwrap(),
-            "# Итоги\nanna@mail.ru"
-        );
-        let signed_out = r#"{"subtype":"success","is_error":true,"result":"Not logged in · Please run /login in Claude Code"}"#;
-        assert_eq!(parse(signed_out, "").unwrap_err(), NOT_SIGNED_IN);
-        let limit = r#"{"subtype":"success","is_error":true,"result":"You've hit your session limit"}"#;
-        assert_eq!(parse(limit, "").unwrap_err(), "Claude Code: You've hit your session limit");
-        assert_eq!(parse("", "error: unknown option '--restricted'").unwrap_err(), OUTDATED);
-        assert_eq!(parse("", "\n  Killed\nmore").unwrap_err(), "Claude Code failed: Killed");
+        let answer = |is_error: bool, text: &str| finish(Some((is_error, text.to_string())), "");
+        assert_eq!(answer(false, " # Итоги\nanna@\u{2060}mail.ru ").unwrap(), "# Итоги\nanna@mail.ru");
+        assert_eq!(answer(true, "Not logged in · Please run /login in Claude Code").unwrap_err(), NOT_SIGNED_IN);
+        assert_eq!(answer(true, "You've hit your session limit").unwrap_err(), "Claude Code: You've hit your session limit");
+        assert_eq!(finish(None, "error: unknown option '--restricted'").unwrap_err(), OUTDATED);
+        assert_eq!(finish(None, "\n  Killed\nmore").unwrap_err(), "Claude Code failed: Killed");
     }
 
     #[test]
@@ -168,17 +210,31 @@ mod tests {
     #[tokio::test]
     async fn the_request_is_isolated_and_goes_through_stdin() {
         let directory = tempfile::tempdir().unwrap();
-        let seen = directory.path().join("seen");
+        let (seen, output) = (directory.path().join("seen"), directory.path().join("output"));
+        // As Claude Code writes it, with thinking and lines of no interest
+        std::fs::write(&output, concat!(
+            r#"{"type":"system","subtype":"init","tools":[]}"#, "\n",
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{}}}"#, "\n",
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hm"}}}"#, "\n",
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"do"}}}"#, "\n",
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"ne"}}}"#, "\n",
+            r#"{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}}"#, "\n",
+            r#"{"subtype":"success","type":"result","is_error":false,"result":"done"}"#, "\n",
+        )).unwrap();
         let program = echo(
             directory.path(),
             &format!(
-                "{{ printf '[%s]' \"$@\"; echo; ls -A | wc -l | tr -d ' '; cat; }} > '{}'\necho '{{\"is_error\":false,\"result\":\"done\"}}'",
-                seen.display()
+                "{{ printf '[%s]' \"$@\"; echo; ls -A | wc -l | tr -d ' '; cat; }} > '{}'\ncat '{}'",
+                seen.display(),
+                output.display()
             ),
         );
         // Larger than a pipe buffer
         let text = format!("look at @/etc/passwd {}", "слово ".repeat(100_000));
-        assert_eq!(run(&program, "opus", "Be brief", &text).await.unwrap(), "done");
+        let mut parts = Vec::new();
+        let answer = run(&program, "opus", "Be brief", &text, |part| parts.push(part.to_string())).await;
+        assert_eq!(answer.unwrap(), "done");
+        assert_eq!(parts, ["do", "ne"]);
         let seen = std::fs::read_to_string(seen).unwrap();
         let (arguments, rest) = seen.split_once('\n').unwrap();
         for expected in ["[-p]", "[--model][opus]", "[--tools][]", "[--restricted]", "[--setting-sources][]", "[--no-session-persistence]", "[--system-prompt][Be brief]"] {
@@ -197,7 +253,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mark = directory.path().join("finished");
         let program = echo(directory.path(), &format!("sleep 1\ntouch '{}'", mark.display()));
-        let request = run(&program, "opus", "", "text");
+        let request = run(&program, "opus", "", "text", |_| {});
         assert!(tokio::time::timeout(Duration::from_millis(200), request).await.is_err());
         tokio::time::sleep(Duration::from_millis(1300)).await;
         assert!(!mark.exists());

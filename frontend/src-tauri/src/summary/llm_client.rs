@@ -304,7 +304,7 @@ pub(crate) async fn generate_summary(
     if provider == &LLMProvider::ClaudeCode {
         info!("LLM request to Claude Code: model={}", model_name);
         return await_or_cancel(
-            crate::summary::claude_code::generate(model_name, system_prompt, user_prompt),
+            crate::summary::claude_code::generate(model_name, system_prompt, user_prompt, |_| {}),
             cancellation_token,
         )
         .await?
