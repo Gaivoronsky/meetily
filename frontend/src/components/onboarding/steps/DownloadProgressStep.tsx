@@ -101,8 +101,8 @@ export function DownloadProgressStep() {
     checkPlatform();
   }, []);
 
-  // Start the required transcription model immediately. No summary model is downloaded: Claude Code
-  // is used if it is installed, and a local model can be downloaded in the settings.
+  // Start the required transcription model immediately. No summary model is downloaded: the user can
+  // choose Claude Code on the setup screen, or download a local model in the settings.
   useEffect(() => {
     if (parakeetDownloadStartedRef.current) return;
     parakeetDownloadStartedRef.current = true;

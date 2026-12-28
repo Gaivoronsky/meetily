@@ -711,7 +711,7 @@ mod tests {
         let transcript = std::fs::read_to_string(std::env::var("CLAUDE_CODE_TRANSCRIPT").unwrap()).unwrap();
         let template = crate::summary::templates::get_template("standard_meeting").unwrap();
         let summary = generate_meeting_summary(
-            &Client::new(), &LLMProvider::ClaudeCode, crate::summary::claude_code::DEFAULT_MODEL, "", &transcript,
+            &Client::new(), &LLMProvider::ClaudeCode, "opus", "", &transcript,
             "", "standard_meeting", &template, 100_000, None, None, None, None, None, None, None, Some("ru"),
             Some("en"), Some("a cached English summary that must not be used"),
         )

@@ -35,6 +35,14 @@ test('says what is missing, and checks again after the user fixed it', async () 
   expect(view.root.findAllByType('button')).toHaveLength(0);
 });
 
+test('says where transcripts go even before the check is finished', () => {
+  status = { installed: true, signed_in: true, version: '2.1.358' };
+  let view!: ReactTestRenderer;
+  act(() => { view = create(<ClaudeCodeStatus />); });
+  expect(text(view)).toContain('Checking Claude Code');
+  expect(text(view)).toContain('Transcripts are sent to Anthropic');
+});
+
 test('a failed check is not reported as ready', async () => {
   status = null;
   expect(text(await show())).toContain('not installed');

@@ -74,11 +74,39 @@ pub use llm_client::LLMProvider;
 pub use processor::{chunk_text, extract_meeting_name_from_markdown, rough_token_count};
 pub use service::SummaryService;
 
-/// Provider and model for summaries until the user chooses. Nothing is downloaded for them.
-pub fn default_model() -> (&'static str, &'static str) {
-    if claude_code::find_program().is_some() {
-        return ("claude-code", claude_code::DEFAULT_MODEL);
+/// Makes the local model the default for summaries, unless there is a choice already. Nothing is
+/// downloaded for it. A model that sends transcripts away is only ever set by the user.
+pub async fn ensure_default_model(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Error> {
+    use crate::database::repositories::setting::SettingsRepository;
+
+    if SettingsRepository::get_model_config(pool).await?.is_some() {
+        return Ok(());
     }
-    let local = summary_engine::commands::get_recommended_summary_model_for_current_system();
-    ("builtin-ai", local.unwrap_or("qwen3.5:2b"))
+    let model = summary_engine::commands::get_recommended_summary_model_for_current_system().unwrap_or("qwen3.5:2b");
+    SettingsRepository::save_model_config(pool, "builtin-ai", model, "large-v3", None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::repositories::setting::SettingsRepository;
+
+    #[tokio::test]
+    async fn summaries_stay_local_until_the_user_chooses_and_the_choice_is_kept() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        ensure_default_model(&pool).await.unwrap();
+        let provider = SettingsRepository::get_model_config(&pool).await.unwrap().unwrap().provider;
+        assert_eq!(provider, "builtin-ai");
+
+        SettingsRepository::save_model_config(&pool, "claude-code", "opus", "large-v3", None).await.unwrap();
+        ensure_default_model(&pool).await.unwrap();
+        let chosen = SettingsRepository::get_model_config(&pool).await.unwrap().unwrap();
+        assert_eq!((chosen.provider.as_str(), chosen.model.as_str()), ("claude-code", "opus"));
+    }
 }

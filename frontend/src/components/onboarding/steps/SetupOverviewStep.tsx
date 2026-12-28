@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { Info } from 'lucide-react';
+import { ClaudeSummarySettings } from '@/components/ClaudeSummarySettings';
 import { Button } from '@/components/ui/button';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { useOnboarding } from '@/contexts/OnboardingContext';
@@ -11,8 +13,15 @@ import {
 } from "@/components/ui/tooltip";
 
 export function SetupOverviewStep() {
-  const { goNext } = useOnboarding();
+  const { goNext, databaseExists } = useOnboarding();
   const [isMac, setIsMac] = useState(false);
+  const [hasClaudeCode, setHasClaudeCode] = useState(false);
+
+  useEffect(() => {
+    invoke<{ installed: boolean }>('get_claude_code_status')
+      .then((status) => setHasClaudeCode(status.installed))
+      .catch((error) => console.error('Failed to check Claude Code:', error));
+  }, []);
 
   useEffect(() => {
     const checkPlatform = async () => {
@@ -46,11 +55,11 @@ export function SetupOverviewStep() {
   return (
     <OnboardingContainer
       title="Setup Overview"
-      description="Meetily downloads a transcription model. Summaries are written by Claude Code if it is installed."
+      description="Meetily downloads a transcription model now. You choose what writes the summaries."
       step={2}
       totalSteps={isMac ? 4 : 3}
     >
-      <div className="flex flex-col items-center space-y-10">
+      <div className="flex flex-col items-center space-y-6">
         {/* Steps Card */}
         <div className="w-full max-w-md bg-white rounded-lg border border-gray-200 p-4">
           <div className="space-y-4">
@@ -86,7 +95,6 @@ export function SetupOverviewStep() {
           </div>
         </div>
 
-
         {/* CTA Section */}
         <div className="w-full max-w-xs space-y-4">
           <Button
@@ -106,6 +114,12 @@ export function SetupOverviewStep() {
             </a>
           </div>
         </div>
+
+        {/* Off until the user turns it on, because it sends transcripts away. Below the button, which
+            must not move under the pointer when this appears. */}
+        {hasClaudeCode && databaseExists && (
+          <div className="w-full max-w-md bg-white"><ClaudeSummarySettings /></div>
+        )}
       </div>
     </OnboardingContainer>
   );

@@ -10,8 +10,6 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-pub const DEFAULT_MODEL: &str = "opus";
-
 /// A long meeting takes minutes.
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 

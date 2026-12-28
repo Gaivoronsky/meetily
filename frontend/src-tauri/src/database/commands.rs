@@ -190,15 +190,7 @@ pub async fn initialize_fresh_database(app: AppHandle) -> Result<(), String> {
     // Set default model configuration for fresh installs
     let pool = db_manager.pool();
     
-    let (summary_provider, summary_model) = crate::summary::default_model();
-
-    if let Err(e) = crate::database::repositories::setting::SettingsRepository::save_model_config(
-        pool,
-        summary_provider,
-        summary_model,
-        "large-v3", // Default whisper model (unused for builtin but required)
-        None,
-    ).await {
+    if let Err(e) = crate::summary::ensure_default_model(pool).await {
         error!("Failed to set default summary model config: {}", e);
     }
 

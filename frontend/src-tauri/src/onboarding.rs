@@ -172,20 +172,11 @@ pub async fn complete_onboarding<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    let (provider, model) = crate::summary::default_model();
-    info!("Completing onboarding with summary model: {}/{}", provider, model);
-
     // Step 1: Save model configuration to SQLite database FIRST
     let pool = state.db_manager.pool();
 
-    // The user can choose another model, or download a local one, in the settings.
-    if let Err(e) = SettingsRepository::save_model_config(
-        pool,
-        provider,
-        model,
-        "large-v3",
-        None,
-    ).await {
+    // Keeps what the user has chosen on the setup screen
+    if let Err(e) = crate::summary::ensure_default_model(pool).await {
         error!("Failed to save summary model config: {}", e);
         return Err(format!("Failed to save summary model config: {}", e));
     }
@@ -216,7 +207,7 @@ pub async fn complete_onboarding<R: Runtime>(
         .await
         .map_err(|e| format!("Failed to save completed onboarding status: {}", e))?;
 
-    info!("Onboarding completed successfully with model: {}", model);
+    info!("Onboarding completed successfully");
     Ok(())
 }
 

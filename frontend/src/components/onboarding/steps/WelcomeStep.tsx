@@ -10,7 +10,7 @@ export function WelcomeStep() {
   const features = [
     {
       icon: Lock,
-      title: 'Your data never leaves your device',
+      title: 'Your data stays on your device unless you choose a cloud model',
     },
     {
       icon: Sparkles,
@@ -25,7 +25,7 @@ export function WelcomeStep() {
   return (
     <OnboardingContainer
       title="Welcome to Meetily"
-      description="Record. Transcribe. Summarize. All on your device."
+      description="Record. Transcribe. Summarize."
       step={1}
       hideProgress={true}
     >

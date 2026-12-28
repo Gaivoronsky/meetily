@@ -30,32 +30,30 @@ export function ClaudeCodeStatus() {
   }, []);
   useEffect(() => { void check(); }, [check]);
 
-  if (!status) {
-    return (
-      <p className="flex items-center gap-2 text-sm text-gray-600">
-        <Loader2 className="h-4 w-4 animate-spin" /> Checking Claude Code...
-      </p>
-    );
-  }
-
-  const isReady = status.installed && status.signed_in;
+  const isReady = status?.installed && status.signed_in;
   return (
     <div className="space-y-2 text-sm">
-      <div className="flex items-start gap-2">
-        {isReady
-          ? <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0 text-green-600" />
-          : <AlertCircle className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />}
-        <span className="flex-1">
-          {isReady && `Claude Code ${status.version ?? ''} is ready.`}
-          {!status.installed && 'Claude Code is not installed. Install it from claude.com/claude-code and sign in.'}
-          {status.installed && !status.signed_in
-            && 'Claude Code is not signed in. Run "claude" in a terminal and sign in.'}
-        </span>
-        {!isReady && <Button variant="outline" size="sm" onClick={check}>Check Again</Button>}
-      </div>
+      {!status ? (
+        <p className="flex items-center gap-2 text-gray-600">
+          <Loader2 className="h-4 w-4 animate-spin" /> Checking Claude Code...
+        </p>
+      ) : (
+        <div className="flex items-start gap-2">
+          {isReady
+            ? <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0 text-green-600" />
+            : <AlertCircle className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />}
+          <span className="flex-1">
+            {isReady && `Claude Code ${status.version ?? ''} is ready.`}
+            {!status.installed && 'Claude Code is not installed. Install it from claude.com/claude-code and sign in.'}
+            {status.installed && !status.signed_in
+              && 'Claude Code is not signed in. Run "claude" in a terminal and sign in.'}
+          </span>
+          {!isReady && <Button variant="outline" size="sm" onClick={check}>Check Again</Button>}
+        </div>
+      )}
+      {/* Always visible: next to it the user agrees to this */}
       <p className="text-gray-600">
-        The transcript is sent to Anthropic through your Claude account and counts toward its limits.
-        Opus, Sonnet, Haiku and Fable always mean the latest model of that family.
+        Transcripts are sent to Anthropic through your Claude account and count toward its limits.
       </p>
     </div>
   );

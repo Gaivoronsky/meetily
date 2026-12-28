@@ -47,7 +47,7 @@ export function ClaudeSummarySettings() {
           <div className="font-medium">Write Summaries with Claude</div>
           <div className="text-sm text-gray-600">
             {isUsed
-              ? 'This is the default model. You can choose another one for a single summary in the meeting.'
+              ? 'This is the default model. A single meeting can use another one. Other providers are in Settings > Summary.'
               : 'Meetily asks the Claude Code on this computer. No API key is needed.'}
           </div>
         </div>
