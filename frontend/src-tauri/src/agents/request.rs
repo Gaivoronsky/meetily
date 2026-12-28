@@ -2,7 +2,9 @@
 //! <https://code.claude.com/docs/en/hooks>
 
 use serde::{Deserialize, Serialize};
+use regex::{Captures, Regex};
 use serde_json::{json, Map, Value};
+use std::sync::LazyLock;
 
 /// Claude Code cuts a longer context
 const LONGEST_CONTEXT: usize = 9_500;
@@ -96,7 +98,7 @@ fn in_words(update: &Value) -> Option<String> {
     match update["type"].as_str()? {
         "addRules" if update["behavior"] == "allow" => {
             let rule = |rule: &Value| {
-                let tool = rule["toolName"].as_str()?;
+                let tool = visible_name(rule["toolName"].as_str()?);
                 Some(match rule["ruleContent"].as_str() {
                     Some(content) => format!("{tool}: {}", visible(content)),
                     None => format!("everything with {tool}"),
@@ -113,21 +115,23 @@ fn in_words(update: &Value) -> Option<String> {
     }
 }
 
-/// Characters that hide something, or turn the direction of the text, are written out.
+/// Letters that cannot be seen, that turn the direction of the text, or that look like a space or a new line
+static HIDDEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}\x{2800}--\n\t]").expect("a valid pattern"));
+
+/// Hidden characters are written out.
 pub fn visible(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
-    for letter in text.chars() {
-        match letter {
-            '\n' => shown.push(letter),
-            '\t' => shown.push('⇥'),
-            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{e0000}'..='\u{e007f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' => {
-                shown.push_str(&format!("\\u{{{:x}}}", letter as u32))
-            }
-            letter if letter.is_control() => shown.push_str(&format!("\\u{{{:x}}}", letter as u32)),
-            letter => shown.push(letter),
-        }
-    }
-    shown
+    let shown = HIDDEN.replace_all(text, |found: &Captures| found[0].chars().map(|c| format!("\\u{{{:x}}}", c as u32)).collect::<String>());
+    // The sign that makes a picture of the one before it is the only harmless one
+    let shown = EMOJI_SIGN.replace_all(&shown, "$1\u{fe0f}");
+    shown.replace('\t', "⇥")
+}
+
+static EMOJI_SIGN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\p{Emoji}--\p{ASCII}])\\u\{fe0f\}").expect("a valid pattern"));
+
+/// For a name, which has no lines
+pub fn visible_name(text: &str) -> String {
+    visible(text).replace('\n', "⏎")
 }
 
 /// Everything that the tool would do. Nothing is left out: the user decides by this text.
@@ -137,7 +141,7 @@ fn details(input: &Value) -> String {
     if let (Some(command), true) = (fields.get("command"), fields.keys().all(|key| key == "command" || key == "description")) {
         return text(command);
     }
-    fields.iter().map(|(name, value)| format!("{name}: {}", text(value))).collect::<Vec<_>>().join("\n")
+    fields.iter().map(|(name, value)| format!("{}: {}", visible_name(name), text(value))).collect::<Vec<_>>().join("\n")
 }
 
 /// What the user has decided
@@ -235,6 +239,9 @@ mod tests {
         assert_eq!(details(&background), "command: date\nrun_in_background: true");
         assert_eq!(details(&json!({ "file_path": "/a", "content": "x\ny" })), "file_path: /a\ncontent: x\ny");
         assert_eq!(visible("a\u{202e}b\r\u{200b}\tc"), "a\\u{202e}b\\u{d}\\u{200b}⇥c");
+        assert_eq!(visible("a\u{2028}b\u{2800}c\u{3164}d\u{fe0f}"), "a\\u{2028}b\\u{2800}c\\u{3164}d\\u{fe0f}");
+        assert_eq!(visible("Готово ⚠\u{fe0f}\nfin"), "Готово ⚠\u{fe0f}\nfin");
+        assert_eq!(details(&json!({ "a\ncommand: ls\u{200b}": 1 })), "a⏎command: ls\\u{200b}: 1");
     }
 
     #[test]

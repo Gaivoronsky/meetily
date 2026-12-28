@@ -18,6 +18,10 @@ struct Target: Encodable {
   var selectedText: String?
   /// The end of the text before the cursor
   var textBefore: String?
+  /// The cursor is in a terminal, which can be a part of an editor
+  var isTerminal = false
+  /// The program is for code or for commands, so it may have a terminal somewhere
+  var isForCode = false
 
   /// Call it off the main thread: the other program may answer slowly.
   static func current() -> Target {
@@ -25,6 +29,7 @@ struct Target: Encodable {
     guard let app = NSWorkspace.shared.frontmostApplication else { return target }
     target.appId = app.bundleIdentifier
     target.appName = app.localizedName
+    target.isForCode = Self.isForCode(app)
     // Asking Meetily itself would wait for its main thread
     guard AXIsProcessTrusted(), app.processIdentifier != getpid() else { return target }
     // For every element of this process
@@ -47,7 +52,25 @@ struct Target: Encodable {
     target.url = focused.pageAddress ?? element.element(kAXFocusedWindowAttribute)?.string(kAXDocumentAttribute)
     target.selectedText = focused.string(kAXSelectedTextAttribute).flatMap { $0.isEmpty ? nil : $0 }
     target.textBefore = focused.textBefore(40)
+    let names = [kAXDescriptionAttribute, kAXTitleAttribute, kAXRoleDescriptionAttribute, kAXIdentifierAttribute, "AXDOMIdentifier"]
+    let classes = (focused.value("AXDOMClassList") as? [String] ?? []).joined(separator: " ")
+    target.isTerminal = (names.compactMap(focused.string) + [classes]).contains { name in
+      ["terminal", "терминал", "xterm"].contains { name.lowercased().contains($0) }
+    }
     return target
+  }
+
+  /// By what the program tells about itself: its category, and that it runs scripts or opens connections to a shell
+  private static func isForCode(_ app: NSRunningApplication) -> Bool {
+    // They call themselves tools for developers, but what is written there is a message
+    let chats = ["com.anthropic.claudefordesktop", "com.openai.chat"]
+    if app.bundleIdentifier.map(chats.contains) == true { return false }
+    guard let place = app.bundleURL?.standardizedFileURL, let about = Bundle(url: place)?.infoDictionary else { return true }
+    if about["LSApplicationCategoryType"] as? String == "public.app-category.developer-tools" { return true }
+    let documents = about["CFBundleDocumentTypes"] as? [[String: Any]] ?? []
+    if documents.contains(where: { $0["CFBundleTypeRole"] as? String == "Shell" }) { return true }
+    let shells = URL(string: "ssh://localhost").map(NSWorkspace.shared.urlsForApplications(toOpen:)) ?? []
+    return shells.contains { $0.standardizedFileURL == place }
   }
 }
 

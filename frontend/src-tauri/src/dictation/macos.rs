@@ -58,6 +58,10 @@ pub struct Target {
     pub url: Option<String>,
     pub selected_text: Option<String>,
     pub text_before: Option<String>,
+    /// The cursor is in a terminal, which can be a part of an editor
+    pub is_terminal: bool,
+    /// The program is for code or for commands, so it may have a terminal somewhere
+    pub is_for_code: bool,
 }
 
 /// A shortcut and the name that comes back when it is pressed

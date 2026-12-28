@@ -266,14 +266,14 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
     let fit = |text: &str| text::fit(text, target.text_before.as_deref(), mode.fit_capital);
     let is_terminal = is_terminal(&target);
     // What a model writes can depend on a text on the screen, so nobody but the user runs it as a command
-    let may_send = !(prompt::needs_model(mode) && (is_terminal || is_editor(&target)));
+    let is_risky = prompt::needs_model(mode) && (is_terminal || is_for_code(&target));
     let way = |keeps_clipboard| macos::Way {
         keeps_clipboard,
         is_transient,
-        presses_return: may_send && (sends || settings.shift_sends && macos::is_shift_down()),
+        presses_return: !is_risky && (sends || settings.shift_sends && macos::is_shift_down()),
     };
     // A terminal can read files, for example for Claude Code. A line break or a tab would do something there.
-    let text = match is_terminal {
+    let text = match is_terminal || is_risky && settings.types_text {
         true if pictures.is_empty() => fit(&text::one_line(result)),
         true => fit(&text::one_line(&pictures::with_paths(result, pictures))),
         false => fit(&plain),
@@ -323,20 +323,21 @@ fn place(url: &str) -> Option<String> {
     }
 }
 
-/// They have terminals inside, and do not tell whether the cursor is in one
-fn is_editor(target: &Target) -> bool {
+/// There may be a terminal in it that does not tell so. Unknown programs count too.
+fn is_for_code(target: &Target) -> bool {
     const EDITORS: [&str; 7] =
         ["com.microsoft.vscode", "com.todesktop", "com.jetbrains", "dev.zed", "com.exafunction", "com.apple.dt.xcode", "com.panic.nova"];
-    target.app_id.as_ref().is_some_and(|id| EDITORS.iter().any(|editor| id.to_lowercase().starts_with(editor)))
+    target.is_for_code || target.app_id.as_ref().is_none_or(|id| EDITORS.iter().any(|editor| id.to_lowercase().starts_with(editor)))
 }
 
 /// Where Return runs what was written
 fn is_terminal(target: &Target) -> bool {
-    const TERMINALS: [&str; 9] = [
+    const TERMINALS: [&str; 15] = [
         "com.apple.terminal", "com.googlecode.iterm2", "dev.warp", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
-        "org.alacritty", "io.alacritty", "com.github.wez", "co.zeit.hyper",
+        "org.alacritty", "io.alacritty", "com.github.wez", "co.zeit.hyper", "org.tabby", "com.termius", "com.raphaelamorim.rio",
+        "dev.commandline.waveterm", "com.panic.prompt", "com.vandyke.securecrt",
     ];
-    target.app_id.as_ref().is_some_and(|id| TERMINALS.iter().any(|terminal| id.to_lowercase().starts_with(terminal)))
+    target.is_terminal || target.app_id.as_ref().is_some_and(|id| TERMINALS.iter().any(|terminal| id.to_lowercase().starts_with(terminal)))
 }
 
 async fn save(app: &AppHandle, dictation: &Dictation) {
@@ -385,6 +386,16 @@ fn save_wav(path: &Path, samples: &[f32]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn return_is_risky_where_it_can_run_something() {
+        let target = |id: Option<&str>| Target { app_id: id.map(str::to_string), ..Default::default() };
+        assert!(is_terminal(&target(Some("com.googlecode.iterm2"))) && !is_terminal(&target(Some("com.tinyspeck.slackmacgap"))));
+        assert!(is_for_code(&target(None)) && is_for_code(&target(Some("com.microsoft.VSCode"))));
+        assert!(!is_for_code(&target(Some("com.tinyspeck.slackmacgap"))));
+        assert!(is_for_code(&Target { is_for_code: true, ..target(Some("org.example.shell")) }));
+        assert!(is_terminal(&Target { is_terminal: true, ..target(Some("com.microsoft.VSCode")) }));
+    }
 
     #[test]
     fn an_address_keeps_only_its_place() {

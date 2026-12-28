@@ -1,7 +1,7 @@
 //! The requests of Claude Code that wait for the user, and the card that shows the first of them.
 
 use super::card::{self, CardEvent, View};
-use super::request::{output, visible, Decision, Matter, Request};
+use super::request::{output, visible_name, Decision, Matter, Request};
 use crate::dictation::{self, Message};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -245,7 +245,7 @@ impl Desk {
         let mut view = View {
             id: waiting.id,
             step: waiting.answers.len(),
-            folder: visible(&super::short_path(&waiting.request.cwd)),
+            folder: visible_name(&super::short_path(&waiting.request.cwd)),
             more: self.waiting.len() - 1,
             is_answering: self.answering == Some(waiting.id),
             shortcut: self.shortcut.clone(),
@@ -259,7 +259,7 @@ impl Desk {
             }
             Matter::Permission { tool, details, grants, .. } => {
                 view.kind = "permission";
-                view.title = format!("Claude Code wants to use {}", visible(tool));
+                view.title = format!("Claude Code wants to use {}", visible_name(tool));
                 view.text = details.clone();
                 view.grants = grants.clone();
             }

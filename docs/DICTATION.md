@@ -64,7 +64,7 @@ macOS does not tell other programs whether something plays, but it tells which p
 
 - The first mode, Voice to text, works without the network.
 - Of the vocabulary Claude gets only spellings, not what replacements write, such as an address. Of a page it gets the address without its parameters.
-- A text for a terminal comes in one line, because a line break would run it. If a language model has written it, Return is never pressed there, nor in editors that have a terminal.
+- A text for a terminal comes in one line, because a line break would run it. If a language model has written it, Return is never pressed there, nor in programs for code, which may have a terminal inside. A program that is not known counts as one of them if it calls itself a tool for developers, runs scripts or opens SSH connections.
 - If you go to another program while a text is inserted, the rest of it stays on the clipboard, and Return is not pressed.
 - Pictures of the screen are taken only of what was drawn on, and only with the switch on.
 - Password fields are never read. Text that a password manager marks as a secret on the clipboard is never used.
