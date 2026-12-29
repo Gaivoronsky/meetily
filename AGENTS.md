@@ -77,6 +77,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Templates of summaries | [templates/](frontend/src-tauri/src/summary/templates/), [MEETINGS.md](docs/MEETINGS.md#templates-of-summaries) |
 | Summaries and meeting chat by the user's Claude Code | [claude_code.rs](frontend/src-tauri/src/summary/claude_code.rs), [meeting_chat.rs](frontend/src-tauri/src/meeting_chat.rs), [CLAUDE_SUMMARIES.md](docs/CLAUDE_SUMMARIES.md) |
 | Look of the interface | [DESIGN.md](docs/DESIGN.md) |
+| Help page: the documents of docs/ without their parts about the code. A heading of the second level that is only about the code needs one of the names there | [help.rs](frontend/src-tauri/src/help.rs), [help.ts](frontend/src/lib/help.ts) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 
 ## Verification and Privacy

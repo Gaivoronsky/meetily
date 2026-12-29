@@ -225,6 +225,8 @@ pub enum LLMProvider {
     OpenAI,
     Claude,
     Groq,
+    Gemini,
+    Grok,
     Ollama,
     OpenRouter,
     BuiltInAI,
@@ -240,6 +242,8 @@ impl LLMProvider {
             "openai" => Ok(Self::OpenAI),
             "claude" => Ok(Self::Claude),
             "groq" => Ok(Self::Groq),
+            "gemini" => Ok(Self::Gemini),
+            "grok" => Ok(Self::Grok),
             "ollama" => Ok(Self::Ollama),
             "openrouter" => Ok(Self::OpenRouter),
             "builtin-ai" | "local-llama" | "localllama" => Ok(Self::BuiltInAI),
@@ -327,6 +331,14 @@ pub(crate) async fn generate_summary(
         ),
         LLMProvider::Groq => (
             "https://api.groq.com/openai/v1/chat/completions".to_string(),
+            header::HeaderMap::new(),
+        ),
+        LLMProvider::Gemini => (
+            format!("{}/chat/completions", super::hosted_models::GEMINI),
+            header::HeaderMap::new(),
+        ),
+        LLMProvider::Grok => (
+            format!("{}/chat/completions", super::hosted_models::GROK),
             header::HeaderMap::new(),
         ),
         LLMProvider::OpenRouter => (
@@ -601,6 +613,8 @@ pub(super) mod tests {
         for provider in [
             LLMProvider::OpenAI,
             LLMProvider::Groq,
+            LLMProvider::Gemini,
+            LLMProvider::Grok,
             LLMProvider::OpenRouter,
             LLMProvider::CustomOpenAI,
         ] {
@@ -1001,6 +1015,8 @@ fn provider_name(provider: &LLMProvider) -> &str {
         LLMProvider::OpenAI => "OpenAI",
         LLMProvider::Claude => "Claude",
         LLMProvider::Groq => "Groq",
+        LLMProvider::Gemini => "Gemini",
+        LLMProvider::Grok => "Grok",
         LLMProvider::Ollama => "Ollama",
         LLMProvider::BuiltInAI => "Built-in AI",
         LLMProvider::OpenRouter => "OpenRouter",

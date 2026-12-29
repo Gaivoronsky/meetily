@@ -4,6 +4,7 @@ use tauri_plugin_store::StoreExt;
 use log::{info, warn, error};
 use anyhow::Result;
 
+use crate::audio::transcription::engine::{missing_model, Missing};
 use crate::state::AppState;
 use crate::database::repositories::setting::SettingsRepository;
 
@@ -189,16 +190,23 @@ pub async fn complete_onboarding<R: Runtime>(
         return Err(format!("Failed to save summary model config: {}", e));
     }
 
-    // Save transcription model config (parakeet provider) - always parakeet
-    if let Err(e) = SettingsRepository::save_transcript_config(
-        pool,
-        "parakeet",
-        crate::config::DEFAULT_PARAKEET_MODEL,
-    ).await {
-        error!("Failed to save transcription model config: {}", e);
-        return Err(format!("Failed to save transcription model config: {}", e));
+    // The setup can come again if its file was damaged
+    let chosen = SettingsRepository::get_transcript_config(pool)
+        .await
+        .map_err(|e| format!("Failed to load transcription model config: {}", e))?;
+    if keeps_model(chosen.map(|chosen| chosen.provider).as_deref(), missing_model(&app).await) {
+        info!("The chosen transcription model stays");
+    } else {
+        if let Err(e) = SettingsRepository::save_transcript_config(
+            pool,
+            "parakeet",
+            crate::config::DEFAULT_PARAKEET_MODEL,
+        ).await {
+            error!("Failed to save transcription model config: {}", e);
+            return Err(format!("Failed to save transcription model config: {}", e));
+        }
+        info!("Saved transcription model config: provider=parakeet, model={}", crate::config::DEFAULT_PARAKEET_MODEL);
     }
-    info!("Saved transcription model config: provider=parakeet, model={}", crate::config::DEFAULT_PARAKEET_MODEL);
 
     // Step 2: Only NOW mark onboarding as complete (after DB operations succeed)
     let mut status = load_onboarding_status(&app)
@@ -219,9 +227,22 @@ pub async fn complete_onboarding<R: Runtime>(
     Ok(())
 }
 
+/// Whether a model that was chosen before this setup can go on: its engine is one of this app, and has it on the disk
+fn keeps_model(provider: Option<&str>, missing: Option<Missing>) -> bool {
+    matches!(provider, Some("localWhisper" | "parakeet" | "tinyasr")) && missing.is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_setup_keeps_a_model_that_works() {
+        assert!(keeps_model(Some("tinyasr"), None));
+        assert!(!keeps_model(Some("tinyasr"), Some(Missing::NotDownloaded)));
+        // The first setup, and an engine that older versions had
+        assert!(!keeps_model(None, None) && !keeps_model(Some("deepgram"), None));
+    }
 
     #[test]
     fn onboarding_status_deserializes_without_selected_summary_model() {

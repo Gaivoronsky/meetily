@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { ModelList, ModelRow } from '@/components/ModelList';
+import { matchOption } from '@/components/SearchSelect';
 import { errorText } from '@/lib/utils';
 import { formatSummaryModelSizeLabelFromMb } from '@/lib/onboarding-summary-model';
 import type { ModelStatus } from '@/lib/whisper';
@@ -33,6 +34,10 @@ interface DownloadProgressInfo {
 interface BuiltInModelManagerProps {
   selectedModel: string;
   onModelSelect: (model: string) => void;
+  /** The choice counts at once, not only when a form is saved. Then nothing is chosen by itself */
+  isImmediate?: boolean;
+  /** A search for models of all lists */
+  query?: string;
 }
 
 /** The status as ModelRow shows it */
@@ -49,6 +54,8 @@ function rowStatus({ type, progress, error }: ModelInfo['status']): ModelStatus 
 export function BuiltInModelManager({
   selectedModel,
   onModelSelect,
+  isImmediate = false,
+  query = '',
 }: BuiltInModelManagerProps) {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -72,7 +79,7 @@ export function BuiltInModelManager({
       setModels(data);
 
       // If none is selected, take the one that was used last, or the first available
-      if (!selectedModelRef.current) {
+      if (!selectedModelRef.current && !isImmediate) {
         const available = data.filter((m) => m.status.type === 'available');
         const lastUsed = JSON.parse(localStorage.getItem('providerModelMap') || '{}')['builtin-ai'];
         const model = available.find((m) => m.name === lastUsed) ?? available[0];
@@ -266,20 +273,22 @@ export function BuiltInModelManager({
 
   return (
     <ModelList
-      title="Built-in models"
+      title={isImmediate ? 'Built-in models for summaries' : 'Built-in models'}
       description={models.length > 0
         && `Transcripts longer than ${Math.min(...models.map((model) => model.context_size)) / 1024}K tokens are summarized in parts.`}
       isLoading={isLoading && models.length === 0}
       error={models.length === 0 ? error : null}
       onRetry={fetchModels}
       empty="No models found"
+      query={query}
     >
-      {models.map((model) => {
+      {models.filter((model) => matchOption(model.display_name || model.name, query, ['Built-in AI', model.name, model.description]) > 0).map((model) => {
         const progress = downloadProgress[model.name];
         const progressInfo = downloadProgressInfo[model.name];
         return (
           <ModelRow
             key={model.name}
+            id={`builtin-ai/${model.name}`}
             name={model.display_name || model.name}
             about={model.description}
             size={formatSummaryModelSizeLabelFromMb(model.size_mb)}
@@ -293,7 +302,7 @@ export function BuiltInModelManager({
               ].filter(Boolean).join(' · ')
               : undefined}
             isSelected={selectedModel === model.name}
-            isDraft
+            isDraft={!isImmediate}
             onSelect={() => onModelSelect(model.name)}
             onDownload={() => downloadModel(model.name)}
             onCancel={() => cancelDownload(model.name)}

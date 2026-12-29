@@ -16,14 +16,25 @@ pub enum Effects {
     Mechanical,
 }
 
+/// Whether links may control dictation
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Links {
+    Allowed,
+    /// The first one asks the user
+    NotAsked,
+    Refused,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// A tap starts and stops, holding it talks until it is released
     pub shortcut: Option<String>,
     /// One more key for the same: "Fn", or "MetaRight" and the other modifiers with their side. With "*2" it is pressed
-    /// twice.
+    /// twice. If there is a `toggle_key`, it only talks while it is held.
     pub push_to_talk: Option<String>,
+    /// A key that only starts and stops. It can be that of `push_to_talk`, pressed twice.
+    pub toggle_key: Option<String>,
     /// And a button of the mouse: "Mouse3", "Mouse4" or "Mouse5"
     pub mouse_button: Option<String>,
     pub change_mode: Option<String>,
@@ -55,14 +66,22 @@ pub struct Settings {
     pub draws: bool,
     /// Links may start and stop dictations. Any web page can open a link, so only if the user wants it.
     pub allow_links: bool,
+    /// The user has answered whether they may, so no link asks again. See links.rs
+    pub links_asked: bool,
     /// Days until a dictation is deleted
     pub keep_days: Option<u32>,
     /// How long a model on this computer stays in the memory after its last use
     pub keep_model_seconds: u64,
     /// The input volume goes up during a dictation, if the microphone is the one of the system
     pub raises_microphone: bool,
+    /// A voice model does not get pauses of more than 2 seconds, and no silence at both ends.
+    pub shortens_pauses: bool,
+    /// Quiet speech gets louder before a voice model hears it.
+    pub evens_loudness: bool,
     /// Names of microphones. Those that are there are used before the one of the system, for meetings too.
     pub starred_microphones: Vec<String>,
+    /// IDs as in a mode, such as "localWhisper/small". They come first where a mode chooses its models.
+    pub starred_models: Vec<String>,
     /// These are never used by themselves, and not offered.
     pub hidden_microphones: Vec<String>,
     /// A click on the icon in the menu bar dictates, and the other mouse button opens the menu
@@ -86,6 +105,7 @@ impl Default for Settings {
         Self {
             shortcut: Some("alt+Space".to_string()),
             push_to_talk: None,
+            toggle_key: None,
             mouse_button: None,
             change_mode: Some("alt+shift+KeyK".to_string()),
             answer: Some("alt+shift+Space".to_string()),
@@ -103,10 +123,14 @@ impl Default for Settings {
             clipboard_history: false,
             draws: false,
             allow_links: false,
+            links_asked: false,
             keep_days: None,
             keep_model_seconds: 5 * 60,
             raises_microphone: false,
+            shortens_pauses: true,
+            evens_loudness: true,
             starred_microphones: Vec::new(),
+            starred_models: Vec::new(),
             hidden_microphones: Vec::new(),
             menu_bar_dictates: false,
             shows_in_dock: true,
@@ -124,14 +148,27 @@ impl Settings {
         Ok(settings)
     }
 
-    /// Whether the extra key is a modifier that is pressed once. A shortcut of another program can begin with it too.
-    pub fn has_lone_key(&self) -> bool {
-        self.push_to_talk.as_ref().is_some_and(|key| !key.ends_with("*2"))
+    /// Whether this extra key is a modifier that is pressed once. A shortcut of another program can begin with it too.
+    pub fn is_lone_key(key: &Option<String>) -> bool {
+        key.as_ref().is_some_and(|key| !key.ends_with("*2"))
     }
 
-    /// Whether the second press of the extra key sends
+    /// Whether the second press of the extra key that starts and stops with a tap also sends
     pub fn sends_with_extra_key(&self) -> bool {
-        self.push_to_talk.as_deref().zip(self.send_key.as_deref()).is_some_and(|(key, send)| send.strip_suffix("*2") == Some(key))
+        is_second_press(self.toggle_key.as_ref().or(self.push_to_talk.as_ref()), self.send_key.as_ref())
+    }
+
+    /// Whether the key that is held to talk starts and stops when it is pressed twice
+    pub fn toggles_with_held_key(&self) -> bool {
+        is_second_press(self.push_to_talk.as_ref(), self.toggle_key.as_ref())
+    }
+
+    pub fn links(&self) -> Links {
+        match (self.allow_links, self.links_asked) {
+            (true, _) => Links::Allowed,
+            (false, false) => Links::NotAsked,
+            (false, true) => Links::Refused,
+        }
     }
 
     /// Whether the start and the end can be heard
@@ -155,6 +192,11 @@ impl Settings {
     }
 }
 
+/// "MetaRight" and "MetaRight*2"
+fn is_second_press(key: Option<&String>, twice: Option<&String>) -> bool {
+    key.zip(twice).is_some_and(|(key, twice)| twice.strip_suffix("*2") == Some(key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +209,25 @@ mod tests {
         std::fs::write(dir.path().join(FILE), r#"{ "shortcut": null, "volume": 0.2 }"#).unwrap();
         let expected = Settings { shortcut: None, volume: 0.2, ..Default::default() };
         assert_eq!(Settings::load(dir.path()).unwrap(), expected);
+        // What earlier versions have always done, and an extra key that does both
+        assert!(expected.shortens_pauses && expected.evens_loudness);
+        std::fs::write(dir.path().join(FILE), r#"{ "push_to_talk": "MetaRight" }"#).unwrap();
+        let settings = Settings::load(dir.path()).unwrap();
+        assert_eq!((settings.push_to_talk.as_deref(), settings.toggle_key), (Some("MetaRight"), None));
+    }
+
+    #[test]
+    fn links_ask_once_and_a_file_from_before_that_allows_no_more_than_it_did() {
+        let dir = tempfile::tempdir().unwrap();
+        let load = |json: &str| {
+            std::fs::write(dir.path().join(FILE), json).unwrap();
+            Settings::load(dir.path()).unwrap().links()
+        };
+        assert_eq!(Settings::default().links(), Links::NotAsked);
+        assert_eq!(load(r#"{ "allow_links": false }"#), Links::NotAsked);
+        assert_eq!(load(r#"{ "allow_links": true }"#), Links::Allowed);
+        assert_eq!(load(r#"{ "allow_links": false, "links_asked": true }"#), Links::Refused);
+        assert_eq!(load(r#"{ "allow_links": true, "links_asked": true }"#), Links::Allowed);
     }
 
     #[test]
@@ -190,6 +251,11 @@ mod tests {
         assert!(!of("MetaRight", "AltRight*2").sends_with_extra_key());
         assert!(!of("MetaRight*2", "MetaRight*2").sends_with_extra_key());
         assert!(!Settings { send_key: None, ..of("MetaRight", "") }.sends_with_extra_key());
+        // A key that is only held ends nothing with a tap
+        let two = |toggle: &str, send: &str| Settings { toggle_key: Some(toggle.into()), ..of("MetaRight", send) };
+        assert!(!two("Fn", "MetaRight*2").sends_with_extra_key() && two("Fn", "Fn*2").sends_with_extra_key());
+        assert!(two("MetaRight*2", "Fn*2").toggles_with_held_key() && !two("Fn", "Fn*2").toggles_with_held_key());
+        assert!(!of("MetaRight", "MetaRight*2").toggles_with_held_key());
     }
 
     #[test]

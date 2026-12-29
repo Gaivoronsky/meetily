@@ -81,6 +81,15 @@ pub async fn set_dictation_settings<R: Runtime>(
     Ok(())
 }
 
+/// The answer to the question in links.rs
+pub fn let_links<R: Runtime>(app: &AppHandle<R>, allowed: bool) -> Result<(), String> {
+    let dir = data_dir(app)?;
+    let settings = Settings { allow_links: allowed, links_asked: true, ..Settings::load(&dir).map_err(message)? };
+    settings.save(&dir).map_err(message)?;
+    changed(app);
+    Ok(())
+}
+
 #[command]
 pub async fn set_dictation_modes<R: Runtime>(app: AppHandle<R>, modes: Modes) -> Result<(), String> {
     if modes.modes.is_empty() {
@@ -206,16 +215,21 @@ pub struct Program {
     name: String,
 }
 
-/// The installed programs, for the choice of a mode by program
+/// The installed programs, for the choice of a mode by program. With `markdown` only those that open such a file, for a
+/// meeting.
 #[command]
-pub async fn list_programs() -> Vec<Program> {
+pub async fn list_programs(markdown: Option<bool>) -> Vec<Program> {
     #[cfg(target_os = "macos")]
     {
-        let programs = tokio::task::spawn_blocking(super::macos::programs).await.unwrap_or_default();
+        let read = if markdown == Some(true) { super::macos::markdown_programs } else { super::macos::programs };
+        let programs = tokio::task::spawn_blocking(read).await.unwrap_or_default();
         programs.into_iter().map(|program| Program { id: program.id, name: program.name }).collect()
     }
     #[cfg(not(target_os = "macos"))]
-    Vec::new()
+    {
+        let _ = markdown;
+        Vec::new()
+    }
 }
 
 /// A PNG in base64, or nothing if the program is not installed any more
@@ -313,7 +327,7 @@ pub async fn get_dictation_peaks<R: Runtime>(app: AppHandle<R>, id: String, bars
     read.await.map_err(message)?.map_err(|_| "The sound of this dictation is gone.".to_string())
 }
 
-/// Of a 16-bit WAV with the header that `process::save_wav` writes
+/// Of a 16-bit WAV with the header of `super::wav`
 fn wav_peaks(wav: &[u8], bars: usize) -> Vec<f32> {
     let samples = wav.get(44..).unwrap_or_default();
     let size = (samples.len() / 2).div_ceil(bars).max(1) * 2;
@@ -364,9 +378,9 @@ pub async fn merge_dictation_speakers<R: Runtime>(app: AppHandle<R>, state: Stat
 
 /// The sound and the pictures
 pub fn remove_files(data_dir: &std::path::Path, id: &str) {
-    let files = pictures::all_files(data_dir, id);
-    for path in files.into_iter().chain([history::audio_path(data_dir, id)]) {
-        if let Err(e) = std::fs::remove_file(path) {
+    let pictures = pictures::all_files(data_dir, id).into_iter().map(std::fs::remove_file);
+    for removed in pictures.chain([history::remove_audio(data_dir, id)]) {
+        if let Err(e) = removed {
             if e.kind() != std::io::ErrorKind::NotFound {
                 log::error!("A file of a dictation was not deleted: {}", e);
             }

@@ -25,9 +25,9 @@ export function RecordingRequestListener() {
     closeSettings();
     router.push('/dictations');
   };
-  const openHelp = () => {
+  const openHelp = (part: string | null) => {
     closeSettings();
-    router.push('/feedback');
+    router.push(part ? `/feedback?part=${part}` : '/feedback');
   };
   // Refs, so that no request is missed while the handlers change.
   const startRef = useRef(start);
@@ -44,7 +44,7 @@ export function RecordingRequestListener() {
       listen('start-recording-requested', () => startRef.current()),
       listen('open-meetings', () => openMeetingsRef.current()),
       listen('open-dictations', () => openDictationsRef.current()),
-      listen('open-help', () => openHelpRef.current()),
+      listen<string | null>('open-help', ({ payload }) => openHelpRef.current(payload)),
     ];
     return () => { listening.forEach((unlisten) => { void unlisten.then((stop) => stop()); }); };
   }, []);

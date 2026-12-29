@@ -45,6 +45,8 @@ struct WindowState: Decodable, Equatable {
   var isText = false
   /// There is no model to transcribe with, and a button leads to them
   var offersModels = false
+  /// Another button downloads the usual one, with so many MB
+  var downloadMb: Int?
   /// The recording was made, but its meeting could not be saved
   var savingFailed = false
   /// Seconds without pauses
@@ -59,6 +61,10 @@ struct WindowState: Decodable, Equatable {
   var meeting = 0
   var templates: [Template] = []
   var template = ""
+  /// Of dictation, while nothing is recorded: the large window offers both then
+  var modes: [Template] = []
+  var mode = ""
+  var dictationShortcut: String?
   /// The list is open, and this one is marked, because the keys for the next one are held
   var choosing: String?
   /// The list is open, because the user has asked for it at the pill
@@ -73,6 +79,8 @@ struct WindowState: Decodable, Equatable {
 
   /// Rust has opened the list, and only Rust closes it
   var isListFromRust: Bool { choosing != nil || isListOpen }
+  /// A dictation that could not do all, or not at all, has something to say
+  var isNotice: Bool { kind == .dictation && phase == .failed && !isText && !isListFromRust }
 }
 
 final class Model: ObservableObject {
@@ -84,6 +92,8 @@ final class Model: ObservableObject {
   /// "Discard this recording?"
   @Published var isAskingToDiscard = false
   @Published var isChoosingTemplate = false
+  /// Without a recording there are two lists. This one is open, or will be.
+  @Published private(set) var listsModes = false
   /// In the list that a click has opened, by the arrow keys
   @Published var markedTemplate: String?
   /// When the time began to count, for a redraw at every full second
@@ -99,8 +109,14 @@ final class Model: ObservableObject {
   /// Up to here a cancelled recording is discarded without a question
   static let cheapSeconds = 30.0
 
+  /// The lines of the list, and the one that is chosen
+  var list: [Template] { listsModes ? state.modes : state.templates }
+  var chosen: String { listsModes ? state.mode : state.template }
+
   var elapsed: Double { state.phase == .recording ? uptime - startedUptime : state.elapsed }
   var isRunning: Bool { state.phase.isRunning }
+  /// As long as the big window has nothing to ask or to tell. ClassicView shows its button then.
+  var canShrink: Bool { !isChoosingTemplate && !isAskingToDiscard && state.phase != .failed && state.phase != .idle }
 
   func apply(_ next: WindowState) {
     startedAt = Date().addingTimeInterval(-next.elapsed)
@@ -113,6 +129,10 @@ final class Model: ObservableObject {
       isChoosingTemplate = false
     }
     if isNewPhase { phaseSince = uptime }
+    if next.phase != .idle && listsModes {
+      listsModes = false
+      isChoosingTemplate = false
+    }
     state = next
     if !isRunning { isAskingToDiscard = false }
     if isNewPhase && (next.phase == .processing || next.phase == .failed) { isChoosingTemplate = false }
@@ -166,21 +186,31 @@ final class Model: ObservableObject {
     }
   }
 
+  func openList(ofModes: Bool = false) {
+    listsModes = ofModes && state.phase == .idle
+    isChoosingTemplate = true
+  }
+
   /// Arrow keys in the open list
   func mark(_ step: Int) {
-    guard !state.templates.isEmpty else { return }
-    let current = state.templates.firstIndex { $0.id == markedTemplate ?? state.template } ?? -1
-    let count = state.templates.count
-    markedTemplate = state.templates[((current + step) % count + count) % count].id
+    guard !list.isEmpty else { return }
+    let current = list.firstIndex { $0.id == markedTemplate ?? chosen } ?? -1
+    let count = list.count
+    markedTemplate = list[((current + step) % count + count) % count].id
   }
 
   /// Return, or the number of a line
   func chooseMarked(_ number: Int? = nil) {
-    let template = number.map { $0 < state.templates.count ? state.templates[$0] : nil } ?? state.templates.first { $0.id == markedTemplate }
+    let template = number.map { $0 < list.count ? list[$0] : nil } ?? list.first { $0.id == markedTemplate }
     if let template { choose(template) } else if number == nil { cancel() }
   }
 
   func choose(_ template: Template) {
+    if listsModes {
+      state.mode = template.id
+      isChoosingTemplate = false
+      return send("mode", ["value": template.id])
+    }
     if !state.isListFromRust {
       state.template = template.id
       isChoosingTemplate = false

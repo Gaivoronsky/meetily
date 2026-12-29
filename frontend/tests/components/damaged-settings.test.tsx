@@ -7,7 +7,7 @@ const modules = ['@tauri-apps/api/core', '@tauri-apps/api/event', 'sonner'];
 const originals = await Promise.all(modules.map(async (name) => ({ ...await import(name) })));
 afterAll(() => { modules.forEach((name, index) => mock.module(name, () => originals[index])); });
 
-let damaged: Array<{ file: string; kept_as: string }>;
+let damaged: Array<{ file: string; kept_as: string; is_restored?: boolean }>;
 const events = new Map<string, () => void>();
 const warn = mock((_title: string, _options: { description: React.ReactElement; duration: number }) => {});
 mock.module('@tauri-apps/api/core', () => ({
@@ -60,6 +60,17 @@ test('the message says that the audio of recordings is saved again', async () =>
   damaged = [{ file: 'recording_preferences.json', kept_as: '~/data/recording_preferences.json.damaged' }];
   await open();
   expect(described(0)).toContain('saving of the audio, which is on now');
+});
+
+test('settings that came back in an earlier state are not called defaults', async () => {
+  damaged = [{ file: 'recording-window.json', kept_as: '~/data/recording-window.json.damaged', is_restored: true }];
+  await open();
+  expect(warn.mock.calls[0][0]).toBe('Some settings may be older now');
+  expect(described(0)).toContain('Recording window, as before its last change');
+  damaged = [{ file: 'calendar.json', kept_as: '~/data/calendar.json.damaged', is_restored: false }, ...damaged];
+  await act(async () => { events.get('damaged-settings')!(); });
+  expect(warn.mock.calls[1][0]).toBe('Some settings are back to their defaults');
+  expect(described(1)).not.toContain('as before');
 });
 
 test('a file that is damaged later is told too, and nothing is said without one', async () => {

@@ -37,6 +37,7 @@ enum Message {
     Request(protocol::Asked),
     /// `None` when the window is free again
     Dictation(Option<DictationView>),
+    Offer(DictationOffer),
     /// What was said in the running dictation until now
     DictationText(String),
     /// What the language model has written until now
@@ -57,6 +58,7 @@ pub struct DictationView {
     pub is_done: bool,
     /// See `protocol::View`
     pub offers_models: bool,
+    pub download_mb: Option<u32>,
     pub started: std::time::Instant,
     /// Ends the dictation, and its text is written
     pub shortcut: Option<String>,
@@ -71,13 +73,35 @@ pub struct DictationView {
     pub place: Option<String>,
     pub captured: Vec<protocol::Captured>,
     pub progress: Option<u8>,
+    /// The choice of its mode. `None`: the one of the settings
+    pub live_text: Option<bool>,
+}
+
+/// What the large window offers without a recording, besides one
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DictationOffer {
+    pub modes: Vec<protocol::Template>,
+    pub mode: String,
+    /// Starts a dictation
+    pub shortcut: Option<String>,
 }
 
 static LIVE_TEXT: AtomicBool = AtomicBool::new(false);
+static HIDDEN: AtomicBool = AtomicBool::new(false);
 
 /// The window shows words instead of the wave.
 pub fn wants_live_text() -> bool {
     LIVE_TEXT.load(Ordering::Relaxed)
+}
+
+/// The user wants no window: macOS tells the notices.
+pub fn is_hidden() -> bool {
+    HIDDEN.load(Ordering::Relaxed)
+}
+
+/// Can be told as often as you like.
+pub fn show_offer(offer: DictationOffer) {
+    send(Message::Offer(offer));
 }
 
 pub fn show_dictation_text(text: String) {

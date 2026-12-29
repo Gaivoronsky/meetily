@@ -8,18 +8,33 @@ Choose the window in **Settings > Recording > Recording window**:
 
 | Setting | Meaning |
 | --- | --- |
-| **Style** | **Classic**, a window with the wave of the sound and buttons below it. **Mini**, a pill that grows under the pointer. **None** |
+| **Style** | **Classic**, a window with the wave of the sound and buttons below it. **Mini**, a pill that grows under the pointer. **None**, see [below](#without-a-window) |
 | **Keep on screen** | The pill stays when nothing is recorded. Under the pointer it starts a recording or a [dictation](DICTATION.md), changes the mode of dictation, and opens the large window |
-| **Live text** | The last phrases instead of the wave. A click on the wave or the text switches between them. After a dictation also what [Claude writes](DICTATION.md#what-happens) |
+| **Live text** | The last phrases instead of the wave. A click on the wave or the text switches between them. A mode of dictation can have [its own choice](DICTATION.md#modes). After a dictation also what [Claude writes](DICTATION.md#what-happens) |
 | **Start and stop from any app** | A keyboard shortcut, Option+Shift+R at first |
 
-Drag the window to another place; it is remembered. A window that is dropped over the edge of the screen comes back. The arrows in the corner of the classic window and the context menu of the pill switch between the two styles. The menu also opens the settings, the dictations and the meetings.
+Drag the window to another place; it is remembered. A window that is dropped over the edge of the screen comes back. The arrows in the corner of the classic window and the context menu of the pill switch between the two styles. So does **Command+M** while the pointer is over the classic window; everywhere else these keys belong to the program in front. The menu also opens the settings, the dictations and the meetings.
+
+The large window without a recording offers both: **Dictate** and **Record a meeting**, each with its keys. Below them are the mode of the next dictation and the template of the next summary, and a click on one opens its list. What you start there stays in the large window, but only this time: the style of the settings does not change.
+
+If you minimize the main window during a meeting, with Command+M or its yellow button, the large recording window becomes a pill. This is only for this meeting too. **Expand Window** in the menu of the pill brings the large one back.
 
 An open list, and the large window while nothing is recorded, close with a click somewhere else. A window that records or shows a text stays.
+
+If there is no voice model, the window says so while you dictate, and a button downloads the usual one, with its size on it. If the settings want another kind of model, the button opens them. The pill has this in its menu.
 
 The window also chooses the template of the next summaries. It is the same setting as **Template** in **Settings > Summary**, and it exists on every system. A template that you choose on the page of a meeting is only for that meeting. If the default template is deleted, new summaries use the standard one. [Own templates](MEETINGS.md#templates-of-summaries) are in the list as soon as they are saved.
 
 If the microphone stays silent for 10 seconds, the window says so, for a [dictation](DICTATION.md#microphones) with the microphone of a closed Mac at once, and also if the sound cannot be [saved as usual](MEETINGS.md#folder-of-the-recordings). The wave leaves out the noise of the room: what is not much louder than the quietest moment of the last 3 seconds is drawn as silence. Only the picture changes, not the recording.
+
+### Without a window
+
+With the style **None** nothing appears while you record or dictate. What a dictation has to tell afterwards, for example that the text was only copied, comes as a notification of macOS. A click on it opens the dictations, or the models if there is none. The notification never has the dictated text in it.
+
+- macOS asks whether Meetily may send notifications when you choose **None**, or with the first notice.
+- If you do not allow them, or have switched their banners off, the large window tells the notices as with the other styles, so that you do not miss a text. Meetily cannot see whether a Focus of macOS holds a notification back. So a sound also tells that a text did not get to the cursor, if the sound effects are on.
+- The list of modes and the question before a long dictation is discarded still open the window, because they need an answer.
+- **Keep the window open** in the settings of dictation has no effect.
 
 ### Discard a recording
 
@@ -44,6 +59,7 @@ Superwhisper uses Option+Space. If both programs run, choose different keys.
 | Part | Location |
 | --- | --- |
 | The window, in SwiftUI, linked into the app | [recording-window/](../frontend/src-tauri/recording-window/), compiled by [build/recording_window.rs](../frontend/src-tauri/build/recording_window.rs) |
+| Notifications instead of the window | [Notices.swift](../frontend/src-tauri/recording-window/Notices.swift) |
 | What the window shows, its settings and the levels of the sound | [recording_window/](../frontend/src-tauri/src/recording_window/) |
 | Discarding a recording | `cancel_recording` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs) |
 | Settings | [RecordingWindowSettings.tsx](../frontend/src/components/RecordingWindowSettings.tsx), [SummaryTemplateSettings.tsx](../frontend/src/components/SummaryTemplateSettings.tsx), [RecordingWindowContext.tsx](../frontend/src/contexts/RecordingWindowContext.tsx) |
@@ -61,7 +77,7 @@ Rust follows a recording by the events that the interface uses too, and starts a
 | `recording-storage-problem` | Why the sound is not saved as usual, or null when that is over |
 | `open-settings` | The payload is a section, `"recording"` for the window, `"dictation"` while it shows one, or `"transcription"` if there is no model for it. Without one the general settings open |
 | `open-meetings`, `open-dictations` | Show the list of meetings or dictations |
-| `open-help` | Show the help page, for the menus |
+| `open-help` | Show the help page, for the menus. The payload `"report"` goes to its part for reports |
 
 While the settings wait for new keys, `pause_recording_shortcut` turns the current shortcut off.
 

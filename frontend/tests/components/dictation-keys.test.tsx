@@ -36,6 +36,7 @@ replace(7, {
   SelectItem: ({ value, disabled, children }: { value: string; disabled?: boolean; children: React.ReactNode }) => <option value={value} disabled={disabled}>{children}</option>,
 });
 const { DictationProvider } = await import('../../src/contexts/DictationContext');
+const { RecordingWindowContext } = await import('../../src/contexts/RecordingWindowContext');
 const { DictationSettings } = await import('../../src/components/DictationSettings');
 const { HomeSummary } = await import('../../src/app/_components/HomeSummary');
 
@@ -101,6 +102,38 @@ test('a key that something else needs is named and cannot be chosen', async () =
   expect(line('send-key', 'MetaRight*2')!.disabled).toBe(false);
 });
 
+test('one key can be held to talk and, pressed twice, start a dictation', async () => {
+  stored.settings.push_to_talk = 'MetaRight';
+  await show(<DictationSettings />);
+  const page = () => JSON.stringify(view.toJSON());
+  expect(page()).toContain('A single key that does the same.');
+  await choose('toggle-key', 'MetaRight*2');
+  expect(stored.settings).toMatchObject({ push_to_talk: 'MetaRight', toggle_key: 'MetaRight*2' });
+  expect(page()).toContain('A short tap does nothing.');
+  expect(page()).toContain('Two presses start a dictation without holding a key');
+  expect(text(line('send-key', 'MetaRight*2')!.children)).toContain('already used by dictation');
+  await choose('toggle-key', 'off');
+  expect(stored.settings.toggle_key).toBeNull();
+});
+
+test('a tap cannot start a dictation if the same key is held after two presses', async () => {
+  Object.assign(stored.settings, { push_to_talk: 'Fn*2', toggle_key: 'AltRight' });
+  await show(<DictationSettings />);
+  expect(line('toggle-key', 'Fn')!.disabled).toBe(true);
+  expect(line('toggle-key', 'MetaRight')!.disabled).toBe(false);
+  expect(line('push-to-talk', 'AltRight*2')!.disabled).toBe(true);
+  expect(line('push-to-talk', 'AltRight')!.disabled).toBe(true);
+  expect(line('push-to-talk', 'Fn*2')!.disabled).toBe(false);
+});
+
+test('the key that starts with a tap can also send', async () => {
+  Object.assign(stored.settings, { push_to_talk: 'MetaRight', toggle_key: 'Fn', send_key: 'MetaRight*2' });
+  await show(<DictationSettings />);
+  expect(JSON.stringify(view.toJSON())).not.toContain('a second one may follow');
+  await choose('send-key', 'Fn*2');
+  expect(JSON.stringify(view.toJSON())).toContain('a second one may follow');
+});
+
 test('arrows and numbers are promised only for keys that can be held', async () => {
   const about = 'arrows and numbers choose too';
   stored.settings.change_mode = 'alt+shift+KeyK';
@@ -112,6 +145,32 @@ test('arrows and numbers are promised only for keys that can be held', async () 
   expect(JSON.stringify(view.toJSON())).not.toContain(about);
 });
 
+test('Shift can send only where a text is inserted', async () => {
+  const shift = () => view.root.findByProps({ id: 'shift-sends', role: 'switch' }).props;
+  Object.assign(stored.settings, { auto_paste: true, shift_sends: true });
+  await show(<DictationSettings />);
+  expect(shift()).toMatchObject({ disabled: false, 'aria-checked': true });
+  await act(async () => { view.unmount(); });
+  stored.settings.auto_paste = false;
+  await show(<DictationSettings />);
+  // The choice stays for the time when texts are inserted again
+  expect(shift()).toMatchObject({ disabled: true, 'aria-checked': true });
+  expect(JSON.stringify(view.toJSON())).toContain('Needs “Insert where the cursor is”');
+  await act(async () => { view.unmount(); });
+  stored.modes.modes.push({ ...newMode('mail', 'b'), auto_paste: true });
+  await show(<DictationSettings />);
+  expect(shift().disabled).toBe(false);
+});
+
+test('a choice about links in the settings answers their question too', async () => {
+  await show(<DictationSettings />);
+  const turn = (isOn: boolean) => act(async () => { view.root.findByProps({ id: 'allow-links', role: undefined }).props.onCheckedChange(isOn); });
+  await turn(true);
+  expect(stored.settings).toMatchObject({ allow_links: true, links_asked: true });
+  await turn(false);
+  expect(stored.settings).toMatchObject({ allow_links: false, links_asked: true });
+});
+
 test('Home shows the keys that dictate', async () => {
   expect(await home({ shortcut: 'alt+Space' })).toBe('Dictate Press ⌥ Space');
   expect(await home({ shortcut: 'alt+Space', push_to_talk: 'MetaRight' })).toBe('Dictate Hold right ⌘');
@@ -120,4 +179,17 @@ test('Home shows the keys that dictate', async () => {
   expect(await home({ push_to_talk: 'Fn*2' })).toBe('Dictate Press fn ×2');
   expect(await home({ mouse_button: 'Mouse3' })).toBe('Dictate Press middle button');
   expect(await home({})).toBe('Dictate Choose a shortcut');
+});
+
+test('without a window nothing can stay in it, and the choice is kept for later', async () => {
+  const row = async (style: 'none' | 'mini') => {
+    stored.settings.window_stays = true;
+    await show(<RecordingWindowContext.Provider value={{ settings: { style } } as any}><DictationSettings /></RecordingWindowContext.Provider>);
+    return view.root.findByProps({ id: 'window-stays', role: 'switch' }).props;
+  };
+  expect(await row('mini')).toMatchObject({ disabled: false, 'aria-checked': true });
+  await act(async () => { view.unmount(); });
+  expect(await row('none')).toMatchObject({ disabled: true, 'aria-checked': false });
+  expect(JSON.stringify(view.toJSON())).toContain('Requires the classic or the mini window');
+  expect(stored.settings.window_stays).toBe(true);
 });

@@ -62,7 +62,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(data_dir: &Path) -> anyhow::Result<Self> {
-        settings_files::load(&data_dir.join(FILE))
+        settings_files::load_or_last(&data_dir.join(FILE))
     }
 
     pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
@@ -137,5 +137,8 @@ mod tests {
         settings.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap(), settings);
         assert_eq!(std::fs::read_to_string(dir.path().join(format!("{FILE}.damaged"))).unwrap(), cut);
+        // From now on there is a state to go back to
+        std::fs::write(dir.path().join(FILE), cut).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap(), settings);
     }
 }

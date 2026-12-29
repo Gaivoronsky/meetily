@@ -7,6 +7,7 @@ use crate::claude::access::Access;
 use crate::claude::meetings::{self, Line, Meeting, Period};
 use crate::claude::search::{in_words, search, Query};
 use crate::dictation::cli as dictation;
+use crate::dictation::settings::Links;
 use crate::dictation::text::{one_line, printable};
 use crate::export::file_name;
 use anyhow::{bail, Context, Result};
@@ -30,7 +31,7 @@ Usage: meetily <command>
   read <number or id> [--json] The text of a dictation. 1 is the last one
   last                         Only the text of the last dictation
   stats                        Words and speed
-  modes                        The modes. The active one has a star
+  modes [--json]               The modes. The active one has a star
   words                        The vocabulary
   words add <word> [text]      Add a spelling, or what is written instead of a word
   words remove <word>
@@ -45,10 +46,12 @@ Usage: meetily <command>
   doctor                       Where the data is, and what is switched on
   mcp                          The server for Claude and other agents. It obeys Settings > Claude
 
-These need “Let links control dictation” in the settings:
+These need “Let links control dictation” in the settings. The first one asks for it in the app:
   record                       Start a dictation, or end it
   start, stop                  Only start, only end
-  mode <name>                  Make a mode active";
+  mode <name>                  Make a mode active. The beginning of its name is enough
+  again <number or id> [mode]  Write the sound of a dictation once more, in the active mode or in this one.
+                               The new text replaces the old one";
 
 pub fn run(args: &[String]) -> Result<()> {
     let (flags, words): (Vec<&str>, Vec<&str>) = args.iter().map(String::as_str).partition(|word| *word == "--json");
@@ -66,6 +69,7 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         ["last"] => println!("{}", runtime.block_on(dictation::list(&app.data_dir, "", 1))?.first().context("There are no dictations")?.text()),
         ["stats"] => println!("{}", runtime.block_on(dictation::stats(&app.data_dir))?),
+        ["modes"] if is_json => println!("{}", serde_json::to_string_pretty(&modes_as_json(&dictation::modes(&app.data_dir)?))?),
         ["modes"] => dictation::modes(&app.data_dir)?.iter().for_each(|(_, name, is_active)| println!("{} {name}", if *is_active { "*" } else { " " })),
         ["words"] => dictation::words(&app.data_dir)?.iter().for_each(|line| println!("{line}")),
         ["words", "add", word] => drop(dictation::add_word(&app.data_dir, word, None)?),
@@ -83,20 +87,46 @@ pub fn run(args: &[String]) -> Result<()> {
         ["doctor"] => print!("{}", runtime.block_on(doctor(&app.data_dir, crate::agents::commands::states(&app.data_dir)))),
         ["mcp"] => crate::claude::serve(&app.data_dir)?,
         ["settings"] => app.open("meetily://settings".as_ref())?,
-        ["record"] => app.open("meetily://record".as_ref())?,
-        ["start"] => app.open("meetily://record/start".as_ref())?,
-        ["stop"] => app.open("meetily://record/stop".as_ref())?,
+        ["record"] => app.control("meetily://record", "")?,
+        ["start"] => app.control("meetily://record/start", "")?,
+        ["stop"] => app.control("meetily://record/stop", "")?,
         ["mode", name @ ..] if !name.is_empty() => {
-            let name = name.join(" ").to_lowercase();
+            let (id, name) = find_mode(&dictation::modes(&app.data_dir)?, &name.join(" "))?;
+            app.control(tauri::Url::parse_with_params("meetily://mode", [("key", id)])?.as_str(), &name)?;
+        }
+        ["again", which, mode @ ..] => {
+            let id = runtime.block_on(dictation::with_sound(&app.data_dir, which))?;
             let modes = dictation::modes(&app.data_dir)?;
-            let (id, ..) = modes.iter().find(|(id, mode, _)| *id == name || mode.to_lowercase() == name).context("There is no such mode")?;
-            let link = tauri::Url::parse_with_params("meetily://mode", [("key", id)])?;
-            app.open(link.as_str().as_ref())?;
+            let active = || modes.iter().find(|(.., is_active)| *is_active).map(|(id, name, _)| (id.clone(), name.clone())).context("There is no mode");
+            // A launcher passes an empty word if nothing was typed
+            let wanted = mode.join(" ");
+            let (mode, name) = if wanted.trim().is_empty() { active()? } else { find_mode(&modes, &wanted)? };
+            let link = tauri::Url::parse_with_params("meetily://again", [("id", id), ("mode", mode)])?;
+            app.control(link.as_str(), &format!("It is written again in the mode “{name}”. The new text will replace the old one."))?;
         }
         ["transcribe", file] => println!("{}", transcribe(&app, file, &runtime)?),
         _ => bail!("Unknown command. See: meetily help"),
     }
     Ok(())
+}
+
+fn modes_as_json(modes: &[(String, String, bool)]) -> Vec<serde_json::Value> {
+    modes.iter().map(|(id, name, is_active)| json!({ "id": id, "name": name, "active": is_active })).collect()
+}
+
+/// By its ID, its name, or the beginning of the name if no other mode begins like that
+fn find_mode(modes: &[(String, String, bool)], wanted: &str) -> Result<(String, String)> {
+    let wanted = wanted.trim().to_lowercase();
+    let is_exact = |(id, name, _): &&(String, String, bool)| *id == wanted || name.to_lowercase() == wanted;
+    let found: Vec<_> = match modes.iter().find(is_exact) {
+        Some(mode) => vec![mode],
+        None => modes.iter().filter(|(_, name, _)| !wanted.is_empty() && name.to_lowercase().starts_with(&wanted)).collect(),
+    };
+    match found.as_slice() {
+        [(id, name, _)] => Ok((id.clone(), name.clone())),
+        [] => bail!("There is no such mode. See: meetily modes"),
+        several => bail!("Several modes begin like that: {}", printable(&several.iter().map(|(_, name, _)| name.as_str()).collect::<Vec<_>>().join(", "))),
+    }
 }
 
 fn print(found: Vec<dictation::Line>, is_json: bool) -> Result<()> {
@@ -251,7 +281,11 @@ async fn doctor(data_dir: &Path, agents: Vec<(&'static str, String)>) -> String 
         ("Voice model", model),
         ("Mode", or_error(dictation::modes(data_dir).map(|modes| modes.into_iter().find(|(.., is_active)| *is_active).map_or(String::new(), |(_, name, _)| name)))),
         ("Vocabulary", or_error(dictation::words(data_dir).map(|words| many(words.len() as i64, "word")))),
-        ("Links", or_error(dictation::allows_links(data_dir).map(|is_allowed| if is_allowed { "may control dictation" } else { "may not control dictation" }.into()))),
+        ("Links", or_error(dictation::links(data_dir).map(|links| match links {
+            Links::Allowed => "may control dictation",
+            Links::NotAsked => "ask before they control dictation",
+            Links::Refused => "may not control dictation",
+        }.into()))),
         ("Script", dictation::script(data_dir)),
         ("Claude", if allowed.is_empty() { "may use nothing".into() } else { format!("may use {}", allowed.join(", ")) }),
     ];
@@ -294,6 +328,21 @@ impl App {
         let id = identifier(&about).context("The app does not say its name")?;
         let data_dir = dirs::data_dir().context("There is no home folder")?.join(&id);
         Ok(Self { id, data_dir })
+    }
+
+    /// What controls dictation. The app does not say that it follows no links, because a page could make it say so.
+    /// `done` is told if it does.
+    fn control(&self, link: &str, done: &str) -> Result<()> {
+        let links = dictation::links(&self.data_dir)?;
+        if links == Links::Refused {
+            bail!("Links may not control dictation. Switch it on in Meetily: Settings > Dictation");
+        }
+        self.open(link.as_ref())?;
+        let told = if links == Links::NotAsked { "Links may not control dictation yet. Meetily asks for it in its window." } else { done };
+        if !told.is_empty() {
+            println!("{}", printable(told));
+        }
+        Ok(())
     }
 
     /// In the background: the program in front keeps its cursor
@@ -365,6 +414,17 @@ mod tests {
         assert_eq!([0, 1, 2].map(|number| many(number, "word")), ["0 words", "1 word", "2 words"]);
     }
 
+    #[test]
+    fn a_mode_is_found_by_the_beginning_of_its_name() {
+        let modes = [("1", "Mail"), ("2", "Mail to clients"), ("3", "Message"), ("4", "Заметка")].map(|(id, name)| (id.to_string(), name.to_string(), id == "3"));
+        let id = |wanted: &str| find_mode(&modes, wanted).map(|(id, _)| id).map_err(|e| e.to_string());
+        // The whole name goes first, although another one begins with it
+        assert_eq!([id("mail"), id("MAIL T"), id("me"), id("зам"), id("3")].map(Result::unwrap), ["1", "2", "3", "4", "3"]);
+        assert_eq!(id("m").unwrap_err(), "Several modes begin like that: Mail, Mail to clients, Message");
+        assert!(id("clients").unwrap_err().contains("no such mode") && id(" ").is_err());
+        assert_eq!(modes_as_json(&modes)[2], json!({ "id": "3", "name": "Message", "active": true }));
+    }
+
     #[tokio::test]
     async fn a_meeting_is_found_by_its_place_and_its_id() {
         let dir = meetings::tests::sample().await;
@@ -430,6 +490,7 @@ mod tests {
         dictation::add_word(dir.path(), "my address", Some("Example Street 1".into())).unwrap();
         let report = doctor(dir.path(), vec![("Codex", "is not connected".into())]).await;
         assert!(report.contains("Script       none\n"), "{report}");
+        assert!(report.contains("Links        ask before they control dictation\n"), "{report}");
         assert!(report.contains("2 meetings, 3 dictations") && report.contains("1 word\n") && report.contains("may use nothing") && report.contains("Codex        is not connected\n"), "{report}");
         assert!(!report.contains("Example Street") && !report.contains("Monday"), "{report}");
         std::fs::write(dir.path().join("dictation-vocabulary.json"), "{").unwrap();

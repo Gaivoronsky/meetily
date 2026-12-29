@@ -59,6 +59,11 @@ impl Model {
         self.model().starts_with("whisper")
     }
 
+    /// Whether it costs more to tell it words that may occur
+    pub fn charges_for_words(&self) -> bool {
+        self.provider() == "elevenLabs"
+    }
+
     /// Whether it tells when the words were said
     pub fn tells_times(&self) -> bool {
         self.provider() != "openai"
@@ -241,10 +246,12 @@ fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>
             query.extend(words.into_iter().map(|word| ("keyterm", word)));
             client.post(address).header("Authorization", format!("Token {key}")).header("Content-Type", "audio/wav").query(&query).body(wav)
         }
-        // https://elevenlabs.io/docs/api-reference/speech-to-text/convert. Without the words, which cost extra there.
+        // https://elevenlabs.io/docs/api-reference/speech-to-text/convert. If there are words, all of it costs 20% more.
         "elevenLabs" => {
             let form = Form::new().text("model_id", model.model()).text("tag_audio_events", "false").part("file", file());
             let form = language.into_iter().fold(form, |form, language| form.text("language_code", language));
+            let words = words.into_iter().filter(|word| word.split_whitespace().count() <= 5);
+            let form = words.fold(form, |form, word| form.text("keyterms", word));
             client.post(address).header("xi-api-key", key).multipart(form)
         }
         // https://developers.openai.com/api/docs/guides/speech-to-text
@@ -391,7 +398,8 @@ mod tests {
         let text = r#"{"text":"Hello."}"#;
         let (answer, asked) = ask("elevenLabs/scribe_v3", vec![(200, text)], Some("ru")).await;
         assert_eq!(answer.unwrap(), "Hello.");
-        assert!(asked[0].contains("xi-api-key: secret") && asked[0].contains("name=\"language_code\"\r\n\r\nru\r\n") && !asked[0].contains("Priya"));
+        assert!(asked[0].contains("xi-api-key: secret") && asked[0].contains("name=\"language_code\"\r\n\r\nru\r\n"));
+        assert!(asked[0].contains("name=\"keyterms\"\r\n\r\nPriya\r\n") && asked[0].contains("name=\"keyterms\"\r\n\r\nSão Paulo\r\n"));
 
         let (_, asked) = ask("openai/gpt-transcribe", vec![(200, text)], Some("en")).await;
         for part in ["authorization: Bearer secret", "name=\"languages[]\"\r\n\r\nen", "name=\"keywords[]\"\r\n\r\nPriya", "filename=\"dictation.wav\"\r\ncontent-type: audio/wav"] {

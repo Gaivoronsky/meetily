@@ -7,7 +7,7 @@
 
 use super::capture::{Listener, SAMPLE_RATE};
 use super::modes::Mode;
-use super::speech::{self, Heard, Piece, Told, LEAD, LEAD_SECONDS, LONGEST_PIECE, LONG_PAUSE_MS, SILENCE};
+use super::speech::{self, Care, Heard, Piece, Told, LEAD, LEAD_SECONDS, LONGEST_PIECE, LONG_PAUSE_MS, SILENCE};
 use crate::audio::audio_processing::resample;
 use crate::audio::vad::ContinuousVadProcessor;
 use std::sync::{Arc, Weak};
@@ -41,8 +41,8 @@ pub type Shared = Arc<Mutex<Option<Ahead>>>;
 
 impl Ahead {
     /// `earlier`: from the microphones before, at `SAMPLE_RATE`
-    pub fn new(rate: u32, earlier: Vec<f32>) -> Self {
-        Self { open: Open::new(rate, earlier), texts: Vec::new(), told: None, work: Duration::ZERO }
+    pub fn new(rate: u32, earlier: Vec<f32>, care: Care) -> Self {
+        Self { open: Open::new(rate, earlier, care), texts: Vec::new(), told: None, work: Duration::ZERO }
     }
 
     /// Returns false if this was written in another way than the texts before.
@@ -62,6 +62,11 @@ impl Ahead {
     /// Whether a part of the dictation is done. Before that there is nothing to win.
     pub fn is_begun(&self) -> bool {
         self.open.before > 0
+    }
+
+    /// What was done with the sound of the texts. The rest has to be treated in the same way.
+    pub fn care(&self) -> Care {
+        self.open.care
     }
 
     pub fn has_texts(&self) -> bool {
@@ -100,8 +105,8 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn new(listener: Listener, earlier: Vec<f32>) -> (Self, Shared) {
-        let ahead = Arc::new(Mutex::new(Some(Ahead::new(listener.rate(), earlier))));
+    pub fn new(listener: Listener, earlier: Vec<f32>, care: Care) -> (Self, Shared) {
+        let ahead = Arc::new(Mutex::new(Some(Ahead::new(listener.rate(), earlier, care))));
         (Self { listener, ahead: Arc::downgrade(&ahead) }, ahead)
     }
 
@@ -156,14 +161,15 @@ struct Open {
     speech: Speech,
     /// The same with a border at every real pause
     sentences: Speech,
+    care: Care,
 }
 
 impl Open {
-    fn new(rate: u32, earlier: Vec<f32>) -> Self {
+    fn new(rate: u32, earlier: Vec<f32>, care: Care) -> Self {
         let fresh = Fresh { rate: rate as usize, samples: Vec::new(), known: 0 };
         let (speech, sentences) = (Speech::new(LONG_PAUSE_MS), Speech::new(PAUSE_MS));
         let peaks = speech::peaks(&earlier, SAMPLE_RATE);
-        Self { earlier, fresh, sound: Vec::new(), before: 0, is_speech_before: false, peaks, speech, sentences }
+        Self { earlier, fresh, sound: Vec::new(), before: 0, is_speech_before: false, peaks, speech, sentences, care }
     }
 
     fn add(&mut self, samples: &[f32]) {
@@ -189,7 +195,8 @@ impl Open {
         for border in borders(&sound, &self.sentences.after(self.before)).into_iter().rev().take_while(|border| *border >= SHORTEST_PIECE) {
             let part = &sound[..border];
             let speech = speech.iter().copied().filter(|(begin, _)| *begin < seconds(border)).collect();
-            let pieces = speech::cut(part, &speech::with_short_words(part, speech, self.is_speech_before, true), LONGEST_PIECE);
+            let speech = speech::with_short_words(part, speech, self.is_speech_before, true);
+            let pieces = speech::cut(part, &self.sound[..border], &speech, LONGEST_PIECE, self.care);
             if pieces.last().is_some_and(|last| last.samples.len() < SHORTEST_PIECE) {
                 continue;
             }
@@ -209,7 +216,7 @@ impl Open {
         self.speech.finish()?;
         let sound = after(self.before);
         let speech = speech::with_short_words(&sound, self.speech.after(self.before), self.is_speech_before, false);
-        let pieces = speech::cut(&sound, &speech, LONGEST_PIECE);
+        let pieces = speech::cut(&sound, samples.get(self.before..).unwrap_or_default(), &speech, LONGEST_PIECE, self.care);
         Ok(pieces.into_iter().map(|piece| piece.later(seconds(self.before))).collect())
     }
 }
@@ -378,7 +385,11 @@ mod tests {
 
     /// The same, but the first samples have come from another microphone
     fn after_another_microphone(sound: &[f32], earlier: usize) -> (Vec<Piece>, Vec<usize>, Vec<Piece>) {
-        let mut open = Open::new(SAMPLE_RATE, sound[..earlier].to_vec());
+        with_care(sound, earlier, Care::default())
+    }
+
+    fn with_care(sound: &[f32], earlier: usize, care: Care) -> (Vec<Piece>, Vec<usize>, Vec<Piece>) {
+        let mut open = Open::new(SAMPLE_RATE, sound[..earlier].to_vec(), care);
         let (mut closed, mut borders) = (Vec::new(), Vec::new());
         for fresh in sound[earlier..].chunks(RATE / 2) {
             open.add(fresh);
@@ -391,7 +402,7 @@ mod tests {
     }
 
     fn whole(sound: &[f32]) -> Vec<Piece> {
-        speech::pieces(&speech::louder(sound.to_vec()), LONGEST_PIECE).unwrap()
+        speech::pieces(sound, LONGEST_PIECE, Care::default()).unwrap()
     }
 
     /// The same numbers every time, from 0 to `most`
@@ -486,6 +497,20 @@ mod tests {
     }
 
     #[test]
+    fn the_sound_as_it_is_loses_nothing_in_parts() {
+        let (mut sound, said) = speech(&[(20, 4.0); 6]);
+        sound.iter_mut().for_each(|sample| *sample *= 0.1);
+        let care = Care { shortens_pauses: false, evens_loudness: false };
+        let (closed, borders, rest) = with_care(&sound, 0, care);
+        assert!(borders.len() >= 2, "{borders:?}");
+        // Together they are the whole sound, with all pauses
+        let joined: Vec<f32> = closed.iter().chain(&rest).flat_map(|piece| piece.samples.clone()).collect();
+        assert!(joined == sound, "{} of {}", joined.len(), sound.len());
+        let (closed, _, rest) = with_care(&sound, 0, Care { evens_loudness: true, ..care });
+        assert_eq!([hear(&closed), hear(&rest)].concat(), said);
+    }
+
+    #[test]
     fn a_quiet_end_stays_quiet() {
         // Only the noise of the microphone is left. Alone it would be made as loud as speech.
         let (mut sound, said) = speech(&[(30, 1.2), (30, 1.2), (30, 1.2)]);
@@ -518,7 +543,7 @@ mod tests {
     #[test]
     fn parts_of_different_models_are_not_joined() {
         let told = |model: &str| Told::new(model, Some("en"), None);
-        let mut ahead = Ahead::new(SAMPLE_RATE, Vec::new());
+        let mut ahead = Ahead::new(SAMPLE_RATE, Vec::new(), Care::default());
         assert!(!ahead.is_begun() && !ahead.has_texts() && ahead.fits(&told("Whisper small")));
         assert!(ahead.add(vec![("One.".into(), vec![(0.0, 1.0)])], told("Whisper small"), Duration::from_secs(1)));
         assert!(ahead.add(vec![("Two.".into(), vec![(2.0, 3.0)])], told("Whisper small"), Duration::from_secs(2)));

@@ -371,6 +371,9 @@ export default function PageContent({
         transcript={
           <TranscriptPanel
             meetingId={meeting.id}
+            title={meetingData.meetingTitle}
+            folderPath={meeting.folder_path}
+            isShort={isShort}
             segments={segments}
             speakers={speakers}
             onRenameSpeaker={rename}

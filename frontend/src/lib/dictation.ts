@@ -28,6 +28,10 @@ export interface DictationMode {
   language: string | null;
   /** "deepgram/nova-3" or "localWhisper/small" for example. Null: the model of the transcription settings, on this Mac */
   voice_model: string | null;
+  /** Send the vocabulary also to a company that charges extra for it */
+  paid_words: boolean;
+  /** Words in the window while the user speaks. Null: as in the settings of the window */
+  live_text: boolean | null;
   /** A model of Claude Code, SUMMARY_MODEL, or a provider of the summary settings and its model: "ollama/gemma3:4b" */
   language_model: string;
   /** Bundle identifiers */
@@ -61,8 +65,10 @@ export interface DictationModes { active: string; modes: DictationMode[] }
 
 export interface DictationSettings {
   shortcut: string | null;
-  /** One more key for the same, that works alone. See lib/shortcut.ts */
+  /** One more key for the same, that works alone. See lib/shortcut.ts. With a toggle_key it only talks while it is held */
   push_to_talk: string | null;
+  /** A key that only starts and stops. It can be that of push_to_talk, pressed twice */
+  toggle_key: string | null;
   /** And a button of the mouse */
   mouse_button: string | null;
   change_mode: string | null;
@@ -72,7 +78,7 @@ export interface DictationSettings {
   cancel: string | null;
   /** Ends a dictation, inserts the text and presses Return */
   send: string | null;
-  /** One more key for the same, as push_to_talk. If it is the same key, one press ends the dictation and two also send it */
+  /** One more key for the same, as toggle_key or push_to_talk. If it is the same key, one press ends the dictation and two also send it */
   send_key: string | null;
   /** The same if Shift is held when the text is inserted */
   shift_sends: boolean;
@@ -90,13 +96,21 @@ export interface DictationSettings {
   draws: boolean;
   /** Links such as meetily://record may start and stop dictations */
   allow_links: boolean;
+  /** The user has answered whether they may, so no link asks again */
+  links_asked: boolean;
   keep_days: number | null;
   /** How long the model on this Mac stays in the memory after its last use */
   keep_model_seconds: number;
   raises_microphone: boolean;
+  /** A voice model does not get pauses of more than 2 seconds */
+  shortens_pauses: boolean;
+  /** Quiet speech gets louder before a voice model hears it */
+  evens_loudness: boolean;
   /** Names. The first one that is there is used, if none is chosen for recordings. For meetings too */
   starred_microphones: string[];
   hidden_microphones: string[];
+  /** The voice and language models that come first in the lists of a mode, with the IDs that the mode has */
+  starred_models: string[];
   /** A click on the icon in the menu bar dictates, the right button opens the menu */
   menu_bar_dictates: boolean;
   shows_in_dock: boolean;
@@ -109,9 +123,12 @@ export interface DictationKeys {
 }
 
 /** What the user presses to dictate, or null if there is nothing. An own choice goes first, if macOS lets Meetily hear it. */
-export function dictationKeys({ settings, trusted }: { settings: Pick<DictationSettings, 'shortcut' | 'push_to_talk' | 'mouse_button'>; trusted: boolean }): DictationKeys | null {
-  const shortcut = (trusted && settings.push_to_talk) || settings.shortcut || settings.push_to_talk || settings.mouse_button;
-  return shortcut ? { shortcut, isHeld: SINGLE_KEYS.includes(shortcut) } : null;
+export function dictationKeys({ settings, trusted }: { settings: Pick<DictationSettings, 'shortcut' | 'push_to_talk' | 'toggle_key' | 'mouse_button'>; trusted: boolean }): DictationKeys | null {
+  const { push_to_talk: held, toggle_key: toggle } = settings;
+  // To press a key twice and hold it is hard to explain
+  const extra = toggle && (!held || isTwice(held)) ? toggle : held;
+  const shortcut = (trusted && extra) || settings.shortcut || extra || settings.mouse_button;
+  return shortcut ? { shortcut, isHeld: shortcut === held && SINGLE_KEYS.includes(shortcut) } : null;
 }
 
 /** "hold Right Command and speak. Let go to insert the text." */
@@ -218,11 +235,17 @@ export const segmentAt = (segments: Array<Pick<DictationSegment, 'start'>>, seco
 export const PRESETS: Array<{ id: Preset; name: string; description: string }> = [
   { id: 'message', name: 'Message', description: 'Removes filler words and false starts, and corrects as much as you choose.' },
   { id: 'voice_to_text', name: 'Voice to text', description: 'Writes what you say, without a language model.' },
-  { id: 'mail', name: 'Mail', description: 'Puts greeting, paragraphs and closing on their own lines.' },
+  { id: 'mail', name: 'Mail', description: 'Corrects the grammar, and puts greeting, paragraphs and closing on their own lines.' },
   { id: 'note', name: 'Note', description: 'Makes short paragraphs, and a list where you count things up. A longer note gets its main points as a list, and the tasks at the end.' },
   { id: 'super', name: 'Super', description: 'Fits the text to the program, and changes selected text as you say. It sees the program, selected and copied text, which are also kept in the history.' },
   { id: 'custom', name: 'Custom', description: 'Follows your own instructions. They can also translate, shorten or answer what you say.' },
 ];
+
+/** The models with a star in the order of their stars, and then the others as they were */
+export function starredFirst<T>(models: T[], starred: string[] = [], idOf: (model: T) => string): T[] {
+  const place = (model: T) => (starred.includes(idOf(model)) ? starred.indexOf(idOf(model)) : starred.length);
+  return [...models].sort((one, other) => place(one) - place(other));
+}
 
 /** As in the transcription settings */
 const LOCAL_ENGINES: Record<string, string> = { localWhisper: 'Whisper', parakeet: 'Parakeet', tinyasr: 'TinyASR' };
@@ -236,6 +259,9 @@ export function localModelName(mode: Pick<DictationMode, 'voice_model'>): string
   const own = localModel(mode);
   return own && `${LOCAL_ENGINES[own.provider]} ${getModelDisplayName(own.model)}`;
 }
+
+/** Whether its company wants 20% more for a dictation with the vocabulary. As in src-tauri/src/dictation/cloud.rs */
+export const chargesForWords = (mode: Pick<DictationMode, 'voice_model'>) => mode.voice_model?.startsWith('elevenLabs/') ?? false;
 
 const VOICE_COMPANIES: Record<string, string> = { deepgram: 'Deepgram', elevenLabs: 'ElevenLabs', openai: 'OpenAI', groq: 'Groq' };
 /** The company that gets the sound, or null if it stays on this Mac */
@@ -271,9 +297,10 @@ export function withPreset(mode: DictationMode, preset: Preset): DictationMode {
 
 export function newMode(preset: Preset, id: string = crypto.randomUUID()): DictationMode {
   return withPreset({
-    id, name: presetName(preset), preset, instructions: '', tone: 'neutral', polish: 'standard', always_greets: false, closing_name: '',
+    // Only mails greet. A mode of an earlier version that becomes one keeps its own choice.
+    id, name: presetName(preset), preset, instructions: '', tone: 'neutral', polish: 'standard', always_greets: true, closing_name: '',
     context: NO_CONTEXT, language: null, language_model: 'haiku',
-    voice_model: null, speakers: false, system_sound: false, icon: null, categories: [], apps: [], sites: [], shortcut: null, other_sound: null, auto_paste: null, fit_capital: true,
+    voice_model: null, paid_words: false, live_text: null, speakers: false, system_sound: false, icon: null, categories: [], apps: [], sites: [], shortcut: null, other_sound: null, auto_paste: null, fit_capital: true,
   }, preset);
 }
 

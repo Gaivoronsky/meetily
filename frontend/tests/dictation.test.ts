@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { addEntries, dictationKeys, howToDictate, newMode, readVocabularyCsv, replaceEntry, replaceMode, segmentAt, siteHost, speakersIn, timeAgo, withPreset, localModel, localModelName, voiceCompany } from '../src/lib/dictation';
+import { addEntries, dictationKeys, howToDictate, newMode, PRESETS, readVocabularyCsv, replaceEntry, replaceMode, segmentAt, siteHost, speakersIn, starredFirst, timeAgo, withPreset, localModel, localModelName, voiceCompany } from '../src/lib/dictation';
 import { LANGUAGES, withSpellings } from '../src/lib/languages';
 
 test('addresses become hosts', () => {
@@ -7,6 +7,13 @@ test('addresses become hosts', () => {
   expect(siteHost('www.example.com')).toBe('example.com');
   expect(siteHost('пример.рф')).toBe('xn--e1afmkfd.xn--p1ai');
   for (const text of ['', 'Mail', 'visual studio code', 'https://']) expect(siteHost(text)).toBeNull();
+});
+
+test('stars change the order, and only of the models with one', () => {
+  const order = (starred?: string[]) => starredFirst(['a', 'b', 'c', 'd'], starred, (id) => id).join('');
+  expect(order(['d', 'gone', 'b'])).toBe('dbac');
+  expect(order([])).toBe('abcd');
+  expect(order(undefined)).toBe('abcd');
 });
 
 test('a model on this Mac is no company', () => {
@@ -20,13 +27,17 @@ test('a model on this Mac is no company', () => {
 
 test('a sentence tells how to dictate with the keys that work', () => {
   const how = (settings: object, trusted = true) => {
-    const keys = dictationKeys({ settings: { shortcut: null, push_to_talk: null, mouse_button: null, ...settings }, trusted });
+    const keys = dictationKeys({ settings: { shortcut: null, push_to_talk: null, toggle_key: null, mouse_button: null, ...settings }, trusted });
     return keys && howToDictate(keys);
   };
   expect(how({ shortcut: 'alt+Space' })).toBe('press Option+Space and speak. Press it again to insert the text.');
   expect(how({ shortcut: 'alt+Space', push_to_talk: 'MetaRight' })).toBe('hold Right Command and speak. Let go to insert the text.');
   expect(how({ shortcut: 'alt+Space', push_to_talk: 'MetaRight' }, false)).toContain('press Option+Space');
   expect(how({ push_to_talk: 'AltLeft*2' })).toBe('press Left Option twice and speak. Press it twice again to insert the text.');
+  // With a key of its own for that, the other one only talks while it is held
+  expect(how({ push_to_talk: 'MetaRight', toggle_key: 'Fn' })).toContain('hold Right Command and speak');
+  expect(how({ shortcut: 'alt+Space', toggle_key: 'Fn' })).toBe('press Fn and speak. Press it again to insert the text.');
+  expect(how({ push_to_talk: 'AltLeft*2', toggle_key: 'Fn' })).toContain('press Fn and speak');
   expect(how({ mouse_button: 'Mouse3' })).toContain('press the middle mouse button and speak');
   expect(how({})).toBeNull();
 });
@@ -43,6 +54,18 @@ test('only Super and Custom see more than the dictated words', () => {
 test('the name follows the preset until the user has chosen one', () => {
   expect(withPreset(newMode('message', 'id'), 'mail').name).toBe('Mail');
   expect(withPreset({ ...newMode('message', 'id'), name: 'Work' }, 'mail').name).toBe('Work');
+});
+
+test('a new mail greets, and a mode that is there keeps its choice', () => {
+  expect(newMode('mail', 'id').always_greets).toBe(true);
+  expect(withPreset(newMode('message', 'id'), 'mail').always_greets).toBe(true);
+  const older = { ...newMode('mail', 'id'), always_greets: false };
+  expect(withPreset(older, 'mail').always_greets).toBe(false);
+  expect(replaceMode([older], { ...older, name: 'Work' })[0].always_greets).toBe(false);
+});
+
+test('what costs something is off in a new mode', () => {
+  for (const { id } of PRESETS) expect(newMode(id, 'id')).toMatchObject({ paid_words: false, live_text: null, system_sound: false, voice_model: null });
 });
 
 test('a CSV file is read', () => {

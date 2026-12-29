@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -6,11 +6,16 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SettingsError, SettingsRow } from '@/components/ui/settings-group';
 import { useConfig } from '@/contexts/ConfigContext';
+import { DictationContext } from '@/contexts/DictationContext';
 import { useTranscriptionModels } from '@/hooks/useTranscriptionModels';
 import { keysPlace, keysProblem, type ApiKeysStatus } from '@/lib/apiKeys';
-import { localModelName, voiceCompany } from '@/lib/dictation';
+import { localModelName, starredFirst, voiceCompany } from '@/lib/dictation';
+import { isEnglishOnly } from '@/lib/parakeet';
 
-interface VoiceModels {
+/** In a list the languages matter: somebody who speaks another one would get nonsense */
+const nameOfOwn = (id: string) => `${localModelName({ voice_model: id })}${isEnglishOnly(id.slice(id.indexOf('/') + 1)) ? ' (English only)' : ''}`;
+
+export interface VoiceModels {
   models: Array<{ id: string; company: string; name: string }>;
   /** The companies whose key is stored, as the first part of the ID */
   with_key: string[];
@@ -57,6 +62,10 @@ export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
   const company = voiceCompany({ voice_model: value });
   const ownName = localModelName({ voice_model: value });
   const own = availableModels.map(({ provider, name }) => `${provider === 'whisper' ? 'localWhisper' : provider}/${name}`);
+  const starredIds = useContext(DictationContext)?.overview?.settings.starred_models ?? [];
+  const all = [...own.map((id) => ({ id, name: nameOfOwn(id) })), ...(known?.models ?? []).map(({ id, company, name }) => ({ id, name: `${company} ${name}` }))];
+  const starred = starredFirst(all.filter(({ id }) => starredIds.includes(id)), starredIds, ({ id }) => id);
+  const others = (ids: string[]) => ids.filter((id) => !starredIds.includes(id));
   const isGone = ownName !== null && isLocalKnown && !own.includes(value!);
   const provider = value?.split('/')[0] ?? '';
   const hasKey = known === null || known.with_key.includes(provider);
@@ -90,17 +99,23 @@ export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
           <SelectTrigger id="mode-voice" className="w-56"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="local">As in the settings</SelectItem>
-            {(own.length > 0 || ownName) && (
+            {starred.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>With a star</SelectLabel>
+                {starred.map(({ id, name }) => <SelectItem key={id} value={id}>{name}</SelectItem>)}
+              </SelectGroup>
+            )}
+            {(others(own).length > 0 || ownName) && (
               <SelectGroup>
                 <SelectLabel>On this Mac</SelectLabel>
                 {ownName && !own.includes(value!) && <SelectItem value={value!}>{ownName}</SelectItem>}
-                {own.map((id) => <SelectItem key={id} value={id}>{localModelName({ voice_model: id })}</SelectItem>)}
+                {others(own).map((id) => <SelectItem key={id} value={id}>{nameOfOwn(id)}</SelectItem>)}
               </SelectGroup>
             )}
             <SelectGroup>
               <SelectLabel>With your own key</SelectLabel>
               {company && !known?.models.some(({ id }) => id === value) && <SelectItem value={value!}>{company} {value!.split('/')[1]}</SelectItem>}
-              {known?.models.map((model) => <SelectItem key={model.id} value={model.id}>{model.company} {model.name}</SelectItem>)}
+              {known?.models.filter(({ id }) => others([id]).length > 0).map((model) => <SelectItem key={model.id} value={model.id}>{model.company} {model.name}</SelectItem>)}
             </SelectGroup>
           </SelectContent>
         </Select>

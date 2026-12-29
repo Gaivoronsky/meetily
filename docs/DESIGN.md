@@ -47,7 +47,7 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [Tabs](../frontend/src/components/ui/tabs.tsx) | A segmented control: two to four short choices. The background of the chosen one slides to the next |
 | [Select](../frontend/src/components/ui/select.tsx), [Switch](../frontend/src/components/ui/switch.tsx), [Input](../frontend/src/components/ui/input.tsx), [Textarea](../frontend/src/components/ui/textarea.tsx) | Controls, 28 px high |
 | [Dialog](../frontend/src/components/ui/dialog.tsx), [ConfirmationModal](../frontend/src/components/ConfirmationModel/confirmation-modal.tsx) | Instead of `alert`, `confirm` and hand-made overlays |
-| [ModelList, ModelRow](../frontend/src/components/ModelList.tsx) | Models to download, choose and delete, with speed and accuracy |
+| [ModelList, ModelRow, ModelStar](../frontend/src/components/ModelList.tsx) | Models to download, choose and delete, with speed and accuracy. The star puts one first in the lists of the modes. All lists together are in [ModelLibrary](../frontend/src/components/ModelLibrary.tsx) |
 | [ShortcutRow](../frontend/src/components/Settings/ShortcutRow.tsx) | A settings row with a field that takes a keyboard shortcut and shows it as keycaps |
 | [SearchSelect](../frontend/src/components/SearchSelect.tsx), [ApiKeyInput](../frontend/src/components/ApiKeyInput.tsx) | A select with search for long lists, a field for a secret |
 | [JobProgress, JobError](../frontend/src/components/shared/JobState.tsx) | A long job inside a dialog |

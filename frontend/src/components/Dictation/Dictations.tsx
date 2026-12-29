@@ -10,7 +10,9 @@ import { useDictation } from '@/contexts/DictationContext';
 import { dictationKeys, howToDictate, type Dictation } from '@/lib/dictation';
 import { dayLabel, groupByDay } from '@/lib/time';
 import { DictationCard } from './DictationCard';
+import { LiveCard } from './LiveCard';
 import { useDictations } from './useDictations';
+import { useLiveDictation } from './useLiveDictation';
 
 /** The history of dictations by day, with a search. */
 export function Dictations() {
@@ -18,6 +20,7 @@ export function Dictations() {
   const [search, setSearch] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const { dictations, error, reload, progress, showMore } = useDictations(query);
+  const { listening } = useLiveDictation(reload);
   const [openId, setOpenId] = useState<string | null>(null);
   const [deletedId, setDeletedId] = useState<string | null>(null);
   /** Null while nothing is being selected */
@@ -123,6 +126,8 @@ export function Dictations() {
     ));
   }
 
+  // It is no result of a search, and cannot be selected
+  const isLiveShown = listening !== null && !query && !selected && error === null;
   return (
     <section>
       <div className="flex h-7 items-center justify-between gap-3">
@@ -160,7 +165,9 @@ export function Dictations() {
       {settingsError !== null && !overview && (
         <p role="alert" className="selectable mt-2 break-words text-ctl text-warn-ink">Dictation does not work now, its settings cannot be read. {settingsError}</p>
       )}
-      {content}
+      {/* As near to the next card as the cards to each other */}
+      {isLiveShown && <div className="-mb-1 mt-3"><LiveCard listening={listening} /></div>}
+      {!(isLiveShown && dictations?.length === 0) && content}
       {showMore && <div className="mt-3 text-center"><Button variant="ghost" onClick={showMore}>Show more</Button></div>}
       <ConfirmationModal
         isOpen={isDeletingSelected} onCancel={() => setIsDeletingSelected(false)} onConfirm={removeSelected}

@@ -2,6 +2,7 @@
 
 use super::ahead::{self, Ahead};
 use super::history::{self, audio_path, Dictation};
+use super::live::Shown;
 use super::macos::{self, Ending, Field, Pasted, Target};
 use super::modes::{Mode, SUMMARY_MODEL};
 use super::pictures::{self, Part, Shot};
@@ -9,6 +10,7 @@ use super::progress::Progress;
 use super::prompt::{self, Context};
 use super::segments::{self, Segment};
 use super::settings::Settings;
+use super::speech::Care;
 use super::vocabulary::{self, Miss, Vocabulary};
 use super::capture::{Copies, Recorded, Unfinished};
 use super::categories::{self, Category};
@@ -34,6 +36,8 @@ pub struct Kept {
     samples: Vec<f32>,
     /// The sound and its entry are both on the disk
     is_safe: bool,
+    /// For the window, if the sound is not in its usual folder
+    about_sound: Option<super::Message>,
 }
 
 pub struct Job {
@@ -93,7 +97,7 @@ async fn not_written(app: &AppHandle, mode: &Mode, reason: String) -> Result<Out
 }
 
 /// Puts the sound into the history before anything else, so that nothing that was said is lost. Then the `copies`
-/// on the disk can go.
+/// on the disk can go, and what the pages have `shown` instead.
 pub async fn keep(
     app: AppHandle,
     recorded: Recorded,
@@ -101,8 +105,10 @@ pub async fn keep(
     copies: Copies,
     mode_name: String,
     target: Target,
+    shown: Shown,
 ) -> Result<Kept, String> {
     let kept = remember(app, move || sound(recorded, system), mode_name, target.app_id, target.app_name).await;
+    drop(shown);
     if !kept.as_ref().is_ok_and(|kept| kept.is_safe) {
         // They come into the history after the next start
         copies.leave();
@@ -125,7 +131,7 @@ fn sound(recorded: Recorded, system: Option<Recorded>) -> anyhow::Result<Vec<f32
 
 /// Dictations that were running when Meetily or the Mac crashed come into the history.
 pub async fn recover(app: &AppHandle, data_dir: &Path) {
-    for unfinished in Unfinished::find(&data_dir.join("dictations")) {
+    for unfinished in history::sound_folders(data_dir).iter().flat_map(|folder| Unfinished::find(folder)) {
         let files: Vec<PathBuf> = unfinished.files().cloned().collect();
         let samples = tokio::task::spawn_blocking(move || {
             let (recorded, system) = unfinished.read();
@@ -165,12 +171,11 @@ async fn remember(
 ) -> Result<Kept, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let id = uuid::Uuid::new_v4().to_string();
-    let path = audio_path(&data_dir, &id);
-    let file = path.clone();
+    let (dir, name) = (data_dir.clone(), id.clone());
     let samples = tokio::task::spawn_blocking(move || {
         let samples = samples()?;
-        let saved = save_wav(&file, &samples).inspect_err(|e| log::error!("The sound of a dictation was not saved: {}", e));
-        anyhow::Ok((samples, saved.is_ok()))
+        let folder = history::save_audio(&dir, &name, &super::wav(&samples)).ok();
+        anyhow::Ok((samples, folder))
     });
     let samples = samples.await.map_err(|e| e.to_string()).and_then(|samples| samples.map_err(|e| e.to_string()));
     let mut dictation = Dictation {
@@ -203,12 +208,14 @@ async fn remember(
         None => false,
     };
     changed(&app);
-    let (samples, has_sound) = samples?;
+    let (samples, folder) = samples?;
     if !is_in_history {
         // Nobody would find it, and nothing would delete it
-        let _ = std::fs::remove_file(&path);
+        let _ = history::remove_audio(&data_dir, &dictation.id);
     }
-    Ok(Kept { dictation, samples, is_safe: has_sound && is_in_history })
+    let is_safe = folder.is_some() && is_in_history;
+    let is_elsewhere = is_in_history && folder.as_ref() != Some(&history::sound_folders(&data_dir)[0]);
+    Ok(Kept { dictation, samples, is_safe, about_sound: is_elsewhere.then_some(super::Message::SoundElsewhere(folder)) })
 }
 
 /// `done` is the text, and `finished` the whole dictation if it is in the history
@@ -216,7 +223,7 @@ async fn process(app: &AppHandle, job: Job, done: &mut String, finished: &mut Op
     // They go when this ends, however it does
     let shots = pictures::collect(job.shots).await;
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let Kept { mut dictation, samples, .. } = job.saved.await.map_err(|e| e.to_string())??;
+    let Kept { mut dictation, samples, about_sound, .. } = job.saved.await.map_err(|e| e.to_string())??;
     // Nobody reads an answer to Claude Code before it is sent, so nothing from the screen may change it
     let receiver = if job.reply_to.is_none() { Receiver::Program } else { Receiver::Agent };
     let context = Context {
@@ -244,6 +251,9 @@ async fn process(app: &AppHandle, job: Job, done: &mut String, finished: &mut Op
     if !is_kept {
         // Deleted while it was waiting: its pictures came after that
         super::commands::remove_files(&data_dir, &dictation.id);
+    } else {
+        // Not before it is known that the dictation stays
+        about_sound.into_iter().for_each(super::send);
     }
     if let Err(e) = written {
         return not_written(app, &job.mode, e).await;
@@ -271,7 +281,8 @@ pub async fn file(app: &AppHandle, path: PathBuf, mode: Mode) -> Outcome {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let written = async {
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-        let Kept { mut dictation, samples, .. } = keep_file(app.clone(), path, mode.name.clone()).await?;
+        let Kept { mut dictation, samples, about_sound, .. } = keep_file(app.clone(), path, mode.name.clone()).await?;
+        about_sound.into_iter().for_each(super::send);
         let written = write(app, &data_dir, &mut dictation, samples, None, &[], &mode, Context::default(), Receiver::History).await;
         let is_kept = save(app, &dictation).await;
         match written {
@@ -296,6 +307,10 @@ pub async fn again(app: &AppHandle, id: &str, mode: Mode) -> Result<Dictation, S
     let state = app.try_state::<AppState>().ok_or("The history is not ready.")?;
     let old = history::get(state.db_manager.pool(), id).await.map_err(|e| e.to_string())?;
     let mut dictation = old.ok_or("There is no such dictation.")?;
+    if dictation.error.as_deref() == Some(history::PENDING) {
+        // Two would write the same dictation, and the last one wins
+        return Err("This dictation is still being written.".into());
+    }
     let path = audio_path(&data_dir, id);
     let samples = tokio::task::spawn_blocking(move || {
         decode_audio_file(&path).map(|audio| audio.to_whisper_format())
@@ -334,6 +349,7 @@ async fn write(
         log::error!("The vocabulary is not readable: {}", e);
         Vocabulary::default()
     });
+    let care = Settings::load(data_dir).map(|settings| Care::of(&settings)).unwrap_or_default();
     let begun = Instant::now();
     let progress = progress(app, &dictation.id, samples.len() as f64 / capture::SAMPLE_RATE as f64, receiver);
     let words: Vec<String> = vocabulary.spellings().into_iter().map(str::to_string).collect();
@@ -349,7 +365,7 @@ async fn write(
         if let Some(progress) = &progress {
             progress.begin_part(start);
         }
-        let written = speech::write_down(app, part.samples, &voice, &words, progress.as_deref(), ahead.take()).await.inspect_err(|e| dictation.error = Some(e.clone()))?;
+        let written = speech::write_down(app, part.samples, &voice, &words, care, progress.as_deref(), ahead.take()).await.inspect_err(|e| dictation.error = Some(e.clone()))?;
         let misses = without_real_words(vocabulary.near_misses(&written.text), &written.text).await;
         segments.extend(written.segments.into_iter().map(|segment| Segment {
             start: segment.start + start,
@@ -441,7 +457,7 @@ async fn without_real_words(mut misses: Vec<Miss>, text: &str) -> Vec<Miss> {
     misses.truncate(MOST);
     let forms: Vec<String> = misses.iter().flat_map(Miss::forms).collect();
     let unknown = macos::unknown_words(&forms, text).await;
-    misses.retain(|miss| miss.forms().iter().all(|form| unknown.contains(form)));
+    misses.retain(|miss| miss.is_sure(&unknown));
     misses
 }
 
@@ -558,7 +574,8 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
         _ => None,
     };
     let presses_return = wants_return && refusal.is_none();
-    let way = |keeps_clipboard| macos::Way { program: target.pid, keeps_clipboard, is_transient, presses_return };
+    let tries_again = is_sure && !is_terminal && drops_pastes(&target);
+    let way = |keeps_clipboard| macos::Way { program: target.pid, keeps_clipboard, is_transient, presses_return, tries_again };
     // A field of one line drops line breaks, or takes a typed one for the end.
     let is_flat = place.is_flat(mode, is_sure && !settings.types_text) || target.is_single_line;
     // A terminal can read files, for example for Claude Code. A line break or a tab would do something there.
@@ -702,6 +719,18 @@ fn is_among_people(target: &Target) -> bool {
     matches!(kind(target), Some(Category::Mail | Category::Messages | Category::Social | Category::Writing))
 }
 
+/// Browsers made from Chromium. Not their apps for single sites: the pages of those belong to another process, and nobody
+/// knows whether it is busy.
+fn drops_pastes(target: &Target) -> bool {
+    const CHROMIUM: [&str; 9] = [
+        "com.google.chrome", "org.chromium.chromium", "com.brave.browser", "com.microsoft.edgemac", "company.thebrowser", "com.vivaldi", "com.operasoftware",
+        "ru.yandex.desktop.yandex-browser", "ai.perplexity.comet",
+    ];
+    let id = target.app_id.as_deref().unwrap_or_default().to_lowercase();
+    let is_browser = CHROMIUM.iter().any(|browser| id.strip_prefix(browser).is_some_and(|rest| rest.is_empty() || rest.starts_with('.')));
+    is_browser && !id.contains(".app.")
+}
+
 /// Where Return runs what was written
 fn is_terminal(target: &Target) -> bool {
     target.is_terminal || target.app_id.as_ref().is_some_and(|id| super::TERMINALS.iter().any(|terminal| id.to_lowercase().starts_with(terminal)))
@@ -740,14 +769,6 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("dictations-changed", ());
 }
 
-fn save_wav(path: &Path, samples: &[f32]) -> anyhow::Result<()> {
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    std::fs::write(path, super::wav(samples))?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -772,6 +793,19 @@ mod tests {
         for others in [page("https://claude.ai/new"), page("https://poe.com"), page("https://github.dev"), target(Some("com.google.Chrome")), target(Some("com.anthropic.claudefordesktop")), target(Some("com.anthropic.other")), target(None)] {
             assert!(!is_among_people(&others), "{others:?}");
         }
+    }
+
+    #[test]
+    fn only_browsers_made_from_chromium_get_a_second_paste() {
+        let of = |id: &str| drops_pastes(&Target { app_id: Some(id.into()), ..Default::default() });
+        for browser in ["com.google.Chrome", "com.google.Chrome.canary", "company.thebrowser.Browser", "com.microsoft.edgemac", "com.brave.Browser"] {
+            assert!(of(browser), "{browser}");
+        }
+        // Others, programs made with Electron, and a site that is an app of its own
+        for other in ["com.apple.Safari", "org.mozilla.firefox", "com.tinyspeck.slackmacgap", "com.microsoft.VSCode", "com.google.ChromeRemoteDesktop", "com.google.Chrome.app.abcdef", ""] {
+            assert!(!of(other), "{other}");
+        }
+        assert!(!drops_pastes(&Target::default()));
     }
 
     #[test]
@@ -859,10 +893,9 @@ mod tests {
     #[test]
     fn saved_sound_can_be_read_again() {
         let dir = tempfile::tempdir().unwrap();
-        let path = audio_path(dir.path(), "id");
         let samples: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
-        save_wav(&path, &samples).unwrap();
-        let read = decode_audio_file(&path).unwrap().to_whisper_format();
+        history::save_audio(dir.path(), "id", &super::super::wav(&samples)).unwrap();
+        let read = decode_audio_file(&audio_path(dir.path(), "id")).unwrap().to_whisper_format();
         assert_eq!(read.len(), samples.len());
         assert!(read.iter().zip(&samples).all(|(a, b)| (a - b).abs() < 0.001));
     }

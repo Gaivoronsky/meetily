@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { emit } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { CLAUDE_CODE_MODELS, ClaudeCodeStatus, claudeModelName } from '@/components/ClaudeCodeStatus';
 import { ClaudeModelSelect } from '@/components/ClaudeModelSelect';
 import type { ModelConfig } from '@/components/ModelSettingsModal';
 import { Button } from '@/components/ui/button';
 import { SettingsBlock, SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
+import { chooseSummaryModel } from '@/lib/summaryModel';
 
 /** Makes Claude Code the default for summaries. Settings > Summary changes the same setting. */
 export function ClaudeSummarySettings({ title }: { title?: string }) {
@@ -34,18 +34,8 @@ export function ClaudeSummarySettings({ title }: { title?: string }) {
   const isUsed = config.provider === 'claude-code';
 
   const chooseModel = async (model: string) => {
-    // The key belongs to the provider that was used before
-    const updated: ModelConfig = { ...config, provider: 'claude-code', model, apiKey: null };
     try {
-      await invoke('api_save_model_config', {
-        provider: updated.provider,
-        model,
-        whisperModel: updated.whisperModel,
-        apiKey: null,
-        ollamaEndpoint: updated.ollamaEndpoint ?? null,
-      });
-      setConfig(updated);
-      await emit('model-config-updated', updated);
+      setConfig(await chooseSummaryModel(config, 'claude-code', model));
     } catch (error) {
       toast.error('Could not change the summary model', { description: String(error) });
     }

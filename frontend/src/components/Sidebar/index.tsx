@@ -3,9 +3,10 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BookA, CircleHelp, Home, MessageSquareText, NotebookText, Settings } from 'lucide-react';
+import { BookA, Boxes, CircleHelp, Home, MessageSquareText, NotebookText, Settings } from 'lucide-react';
 import Logo from '@/components/Logo';
 import { IconTile } from '@/components/ui/icon-tile';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useDictation } from '@/contexts/DictationContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { cn } from '@/lib/utils';
@@ -22,6 +23,7 @@ export default function Sidebar() {
   const pathname = usePathname();
   const { doodlePath, doodleDate } = useSidebar();
   const { section, openSettings } = useSettings();
+  const { isModelsInSidebar } = useConfig();
   // Until it is known, as on a Mac: nothing moves then
   const hasDictation = useDictation().overview?.supported !== false;
 
@@ -41,6 +43,11 @@ export default function Sidebar() {
         {page('/meetings', 'Meetings', <IconTile icon={NotebookText} color="blue" />,
           pathname === '/meetings' || pathname === '/meeting-details')}
         {hasDictation && page('/vocabulary', 'Vocabulary', <IconTile icon={BookA} color="blue" />)}
+        {isModelsInSidebar && (
+          <button type="button" onClick={() => openSettings('models')} className={item(section === 'models')}>
+            <IconTile icon={Boxes} color="blue" /> Models
+          </button>
+        )}
       </nav>
 
       <div className="flex-1" />
@@ -49,7 +56,7 @@ export default function Sidebar() {
       {/* Home has bigger controls for the recording */}
       {pathname !== '/' && <div className="pb-2"><RecordingIndicator /></div>}
       {page('/feedback', 'Help', <IconTile icon={CircleHelp} color="grey" />)}
-      <button type="button" onClick={() => openSettings()} className={item(section !== null)}>
+      <button type="button" onClick={() => openSettings()} className={item(section !== null && !(isModelsInSidebar && section === 'models'))}>
         <IconTile icon={Settings} color="grey" /> Settings
       </button>
       <Logo doodlePath={doodlePath} doodleDate={doodleDate} />

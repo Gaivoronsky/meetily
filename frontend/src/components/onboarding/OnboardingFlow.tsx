@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useOnboarding } from '@/contexts/OnboardingContext';
+import { readyLanguageModel } from '@/components/Dictation/languageModel';
 import { usePlatform } from '@/hooks/usePlatform';
 import {
   WelcomeStep,
@@ -29,6 +30,13 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       });
   }, []);
 
+  /** What could clean up dictations. Asked one step before, so that nothing moves in the last one when the answer comes */
+  const [languageModel, setLanguageModel] = useState<string | null>(null);
+  const isBeforeDictation = isMac && currentStep === 4;
+  useEffect(() => {
+    if (isBeforeDictation) void readyLanguageModel().then(setLanguageModel);
+  }, [isBeforeDictation]);
+
   // Step 1: Welcome - Introduce Meetily features
   // Step 2: Setup Overview - What is downloaded, and the offer of Claude for summaries
   // Step 3: Download Progress - Download the transcription model
@@ -41,7 +49,7 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       {currentStep === 2 && <SetupOverviewStep hasClaudeCode={hasClaudeCode} />}
       {currentStep === 3 && <DownloadProgressStep />}
       {currentStep === 4 && isMac && <PermissionsStep />}
-      {currentStep === 5 && isMac && <DictationStep />}
+      {currentStep === 5 && isMac && <DictationStep languageModel={languageModel} />}
     </>
   );
 }

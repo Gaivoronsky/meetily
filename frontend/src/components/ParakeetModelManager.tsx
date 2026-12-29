@@ -12,17 +12,24 @@ import {
   getModelDisplayName
 } from '../lib/parakeet';
 import { ModelList, ModelRow } from './ModelList';
+import { matchOption } from './SearchSelect';
 
 interface ParakeetModelManagerProps {
   selectedModel?: string;
   onModelSelect?: (modelName: string) => void;
   autoSave?: boolean;
+  /** A search for models of all lists */
+  query?: string;
+  /** A finished download is also a choice, because only the models of this engine are shown */
+  choosesDownloads?: boolean;
 }
 
 export function ParakeetModelManager({
   selectedModel,
   onModelSelect,
-  autoSave = false
+  autoSave = false,
+  query = '',
+  choosesDownloads = true
 }: ParakeetModelManagerProps) {
   const [models, setModels] = useState<ParakeetModelInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -36,11 +43,13 @@ export function ParakeetModelManager({
   // Refs for stable callbacks
   const onModelSelectRef = useRef(onModelSelect);
   const autoSaveRef = useRef(autoSave);
+  const choosesDownloadsRef = useRef(choosesDownloads);
 
   useEffect(() => {
     onModelSelectRef.current = onModelSelect;
     autoSaveRef.current = autoSave;
-  }, [onModelSelect, autoSave]);
+    choosesDownloadsRef.current = choosesDownloads;
+  }, [onModelSelect, autoSave, choosesDownloads]);
 
   // Progress throttle map to prevent rapid updates
   const progressThrottleRef = useRef<Map<string, { progress: number; timestamp: number }>>(new Map());
@@ -161,7 +170,7 @@ export function ParakeetModelManager({
 
 
             // Auto-select after download using stable refs
-            if (onModelSelectRef.current) {
+            if (onModelSelectRef.current && choosesDownloadsRef.current) {
               onModelSelectRef.current(modelName);
               if (autoSaveRef.current) {
                 saveModelSelection(modelName);
@@ -341,7 +350,7 @@ export function ParakeetModelManager({
   const recommendedFirst = [
     ...models.filter(({ name }) => getModelDisplayInfo(name)?.recommended),
     ...models.filter(({ name }) => !getModelDisplayInfo(name)?.recommended),
-  ];
+  ].filter(({ name }) => matchOption(getModelDisplayName(name), query, ['Parakeet', getModelDisplayInfo(name)?.tagline ?? '']) > 0);
 
   return (
     <ModelList
@@ -351,12 +360,14 @@ export function ParakeetModelManager({
       error={error}
       onRetry={retryLoading}
       empty="No models found"
+      query={query}
     >
       {recommendedFirst.map((model) => {
         const displayInfo = getModelDisplayInfo(model.name);
         return (
           <ModelRow
             key={model.name}
+            id={`parakeet/${model.name}`}
             name={getModelDisplayName(model.name)}
             about={displayInfo?.tagline || model.description}
             isRecommended={displayInfo?.recommended}

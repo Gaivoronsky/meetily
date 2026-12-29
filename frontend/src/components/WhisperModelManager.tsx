@@ -5,12 +5,17 @@ import { toast } from 'sonner';
 import { errorText } from '@/lib/utils';
 import { ModelInfo, ModelStatus, WHISPER_MODEL_NAMES, WhisperAPI } from '../lib/whisper';
 import { ModelList, ModelRow } from './ModelList';
+import { matchOption } from './SearchSelect';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 
 interface ModelManagerProps {
   selectedModel?: string;
   onModelSelect?: (modelName: string) => void;
   autoSave?: boolean;
+  /** A search for models of all lists */
+  query?: string;
+  /** A finished download is also a choice, because only the models of this engine are shown */
+  choosesDownloads?: boolean;
 }
 
 /** The default of the backend, see src-tauri/src/config.rs */
@@ -21,7 +26,9 @@ const getDisplayName = (modelName: string): string => WHISPER_MODEL_NAMES[modelN
 export function ModelManager({
   selectedModel,
   onModelSelect,
-  autoSave = false
+  autoSave = false,
+  query = '',
+  choosesDownloads = true
 }: ModelManagerProps) {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,6 +39,7 @@ export function ModelManager({
   // Refs for stable callbacks
   const onModelSelectRef = useRef(onModelSelect);
   const autoSaveRef = useRef(autoSave);
+  const choosesDownloadsRef = useRef(choosesDownloads);
 
   // Progress throttle map to prevent rapid updates
   const progressThrottleRef = useRef<Map<string, { progress: number; timestamp: number }>>(new Map());
@@ -42,7 +50,8 @@ export function ModelManager({
   useEffect(() => {
     onModelSelectRef.current = onModelSelect;
     autoSaveRef.current = autoSave;
-  }, [onModelSelect, autoSave]);
+    choosesDownloadsRef.current = choosesDownloads;
+  }, [onModelSelect, autoSave, choosesDownloads]);
 
   // Load persisted downloading state from localStorage
   const getPersistedDownloadingModels = (): Set<string> => {
@@ -232,7 +241,7 @@ export function ModelManager({
 
 
           // Auto-select after download using stable refs
-          if (onModelSelectRef.current) {
+          if (onModelSelectRef.current && choosesDownloadsRef.current) {
             onModelSelectRef.current(modelName);
             if (autoSaveRef.current) {
               saveModelSelection(modelName);
@@ -402,6 +411,7 @@ export function ModelManager({
   const row = (model: ModelInfo) => (
     <ModelRow
       key={model.name}
+      id={`localWhisper/${model.name}`}
       name={getDisplayName(model.name)}
       about={model.description}
       isRecommended={model.name === RECOMMENDED_MODEL}
@@ -419,10 +429,11 @@ export function ModelManager({
   );
 
   const basicNames = Object.keys(WHISPER_MODEL_NAMES);
-  const basicModels = models
+  const found = models.filter(({ name, description }) => matchOption(getDisplayName(name), query, ['Whisper', name, description ?? '']) > 0);
+  const basicModels = found
     .filter(({ name }) => basicNames.includes(name))
     .sort((a, b) => basicNames.indexOf(a.name) - basicNames.indexOf(b.name));
-  const otherModels = models.filter(({ name }) => !basicNames.includes(name));
+  const otherModels = found.filter(({ name }) => !basicNames.includes(name));
 
   return (
     <ModelList
@@ -432,9 +443,11 @@ export function ModelManager({
       error={error}
       onRetry={initializeModels}
       empty="No models found"
+      query={query}
     >
       {basicModels.map(row)}
-      {otherModels.length > 0 && (
+      {query !== '' && otherModels.map(row)}
+      {!query && otherModels.length > 0 && (
         // Open if there is something to see: a model on this computer, a download or an error
         <Accordion
           type="single"

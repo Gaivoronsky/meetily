@@ -24,12 +24,12 @@ If the others came from loudspeakers, the microphone heard them again. Meetily t
 
 ## Automatically after a recording
 
-Turn on **Settings > Recording > Identify speakers after recording**. It is off by default and needs **Save audio recordings**.
+Turn on **Settings > Recording > Identify speakers after recording**. It is off by default and needs **Save audio recordings**. As long as it is off, the page of a meeting that was just recorded offers it above the transcript: for this meeting, or after every recording. The cross closes this offer for good.
 
 - The meeting opens at once with the text from the recording. The text with speakers replaces it when it is ready; 17 minutes of audio took about 40 seconds on an Apple silicon Mac. **Skip** keeps the current text.
 - The number of people is always detected, so an extra speaker may need to be merged.
 - The model and languages are those of the recording. The sound never goes to a company here, only if you [choose one](MEETINGS.md#retranscribe-with-a-model-of-a-company) for a meeting.
-- An automatic summary waits for the speakers. If you leave the meeting page before that, the summary starts when you open the meeting again.
+- An automatic summary waits for the speakers. If you leave the meeting page before that, the summary starts when you open the meeting again. If you accept the offer above the transcript, it does not wait: it has begun by then, with the text without speakers.
 - A new recording interrupts the work. It starts again after the recording, the newest meeting first.
 - If it fails, the text does not change. Work that is not finished when you quit the app is not continued; use **Identify speakers...** in the menu.
 
@@ -85,7 +85,7 @@ Voice embeddings exist only while a recording is processed. The database stores 
 | Models and checksums | [models.rs](../frontend/src-tauri/src/diarization/models.rs) |
 | Names and merging | [speaker.rs](../frontend/src-tauri/src/database/repositories/speaker.rs) |
 | Automatic work after a recording | [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), [SpeakerQueueContext.tsx](../frontend/src/contexts/SpeakerQueueContext.tsx) |
-| Interface | [SpeakerBar.tsx](../frontend/src/components/MeetingDetails/SpeakerBar.tsx), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
+| Interface | [SpeakerBar.tsx](../frontend/src/components/MeetingDetails/SpeakerBar.tsx), [SpeakerOffer.tsx](../frontend/src/components/MeetingDetails/SpeakerOffer.tsx), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
 
 ## Credits
 

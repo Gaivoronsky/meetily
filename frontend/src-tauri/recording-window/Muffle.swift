@@ -129,6 +129,8 @@ final class Muffle {
 
   private func start() -> Bool {
     guard let output = OtherSound.output(), let outputName = OtherSound.name(output), let own = Self.ownProcess() else { return false }
+    // The program behind it plays what Meetily plays there, and Meetily would take that again, round and round
+    if OtherSound.isVirtual(output) { return false }
     // Everything except Meetily, which would hear itself. The programs are silent while this runs.
     let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [own])
     description.name = "Meetily"

@@ -9,6 +9,8 @@ use tauri_plugin_autostart::ManagerExt;
 #[derive(Serialize)]
 pub struct CallSettings {
     supported: bool,
+    /// The user has decided before, or the installation is not new. If not, the first setup asks.
+    chosen: bool,
     enabled: bool,
     automatic: bool,
     muted: Vec<MutedApp>,
@@ -32,9 +34,11 @@ fn change<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut Settings)) ->
 
 #[command]
 pub async fn get_call_settings<R: Runtime>(app: AppHandle<R>) -> Result<CallSettings, String> {
-    let settings = load(&data_dir(&app)?)?;
+    let data_dir = data_dir(&app)?;
+    let settings = load(&data_dir)?;
     Ok(CallSettings {
         supported: super::is_supported(),
+        chosen: Settings::is_chosen(&data_dir),
         enabled: settings.enabled,
         automatic: settings.automatic,
         muted: settings.muted,

@@ -6,7 +6,7 @@ The **...** menu in the header of a finished meeting has what can be done with i
 
 A recording takes the microphone of **Settings > Recording**. If that is the one of the system, the stars in **Settings > Dictation > Microphones** count too (macOS): the first microphone with a star that is there is used, also after the current one was disconnected. One that is crossed out is not offered in the settings and the menu bar, and is used only if there is no other. The microphone of a closed Mac is off, so another one that is connected is used then. The start page, the menu bar and the settings show the name of the microphone that the stars choose.
 
-**Test microphone** in the same settings, and at the first start of Meetily, shows the level of the chosen microphone and says whether a voice is heard. The microphone is on only during the test, which ends after a minute by itself. Nothing is recorded or kept. It tests one microphone at a time: opening all of them would switch Bluetooth headphones to the sound of a phone call.
+**Test microphone** in the same settings, and at the first start of Meetily, shows the wave of the chosen microphone and says whether a voice is heard. At the first start it begins when you allow the microphone there. The microphone is on only during the test, which ends after a minute by itself. Nothing is recorded or kept. It tests one microphone at a time: opening all of them would switch Bluetooth headphones to the sound of a phone call.
 
 ## Folder of the recordings
 
@@ -40,8 +40,8 @@ If Meetily is ended in another way, it still puts the end of the sound into the 
 - The sound of the first part from before, and the folder of the new part, go to the Trash of macOS. On other systems they stay in their folders.
 - If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. Those with a name keep it, see [SPEAKERS.md](SPEAKERS.md).
 - Your notes of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar).
-- If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays.
-- A summary that you have changed by hand is never replaced without a question. The page says then that it is about the first part only, and **Write it again** makes a new one. This is the same if automatic summaries are off, or if the first summary was still being written.
+- If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays. Without automatic summaries, **Settings > Summary > Write it again after a meeting is continued** does this only for meetings that have a summary. It is off by default: a model on the internet gets the whole meeting then without a click.
+- A summary that you have changed by hand is never replaced without a question. The page says then that it is about the first part only, and **Write it again** makes a new one. This is the same if both settings are off, or if the first summary was still being written.
 - One part with sound and one without cannot be joined.
 - If only one part has the [second track](#sound-of-a-meeting), it is silent during the other part.
 - **Cancel** in the recording window discards only the new part.
@@ -64,7 +64,7 @@ This is done on your computer, unless you choose a model of Deepgram, ElevenLabs
 
 While something is recorded, there is a field for your own notes above the recorder. The meeting gets them when it is saved, also after a crash if the recording is recovered. Later they are on the **Notes** tab, where they are saved while you type.
 
-The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. They are not in the files of **Share...** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or in the chat. But a summary can mention them. If nothing was said, a summary can be written from the notes alone.
+The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or in the chat. But a summary can mention them. If nothing was said, a summary can be written from the notes alone.
 
 ## Templates of summaries
 
@@ -101,7 +101,9 @@ There is no sound, so only times and names that are in the file are known, and t
 
 **Share...** (macOS) opens the system menu with AirDrop, Mail, Messages, Notes and the other programs that take a file. **Save as Markdown...** asks for a place on the disk. The file has the title, the date, the summary as it is on the page, and the transcript with times and names of speakers. Nothing leaves the Mac before you choose a program.
 
-For **Share...** the file is written to the temporary folder of the user and replaced by the next one.
+**Open in** (macOS) has the programs that open Markdown files, the usual one first. The program gets a copy that cannot be changed, because it does not stay: to write in it, save it somewhere else.
+
+For **Share...** the file is written to the temporary folder of the user and replaced by the next one. The files of **Open in** are there too. When another one is opened, those that are older than a day are deleted.
 
 ## Code
 
@@ -123,4 +125,4 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Formats of sounds and videos | [constants.rs](../frontend/src-tauri/src/audio/constants.rs), [decoder.rs](../frontend/src-tauri/src/audio/decoder.rs) |
 | Import of a text | [text_import.rs](../frontend/src-tauri/src/text_import.rs) |
 | Filter | [search.ts](../frontend/src/components/Meetings/search.ts), [MeetingFilterMenu.tsx](../frontend/src/components/Meetings/MeetingFilterMenu.tsx) |
-| Markdown file and the sharing menu | [export.rs](../frontend/src-tauri/src/export.rs), [Share.swift](../frontend/src-tauri/recording-window/Share.swift), [useCopyOperations.ts](../frontend/src/hooks/meeting-details/useCopyOperations.ts) |
+| Markdown file, the sharing menu and **Open in** | [export.rs](../frontend/src-tauri/src/export.rs), [Share.swift](../frontend/src-tauri/recording-window/Share.swift), [Programs.swift](../frontend/src-tauri/recording-window/Programs.swift), [OpenIn.tsx](../frontend/src/components/MeetingDetails/OpenIn.tsx), [useCopyOperations.ts](../frontend/src/hooks/meeting-details/useCopyOperations.ts) |

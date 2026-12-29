@@ -138,9 +138,10 @@ export default function VocabularyPage() {
               ) : shown.length > 0 && <ul className="rounded-card border border-line bg-card px-4 [&>*+*]:border-t">{shown.map(row)}</ul>}
               {overview && (
                 <p className="text-xs text-ink-muted">
-                  Whisper gets the newest words before it listens, up to about 400 letters, and Deepgram, OpenAI and Groq up to 50 words. The other voice
-                  models get none. After every model, a word of five letters or more that differs from one of yours by a letter or two gets your spelling,
-                  unless macOS knows it as a word or has no dictionary for the language.
+                  Whisper gets the newest words before it listens, up to about 400 letters, and Deepgram, OpenAI and Groq up to 50 words. ElevenLabs gets
+                  them only if a mode allows it, because it charges more for this. Parakeet and TinyASR get none. After every model, a word of five letters
+                  or more that differs from one of yours by a letter or two gets your spelling, also inside of a term with several words. So does a short
+                  name that sounds the same. A word stays if macOS knows it, or has no dictionary for the language.
                 </p>
               )}
             </>

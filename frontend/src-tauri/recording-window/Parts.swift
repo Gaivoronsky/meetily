@@ -4,6 +4,11 @@ import SwiftUI
 /// "Reduce motion" in the settings of macOS
 var isMotionReduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
+extension Color {
+  /// `brand-ink` of the dark theme: the blue of what is chosen
+  static let chosen = Color(red: 0.424, green: 0.706, blue: 1)
+}
+
 extension Animation {
   /// Without overshoot, settled after about 350 ms
   static let pill = Animation.spring(response: 0.285, dampingFraction: 1)

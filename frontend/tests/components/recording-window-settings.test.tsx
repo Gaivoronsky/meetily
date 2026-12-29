@@ -92,6 +92,7 @@ test('without a window it cannot be kept on the screen', async () => {
   await choose('none');
   expect(control('keep-on-screen')).toMatchObject({ disabled: true, 'aria-checked': false });
   expect(stored.keep_on_screen).toBe(true);
+  expect(text()).toContain('comes as a notification of macOS');
   await choose('classic');
   expect(control('keep-on-screen')).toMatchObject({ disabled: false, 'aria-checked': true });
 });

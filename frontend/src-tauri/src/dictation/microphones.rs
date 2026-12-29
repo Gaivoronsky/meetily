@@ -11,6 +11,8 @@ pub struct Choice {
     pub is_built_in: bool,
     /// Its start takes seconds
     pub is_slow: bool,
+    /// What it hears comes late, also when it runs
+    pub is_far: bool,
     /// The microphone of the Mac, which can listen until a slow one is ready
     pub helper: Option<String>,
 }
@@ -35,13 +37,15 @@ pub fn choose(there: &[Microphone], wanted: Option<&str>, of_system: Option<&str
         None => (of_system?, true),
     };
     let known = find(name);
-    let is_slow = known.is_some_and(|microphone| matches!(microphone.connection, Connection::Bluetooth | Connection::Phone) && !microphone.is_running);
+    let is_far = known.is_some_and(|microphone| matches!(microphone.connection, Connection::Bluetooth | Connection::Phone));
+    let is_slow = is_far && known.is_some_and(|microphone| !microphone.is_running);
     let helper = there.iter().find(|other| is_slow && other.connection == Connection::BuiltIn && !is_closed && !settings.hides(&other.name));
     Some(Choice {
         name: name.to_string(),
         is_default,
         is_built_in: known.is_some_and(|microphone| microphone.connection == Connection::BuiltIn),
         is_slow,
+        is_far,
         helper: helper.map(|helper| helper.name.clone()),
     })
 }
@@ -89,7 +93,8 @@ mod tests {
         // In a call the headset listens already
         let mut in_call = there();
         in_call.iter_mut().for_each(|microphone| microphone.is_running = microphone.name == "Headset");
-        assert_eq!(choose(&in_call, None, Some("Headset"), &settings, false).map(|choice| (choice.is_slow, choice.helper)), Some((false, None)));
+        assert_eq!(choose(&in_call, None, Some("Headset"), &settings, false).map(|choice| (choice.is_slow, choice.is_far, choice.helper)), Some((false, true, None)));
+        assert!(!choose(&there(), Some("Camera"), None, &settings, false).unwrap().is_far);
     }
 
     #[test]

@@ -31,6 +31,7 @@ extern "C" {
         keeps_clipboard: bool,
         is_transient: bool,
         presses_return: bool,
+        tries_again: bool,
         on_done: extern "C" fn(i32),
     );
     fn draw_finish() -> i32;
@@ -42,10 +43,12 @@ extern "C" {
     fn dictation_other_sound(part: f32, delay: f64);
     fn dictation_restore_sound_now();
     fn dictation_pause_media(is_paused: bool, delay: f64);
+    fn dictation_mute_rest(delay: f64);
     fn dictation_muffle(is_on: bool, delay: f64);
     fn dictation_is_shift_down() -> bool;
     fn dictation_are_modifiers_down() -> bool;
     fn dictation_programs() -> *mut c_char;
+    fn dictation_markdown_programs() -> *mut c_char;
     fn dictation_program_icon(id: *const c_char) -> *mut c_char;
     fn dictation_unknown_words(json: *const c_char, text: *const c_char) -> *mut c_char;
 }
@@ -195,6 +198,8 @@ pub struct Way {
     pub keeps_clipboard: bool,
     pub is_transient: bool,
     pub presses_return: bool,
+    /// The program is known to drop a paste now and then. Only if it surely has, it gets another one.
+    pub tries_again: bool,
 }
 
 static INSERTED: Mutex<Option<oneshot::Sender<Ending>>> = Mutex::new(None);
@@ -227,7 +232,9 @@ async fn insert(begin: impl FnOnce()) -> Ending {
 pub async fn paste(parts: &[Pasted], way: Way) -> Ending {
     let Ok(json) = serde_json::to_string(parts) else { return Ending::Left };
     let json = c_text(&json);
-    insert(|| unsafe { dictation_paste(json.as_ptr(), way.program, way.keeps_clipboard, way.is_transient, way.presses_return, on_inserted) }).await
+    let begin = move || unsafe { dictation_paste(json.as_ptr(), way.program, way.keeps_clipboard, way.is_transient, way.presses_return, way.tries_again, on_inserted) };
+    // It may ask the program about its field first, which answers slowly
+    insert(|| drop(tokio::task::spawn_blocking(begin))).await
 }
 
 #[derive(Deserialize)]
@@ -307,6 +314,11 @@ pub fn play_effect(settings: &Settings, effect: Effect) {
     }
 }
 
+/// For a pause, after the start sound: what plays on in spite of it becomes mute. The restore counts for it too.
+pub fn mute_what_plays_on(delay: f64) {
+    unsafe { dictation_mute_rest(delay) }
+}
+
 /// A restore before the end of `delay` seconds takes it back.
 pub fn quiet_other_sound(wanted: OtherSound, delay: f64) {
     match wanted {
@@ -340,6 +352,11 @@ pub struct Program {
 /// Reads folders, so not on a thread that must not wait.
 pub fn programs() -> Vec<Program> {
     take(unsafe { dictation_programs() }).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+}
+
+/// Those that open a Markdown file, the usual one first
+pub fn markdown_programs() -> Vec<Program> {
+    take(unsafe { dictation_markdown_programs() }).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
 }
 
 /// A PNG in base64

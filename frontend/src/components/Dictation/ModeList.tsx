@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Check, ChevronRight, Copy, Ellipsis, Globe, GripVertical, LayoutGrid, MoveDown, MoveUp, Trash2 } from 'lucide-react';
+import { Check, ChevronRight, Copy, Ellipsis, FileDown, Globe, GripVertical, LayoutGrid, MoveDown, MoveUp, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { CATEGORIES, localModelName, presetName, usesModel, voiceCompany, type DictationMode, type DictationModes } from '@/lib/dictation';
@@ -11,9 +11,13 @@ import { ProgramIcon } from './ProgramIcon';
 
 interface ModeListProps {
   modes: DictationModes;
+  /** Only modes with this in their name or preset */
+  search?: string;
   onOpen: (id: string) => void;
   onChange: (change: (modes: DictationModes) => DictationModes) => void;
   onDelete: (mode: DictationMode) => void;
+  /** As a file, for somebody else */
+  onSave: (mode: DictationMode) => void;
 }
 
 function move(modes: DictationMode[], from: number, to: number) {
@@ -22,10 +26,14 @@ function move(modes: DictationMode[], from: number, to: number) {
   return next;
 }
 
-export function ModeList({ modes, onOpen, onChange, onDelete }: ModeListProps) {
+export function ModeList({ modes, search = '', onOpen, onChange, onDelete, onSave }: ModeListProps) {
   const { active, modes: list } = modes;
   const modelName = useLanguageModelName();
   const rows = useRef<HTMLUListElement>(null);
+  const wanted = search.trim().toLowerCase();
+  const isWanted = ({ name, preset }: DictationMode) => `${name} ${presetName(preset)}`.toLowerCase().includes(wanted);
+  /** Where a right click has opened the menu of a mode, from the corner of its row */
+  const [menu, setMenu] = useState<{ id: string; left: number; top: number } | null>(null);
   /** The row under the pointer, how far it was moved, and where it would go */
   const [drag, setDrag] = useState<{ from: number; to: number; distance: number; step: number } | null>(null);
   const start = (event: React.PointerEvent<HTMLElement>, from: number) => {
@@ -83,18 +91,37 @@ export function ModeList({ modes, onOpen, onChange, onDelete }: ModeListProps) {
     if (index < drag.from && index >= drag.to) return drag.step;
     return 0;
   };
+  const actions = (mode: DictationMode, index: number) => (
+    <>
+      <DropdownMenuItem disabled={mode.id === active} onSelect={() => onChange((all) => ({ ...all, active: mode.id }))}><Check /> Make active</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onChange((all) => ({ ...all, modes: [...all.modes, { ...mode, id: crypto.randomUUID(), name: `${mode.name} copy`.slice(0, 40), shortcut: null, apps: [], sites: [], categories: [] }] }))}><Copy /> Duplicate</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onSave(mode)}><FileDown /> Save as file...</DropdownMenuItem>
+      <DropdownMenuItem disabled={index === 0} onSelect={() => onChange((all) => ({ ...all, modes: move(all.modes, index, index - 1) }))}><MoveUp /> Move up</DropdownMenuItem>
+      <DropdownMenuItem disabled={index === list.length - 1} onSelect={() => onChange((all) => ({ ...all, modes: move(all.modes, index, index + 1) }))}><MoveDown /> Move down</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem disabled={list.length === 1} onSelect={() => onDelete(mode)}><Trash2 /> Delete</DropdownMenuItem>
+    </>
+  );
+  const openMenu = (event: React.MouseEvent<HTMLElement>, id: string) => {
+    event.preventDefault();
+    // The menus are in the row only for React
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    const row = event.currentTarget.getBoundingClientRect();
+    setMenu({ id, left: event.clientX - row.left, top: event.clientY - row.top });
+  };
+  if (!list.some(isWanted)) return <p role="status" className="py-4 text-center text-ink-muted">There is no mode with this name.</p>;
   return (
     <ul ref={rows} className="space-y-2">
-      {list.map((mode, index) => (
+      {list.map((mode, index) => isWanted(mode) && (
         <li
-          key={mode.id} style={drag ? { transform: `translateY(${offset(index)}px)` } : undefined}
+          key={mode.id} onContextMenu={(event) => openMenu(event, mode.id)} style={drag ? { transform: `translateY(${offset(index)}px)` } : undefined}
           className={cn(
             'group relative flex min-h-[60px] items-center gap-3 rounded-card border border-line bg-card py-2.5 pl-4 pr-2.5',
             !drag && 'hover:bg-raised',
             drag && (drag.from === index ? 'z-10 bg-popover' : 'transition-transform duration-150 motion-reduce:transition-none'),
           )}
         >
-          {list.length > 1 && (
+          {list.length > 1 && !wanted && (
             // The menu does the same for the keyboard
             <span aria-hidden="true" onPointerDown={(event) => start(event, index)} className="absolute inset-y-0 left-0 z-10 flex w-4 cursor-grab touch-none items-center text-ink-faint opacity-0 active:cursor-grabbing group-hover:opacity-100">
               <GripVertical className="size-3.5" />
@@ -123,15 +150,20 @@ export function ModeList({ modes, onOpen, onChange, onDelete }: ModeListProps) {
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" title={`More for ${mode.name}`} className="relative"><Ellipsis /></Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem disabled={mode.id === active} onSelect={() => onChange((all) => ({ ...all, active: mode.id }))}><Check /> Make active</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => onChange((all) => ({ ...all, modes: [...all.modes, { ...mode, id: crypto.randomUUID(), name: `${mode.name} copy`.slice(0, 40), shortcut: null, apps: [], sites: [], categories: [] }] }))}><Copy /> Duplicate</DropdownMenuItem>
-              <DropdownMenuItem disabled={index === 0} onSelect={() => onChange((all) => ({ ...all, modes: move(all.modes, index, index - 1) }))}><MoveUp /> Move up</DropdownMenuItem>
-              <DropdownMenuItem disabled={index === list.length - 1} onSelect={() => onChange((all) => ({ ...all, modes: move(all.modes, index, index + 1) }))}><MoveDown /> Move down</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={list.length === 1} onSelect={() => onDelete(mode)}><Trash2 /> Delete</DropdownMenuItem>
-            </DropdownMenuContent>
+            <DropdownMenuContent align="end">{actions(mode, index)}</DropdownMenuContent>
           </DropdownMenu>
+          {menu?.id === mode.id && (
+            <DropdownMenu open onOpenChange={(isOpen) => { if (!isOpen) setMenu(null); }}>
+              <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left: menu.left, top: menu.top }} /></DropdownMenuTrigger>
+              {/* Beside the pointer: the release of the button would choose what is below it */}
+              <DropdownMenuContent
+                side="right" align="start" sideOffset={2}
+                onCloseAutoFocus={(event) => { event.preventDefault(); document.getElementById(`mode-${mode.id}`)?.focus({ preventScroll: true }); }}
+              >
+                {actions(mode, index)}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <ChevronRight aria-hidden="true" className="size-4 text-ink-faint" />
         </li>
       ))}

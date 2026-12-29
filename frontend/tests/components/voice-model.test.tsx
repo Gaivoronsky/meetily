@@ -21,6 +21,7 @@ const askForApiKeys = mock(async () => {});
 const refreshApiKeys = mock(async () => {});
 mock.module('../../src/contexts/ConfigContext', () => ({ ...context, useConfig: () => ({ askForApiKeys, refreshApiKeys }) }));
 const { VoiceModelRows } = await import('../../src/components/Dictation/VoiceModel');
+const { DictationContext } = await import('../../src/contexts/DictationContext');
 const { Select, SelectContent, SelectItem } = await import('../../src/components/ui/select');
 
 let view: ReactTestRenderer;
@@ -49,6 +50,15 @@ test('the downloaded models of this Mac are offered besides the companies', asyn
   expect(chosen).toBe('localWhisper/small');
   await act(async () => { view.root.findByType(Select).props.onValueChange('local'); });
   expect(chosen).toBeNull();
+});
+
+test('models with a star come first, in the order of the stars, and only once', async () => {
+  const starred_models = ['deepgram/nova-3', 'localWhisper/large-v3', 'tinyasr/en-ru-uk'];
+  await act(async () => {
+    view = create(<DictationContext.Provider value={{ overview: { settings: { starred_models } } } as any}><VoiceModelRows value={null} onChange={() => {}} /></DictationContext.Provider>);
+  });
+  // One that is not downloaded is not offered, whatever its star says
+  expect(offered()).toEqual(['local', 'deepgram/nova-3', 'tinyasr/en-ru-uk', 'localWhisper/small', 'parakeet/parakeet-tdt-0.6b-v3-int8']);
 });
 
 test('an own model on this Mac needs no key, and says when it is gone', async () => {

@@ -15,6 +15,9 @@ async function loadAllTranscripts(meetingId: string): Promise<Transcript[]> {
   return total_count === 0 ? [] : (await read(total_count)).transcripts;
 }
 
+/** Only the last one needs a program, by its bundle identifier */
+export type ExportCommand = 'share_meeting' | 'save_meeting_file' | 'open_meeting_in';
+
 interface UseCopyOperationsProps {
   meeting: any;
   transcripts: Transcript[];
@@ -143,8 +146,8 @@ export function useCopyOperations({
     }
   }, [aiSummary, meetingTitle, meeting, readSummary]);
 
-  /** Summary and transcript in a file: for a dialog of the system, or for its menu of programs to share with */
-  const handleExport = useCallback(async (command: 'share_meeting' | 'save_meeting_file') => {
+  /** Summary and transcript in a file: for a dialog of the system, for its menu of programs to share with, or for a program */
+  const handleExport = useCallback(async (command: ExportCommand, program?: string) => {
     try {
       // Not a file without the transcript, if it cannot be read
       const all = await loadAllTranscripts(meeting.id);
@@ -156,7 +159,9 @@ export function useCopyOperations({
         summary && `## Summary\n\n${summary}`,
         all.length > 0 && `## Transcript\n\n${all.map((line) => transcriptLine(line, speakers)).join('\n\n')}`,
       ];
-      const saved = await invokeTauri<string | null>(command, { title: meetingTitle, text: `${parts.filter(Boolean).join('\n\n')}\n` });
+      const saved = await invokeTauri<string | null>(command, {
+        title: meetingTitle, text: `${parts.filter(Boolean).join('\n\n')}\n`, ...(program && { program }),
+      });
       if (saved) toast.success('Saved', { description: saved });
     } catch (error) {
       toast.error('Could not export the meeting', { description: String(error) });

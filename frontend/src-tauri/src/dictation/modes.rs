@@ -102,6 +102,10 @@ pub struct Mode {
     /// One of `cloud::MODELS`, or a model on this computer: "localWhisper/small". `None`: the one of the transcription
     /// settings
     pub voice_model: Option<String>,
+    /// Send the vocabulary also to a company that charges extra for it
+    pub paid_words: bool,
+    /// The words in the window while the user speaks. `None`: as in the settings of the window
+    pub live_text: Option<bool>,
     /// A model of Claude Code, `SUMMARY_MODEL`, or a provider of the summary settings and its model: "ollama/gemma3:4b"
     pub language_model: String,
     /// Bundle identifiers
@@ -138,6 +142,8 @@ impl Default for Mode {
             context: ContextChoice::default(),
             language: None,
             voice_model: None,
+            paid_words: false,
+            live_text: None,
             language_model: "haiku".to_string(),
             apps: Vec::new(),
             sites: Vec::new(),
@@ -287,6 +293,7 @@ mod tests {
         let mode: Mode = serde_json::from_str(old).unwrap();
         assert_eq!((mode.preset, mode.tone, mode.language.as_deref()), (Preset::Mail, Tone::Polite, Some("en")));
         assert!(!mode.always_greets && mode.closing_name.is_empty());
+        assert!(!mode.paid_words && !mode.context.window && mode.live_text.is_none());
     }
 
     #[test]

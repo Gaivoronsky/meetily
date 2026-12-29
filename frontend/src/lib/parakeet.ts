@@ -53,18 +53,18 @@ export interface ModelDisplayInfo {
 export const MODEL_DISPLAY_CONFIG: Record<string, ModelDisplayInfo> = {
   'parakeet-tdt-0.6b-v3-int8': {
     friendlyName: 'Lightning',
-    tagline: 'Version 3. Real time, great accuracy',
+    tagline: 'Version 3. 25 European languages, real time, great accuracy',
     recommended: true,
     tier: 'fastest'
   },
   'parakeet-tdt-0.6b-v2-int8': {
     friendlyName: 'Compact',
-    tagline: 'Version 2. Real time, a little smaller',
+    tagline: 'Version 2. English only, real time, a little smaller',
     tier: 'balanced'
   },
   'parakeet-tdt-0.6b-v3-fp32': {
     friendlyName: 'Precise',
-    tagline: 'Version 3. 20 times faster than speech, higher accuracy',
+    tagline: 'Version 3. 25 European languages, 20 times faster than speech, higher accuracy',
     tier: 'precise'
   }
 };
@@ -107,6 +107,9 @@ export function getModelDisplayName(modelName: string): string {
 export function getModelDisplayInfo(modelName: string): ModelDisplayInfo | null {
   return MODEL_DISPLAY_CONFIG[modelName] || null;
 }
+
+/** Whoever speaks another language gets nonsense from it. */
+export const isEnglishOnly = (modelName: string): boolean => /^parakeet-.*-v2\b/.test(modelName);
 
 export function getStatusColor(status: ModelStatus): string {
   if (status === 'Available') return 'green';

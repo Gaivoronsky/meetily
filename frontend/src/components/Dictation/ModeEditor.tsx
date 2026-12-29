@@ -16,8 +16,9 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useDraft } from '@/hooks/useDraft';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
-import { CATEGORIES, hasTone, localModel, PRESETS, siteHost, usesModel, voiceCompany, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
+import { CATEGORIES, chargesForWords, hasTone, localModel, PRESETS, siteHost, usesModel, voiceCompany, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
 import { LANGUAGES, withSpellings, type Language } from '@/lib/languages';
+import { isEnglishOnly } from '@/lib/parakeet';
 import { languageNames, TinyAsrAPI } from '@/lib/tinyasr';
 import { isClaudeCode, useLanguageModelAbout, useLanguageModels } from './languageModel';
 import { IconPicker } from './IconPicker';
@@ -68,8 +69,8 @@ function canTranslate(mode: DictationMode, inSettings: { provider: string; model
 }
 
 /** What the choice of a language does not do by itself */
-function languageAbout(mode: DictationMode, canChoose: boolean): string | undefined {
-  if (!canChoose) return 'This transcription model detects it by itself.';
+function languageAbout(mode: DictationMode, model: string, canChoose: boolean): string | undefined {
+  if (!canChoose) return isEnglishOnly(model) ? 'This voice model knows only English.' : 'This transcription model detects it by itself.';
   const hasModel = usesModel(mode);
   if (mode.language === 'en-GB' && !hasModel) return 'British spelling needs a preset with a language model.';
   const company = voiceCompany(mode);
@@ -178,12 +179,14 @@ const isChoice = (id: typeof CONTEXT[number]['id'], { preset, context }: Dictati
 
 interface ModeEditorProps {
   mode: DictationMode;
+  /** Made just now */
+  isNew?: boolean;
   others: DictationMode[];
   onChange: (mode: DictationMode) => Promise<boolean>;
   onDelete: () => void;
 }
 
-export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps) {
+export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: ModeEditorProps) {
   const languages = useLanguages(mode);
   const change = (part: Partial<DictationMode>) => onChange({ ...mode, ...part });
   const name = useDraft(mode.name, (text) => change({ name: text }), { clean: (text) => text.trim() || mode.name });
@@ -201,6 +204,12 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
     const isLost = mode.language === 'auto-translate' && !canTranslate(next, transcriptModelConfig);
     return onChange(isLost ? { ...next, language: null } : next);
   };
+  /** A mode that becomes Super asks for the text around the cursor once, where its switch stands afterwards */
+  const [question, setQuestion] = useState<'open' | 'answered' | null>(isNew && mode.preset === 'super' ? 'open' : null);
+  const changePreset = (preset: Preset) => {
+    setQuestion(preset === 'super' && !mode.context.window ? 'open' : null);
+    return onChange(withPreset(mode, preset));
+  };
   /** Then the words stay, and with them the tone */
   const isLight = mode.preset === 'message' && mode.polish === 'light';
   // The model may have been changed since
@@ -214,7 +223,7 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
           <Input id="mode-name" value={name.text} maxLength={40} onChange={(event) => name.change(event.target.value)} onBlur={name.leave} className="w-56" />
         </SettingsRow>
         <SettingsRow label="Preset" htmlFor="mode-preset">
-          <Select value={mode.preset} onValueChange={(preset) => onChange(withPreset(mode, preset as Preset))}>
+          <Select value={mode.preset} onValueChange={(preset) => changePreset(preset as Preset)}>
             <SelectTrigger id="mode-preset" className="w-56"><SelectValue /></SelectTrigger>
             <SelectContent>{PRESETS.map((preset) => <SelectItem key={preset.id} value={preset.id}>{preset.name}</SelectItem>)}</SelectContent>
           </Select>
@@ -264,16 +273,31 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
           title="Context" description="What the language model may see besides your words"
           footer="What it has seen is also kept with the dictation in the history, until that is deleted."
         >
-          {CONTEXT.filter(({ id }) => isChoice(id, mode)).map(({ id, label, description }) => (
+          {CONTEXT.filter(({ id }) => isChoice(id, mode)).map(({ id, label, description }) => (id === 'window' && question === 'open' ? (
+            <SettingsBlock key={id} className="space-y-2">
+              <p className="font-medium">Should it also see the text around the cursor?</p>
+              <p className="text-xs text-ink-muted">
+                {description} This helps to spell names right, such as those of the people in a chat.{' '}
+                {isClaude ? 'It is sent to Anthropic through your Claude account.' : languageModelAbout(mode)} You can change this here at any time.
+              </p>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => { setQuestion('answered'); void change({ context: { ...mode.context, window: true } }); }}>Yes, let it see this</Button>
+                <Button variant="ghost" onClick={() => setQuestion('answered')}>No</Button>
+              </div>
+            </SettingsBlock>
+          ) : (
             <SettingsRow key={id} htmlFor={`mode-${id}`} label={label} description={description}>
-              <Switch id={`mode-${id}`} checked={mode.context[id]} onCheckedChange={(checked) => change({ context: { ...mode.context, [id]: checked } })} />
+              <Switch
+                id={`mode-${id}`} autoFocus={id === 'window' && question === 'answered'}
+                checked={mode.context[id]} onCheckedChange={(checked) => change({ context: { ...mode.context, [id]: checked } })}
+              />
             </SettingsRow>
-          ))}
+          )))}
         </SettingsGroup>
       )}
 
       <SettingsGroup title="Models">
-        <SettingsRow label="Language" description={languageAbout(mode, languages.length > 0)}>
+        <SettingsRow label="Language" description={languageAbout(mode, (localModel(mode) ?? transcriptModelConfig).model, languages.length > 0)}>
           <SearchSelect
             label="Language" className="w-56" placeholder="Select language" searchPlaceholder="Find a language" empty="No language found"
             value={mode.language ?? 'default'} disabled={languages.length === 0 && mode.language === null}
@@ -288,6 +312,21 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
           />
         </SettingsRow>
         <VoiceModelRows value={mode.voice_model} onChange={changeVoice} />
+        {chargesForWords(mode) && (
+          <SettingsRow label="Send the vocabulary" htmlFor="mode-words" description={`${voiceCompany(mode)} then recognizes your words better, and charges 20% more for every dictation.`}>
+            <Switch id="mode-words" aria-describedby="mode-words-about" checked={mode.paid_words} onCheckedChange={(paid_words) => change({ paid_words })} />
+          </SettingsRow>
+        )}
+        <SettingsRow label="Live text" htmlFor="mode-live" description="Your words in the large recording window while you speak. This costs battery.">
+          <Select value={mode.live_text === null ? 'default' : String(mode.live_text)} onValueChange={(live) => change({ live_text: live === 'default' ? null : live === 'true' })}>
+            <SelectTrigger id="mode-live" className="w-56"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="default">As in the settings</SelectItem>
+              <SelectItem value="true">On</SelectItem>
+              <SelectItem value="false">Off</SelectItem>
+            </SelectContent>
+          </Select>
+        </SettingsRow>
         {hasModel && (
           <SettingsRow label="Language model" description={isClaude ? 'Haiku answers fastest.' : languageModelAbout(mode)}>
             <SearchSelect
@@ -305,7 +344,7 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
 
       <SettingsGroup title="More">
         <ShortcutRow
-          id="mode-shortcut" label="Shortcut" description="Starts a dictation in this mode." value={mode.shortcut} defaultValue={null}
+          id="mode-shortcut" label="Shortcut" description="Switches to this mode and starts a dictation. During a dictation in another mode it only switches." value={mode.shortcut} defaultValue={null}
           onChange={(shortcut) => change({ shortcut })} ownerOf={shortcutOwner} onListening={pauseAllShortcuts}
         />
         <SettingsRow label="Tell speakers apart" htmlFor="mode-speakers" description="The text becomes a transcript with “Speaker 1” and so on, without a language model. Loads a small model the first time.">

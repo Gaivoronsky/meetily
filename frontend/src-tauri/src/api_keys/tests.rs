@@ -173,7 +173,7 @@ fn as_saved(endpoint: &str, key: Option<&str>, model: &str) -> (String, Option<S
 
 #[tokio::test]
 async fn all_keys_move_and_leave_nothing_in_the_file() {
-    let all: Vec<(String, String)> = ["openai", "anthropic", "groq", "ollama", "openRouter", "gemini"]
+    let all: Vec<(String, String)> = ["openai", "anthropic", "groq", "ollama", "openRouter", "gemini", "grok"]
         .map(|name| (format!("settings.{name}ApiKey"), format!("made-up-{name}-summary")))
         .into_iter()
         .chain(["whisper", "deepgram", "elevenLabs", "groq", "openai"].map(|name| (format!("transcript_settings.{name}ApiKey"), format!("made-up-{name}-voice"))))
@@ -196,6 +196,8 @@ async fn all_keys_move_and_leave_nothing_in_the_file() {
 
     let of_summaries = |provider| SettingsRepository::get_api_key(&pool, provider);
     assert_eq!(of_summaries("claude").await.unwrap().as_deref(), Some("made-up-anthropic-summary"));
+    assert_eq!(of_summaries("gemini").await.unwrap().as_deref(), Some("made-up-gemini-summary"));
+    assert_eq!(of_summaries("grok").await.unwrap().as_deref(), Some("made-up-grok-summary"));
     assert_eq!(of_summaries("custom-openai").await.unwrap().as_deref(), Some("made-up-custom"));
     assert_eq!(SettingsRepository::get_transcript_api_key(&pool, "groq").await.unwrap().as_deref(), Some("made-up-groq-voice"));
     // Read, written and read back. After that nothing touches the keychain

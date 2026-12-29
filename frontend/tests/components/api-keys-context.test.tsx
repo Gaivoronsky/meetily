@@ -25,7 +25,7 @@ const invoke = async (command: string, args?: Record<string, unknown>): Promise<
     }
     case 'api_get_api_key':
       if (!isAllowed) throw 'Not allowed.';
-      return args!.provider === 'groq' ? 'made-up-groq' : '';
+      return ['groq', 'gemini', 'grok'].includes(args!.provider as string) ? `made-up-${args!.provider}` : '';
     case 'api_get_custom_openai_config':
       if ((await question.promise).error) throw 'Not allowed.';
       return { endpoint: 'http://localhost:1/v1', model: 'small', apiKey: 'made-up-custom' };
@@ -84,8 +84,26 @@ test('keys that macOS refuses are not known, until the user lets it ask again', 
   await act(async () => { await asking; });
   expect(asked).toEqual([{ again: false }, { again: true }]);
   expect(config.apiKeysStatus).toEqual(KNOWN);
-  expect(config.providerApiKeys.groq).toBe('made-up-groq');
+  expect(config.providerApiKeys).toMatchObject({ groq: 'made-up-groq', gemini: 'made-up-gemini', grok: 'made-up-grok', openai: '' });
   expect(config.modelConfig).toMatchObject({ customOpenAIEndpoint: 'http://localhost:1/v1', customOpenAIApiKey: 'made-up-custom' });
+});
+
+test('nothing more is written or sent by itself than before, until that is switched on', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  // Without a window nothing is read from the storage
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
+  try {
+    await show();
+    await say(KNOWN);
+    expect([config.isAutoSummary, config.rewritesContinued, config.identifySpeakersAfterRecording]).toEqual([false, false, false]);
+    await act(async () => { config.setRewritesContinued(true); });
+    expect(config.rewritesContinued).toBe(true);
+    await act(async () => { view.unmount(); });
+    await show();
+    expect([config.isAutoSummary, config.rewritesContinued]).toEqual([false, true]);
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow); else Reflect.deleteProperty(globalThis, 'window');
+  }
 });
 
 test('a late answer does not undo what the user has saved meanwhile', async () => {

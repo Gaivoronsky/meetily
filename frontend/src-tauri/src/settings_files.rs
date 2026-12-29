@@ -1,5 +1,6 @@
 //! Settings that begin again with their defaults if their file is damaged. The damaged file is kept beside the new one,
-//! and the interface tells it once. The defaults allow nothing: no Claude, no calendar and no recording by itself.
+//! and the interface tells it once. The defaults allow nothing: no Claude, no calendar and no recording by itself. Only the
+//! recording window goes back to its last readable settings.
 //!
 //! The files of dictation are not among them. They take work to write, so nothing replaces them, see dictation/store.rs.
 
@@ -19,6 +20,8 @@ pub struct Damaged {
     file: String,
     /// Where it is now
     kept_as: String,
+    /// The settings from before its last change are used, and not the defaults
+    is_restored: bool,
 }
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -61,9 +64,37 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
     match store::load(path) {
         Ok(settings) => Ok(settings.unwrap_or_default()),
         Err(e) if e.is::<serde_json::Error>() => {
-            put_aside(path)?;
+            put_aside(path, false)?;
             Ok(T::default())
         }
+        Err(e) => Err(e),
+    }
+}
+
+/// For settings that allow nothing: how something looks, and where it is. Their last readable state is kept beside the
+/// file, and used instead of the defaults if that is damaged.
+pub fn load_or_last<T: DeserializeOwned + Serialize + Default>(path: &Path) -> Result<T> {
+    let changing = lock();
+    let last = with_ending(path, ".last");
+    match store::load::<T>(path) {
+        Ok(Some(settings)) => {
+            if std::fs::read(&last).ok() != std::fs::read(path).ok() {
+                store::save(&last, &settings).unwrap_or_else(|e| log::warn!("There is no copy of a settings file: {}", e));
+            }
+            Ok(settings)
+        }
+        Err(e) if e.is::<serde_json::Error>() => match store::load::<T>(&last) {
+            Ok(Some(settings)) => {
+                put_aside(path, true)?;
+                store::save(path, &settings)?;
+                Ok(settings)
+            }
+            _ => {
+                drop(changing);
+                load(path)
+            }
+        },
+        Ok(None) => Ok(T::default()),
         Err(e) => Err(e),
     }
 }
@@ -73,12 +104,12 @@ pub fn save<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     store::save(path, value)
 }
 
-fn put_aside(path: &Path) -> Result<()> {
+fn put_aside(path: &Path, is_restored: bool) -> Result<()> {
     let kept = free_name(path);
     std::fs::rename(path, &kept)?;
     let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    log::warn!("{file} is damaged. It has another name now, and the defaults are used");
-    let damaged = Damaged { file, kept_as: crate::agents::short_path(&kept.to_string_lossy()) };
+    log::warn!("{file} is damaged. It has another name now, and {} are used", if is_restored { "the settings from before" } else { "the defaults" });
+    let damaged = Damaged { file, kept_as: crate::agents::short_path(&kept.to_string_lossy()), is_restored };
     NOT_TOLD.lock().unwrap_or_else(|e| e.into_inner()).push(damaged);
     if let Some(app) = APP.get() {
         let _ = app.emit(DAMAGED, ());
@@ -88,12 +119,14 @@ fn put_aside(path: &Path) -> Result<()> {
 
 /// An older damaged file can be the one that is worth something
 fn free_name(path: &Path) -> PathBuf {
-    let name = |number: u32| {
-        let mut name = path.as_os_str().to_owned();
-        name.push(if number == 1 { ".damaged".into() } else { format!(".damaged-{number}") });
-        PathBuf::from(name)
-    };
+    let name = |number: u32| with_ending(path, &if number == 1 { ".damaged".into() } else { format!(".damaged-{number}") });
     (1..).map(name).find(|name| !name.exists()).unwrap_or_else(|| name(1))
+}
+
+fn with_ending(path: &Path, ending: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(ending);
+    name.into()
 }
 
 /// Each file only once
@@ -114,8 +147,12 @@ mod tests {
         names: Vec<String>,
     }
 
+    /// Who takes the messages takes those of the other tests too
+    static TELLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test]
     async fn a_damaged_file_is_kept_and_told_once() {
+        let _alone = TELLING.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test-of-damage.json");
         assert_eq!(load::<Settings>(&path).unwrap(), Settings::default());
@@ -142,6 +179,33 @@ mod tests {
         let told = own(take_damaged_settings().await);
         assert!(told.len() == 3 && told[2].kept_as.ends_with("test-of-damage.json.damaged-3"), "{told:?}");
         assert!(own(take_damaged_settings().await).is_empty());
+    }
+
+    #[test]
+    fn the_last_readable_state_comes_back() {
+        let _alone = TELLING.blocking_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test-of-the-last.json");
+        let told = || NOT_TOLD.lock().unwrap().iter().filter(|damaged| damaged.file == "test-of-the-last.json").map(|damaged| damaged.is_restored).collect::<Vec<_>>();
+        // Without a copy there are only the defaults
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(load_or_last::<Settings>(&path).unwrap(), Settings::default());
+        assert_eq!(told(), [false]);
+
+        let settings = Settings { is_on: true, names: vec!["a".into()] };
+        save(&path, &settings).unwrap();
+        assert_eq!(load_or_last::<Settings>(&path).unwrap(), settings);
+        for damage in ["", r#"{ "is_on": 5 }"#] {
+            std::fs::write(&path, damage).unwrap();
+            assert_eq!(load_or_last::<Settings>(&path).unwrap(), settings);
+            assert_eq!(load::<Settings>(&path).unwrap(), settings, "the file is whole again");
+        }
+        assert_eq!(told(), [false, true, true]);
+        assert_eq!(std::fs::read_to_string(dir.path().join("test-of-the-last.json.damaged-3")).unwrap(), r#"{ "is_on": 5 }"#);
+
+        // Who deletes the file wants the defaults
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(load_or_last::<Settings>(&path).unwrap(), Settings::default());
     }
 
     #[test]

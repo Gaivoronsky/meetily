@@ -4,9 +4,9 @@ use super::levels::{self, Silence, Wave, TAP};
 use super::macos;
 use super::phrases::{last_words, last_words_steadily, Phrases};
 use super::protocol::{Asked, Kind, Request, Template, View};
-use super::settings::{self, Position, Settings, Style};
+use super::settings::{self, Choices, Position, Settings, Style};
 use super::state::{Action, Event, Phase, WindowState};
-use super::{send, DictationView, Message, CONTROLLER, LIVE_TEXT};
+use super::{send, DictationOffer, DictationView, Message, CONTROLLER, HIDDEN, LIVE_TEXT};
 use crate::tray::Status;
 use crate::audio::recording_commands::{self, StopOutcome, TranscriptUpdate};
 use std::sync::atomic::Ordering;
@@ -36,6 +36,8 @@ pub fn start(app: &AppHandle) {
         phrases: Phrases::default(),
         templates: templates(),
         dictation: None,
+        offer: DictationOffer::default(),
+        size: Size::default(),
         status: None,
         meetings: 0,
     };
@@ -95,9 +97,42 @@ struct Controller {
     phrases: Phrases,
     templates: Vec<Template>,
     dictation: Option<DictationView>,
+    offer: DictationOffer,
+    size: Size,
     /// In the menu bar
     status: Option<Status>,
     meetings: u32,
+}
+
+/// Another style than that of the settings, until nothing is recorded any more
+#[derive(Debug, Default)]
+struct Size {
+    wanted: Option<Style>,
+    was_active: bool,
+}
+
+impl Size {
+    fn want(&mut self, style: Style) {
+        self.wanted = Some(style);
+    }
+
+    /// Another recording begins. If it follows the last one at once, nothing else has ended the style of that one.
+    fn begin_next(&mut self) {
+        if self.was_active {
+            self.wanted = None;
+        }
+    }
+
+    fn follow(&mut self, is_active: bool) {
+        if std::mem::replace(&mut self.was_active, is_active) && !is_active {
+            self.wanted = None;
+        }
+    }
+
+    fn style(&self, saved: Style) -> Style {
+        // Who wants no window gets none
+        self.wanted.filter(|_| saved != Style::None).unwrap_or(saved)
+    }
 }
 
 impl Controller {
@@ -126,9 +161,13 @@ impl Controller {
         self.settings.choices.shortcut.as_deref().filter(|_| !self.shortcut_paused)
     }
 
+    fn style(&self) -> Style {
+        self.size.style(self.settings.choices.style)
+    }
+
     fn needs_levels(&self) -> bool {
         let phase = self.dictation.as_ref().map_or(self.state.phase(), |dictation| dictation.phase);
-        phase == Phase::Recording && self.settings.choices.style != Style::None
+        phase == Phase::Recording && self.style() != Style::None
     }
 
     async fn show_levels(&mut self) {
@@ -142,8 +181,10 @@ impl Controller {
     /// Send the whole state to the window.
     async fn show(&mut self) {
         self.show_status();
-        let choices = &self.settings.choices;
-        LIVE_TEXT.store(choices.live_text && choices.style == Style::Classic, Ordering::Relaxed);
+        self.size.follow(self.dictation.is_some() || self.state.phase() != Phase::Idle);
+        let is_wanted = has_live_text(self.dictation.as_ref(), &self.settings.choices);
+        LIVE_TEXT.store(is_wanted && self.style() == Style::Classic, Ordering::Relaxed);
+        HIDDEN.store(self.style() == Style::None, Ordering::Relaxed);
         TAP.want(self.needs_levels());
         if !self.needs_levels() {
             self.silence = Silence::default();
@@ -162,13 +203,14 @@ impl Controller {
         macos::update(&View {
             kind: Kind::Meeting,
             title: None,
-            style: choices.style,
+            style: self.style(),
             keep_on_screen: choices.keep_on_screen,
             live_text: choices.live_text,
             phase,
             message: self.state.message(),
             is_text: false,
             offers_models: false,
+            download_mb: None,
             saving_failed: self.state.saving_failed(),
             elapsed,
             mic_silent: self.silence.is_silent(),
@@ -178,6 +220,9 @@ impl Controller {
             meeting: self.meetings,
             templates: &self.templates,
             template: &choices.template,
+            modes: &self.offer.modes,
+            mode: &self.offer.mode,
+            dictation_shortcut: self.offer.shortcut.as_deref(),
             choosing: None,
             is_list_open: false,
             place: None,
@@ -209,7 +254,7 @@ impl Controller {
     }
 
     fn show_dictation(&self, dictation: &DictationView) {
-        macos::update(&dictation_view(dictation, &self.settings, self.shortcut(), self.silence.is_silent(), self.meetings));
+        macos::update(&dictation_view(dictation, &self.settings, self.style(), self.shortcut(), self.silence.is_silent(), self.meetings));
     }
 
     async fn receive(&mut self, message: Message) {
@@ -228,11 +273,21 @@ impl Controller {
                     if needs_new_text(&self.dictation, &dictation) {
                         macos::show_text("");
                     }
+                    // In a meeting the window keeps the size of the meeting
+                    if begins(&self.dictation, &dictation) && self.state.phase() == Phase::Idle {
+                        self.size.begin_next();
+                    }
                     // Not at every look: the dot goes, but a text can stay in the window
                     if is_done(&dictation) && !is_done(&self.dictation) {
                         self.set_status(Some(Status::Done));
                     }
                     self.dictation = dictation;
+                    self.show().await;
+                }
+            }
+            Message::Offer(offer) => {
+                if offer != self.offer {
+                    self.offer = offer;
                     self.show().await;
                 }
             }
@@ -276,6 +331,9 @@ impl Controller {
             Message::Settings(settings) => {
                 // The window knows where it was moved
                 let changed = settings.choices != self.settings.choices;
+                if settings.choices.style != self.settings.choices.style {
+                    self.size.wanted = None;
+                }
                 self.settings = settings;
                 if changed {
                     self.show().await;
@@ -296,6 +354,8 @@ impl Controller {
                     asked.request,
                     Request::Position { .. }
                         | Request::Style { .. }
+                        | Request::Size { .. }
+                        | Request::Minimized
                         | Request::OpenSettings
                         | Request::OpenMeetings
                         | Request::OpenDictations
@@ -323,6 +383,7 @@ impl Controller {
         let action = self.state.handle(Instant::now(), event);
         if self.state.phase() == Phase::Starting && !was_starting {
             self.meetings += 1;
+            self.size.begin_next();
             // The interface may take a moment, and until then the last dictation or meeting would stand there
             self.phrases = Phrases::default();
             macos::show_text("");
@@ -345,6 +406,7 @@ impl Controller {
                 Request::Copy => return send(Message::CopyText),
                 Request::StopChoosing => return send(Message::StopChoosing),
                 Request::Template { value } => return send(Message::ChooseMode(value)),
+                Request::DownloadModel => return send(Message::Download),
                 Request::Start | Request::Dictate | Request::ShowModes | Request::Pause | Request::Resume => return,
                 _ => {}
             }
@@ -353,8 +415,9 @@ impl Controller {
             Request::Start => self.handle(Event::StartRequested).await,
             Request::Dictate => crate::dictation::send(crate::dictation::Message::Start),
             Request::ShowModes => crate::dictation::send(crate::dictation::Message::ShowModes),
-            // Only a dictation has a text and modes
-            Request::Copy | Request::StopChoosing => {}
+            Request::Mode { value } => crate::dictation::send(crate::dictation::Message::ChooseMode(value)),
+            // Only a dictation has these
+            Request::Copy | Request::StopChoosing | Request::DownloadModel => {}
             Request::Stop => {
                 if matches!(self.state.phase(), Phase::Recording | Phase::Paused) {
                     crate::tray::stop_recording(&self.app);
@@ -405,7 +468,26 @@ impl Controller {
                 crate::tray::focus_main_window(&self.app);
                 self.emit("open-dictations", ());
             }
-            Request::Style { value } => self.choose(|settings| settings.choices.style = value),
+            Request::Style { value } => {
+                let was_other = self.size.wanted.take().is_some();
+                self.choose(|settings| settings.choices.style = value);
+                // A new style is shown when its settings come back
+                if was_other && value == self.settings.choices.style {
+                    self.show().await;
+                }
+            }
+            Request::Size { value } => self.size.want(value),
+            Request::Minimized => {
+                // Of a meeting only: a dictation is over before the window is in the Dock
+                if matches!(self.state.phase(), Phase::Starting | Phase::Recording | Phase::Paused) {
+                    self.size.want(Style::Mini);
+                    self.show().await;
+                }
+            }
+            // The settings would not change what a mode has chosen itself
+            Request::LiveText { value } if self.dictation.as_ref().is_some_and(|dictation| dictation.live_text.is_some()) => {
+                crate::dictation::send(crate::dictation::Message::LiveText(value));
+            }
             Request::LiveText { value } => self.choose(|settings| settings.choices.live_text = value),
             Request::Template { value } => self.choose(|settings| settings.choices.template = value),
             Request::Position { style, x, y } => {
@@ -465,6 +547,12 @@ fn needs_new_text(last: &Option<DictationView>, next: &Option<DictationView>) ->
     phase(next) == Some(Phase::Starting) || phase(next) == Some(Phase::Processing) && phase(last) != Some(Phase::Processing)
 }
 
+/// Also while the window still shows the text or a notice of the last one
+fn begins(last: &Option<DictationView>, next: &Option<DictationView>) -> bool {
+    let is_starting = |dictation: &Option<DictationView>| dictation.as_ref().is_some_and(|dictation| dictation.phase == Phase::Starting);
+    is_starting(next) && !is_starting(last)
+}
+
 /// The dot for a phase. Green comes after the work, and goes when `DoneShown` has set it to `None`.
 fn next_status(last: Option<Status>, phase: Phase, is_done: bool) -> Option<Status> {
     match phase {
@@ -477,18 +565,24 @@ fn next_status(last: Option<Status>, phase: Phase, is_done: bool) -> Option<Stat
     }
 }
 
-fn dictation_view<'a>(dictation: &'a DictationView, settings: &'a Settings, meeting_shortcut: Option<&'a str>, mic_silent: bool, meeting: u32) -> View<'a> {
+/// Whether words stand there instead of the wave
+fn has_live_text(dictation: Option<&DictationView>, choices: &Choices) -> bool {
+    dictation.and_then(|dictation| dictation.live_text).unwrap_or(choices.live_text)
+}
+
+fn dictation_view<'a>(dictation: &'a DictationView, settings: &'a Settings, style: Style, meeting_shortcut: Option<&'a str>, mic_silent: bool, meeting: u32) -> View<'a> {
     let choices = &settings.choices;
     View {
         kind: Kind::Dictation,
         title: dictation.title.as_deref(),
-        style: choices.style,
+        style,
         keep_on_screen: choices.keep_on_screen,
-        live_text: choices.live_text,
+        live_text: has_live_text(Some(dictation), choices),
         phase: dictation.phase,
         message: dictation.message.as_deref(),
         is_text: dictation.is_text,
         offers_models: dictation.offers_models,
+        download_mb: dictation.download_mb,
         saving_failed: false,
         elapsed: if dictation.phase == Phase::Recording { dictation.started.elapsed().as_secs_f64() } else { 0.0 },
         // The small window has no place for the message, which tells of a microphone that hears nothing
@@ -499,6 +593,9 @@ fn dictation_view<'a>(dictation: &'a DictationView, settings: &'a Settings, meet
         meeting,
         templates: &dictation.modes,
         template: &dictation.mode,
+        modes: &[],
+        mode: "",
+        dictation_shortcut: None,
         choosing: dictation.choosing.as_deref(),
         is_list_open: dictation.is_list_open,
         place: dictation.place.as_deref(),
@@ -521,6 +618,7 @@ mod tests {
             message: None,
             is_text: false,
             offers_models: false,
+            download_mb: None,
             is_done: false,
             started: Instant::now(),
             shortcut: Some("alt+Space".into()),
@@ -532,15 +630,27 @@ mod tests {
             place: Some("Mail".into()),
             captured: vec![Captured::Selected],
             progress: Some(30),
+            live_text: None,
+        }
+    }
+
+    #[test]
+    fn a_mode_can_have_its_own_choice_of_live_text() {
+        let of_mode = |live_text| DictationView { live_text, ..dictation(Phase::Recording) };
+        for is_on in [true, false] {
+            let settings = Settings { choices: Choices { live_text: is_on, ..Default::default() }, ..Default::default() };
+            let shown = |live_text| dictation_view(&of_mode(live_text), &settings, settings.choices.style, None, false, 0).live_text;
+            assert_eq!([shown(None), shown(Some(true)), shown(Some(false))], [is_on, true, false]);
+            assert_eq!(has_live_text(None, &settings.choices), is_on);
         }
     }
 
     #[test]
     fn the_window_gets_the_keys_of_a_dictation() {
         let (settings, dictation) = (Settings::default(), dictation(Phase::Recording));
-        let view = serde_json::to_value(dictation_view(&dictation, &settings, Some("alt+shift+KeyR"), false, 0)).unwrap();
-        let shown = ["kind", "shortcut", "cancelShortcut", "meetingShortcut", "place", "progress"].map(|name| view[name].to_string());
-        assert_eq!(shown, [r#""dictation""#, r#""alt+Space""#, r#""Escape""#, r#""alt+shift+KeyR""#, r#""Mail""#, "30"]);
+        let view = serde_json::to_value(dictation_view(&dictation, &settings, Style::Mini, Some("alt+shift+KeyR"), false, 0)).unwrap();
+        let shown = ["kind", "style", "shortcut", "cancelShortcut", "meetingShortcut", "place", "progress"].map(|name| view[name].to_string());
+        assert_eq!(shown, [r#""dictation""#, r#""mini""#, r#""alt+Space""#, r#""Escape""#, r#""alt+shift+KeyR""#, r#""Mail""#, "30"]);
         assert_eq!(view["captured"], serde_json::json!(["selected"]));
     }
 
@@ -548,7 +658,7 @@ mod tests {
     fn the_small_window_warns_of_a_closed_mac_at_once() {
         let settings = Settings::default();
         let is_silent = |phase, message: Option<&str>| {
-            dictation_view(&DictationView { message: message.map(str::to_string), ..dictation(phase) }, &settings, None, false, 0).mic_silent
+            dictation_view(&DictationView { message: message.map(str::to_string), ..dictation(phase) }, &settings, Style::Mini, None, false, 0).mic_silent
         };
         assert!(is_silent(Phase::Recording, Some("The Mac is closed: no microphone")));
         assert!(!is_silent(Phase::Recording, None) && !is_silent(Phase::Processing, Some("Slow connection")));
@@ -563,6 +673,42 @@ mod tests {
         assert!(!needs_new_text(&at(Phase::Processing), &at(Phase::Processing)));
         assert!(!needs_new_text(&at(Phase::Processing), &None) && !needs_new_text(&at(Phase::Processing), &at(Phase::Failed)));
         assert!(!needs_new_text(&at(Phase::Starting), &at(Phase::Recording)));
+    }
+
+    #[test]
+    fn another_size_ends_with_the_recording_and_shows_nobody_a_hidden_window() {
+        let mut size = Size::default();
+        // The large window was opened from the pill, and starts a dictation there
+        size.want(Style::Classic);
+        size.follow(false);
+        for is_active in [true, true] {
+            size.follow(is_active);
+            assert_eq!((size.style(Style::Mini), size.style(Style::None)), (Style::Classic, Style::None));
+        }
+        size.follow(false);
+        assert_eq!(size.style(Style::Mini), Style::Mini);
+        // Nothing to forget between two dictations
+        size.want(Style::Mini);
+        size.follow(false);
+        assert_eq!(size.style(Style::Classic), Style::Mini);
+    }
+
+    #[test]
+    fn another_size_is_not_for_the_recording_that_follows_at_once() {
+        let mut size = Size::default();
+        size.follow(false);
+        size.want(Style::Classic);
+        // This is the one that was started in the large window
+        size.begin_next();
+        size.follow(true);
+        assert_eq!(size.style(Style::Mini), Style::Classic);
+        // Its text or its notice is still there, or the meeting is still being saved
+        size.begin_next();
+        size.follow(true);
+        assert_eq!(size.style(Style::Mini), Style::Mini);
+        let at = |phase| Some(dictation(phase));
+        assert!(begins(&None, &at(Phase::Starting)) && begins(&at(Phase::Failed), &at(Phase::Starting)));
+        assert!(!begins(&at(Phase::Starting), &at(Phase::Starting)) && !begins(&at(Phase::Starting), &at(Phase::Recording)));
     }
 
     #[test]

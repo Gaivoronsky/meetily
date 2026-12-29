@@ -62,7 +62,7 @@ impl TranscriptionEngine {
 // ============================================================================
 
 /// The provider and the model of the transcription settings
-async fn configured_model<R: Runtime>(app: &AppHandle<R>) -> crate::api::api::TranscriptConfig {
+pub async fn configured_model<R: Runtime>(app: &AppHandle<R>) -> crate::api::api::TranscriptConfig {
     let default = || crate::api::api::TranscriptConfig {
         provider: "parakeet".to_string(),
         model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),

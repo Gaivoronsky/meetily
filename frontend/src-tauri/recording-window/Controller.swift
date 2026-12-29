@@ -152,6 +152,7 @@ final class Controller {
   private var escapes: [Combination] = []
   private var escapeKeys: [HotKey] = []
   private var listKeys: [HotKey] = []
+  private var shrinkKey: HotKey?
   private var watching: Set<AnyCancellable> = []
   /// The user closed the window of this recording, or opened it without one
   private var closed: Set<Kind> = []
@@ -163,6 +164,10 @@ final class Controller {
   /// Before the last state arrived
   private var wasAsking = false
   private var isOpenIdle = false
+  /// Rust has told the first state
+  private var isKnown = false
+  /// macOS does not show the notice of a dictation, so the window has to, whatever its style is
+  private var isNoticeRefused = false
   private var shadowTimer: Timer?
   /// Where the big window goes back to after its list of templates or a long text
   private var homeOrigin: CGPoint?
@@ -172,16 +177,25 @@ final class Controller {
   private var clickMonitors: [Any] = []
 
   private init() {
-    model.$isPointerInside.removeDuplicates().sink { [weak self] in self?.takeEscape($0) }.store(in: &watching)
+    model.$isPointerInside.removeDuplicates().sink { [weak self] in
+      self?.takeEscape($0)
+      self?.takeShrinkKey($0)
+    }.store(in: &watching)
     model.$isChoosingTemplate.removeDuplicates().dropFirst().sink { [weak self] isOpen in
       self?.model.markedTemplate = nil
       self?.makeRoom(isChoosing: isOpen)
-      DispatchQueue.main.async { self?.watchClicks() }
+      DispatchQueue.main.async {
+        self?.watchClicks()
+        self?.takeShrinkKey()
+      }
     }.store(in: &watching)
     model.$isChoosingTemplate.combineLatest(model.$isPointerInside).map { $0 && $1 }.removeDuplicates()
       .sink { [weak self] in self?.takeListKeys($0) }.store(in: &watching)
     NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
       .sink { [weak self] _ in self?.placeAgain() }.store(in: &watching)
+    // Command-M, or the yellow button. Only the main window can go into the Dock.
+    NotificationCenter.default.publisher(for: NSWindow.willMiniaturizeNotification)
+      .sink { [weak self] _ in self?.model.send("minimized") }.store(in: &watching)
     // The question needs the big window
     model.$isAskingToDiscard.removeDuplicates().dropFirst().sink { [weak self] _ in
       DispatchQueue.main.async { self?.refresh() }
@@ -200,6 +214,7 @@ final class Controller {
       if state.phase != .idle { isOpenIdle = false }
     }
     model.apply(state)
+    follow(last)
     if state.meetingShortcut != toggleShortcut {
       toggleShortcut = state.meetingShortcut
       toggleKey = nil
@@ -211,11 +226,29 @@ final class Controller {
     refresh(from: last)
   }
 
+  /// With the style None the notices of a dictation go to macOS.
+  private func follow(_ last: WindowState) {
+    let state = model.state
+    if state.style == .none && last.style != .none && isKnown { Notices.shared.ask() }
+    isKnown = true
+    if state.kind == .dictation && state.phase == .starting && last.phase != .starting && state.style == .none { Notices.shared.clear() }
+    let isSame = last.isNotice && last.style == state.style && last.title == state.title && last.message == state.message
+    if !state.isNotice || !isSame { isNoticeRefused = false }
+    guard state.style == .none && state.isNotice && !isSame else { return }
+    let opens = state.offersModels ? "openModels" : "openDictations"
+    Notices.shared.show(state.title ?? "Dictation", state.message ?? "", opens: opens, isNext: last.isNotice) { [weak self] in
+      guard let self, self.model.state.isNotice else { return }
+      self.isNoticeRefused = true
+      self.refresh()
+    }
+  }
+
   func refresh(from last: WindowState? = nil) {
     let state = model.state
     let isActive = state.phase != .idle
+    let isToldByMac = state.style == .none && state.isNotice && !isNoticeRefused
     // What needs words needs the big window
-    let needsWords = state.phase == .failed || model.isAskingToDiscard || state.choosing != nil
+    let needsWords = state.phase == .failed && !isToldByMac || model.isAskingToDiscard || state.choosing != nil
     // Without a window nobody would know that the text was only copied
     let hasNoOtherWindow = state.style == .mini || state.kind == .dictation
     let wantsClassic = isActive ? !isClosed && (state.style == .classic || needsWords && hasNoOtherWindow) : isOpenIdle
@@ -227,6 +260,7 @@ final class Controller {
     if wantsMini { showMini() } else { hideMini(farewell) }
     makeRoom(isChoosing: model.isChoosingTemplate)
     watchClicks()
+    takeShrinkKey()
     if isExchange && !isMotionReduced {
       stage.isContentHidden = true
       DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.18).delay(0.2)) { self.stage.isContentHidden = false } }
@@ -269,6 +303,13 @@ final class Controller {
     listKeys = (actions + numbers).compactMap { HotKey(key: UInt32($0.0), action: $0.1) }
   }
 
+  /// Command+M makes the big window small. Everywhere else it belongs to the program in front, as Esc does.
+  private func takeShrinkKey(_ isPointerInside: Bool? = nil) {
+    let isWanted = (isPointerInside ?? model.isPointerInside) && stage.isClassicShown && model.canShrink
+    if isWanted == (shrinkKey != nil) { return }
+    shrinkKey = isWanted ? HotKey(key: UInt32(kVK_ANSI_M), modifiers: UInt32(cmdKey)) { Controller.shared.shrink() } : nil
+  }
+
   private func escape() {
     if model.state.phase == .processing || model.state.phase == .idle { close() } else { model.cancel() }
   }
@@ -294,6 +335,12 @@ final class Controller {
   func openIdle() {
     isOpenIdle = true
     refresh()
+  }
+
+  /// In the big window without a recording. What starts there stays as big, also if the next ones are small again.
+  func start(_ type: String) {
+    if model.state.style != .classic { model.send("size", ["value": Style.classic.rawValue]) }
+    model.send(type)
   }
 
   /// A click somewhere else closes what only waits for a choice: an open list, and the big window without a recording.
@@ -390,6 +437,8 @@ final class Controller {
     // The dictation can end while the menu is open, and then this must not reach the meeting behind it
     func control(_ title: String, _ action: @escaping () -> Void) { item(title) { if model.state.kind == kind { action() } } }
     item("Expand Window") { Controller.shared.expand() }
+    // The pill only shows a sign for this
+    if model.state.offersModels { control("Choose a Voice Model...") { model.send("openModels") } }
     if model.isRunning {
       menu.addItem(.separator())
       // A dictation has no pause
@@ -409,6 +458,12 @@ final class Controller {
     NSMenu.popUpContextMenu(menu, with: event, for: view)
     isMenuOpen = false
     takeEscape(model.isPointerInside)
+  }
+
+  func shrink() {
+    model.state.style = .mini
+    model.send("style", ["value": "mini"])
+    refresh()
   }
 
   func expand() {
@@ -463,7 +518,7 @@ final class Controller {
   /// A list or a long text makes the window higher. Near the top of the screen it goes down for that, and back later.
   private func makeRoom(isChoosing: Bool) {
     guard let classic, stage.isClassicShown else { return }
-    let height = ClassicView.upperHeight(model.state, isChoosing: isChoosing)
+    let height = ClassicView.upperHeight(model.state, rows: isChoosing ? model.list.count : nil)
     // Every new state comes here, also while the user drags the window
     guard height != upperHeight else { return }
     upperHeight = height
@@ -558,12 +613,15 @@ final class Controller {
     }
   }
 
+  /// Short, because the user speaks already. One that is on its way out comes back from where it is.
   private func fadeIn(_ panel: FloatingPanel) {
+    if !panel.isVisible { panel.alphaValue = isMotionReduced ? 1 : 0 }
+    panel.orderFrontRegardless()
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0
+      context.duration = isMotionReduced ? 0 : 0.12
+      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
       panel.animator().alphaValue = 1
     }
-    panel.orderFrontRegardless()
     panel.isShown = true
     followShadow()
   }

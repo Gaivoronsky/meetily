@@ -13,6 +13,7 @@ mock.module(paths[0], () => ({ ...originals[0][1], invoke: async (command: strin
 mock.module(paths[1], () => ({ ...originals[1][1], useConfig: () => ({ selectedLanguage: 'auto', apiKeysStatus }) }));
 mock.module(paths[2], () => ({ ...originals[2][1], useRecordingState: () => ({ isRecording: false }) }));
 const { TranscriptSettings } = await import('../../src/components/TranscriptSettings');
+const { LanguageSelection } = await import('../../src/components/LanguageSelection');
 
 let view: ReactTestRenderer;
 const show = () => act(async () => {
@@ -30,4 +31,14 @@ test('it says where the key of a company is, if there is one', async () => {
   key = 'made-up';
   await show();
   expect(text()).toContain('Kept in the macOS keychain');
+});
+
+test('the older Parakeet is not said to detect languages', async () => {
+  const row = (model: string) => act(async () => { view = create(<LanguageSelection selectedLanguage="auto" provider="parakeet" model={model} />); });
+  await row('parakeet-tdt-0.6b-v2-int8');
+  expect(text()).toContain('This model knows no other language.');
+  expect(text()).not.toContain('Automatic');
+  await act(async () => { view.unmount(); });
+  await row('parakeet-tdt-0.6b-v3-int8');
+  expect(text()).toContain('Automatic');
 });

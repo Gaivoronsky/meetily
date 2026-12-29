@@ -4,8 +4,8 @@
 # @raycast.title Choose Dictation Mode
 # @raycast.mode compact
 # @raycast.packageName Meetily
-# @raycast.description Makes a mode active by its name
-# @raycast.argument1 { "type": "text", "placeholder": "Name of the mode" }
+# @raycast.description Makes a mode active by the beginning of its name
+# @raycast.argument1 { "type": "text", "placeholder": "Mode, or how it begins" }
 
 meetily="$HOME/.local/bin/meetily"
 if [ ! -x "$meetily" ]; then

@@ -70,10 +70,12 @@ When enabled, analytics helps us with:
 If you choose to use external LLM providers:
 - **Anthropic Claude**: Subject to Anthropic's privacy policy
 - **Groq**: Subject to Groq's privacy policy
+- **Google Gemini**: Subject to Google's terms. With a key of an account without billing, Google may use the texts for its products
+- **xAI Grok**: Subject to xAI's privacy policy
 - **Local Ollama**: Processed entirely on your device
 
 ### Voice Models of Companies (Optional)
-If you choose one for a finished meeting, the sound of everybody in it is sent there with your own key. The sound of a dictation is sent if its mode uses one.
+If you choose one for a finished meeting, the sound of everybody in it is sent there with your own key. The sound of a dictation is sent if its mode uses one, together with the words of your vocabulary. ElevenLabs gets these words only if the mode allows it.
 - **Deepgram**, **ElevenLabs**, **OpenAI**, **Groq**: Subject to the privacy policy of the company
 
 ### Analytics Service (Optional)

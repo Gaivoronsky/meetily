@@ -82,10 +82,17 @@ interface ConfigContextType {
   // Summary configuration
   isAutoSummary: boolean;
   toggleIsAutoSummary: (checked: boolean) => void;
+  /** Without automatic summaries: the summary of a meeting that was continued is still written again */
+  rewritesContinued: boolean;
+  setRewritesContinued: (enabled: boolean) => void;
 
   // Speakers
   identifySpeakersAfterRecording: boolean;
   setIdentifySpeakersAfterRecording: (enabled: boolean) => void;
+
+  /** The sidebar has an entry for Settings > Models */
+  isModelsInSidebar: boolean;
+  setIsModelsInSidebar: (enabled: boolean) => void;
 
   // Provider-specific API keys
   providerApiKeys: {
@@ -93,6 +100,8 @@ interface ConfigContextType {
     groq: string | null;
     openai: string | null;
     openrouter: string | null;
+    gemini: string | null;
+    grok: string | null;
   };
   updateProviderApiKey: (provider: string, apiKey: string | null) => void;
   /** Null while macOS has no answer yet, so that a key that is not known does not look like none */
@@ -133,17 +142,20 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   });
 
   // Provider-specific API keys (loaded once at startup)
-  // Note: Gemini omitted for now - add when UI support is added
   const [providerApiKeys, setProviderApiKeys] = useState<{
     claude: string | null;
     groq: string | null;
     openai: string | null;
     openrouter: string | null;
+    gemini: string | null;
+    grok: string | null;
   }>({
     claude: null,
     groq: null,
     openai: null,
     openrouter: null,
+    gemini: null,
+    grok: null,
   });
   const [apiKeysStatus, setApiKeysStatus] = useState<ApiKeysStatus | null>(null);
 
@@ -184,8 +196,16 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     return false;
   });
 
+  const [rewritesContinued, setRewrites] = useState<boolean>(() => (
+    typeof window !== 'undefined' && localStorage.getItem('rewritesContinuedSummaries') === 'true'
+  ));
+
   const [identifySpeakersAfterRecording, setIdentifySpeakers] = useState<boolean>(() => (
     typeof window !== 'undefined' && localStorage.getItem('identifySpeakersAfterRecording') === 'true'
+  ));
+
+  const [isModelsInSidebar, setModelsInSidebar] = useState<boolean>(() => (
+    typeof window !== 'undefined' && localStorage.getItem('isModelsInSidebar') === 'true'
   ));
 
   // Beta features state (localStorage)
@@ -327,7 +347,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   const loadApiKeys = useCallback(async (again: boolean) => {
     const status = await invoke<ApiKeysStatus>('check_api_keys', { again })
       .catch((error): ApiKeysStatus => ({ place: 'keychain', error: String(error) }));
-    const providers = ['claude', 'groq', 'openai', 'openrouter'];
+    const providers = ['claude', 'groq', 'openai', 'openrouter', 'gemini', 'grok'];
     const keys = await Promise.all(
       providers.map(p =>
         invoke<string>('api_get_api_key', { provider: p })
@@ -340,6 +360,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       groq: keys[1],
       openai: keys[2],
       openrouter: keys[3],
+      gemini: keys[4],
+      grok: keys[5],
     });
     setApiKeysStatus(status);
   }, []);
@@ -407,6 +429,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     claude: ['claude-3-5-sonnet-latest'],
     groq: ['llama-3.3-70b-versatile'],
     openrouter: [],
+    gemini: [],
+    grok: [],
     openai: ['gpt-4', 'gpt-4-turbo', 'gpt-3.5-turbo'],
     'builtin-ai': [],
     'claude-code': CLAUDE_CODE_MODELS,
@@ -430,9 +454,19 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const setRewritesContinued = useCallback((enabled: boolean) => {
+    setRewrites(enabled);
+    localStorage.setItem('rewritesContinuedSummaries', enabled.toString());
+  }, []);
+
   const setIdentifySpeakersAfterRecording = useCallback((enabled: boolean) => {
     setIdentifySpeakers(enabled);
     localStorage.setItem('identifySpeakersAfterRecording', enabled.toString());
+  }, []);
+
+  const setIsModelsInSidebar = useCallback((enabled: boolean) => {
+    setModelsInSidebar(enabled);
+    localStorage.setItem('isModelsInSidebar', enabled.toString());
   }, []);
 
   // Toggle beta feature with localStorage persistence and analytics
@@ -535,8 +569,12 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     isModelConfigSaved,
     isAutoSummary,
     toggleIsAutoSummary,
+    rewritesContinued,
+    setRewritesContinued,
     identifySpeakersAfterRecording,
     setIdentifySpeakersAfterRecording,
+    isModelsInSidebar,
+    setIsModelsInSidebar,
     providerApiKeys,
     updateProviderApiKey,
     apiKeysStatus,
@@ -566,8 +604,12 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     isModelConfigSaved,
     isAutoSummary,
     toggleIsAutoSummary,
+    rewritesContinued,
+    setRewritesContinued,
     identifySpeakersAfterRecording,
     setIdentifySpeakersAfterRecording,
+    isModelsInSidebar,
+    setIsModelsInSidebar,
     providerApiKeys,
     updateProviderApiKey,
     apiKeysStatus,

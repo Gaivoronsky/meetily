@@ -7,6 +7,8 @@ interface DamagedFile {
   file: string;
   /** Its place now */
   kept_as: string;
+  /** Its settings are those from before the last change, not the defaults */
+  is_restored: boolean;
 }
 
 /** What is in the files, see src-tauri/src/settings_files.rs */
@@ -23,20 +25,20 @@ const CONTENTS: Record<string, string> = {
   'analytics.json': 'Usage analytics, which are off now',
 };
 
-/** Tells once which settings are back to their defaults because their file was damaged. */
+/** Tells once which settings are back to their defaults, or to an earlier state, because their file was damaged. */
 export function DamagedSettings() {
   useEffect(() => {
     const tell = async () => {
       try {
         const files = await invoke<DamagedFile[]>('take_damaged_settings');
         if (files.length === 0) return;
-        toast.warning('Some settings are back to their defaults', {
+        toast.warning(files.every(({ is_restored }) => is_restored) ? 'Some settings may be older now' : 'Some settings are back to their defaults', {
           description: (
             <div className="space-y-1">
               <p>Their files were damaged. Meetily has kept them under other names.</p>
-              {files.map(({ file, kept_as }) => (
+              {files.map(({ file, kept_as, is_restored }) => (
                 <p key={kept_as}>
-                  {CONTENTS[file] ?? file}: <span className="selectable [overflow-wrap:anywhere]">{kept_as}</span>
+                  {CONTENTS[file] ?? file}{is_restored && ', as before its last change'}: <span className="selectable [overflow-wrap:anywhere]">{kept_as}</span>
                 </p>
               ))}
             </div>

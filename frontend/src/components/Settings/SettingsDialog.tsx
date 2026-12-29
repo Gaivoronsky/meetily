@@ -1,12 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { invoke } from '@tauri-apps/api/core';
-import { AudioLines, FlaskConical, Info, MessageSquareText, Mic, SlidersHorizontal, Sparkles, X, type LucideIcon } from 'lucide-react';
+import { AudioLines, Boxes, FlaskConical, Info, MessageSquareText, Mic, SlidersHorizontal, Sparkles, X, type LucideIcon } from 'lucide-react';
 import { About } from '@/components/About';
 import { BetaSettings } from '@/components/BetaSettings';
 import { ClaudeSettings } from '@/components/ClaudeSettings';
 import { DictationSettings } from '@/components/DictationSettings';
 import { Listener } from '@/components/Listener';
+import { ModelLibrary } from '@/components/ModelLibrary';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
@@ -27,6 +28,7 @@ const SECTIONS: Array<Array<{ id: SettingsSection; label: string; icon: LucideIc
   [
     { id: 'transcription', label: 'Transcription', icon: AudioLines },
     { id: 'summary', label: 'Summary', icon: Sparkles },
+    { id: 'models', label: 'Models', icon: Boxes },
     { id: 'claude', label: 'Claude', icon: null },
   ],
   [
@@ -65,6 +67,7 @@ function SectionContent({ section }: { section: SettingsSection }) {
     case 'recording': return <RecordingSettings />;
     case 'transcription': return <Transcription />;
     case 'summary': return <SummaryModelSettings />;
+    case 'models': return <ModelLibrary />;
     case 'claude': return <ClaudeSettings />;
     case 'beta': return <BetaSettings />;
     case 'about': return <About />;

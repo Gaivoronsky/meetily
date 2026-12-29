@@ -2,6 +2,7 @@
 
 use super::history::{self, Dictation, PENDING};
 use super::modes::Modes;
+use super::settings::{Links, Settings};
 use super::text;
 use super::vocabulary::{Entry, Vocabulary};
 use anyhow::{bail, Context, Result};
@@ -92,6 +93,18 @@ pub async fn get(data_dir: &Path, which: &str) -> Result<Line> {
     found.map(Line::new).context("There is no such dictation")
 }
 
+/// The ID of a dictation that can be written down once more
+pub async fn with_sound(data_dir: &Path, which: &str) -> Result<String> {
+    let Line { dictation } = get(data_dir, which).await?;
+    if dictation.error.as_deref() == Some(PENDING) {
+        bail!("This dictation is still being written. Try it again in a moment");
+    }
+    if !history::audio_path(data_dir, &dictation.id).is_file() {
+        bail!("The sound of this dictation is gone");
+    }
+    Ok(dictation.id)
+}
+
 pub async fn stats(data_dir: &Path) -> Result<String> {
     let stats = history::stats(&open(data_dir).await?).await?;
     let speed = stats.words as f64 / (stats.duration_ms as f64 / 60_000.0).max(1.0 / 60.0);
@@ -116,8 +129,8 @@ pub fn modes(data_dir: &Path) -> Result<Vec<(String, String, bool)>> {
 }
 
 /// Whether the links of the command line are followed
-pub fn allows_links(data_dir: &Path) -> Result<bool> {
-    Ok(super::settings::Settings::load(data_dir)?.allow_links)
+pub fn links(data_dir: &Path) -> Result<Links> {
+    Ok(Settings::load(data_dir)?.links())
 }
 
 /// The script that gets each dictation, for `meetily doctor`
@@ -224,6 +237,23 @@ pub mod tests {
         for unknown in ["4", "0", "-1", "nobody"] {
             assert!(get(dir.path(), unknown).await.is_err(), "{unknown}");
         }
+    }
+
+    #[tokio::test]
+    async fn only_a_dictation_with_its_sound_can_be_written_again() {
+        let dir = crate::claude::meetings::tests::sample().await;
+        add_samples(dir.path()).await;
+        let sound = history::audio_path(dir.path(), "changed");
+        std::fs::create_dir_all(sound.parent().unwrap()).unwrap();
+        std::fs::write(sound, "RIFF").unwrap();
+        assert_eq!(with_sound(dir.path(), "2").await.unwrap(), "changed");
+        assert!(with_sound(dir.path(), "first").await.unwrap_err().to_string().contains("sound"));
+        assert!(with_sound(dir.path(), "nobody").await.is_err());
+        // Its first text is on the way
+        let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(dir.path().join("meeting_minutes.sqlite"))).await.unwrap();
+        let written = get(dir.path(), "changed").await.unwrap().dictation;
+        history::update(&pool, &Dictation { error: Some(PENDING.into()), ..written }).await.unwrap();
+        assert!(with_sound(dir.path(), "2").await.unwrap_err().to_string().contains("still being written"));
     }
 
     #[tokio::test]

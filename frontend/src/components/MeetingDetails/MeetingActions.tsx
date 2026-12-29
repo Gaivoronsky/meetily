@@ -14,9 +14,11 @@ import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useConfig } from '@/contexts/ConfigContext';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import { useSpeakerJob } from '@/contexts/SpeakerQueueContext';
+import type { ExportCommand } from '@/hooks/meeting-details/useCopyOperations';
 import { usePlatform } from '@/hooks/usePlatform';
 import Analytics from '@/lib/analytics';
 import { wantToContinue } from '@/lib/continueMeeting';
+import { OpenIn } from './OpenIn';
 import { RetranscribeDialog } from './RetranscribeDialog';
 
 interface MeetingActionsProps {
@@ -25,7 +27,7 @@ interface MeetingActionsProps {
   folderPath?: string | null;
   hasTranscript: boolean;
   onCopyTranscript: () => void;
-  onExport: (command: 'share_meeting' | 'save_meeting_file') => Promise<void>;
+  onExport: (command: ExportCommand, program?: string) => Promise<void>;
   onOpenFolder: () => Promise<void>;
   onRefetchTranscripts: () => Promise<void>;
 }
@@ -70,6 +72,7 @@ export function MeetingActions({
             <Copy /> Copy transcript
           </DropdownMenuItem>
           {isMac && <DropdownMenuItem disabled={!hasTranscript} onClick={() => void onExport('share_meeting')}><Share /> Share...</DropdownMenuItem>}
+          {isMac && <OpenIn disabled={!hasTranscript} onOpen={(program) => void onExport('open_meeting_in', program)} />}
           <DropdownMenuItem disabled={!hasTranscript} onClick={() => void onExport('save_meeting_file')}><FileDown /> Save as Markdown...</DropdownMenuItem>
           <DropdownMenuItem
             disabled={!canRecord || waitsForSpeakers || !folderPath}

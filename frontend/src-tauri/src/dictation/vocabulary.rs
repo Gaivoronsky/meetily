@@ -3,7 +3,7 @@
 use super::{store, text};
 use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -74,52 +74,117 @@ impl Vocabulary {
     }
 }
 
-/// What was heard, and the word of the vocabulary that was probably meant
+/// What was heard, and what of the vocabulary was probably meant
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Miss {
+    /// A word, or several with one space between them
     pub heard: String,
     meant: String,
+    /// The forms of each word that was no mistake if a dictionary knows it
+    doubtful: Vec<Vec<String>>,
+    /// With other letters each of these words has to be a mistake. If only capitals or spaces differ, one is enough.
+    has_other_letters: bool,
 }
 
 impl Miss {
-    /// If one of these is a real word, it was not misheard.
+    /// What a dictionary has to be asked about
     pub fn forms(&self) -> Vec<String> {
-        // A name can have been written with a small letter. But "apple" is one word, and "Apple" is what was meant.
-        let is_only_case = self.heard.to_lowercase() == self.meant.to_lowercase();
-        if is_only_case { vec![self.heard.clone()] } else { vec![self.heard.clone(), text::upper_first(&self.heard)] }
+        self.doubtful.concat()
+    }
+
+    /// Real words were not misheard. `unknown`: the forms that are in no dictionary
+    pub fn is_sure(&self, unknown: &[String]) -> bool {
+        let is_no_word = |forms: &Vec<String>| forms.iter().all(|form| unknown.contains(form));
+        if self.has_other_letters { self.doubtful.iter().all(is_no_word) } else { self.doubtful.iter().any(is_no_word) }
     }
 }
 
-/// Shorter words are like too many others
+/// Shorter words are like too many others. A short name is corrected only if both spellings sound the same.
 const FEWEST_LETTERS: usize = 5;
+const FEWEST_OF_NAME: usize = 3;
+
+/// The words that the user has written in the vocabulary. They are right as they are.
+struct Own<'a> {
+    words: HashSet<&'a str>,
+    in_any_case: HashSet<String>,
+}
+
+impl Own<'_> {
+    /// Capitals are a name of their own
+    fn is_misheard(&self, heard: &str, meant: &str) -> bool {
+        let lower = heard.to_lowercase();
+        !heard.chars().all(char::is_uppercase)
+            && !self.in_any_case.contains(&lower)
+            && (is_misheard(&lower, &meant.to_lowercase()) || is_spelled_alike(heard, meant))
+    }
+}
 
 impl Vocabulary {
-    /// Words that sound like exactly one of the vocabulary and differ from it by a letter, or two in a long word.
-    /// They can still be real words: ask a dictionary before `correct`.
+    fn own(&self) -> Own<'_> {
+        let texts = self.0.iter().flat_map(|entry| [Some(entry.word.as_str()), entry.replacement.as_deref()]).flatten();
+        let words: HashSet<&str> = texts.flat_map(|text| text.split(|c: char| !c.is_alphabetic())).collect();
+        let in_any_case = words.iter().map(|word| word.to_lowercase()).collect();
+        Own { words, in_any_case }
+    }
+
+    /// Words that sound like exactly one of the vocabulary and differ from it by a letter, or two in a long word, and
+    /// terms of several words with such a word in them. They can still be real words: ask a dictionary before `correct`.
     pub fn near_misses(&self, text: &str) -> Vec<Miss> {
-        let is_plain = |word: &&str| word.chars().all(char::is_alphabetic) && word.chars().count() >= FEWEST_LETTERS;
+        let own = self.own();
+        let is_plain = |word: &&str| {
+            let length = word.chars().count();
+            word.chars().all(char::is_alphabetic) && (length >= FEWEST_LETTERS || length >= FEWEST_OF_NAME && word.contains(char::is_uppercase))
+        };
         let spellings: Vec<&str> = self.spellings().into_iter().map(str::trim).filter(is_plain).collect();
-        // Everything that the user has written there is right as it is
-        let own = self.0.iter().flat_map(|entry| [Some(entry.word.as_str()), entry.replacement.as_deref()]).flatten();
-        let own: HashSet<&str> = own.flat_map(|text| text.split(|c: char| !c.is_alphabetic())).collect();
-        let own_in_any_case: HashSet<String> = own.iter().map(|word| word.to_lowercase()).collect();
+        let places: Vec<Range<usize>> = words(text).collect();
         let mut seen = HashSet::new();
-        let mut misses = Vec::new();
-        for heard in words(text).map(|place| &text[place]).filter(|word| seen.insert(*word)) {
-            // Capitals are a name of their own
-            if own.contains(heard) || heard.chars().count() < FEWEST_LETTERS || heard.chars().all(char::is_uppercase) {
+        let mut misses = self.missed_terms(text, &places, &own);
+        for heard in places.into_iter().map(|place| &text[place]).filter(|word| seen.insert(*word)) {
+            if own.words.contains(heard) || heard.chars().count() < FEWEST_OF_NAME || heard.chars().all(char::is_uppercase) {
                 continue;
             }
             let lower = heard.to_lowercase();
-            let is_known = own_in_any_case.contains(&lower);
-            let is_meant = |meant: &str| if is_known { meant.to_lowercase() == lower } else { is_misheard(&lower, &meant.to_lowercase()) };
+            let is_known = own.in_any_case.contains(&lower);
+            let is_meant = |meant: &str| if is_known { meant.to_lowercase() == lower } else { own.is_misheard(heard, meant) };
             let mut meant = spellings.iter().filter(|spelling| is_meant(spelling));
             if let (Some(meant), None) = (meant.next(), meant.next()) {
-                // An entry in small letters says nothing about the start of a sentence
-                let begins = heard.starts_with(char::is_uppercase) && meant.chars().all(char::is_lowercase);
-                let meant = if begins { text::upper_first(meant) } else { meant.to_string() };
-                if meant != heard {
-                    misses.push(Miss { heard: heard.to_string(), meant });
+                // A name can have been written with a small letter. But "apple" is one word, and "Apple" is what was meant.
+                let forms = if is_known { vec![heard.to_string()] } else { forms_of(heard) };
+                misses.extend(miss(heard, meant, vec![forms], true));
+            }
+        }
+        misses
+    }
+
+    /// Terms of several words where one was misheard or has lost its capital, and terms that were heard in one word more
+    /// or in fewer than they have, such as "Kuber netes"
+    fn missed_terms(&self, text: &str, places: &[Range<usize>], own: &Own) -> Vec<Miss> {
+        // By their first sound, because a long text and a long vocabulary make many pairs
+        let mut terms: HashMap<char, Vec<Vec<&str>>> = HashMap::new();
+        for term in self.spellings() {
+            let words: Vec<&str> = term.split_whitespace().collect();
+            let is_plain = words.iter().all(|word| word.chars().all(char::is_alphabetic));
+            if is_plain && words.concat().chars().count() >= FEWEST_LETTERS {
+                terms.entry(first_sound(words[0])).or_default().push(words);
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut misses = Vec::new();
+        for start in 0..places.len() {
+            let Some(terms) = terms.get(&first_sound(&text[places[start].clone()])) else { continue };
+            let most = terms.iter().map(Vec::len).max().unwrap_or(0) + 1;
+            for count in 1..=most.min(places.len() - start) {
+                let places = &places[start..start + count];
+                if count > 1 && &text[places[count - 2].end..places[count - 1].start] != " " {
+                    break;
+                }
+                let whole = &text[places[0].start..places[count - 1].end];
+                let heard: Vec<&str> = whole.split(' ').collect();
+                let mut found = terms.iter().filter_map(|term| Some((term, doubts(&heard, term, own)?)));
+                if let (Some((term, (doubtful, has_other_letters))), None) = (found.next(), found.next()) {
+                    if seen.insert(whole) {
+                        misses.extend(miss(whole, &term.join(" "), doubtful, has_other_letters));
+                    }
                 }
             }
         }
@@ -127,14 +192,67 @@ impl Vocabulary {
     }
 }
 
+/// If `heard` can be `term`: the forms of the words that speak against it if they are real ones, and whether these have
+/// other letters. A single word that was heard as one is not looked at here.
+fn doubts(heard: &[&str], term: &[&str], own: &Own) -> Option<(Vec<Vec<String>>, bool)> {
+    if heard.len() != term.len() {
+        // "bnb" is no word and tells that "air bnb" was one name, but a single letter tells nothing
+        let is_whole = heard.concat().to_lowercase() == term.concat().to_lowercase();
+        let doubtful = || heard.iter().filter(|word| word.chars().count() >= FEWEST_OF_NAME).map(|word| forms_of(word)).collect();
+        return is_whole.then(|| (doubtful(), false));
+    }
+    let is_same = |heard: &str, meant: &str| heard == meant || heard.to_lowercase() == meant.to_lowercase() && !heard.chars().all(char::is_uppercase);
+    let mut other = Vec::new();
+    for (heard, meant) in heard.iter().zip(term) {
+        if term.len() < 2 || !is_same(heard, meant) && !own.is_misheard(heard, meant) {
+            return None;
+        }
+        if !is_same(heard, meant) {
+            other.push(forms_of(heard));
+        }
+    }
+    if other.is_empty() {
+        // Every word of "deep work" is one, whatever the vocabulary has in capitals. But "claude" is none.
+        return Some((heard.iter().map(|word| vec![word.to_string()]).collect(), false));
+    }
+    Some((other, true))
+}
+
+/// Words that begin with another one do not sound alike
+fn first_sound(word: &str) -> char {
+    let first = word.to_lowercase().chars().next().unwrap_or_default();
+    sounds(&[first]).first().copied().unwrap_or(if first == 'ё' { 'е' } else { first })
+}
+
+fn forms_of(heard: &str) -> Vec<String> {
+    vec![heard.to_string(), text::upper_first(heard)]
+}
+
+/// Nothing if it is written there as it should be
+fn miss(heard: &str, meant: &str, doubtful: Vec<Vec<String>>, has_other_letters: bool) -> Option<Miss> {
+    // An entry in small letters says nothing about the start of a sentence
+    let begins = heard.starts_with(char::is_uppercase) && !meant.contains(char::is_uppercase);
+    let meant = if begins { text::upper_first(meant) } else { meant.to_string() };
+    (meant != heard).then(|| Miss { heard: heard.to_string(), meant, doubtful, has_other_letters })
+}
+
+/// Of several that begin at the same word the longest counts.
 pub fn correct(text: &str, misses: &[Miss]) -> String {
+    let places: Vec<Range<usize>> = words(text).collect();
     let mut corrected = String::with_capacity(text.len());
     let mut from = 0;
-    for place in words(text) {
-        if let Some(miss) = misses.iter().find(|miss| miss.heard == text[place.clone()]) {
+    for place in &places {
+        if place.start < from {
+            continue;
+        }
+        let is_here = |miss: &&Miss| {
+            let end = place.start + miss.heard.len();
+            text[place.start..].starts_with(&miss.heard) && places.iter().any(|place| place.end == end)
+        };
+        if let Some(miss) = misses.iter().filter(is_here).max_by_key(|miss| miss.heard.len()) {
             corrected.push_str(&text[from..place.start]);
             corrected.push_str(&miss.meant);
-            from = place.end;
+            from = place.start + miss.heard.len();
         }
     }
     corrected + &text[from..]
@@ -175,6 +293,50 @@ fn is_misheard(heard: &str, meant: &str) -> bool {
     let is_form = ending <= if is_cyrillic(&heard) || distance > 1 { 3 } else { 1 };
     let begins_alike = same > 0 || sounds(&heard[..1]) == sounds(&meant[..1]) && !sounds(&heard[..1]).is_empty();
     distance <= most && !is_form && begins_alike && sounds(&heard) == sounds(&meant)
+}
+
+/// Two spellings of a short name that nobody can hear apart, such as "Anja" and "Anya". Another vowel makes another name:
+/// "Lida" is not "Leda". In small letters it is an ordinary word.
+fn is_spelled_alike(heard: &str, meant: &str) -> bool {
+    let is_name = |word: &str| word.starts_with(char::is_uppercase) && word.chars().count() >= FEWEST_OF_NAME;
+    let is_short = heard.chars().count().min(meant.chars().count()) < FEWEST_LETTERS;
+    is_short && is_name(heard) && is_name(meant) && as_heard(heard) == as_heard(meant)
+}
+
+/// A name without what only its spelling has: double letters, accents, and an "h" that nobody says
+fn as_heard(name: &str) -> String {
+    let plain = |c: char| match c {
+        'à'..='å' => 'a',
+        'è'..='ë' => 'e',
+        'ё' | 'э' => 'е',
+        'ì'..='ï' => 'i',
+        'ò'..='ö' | 'ø' => 'o',
+        'ù'..='ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ñ' => 'n',
+        'ł' => 'l',
+        other => other,
+    };
+    let letters: Vec<char> = name.to_lowercase().chars().map(plain).collect();
+    let is_vowel = |c: Option<&char>| c.is_some_and(|c| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'y'));
+    let mut heard = String::new();
+    for (index, letter) in letters.iter().enumerate() {
+        let (last, next) = (index.checked_sub(1).and_then(|last| letters.get(last)), letters.get(index + 1));
+        let letter = match letter {
+            // "Sarah", "John", "Martha", "Ralph"
+            'h' if last == Some(&'t') || last == Some(&'p') || is_vowel(last) && !is_vowel(next) => continue,
+            'p' if next == Some(&'h') => 'f',
+            'c' | 'q' if !matches!(next, Some('e' | 'i' | 'y' | 'h')) => 'k',
+            // The first vowel makes another name: "Mya" is not "Mia", and "Jan" is not "Ian"
+            'j' | 'y' if last.is_some() && !(is_vowel(next) && !heard.contains(['a', 'e', 'i', 'o', 'u'])) => 'i',
+            'w' => 'v',
+            other => *other,
+        };
+        if !heard.ends_with(letter) {
+            heard.push(letter);
+        }
+    }
+    heard
 }
 
 /// The consonants, where those that are easily taken for each other are one. Vowels are left out: they are what is
@@ -320,20 +482,137 @@ mod tests {
             (vec!["Mariya", "Tailwind"], "Marina and Tailbind."),
             (vec!["Anika"], "Onika came."),
             (vec!["Meetily"], "Mitaly, Metal, Meetingly."),
-            // Too short
-            (vec!["Priya", "Groq", "Лида"], "Pria, Grok, Леда."),
+            // Short names with another vowel are other names, and so are those with another beginning
+            (vec!["Лида", "Dana", "Mila"], "Леда, Люда, Лиза. Dina, Dena, Danas. Mina, Milo, Mile."),
+            (vec!["Mia"], "Mya, Maya, Mea."),
+            (vec!["Jan", "Theo", "Joan", "Ken"], "Ian, Yan, Jane. Leo, Cleo. Johan. Chen, Kent."),
+            // In small letters it is no name, and two letters are too few
+            (vec!["Priya", "Groq", "Bo"], "pria, grok, Boh."),
             // Both could be meant, or it is in the vocabulary itself
             (vec!["Marlen", "Marlin"], "Marlan came."),
             (vec!["Marlen", "Marlin", "the Marlon file"], "Marlin and Marlon."),
             // Addresses, files, parts of words, and capitals
             (vec!["Meetily"], "meetaly.com, a@meetaly.io, meetaly_2, src/meetaly, meetaly-app, #meetaly, MEETALY, https://meetaly"),
-            // Entries that are no single word
-            (vec!["New York", "C++", "GPT-4"], "Nev York, C+, GPT-5"),
+            // Entries that are no words of letters
+            (vec!["C++", "GPT-4"], "C+, GPT-5"),
             // Another alphabet
             (vec!["Митяев"], "Mityaev"),
         ] {
             assert_eq!(corrected(&words, text), text, "{words:?}");
         }
+    }
+
+    #[test]
+    fn a_short_name_gets_the_spelling_that_sounds_the_same() {
+        for (word, heard, written) in [
+            ("Priya", "Pria is here. Is Prija there?", "Priya is here. Is Priya there?"),
+            ("Anya", "Ask Anja, Ania and Annya.", "Ask Anya, Anya and Anya."),
+            ("Groq", "We use Grok, and groq too.", "We use Groq, and Groq too."),
+            ("Zoë", "Zoe and Zoé.", "Zoë and Zoë."),
+            ("Jon", "John's car.", "Jon's car."),
+            ("Sara", "Sarah came.", "Sara came."),
+            ("Ralf", "Ralph, Marta.", "Ralf, Marta."),
+            ("Инна", "Пришла Ина.", "Пришла Инна."),
+            ("Рэй", "Это Рей.", "Это Рэй."),
+        ] {
+            assert_eq!(corrected(&[word], heard), written, "{word}");
+        }
+    }
+
+    #[test]
+    fn a_term_of_several_words_gets_its_spelling() {
+        for (term, heard, written) in [
+            ("Claude Code", "I asked Klaude Code, and klaude code's answer.", "I asked Claude Code, and Claude Code's answer."),
+            ("Anya Petrova", "Ask Anja Petrowa.", "Ask Anya Petrova."),
+            ("Яндекс Трекер", "Открой Яндекс Трэкер.", "Открой Яндекс Трекер."),
+            ("New York", "Nev York", "New York"),
+            // Only capitals
+            ("New York", "from new york", "from New York"),
+            // In one word more, or in fewer
+            ("Kubernetes", "We run Kuber netes here.", "We run Kubernetes here."),
+            ("Airbnb", "Book an air bnb.", "Book an Airbnb."),
+            ("Claude Code", "Ask Claudecode.", "Ask Claude Code."),
+            ("pull request", "Pullrequest, pullrequest.", "Pull request, pull request."),
+        ] {
+            assert_eq!(corrected(&[term], heard), written, "{term}");
+        }
+        // The longer one counts where both begin
+        assert_eq!(corrected(&["Kubernetes", "Kubernetes Engine"], "Cubernetes engine and Cubernetes."), "Kubernetes Engine and Kubernetes.");
+    }
+
+    #[test]
+    fn words_that_are_no_term_stay() {
+        for (terms, text) in [
+            // Forms, another word, other signs between them, and parts of longer words
+            (vec!["Anya Petrova"], "Anya Petrovas Buch. Anya Peterson. Petrova Anya."),
+            (vec!["Яндекс Трекер"], "В Яндекс Трекере, у Яндекса Трекер."),
+            (vec!["Claude Code"], "Klaude, Code. Klaude-Code. Klaude\nCode. Klaude  Code. Klaude Code-Review. KLAUDE CODE. Klaude Coder."),
+            // Both could be meant, or it is an entry of its own
+            (vec!["Marlen Code", "Marlin Code"], "Marlan Code"),
+            (vec!["Marlen Code", "Marlan"], "Marlan Code"),
+            (vec!["TypeScript", "Type Script"], "type script"),
+            // A term with other signs is not looked at
+            (vec!["GPT-4 Turbo", "C++ Builder"], "GPT-4 turbo, C++ builder"),
+            (vec!["", " "], "Nothing here."),
+        ] {
+            assert_eq!(corrected(&terms, text), text, "{terms:?}");
+        }
+    }
+
+    /// Names and terms that are close to ordinary words
+    const TRICKY: [&str; 32] = [
+        "Anya", "Mia", "Lea", "Jon", "Kai", "Tim", "Max", "Ben", "Roy", "Ira", "Groq", "Zoë", "Лида", "Аня", "Ира", "Ян", "Инна", "Рэй", "Мэй", "Meetily",
+        "Claude Code", "Deep Work", "Open Space", "Red Team", "Offene Frage", "Neuer Plan", "Новый План", "Первый Шаг", "TypeScript", "YouTube", "Hausmeister", "Нетология",
+    ];
+    const ORDINARY: [&str; 33] = [
+        "Can you open the space next to the red team's desk?", "Open space is rare, and deep work needs it.", "The cloud code runs in a cloud.",
+        "He will type script names by hand, and you tube down the river.", "Then I ate a lemon by the lake. My aim was to be on time.", "May I leave now? Lay it down, and join us at ten.",
+        "Tom, Tina and Dan went home. Any man can do it.", "Mix the milk, and tie the knot. Is it a boy or a toy?", "Air is free. Era by era, the area grew.", "Zoo tickets are cheap. So what?",
+        "Grow the crop. A grog is a drink.", "Anyone here? Ann, Mya's friend, met Leo and her son.",
+        "Die offene Frage ist, ob der neue Plan gut ist.", "Der Hausmeister geht im Haus, Meister Müller auch.", "Im Mai kam der Kahn an den Kai, und die Leere war groß.",
+        "Leg das bitte hin. Lehrer lesen viel, und ihre Lehre ist gut.", "Mama sagt: Am See ist es im Juni schön. Miau!", "Bin ich dran? Bei ihm bin ich gern, und im Team bin ich neu.",
+        "Ihr seid da. Ihre Uhr geht vor. Irre, oder?", "Ein offener Plan, eine neue Frage, neuer Mut.", "Das Rot im Raum ist mir zu laut. Rate mal!", "Ja, Jan kommt. Jonas und Tina auch. Ohne Max geht es nicht.",
+        "Первый шаг сделан, а новый план ещё нет.", "Новый планшет лежит на первом этаже. Шагом марш!", "Яна и Рая ушли. Иней на окне, иней на траве.", "Люди идут. Лида, Люда и Лёня уже там.",
+        "Мой май, твой май. Май был тёплым, а мыло кончилось.", "Аня, Оня и Ваня поют. А она не поёт.", "Ира спит. Ирина читает, и Ирма тоже. Мир!", "Рай далеко. Реи скрипят, рой гудит, рейс отменён.",
+        "Нет, логия здесь ни при чём. Не то логика.", "Инна дома, а Ивана нет. Иная жизнь, иные дни.", "Ян пришёл. Янтарь дорог. Я не знаю, а ты?",
+    ];
+
+    #[test]
+    fn ordinary_sentences_stay_as_they_are() {
+        let vocabulary = Vocabulary(TRICKY.iter().map(|word| Entry { word: word.to_string(), replacement: None }).collect());
+        for sentence in ORDINARY {
+            let misses = vocabulary.near_misses(sentence);
+            // No word gets other letters, even if no dictionary knew it
+            let letters = |text: &str| text.to_lowercase().replace(' ', "");
+            for miss in misses.iter().filter(|miss| letters(&miss.heard) != letters(&miss.meant)) {
+                panic!("{sentence}: {miss:?}");
+            }
+            // And with a dictionary that knows them, none gets a capital or loses a space
+            assert!(!misses.iter().any(|miss| miss.is_sure(&[])), "{sentence}: {misses:?}");
+        }
+    }
+
+    #[test]
+    fn a_term_is_corrected_only_if_a_word_of_it_is_none() {
+        let sure = |terms: &[&str], text: &str, unknown: &[&str]| {
+            let vocabulary = Vocabulary(terms.iter().map(|word| Entry { word: word.to_string(), replacement: None }).collect());
+            let unknown: Vec<String> = unknown.iter().map(|word| word.to_string()).collect();
+            let misses: Vec<Miss> = vocabulary.near_misses(text).into_iter().filter(|miss| miss.is_sure(&unknown)).collect();
+            correct(text, &misses)
+        };
+        assert_eq!(sure(&["Claude Code"], "ask claude code", &["claude"]), "ask Claude Code");
+        assert_eq!(sure(&["Deep Work"], "deep work helps", &[]), "deep work helps");
+        // Another word must be no word in both forms: "Klaude" could be a name that begins with a capital
+        assert_eq!(sure(&["Claude Code"], "ask klaude code", &["klaude"]), "ask klaude code");
+        assert_eq!(sure(&["Claude Code"], "ask klaude code", &["klaude", "Klaude"]), "ask Claude Code");
+        // With two other words both have to be none
+        assert_eq!(sure(&["Marlen Kubernetes"], "marlan cubernetes", &["marlan", "Marlan"]), "marlan cubernetes");
+        assert_eq!(sure(&["Airbnb"], "an air bnb", &["bnb", "Bnb"]), "an Airbnb");
+        assert_eq!(sure(&["YouTube"], "you tube", &[]), "you tube");
+        // A name that a dictionary knows is another person
+        assert_eq!(sure(&["Jon"], "John is here", &[]), "John is here");
+        // A letter is no sign of a mistake
+        assert_eq!(sure(&["Email"], "an e mail", &["e", "E"]), "an e mail");
     }
 
     #[test]

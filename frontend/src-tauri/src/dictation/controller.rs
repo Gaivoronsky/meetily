@@ -2,7 +2,8 @@
 
 use super::ahead::{self, Writer};
 use super::capture::{self, Capture, Copies, Listener, Recorded, SystemSound, LONGEST_SECONDS};
-use super::key::{Key, Wish};
+use super::key::{Key, ModeKey, Wish};
+use super::live::{self, Shown};
 use super::macos::{self, Effect, Shortcut, Target};
 use super::microphones::{self, Choice};
 use super::modes::{self, Mode, Modes, OtherSound};
@@ -10,20 +11,22 @@ use super::pictures::{Picture, Shot};
 use super::process::{self, Job};
 use super::prompt;
 use super::settings::Settings;
+use super::speech::Care;
 use super::vocabulary::Vocabulary;
 use super::{send, speech, KeyEvent, Message, Outcome, CONTROLLER, IN_BACKGROUND, LISTENING, PROCESSING};
 use crate::audio::awake::Awake;
-use crate::audio::devices::{default_input_device, AudioDevice, DeviceType};
+use crate::audio::devices::{default_input_device, default_output_device, AudioDevice, DeviceType};
 use crate::audio::permissions::{ask_for_microphone, microphone_access, MicrophoneAccess, MICROPHONE_REFUSED};
 use crate::audio::transcription::engine::Missing;
+use crate::config::DEFAULT_PARAKEET_MODEL;
 use crate::recording_window::protocol::{Captured, Template};
 use crate::recording_window::state::Phase;
-use crate::recording_window::{show_dictation, DictationView};
+use crate::recording_window::{is_hidden, show_dictation, show_offer, DictationOffer, DictationView};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 use tokio::time::MissedTickBehavior;
@@ -31,8 +34,6 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// Said while the text is being written
 const MICROPHONE_LOST: &str = "The microphone was disconnected";
-/// The last word is still on its way when the user lets go
-const TAIL: Duration = Duration::from_millis(200);
 const NOTICE_SHOWN: Duration = Duration::from_secs(5);
 /// With a button that takes some time to be found
 const OFFER_SHOWN: Duration = Duration::from_secs(20);
@@ -50,6 +51,8 @@ const COPY_AGE: Duration = Duration::from_secs(15);
 const LIVE_SECONDS: usize = 20;
 const TOGGLE: &str = "toggle";
 const TALK: &str = "talk";
+/// The extra key that only starts and stops. Then `TALK` only talks.
+const SWITCH: &str = "switch";
 const MOUSE: &str = "mouse";
 const NEXT_MODE: &str = "next-mode";
 /// The keys of the open list, with the key itself behind it
@@ -79,25 +82,33 @@ pub fn start(app: &AppHandle) {
         settings: Settings::default(),
         modes: Modes::default(),
         key: Key::default(),
+        mode_key: ModeKey::default(),
         are_shortcuts_paused: false,
         has_card: false,
         choosing: None,
         is_list_open: false,
         progress: None,
         dictation: None,
+        live_text: None,
         pictures: HashMap::new(),
         notice: None,
+        next_notice: None,
         jobs,
         files,
     };
     macos::listen_to_drawing();
     controller.reload();
+    // The large window offers the modes before the first dictation
+    controller.show(None);
     // Meetily may have crashed during a dictation
     macos::restore_other_sound();
     macos::raise_microphone(false);
     let (app, dir, keep_days) = (app.clone(), controller.data_dir.clone(), controller.settings.keep_days);
     tauri::async_runtime::spawn(async move {
         if let Some(state) = app.try_state::<crate::state::AppState>() {
+            if let Err(e) = super::history::bring_back(state.db_manager.pool(), &dir).await {
+                log::error!("The sound in the second folder stays there: {}", e);
+            }
             process::recover(&app, &dir).await;
             if let Err(e) = super::history::end_pending(state.db_manager.pool()).await {
                 log::error!("Unfinished dictations are not marked: {}", e);
@@ -170,19 +181,19 @@ fn end_answer(id: Option<u64>) {
 /// Loads the model while the user speaks, and tells the window as long as there is none. Returns why it is not the one of
 /// the mode, or nothing at all if the text cannot be written on this Mac.
 async fn wait_for_model(app: &AppHandle, mode: &Mode) -> Option<Option<String>> {
-    let tell = |missing| send(Message::NoModel { voice_model: mode.voice_model.clone(), missing });
+    let tell = |missing, download_mb| send(Message::NoModel { voice_model: mode.voice_model.clone(), missing, download_mb });
     let mut is_missing = false;
     loop {
         if let Ok(note) = speech::prepare(app, mode).await {
             if is_missing {
-                tell(None);
+                tell(None, None);
             }
             return Some(note);
         }
         // Other failures are reported when the text is needed, but nobody should speak in vain
         let missing = speech::missing(app, mode).await;
         if is_missing || missing.is_some() {
-            tell(missing);
+            tell(missing, offered_download(app, missing).await);
         }
         missing?;
         is_missing = true;
@@ -193,8 +204,12 @@ async fn wait_for_model(app: &AppHandle, mode: &Mode) -> Option<Option<String>> 
     }
 }
 
+async fn offered_download(app: &AppHandle, missing: Option<Missing>) -> Option<u32> {
+    if missing == Some(Missing::NotDownloaded) { speech::offered_download(app).await } else { None }
+}
+
 /// Writes the finished parts of a long dictation, and shows the last words if the window wants them.
-async fn write_live(app: AppHandle, mut listener: Listener, mut mode: Mode, mut writer: Option<Writer>) {
+async fn write_live(app: AppHandle, mut listener: Listener, mut mode: Mode, care: Care, mut writer: Option<Writer>) {
     let Some(note) = wait_for_model(&app, &mode).await else { return };
     if note.is_some() {
         // Its own model is not there, and would be looked for again every time
@@ -216,7 +231,7 @@ async fn write_live(app: AppHandle, mut listener: Listener, mut mode: Mode, mut 
         });
         let Ok((back, Some(recent))) = heard.await else { return };
         listener = back;
-        match speech::preview(&app, recent, &mode).await {
+        match speech::preview(&app, recent, &mode, care).await {
             Ok(text) => crate::recording_window::show_dictation_text(text),
             Err(_) => return,
         }
@@ -252,6 +267,9 @@ struct Running {
     ahead: Option<ahead::Shared>,
     /// Nothing can write it
     missing: Option<Missing>,
+    /// See `speech::offered_download`, together with `missing`
+    download_mb: Option<u32>,
+    shown: Shown,
 }
 
 impl Running {
@@ -281,9 +299,17 @@ struct Notice {
     is_done: bool,
     /// A model has to be chosen first
     offers_models: bool,
+    /// Or this one comes after a click
+    download_mb: Option<u32>,
     lasts: Duration,
     /// From when it is seen: until then the window may show a dictation
     until: Option<Instant>,
+}
+
+impl Notice {
+    fn new(title: &str, message: String) -> Self {
+        Self { title: title.to_string(), message, is_text: false, is_done: false, offers_models: false, download_mb: None, lasts: NOTICE_SHOWN, until: None }
+    }
 }
 
 struct Controller {
@@ -292,6 +318,7 @@ struct Controller {
     settings: Settings,
     modes: Modes,
     key: Key,
+    mode_key: ModeKey,
     are_shortcuts_paused: bool,
     /// Claude Code waits for an answer
     has_card: bool,
@@ -302,9 +329,13 @@ struct Controller {
     /// Of the dictation that is being written, in percent, if it is a long one
     progress: Option<u8>,
     dictation: Option<Running>,
+    /// What the mode of the last dictation wants, also while its text is written
+    live_text: Option<bool>,
     /// Dictations that wait for these pictures of the screen
     pictures: HashMap<u32, oneshot::Sender<Picture>>,
     notice: Option<Notice>,
+    /// It has nothing to do with the text, and comes after what is said about that
+    next_notice: Option<Notice>,
     jobs: UnboundedSender<Job>,
     files: UnboundedSender<(PathBuf, Mode)>,
 }
@@ -328,7 +359,7 @@ impl Controller {
                     None => return,
                 },
                 _ = end, if deadline.is_some() => {
-                    if self.dictation.is_some() { self.stop(false).await } else { self.notice = None }
+                    if self.dictation.is_none() { self.notice = self.next_notice.take() } else if self.key.is_only_tapped() { self.cancel() } else { self.stop(false).await }
                 }
                 _ = copies.tick(), if self.waits_for_copy() => self.look_for_copy().await,
             }
@@ -381,7 +412,7 @@ impl Controller {
         let mut shortcuts = Vec::new();
         if !self.are_shortcuts_paused {
             let general = [
-                (TOGGLE, &self.settings.shortcut), (TALK, &self.settings.push_to_talk), (MOUSE, &self.settings.mouse_button), (NEXT_MODE, &self.settings.change_mode),
+                (TOGGLE, &self.settings.shortcut), (TALK, &self.settings.push_to_talk), (SWITCH, &self.settings.toggle_key), (MOUSE, &self.settings.mouse_button), (NEXT_MODE, &self.settings.change_mode),
             ];
             let own = names.iter().map(String::as_str).zip(self.modes.modes.iter().map(|mode| &mode.shortcut));
             // Only while it means something, so that it can be a key that other programs use
@@ -419,17 +450,33 @@ impl Controller {
                     self.mark(&name[LIST.len()..]);
                 }
             }
-            Message::Key { name, event, .. } if name == SEND || name == SEND_KEY => {
+            Message::Key { name, event, at } if name == SEND || name == SEND_KEY => {
                 if event == KeyEvent::Down {
+                    self.key.end(at);
                     self.stop(true).await;
                 }
             }
             Message::Key { name, event, at } if name == ANSWER => self.answer_key(event, at).await,
+            Message::Key { name, event, .. } if self.only_changes_mode(&name, event) => {
+                if event == KeyEvent::Down {
+                    self.key.go_on();
+                    self.choose(&name[MODE.len()..]).await;
+                }
+            }
             // The time of the key itself: it may have waited until the microphone was ready
             Message::Key { name, event, at: now } => {
                 let is_dictating = self.dictation.is_some();
+                let is_held = name == TALK && self.settings.toggle_key.is_some();
+                let is_switch = name == SWITCH;
                 let wish = match event {
-                    KeyEvent::Down if name == TALK && self.settings.sends_with_extra_key() => self.key.press_or_send(now, is_dictating),
+                    KeyEvent::Down if is_held => self.key.hold(now, is_dictating),
+                    KeyEvent::Up if is_held => self.key.let_go(now, self.settings.toggles_with_held_key()),
+                    KeyEvent::Down if (name == TALK || is_switch) && self.settings.sends_with_extra_key() => self.key.press_or_send(now, is_dictating),
+                    KeyEvent::Down if is_switch => self.key.switch(now, is_dictating),
+                    KeyEvent::Up if is_switch => {
+                        self.key.rest();
+                        None
+                    }
                     KeyEvent::Down => self.key.press(now, is_dictating),
                     KeyEvent::Up => self.key.release(now),
                     KeyEvent::Mixed => {
@@ -443,7 +490,8 @@ impl Controller {
                     }
                 };
                 let mode = name.strip_prefix(MODE).map(str::to_string);
-                self.follow(wish, mode, name != TALK || !self.settings.has_lone_key()).await;
+                let is_lone = name == TALK && Settings::is_lone_key(&self.settings.push_to_talk) || is_switch && Settings::is_lone_key(&self.settings.toggle_key);
+                self.follow(wish, mode, !is_lone).await;
             }
             Message::Toggle => {
                 let wish = if self.dictation.is_some() { Wish::Stop } else { Wish::Start };
@@ -495,7 +543,7 @@ impl Controller {
             }
             Message::Cancel => self.cancel(),
             Message::Dismiss => {
-                self.notice = None;
+                self.notice = self.next_notice.take();
                 self.is_list_open = false;
             }
             Message::ChooseMode(id) => self.choose(&id).await,
@@ -509,14 +557,18 @@ impl Controller {
             }
             Message::StopChoosing => self.close_list(),
             // The window is drawn after every message
-            Message::Slow => {}
+            Message::Slow => {
+                let _ = self.app.emit(live::CHANGED, live::now());
+            }
             Message::Progress(percent) => self.progress = percent,
-            Message::NoModel { voice_model, missing } => {
+            Message::NoModel { voice_model, missing, download_mb } => {
                 // The user can have gone to another mode meanwhile
                 if let Some(running) = self.dictation.as_mut().filter(|running| running.mode.voice_model == voice_model) {
-                    running.missing = missing;
+                    (running.missing, running.download_mb) = (missing, download_mb);
                 }
             }
+            Message::LiveText(is_wanted) => self.live_text = Some(is_wanted),
+            Message::Download => self.download(),
             Message::Reload => {
                 self.reload();
                 crate::tray::update_microphones(&self.app);
@@ -525,21 +577,45 @@ impl Controller {
                 self.are_shortcuts_paused = paused;
                 self.listen_to_keys();
             }
-            Message::Done(outcome, text) => self.tell(outcome, text).await,
+            Message::SoundElsewhere(folder) => {
+                let (title, message) = about_sound(folder);
+                self.next_notice = Some(Notice { lasts: OFFER_SHOWN, ..Notice::new(title, message) });
+            }
+            Message::Done(outcome, text) => {
+                self.tell(outcome, text).await;
+                if self.notice.is_none() {
+                    self.notice = self.next_notice.take();
+                }
+            }
             Message::CopyText => {
                 if let Some(notice) = self.notice.take().filter(|notice| notice.is_text) {
                     macos::copy(&notice.message, !self.settings.clipboard_history);
+                    self.notice = self.next_notice.take();
                 }
             }
         }
     }
 
+    /// The key of a mode, while a dictation runs in another one
+    fn only_changes_mode(&mut self, name: &str, event: KeyEvent) -> bool {
+        let running = self.dictation.as_ref().map(|running| running.mode.id.as_str());
+        name.strip_prefix(MODE).is_some_and(|mode| self.mode_key.changes(mode, event, running))
+    }
+
     /// `is_sure`: not a modifier that can still turn out to be a shortcut of another program
     async fn follow(&mut self, wish: Option<Wish>, mode: Option<String>, is_sure: bool) {
         match wish {
-            Some(Wish::Start) if self.dictation.is_none() => self.begin(mode, None, is_sure).await,
+            Some(Wish::Start) if self.dictation.is_none() => {
+                // The key of a mode also makes it the active one
+                if let Some(mode) = &mode {
+                    self.choose(mode).await;
+                }
+                self.begin(mode, None, is_sure).await
+            }
             Some(Wish::Stop) => self.stop(false).await,
             Some(Wish::Send) => self.stop(true).await,
+            // Without one, the window says why it did not start
+            Some(Wish::Discard) if self.dictation.is_some() => self.cancel(),
             _ => {}
         }
     }
@@ -559,7 +635,7 @@ impl Controller {
         match wish {
             Some(Wish::Start) => self.begin_answer(None).await,
             Some(Wish::Stop | Wish::Send) => self.stop(false).await,
-            None => {}
+            Some(Wish::Discard) | None => {}
         }
     }
 
@@ -607,7 +683,7 @@ impl Controller {
             if self.dictation.is_none() {
                 let title = self.modes.active().name.clone();
                 let lasts = Duration::from_millis(1800);
-                self.notice = Some(Notice { title, message: "Mode of the next dictation".into(), is_text: false, is_done: false, offers_models: false, lasts, until: None });
+                self.notice = Some(Notice { title, message: "Mode of the next dictation".into(), is_text: false, is_done: false, offers_models: false, download_mb: None, lasts, until: None });
             }
             return;
         }
@@ -664,6 +740,8 @@ impl Controller {
                 let (app, mode) = (self.app.clone(), mode.clone());
                 tauri::async_runtime::spawn(async move { wait_for_model(&app, &mode).await });
             }
+            self.live_text = mode.live_text;
+            running.shown.rename(&mode.name);
             running.mode = mode;
             if !wants_system {
                 // What the others have said does not belong to this mode, and must not go to its company
@@ -677,7 +755,6 @@ impl Controller {
                 running.follow_system(system);
             }
         }
-        use tauri::Emitter;
         let _ = self.app.emit("dictation-changed", ());
         crate::tray::update_tray_menu(&self.app);
     }
@@ -685,6 +762,8 @@ impl Controller {
     /// `reply`: for an agent, with the program of its session and its name. `is_sure`: see `follow`
     async fn begin(&mut self, mode: Option<String>, reply: Option<(u64, Option<String>, &'static str)>, is_sure: bool) {
         self.finish_choosing().await;
+        // A press that waits belongs to a dictation that did not start
+        self.key.forget_first();
         self.is_list_open = false;
         self.notice = None;
         let reply_to = reply.as_ref().map(|(id, ..)| *id);
@@ -708,14 +787,16 @@ impl Controller {
             };
             let chosen = mode.and_then(|id| self.modes.modes.iter().find(|mode| mode.id == id));
             let mode = chosen.unwrap_or_else(|| self.modes.choose(target.app_id.as_deref(), target.url.as_deref())).clone();
-            // Not only after the microphone is open, so that less music is recorded. The start sound is still heard after a pause.
-            let can_pause = is_sure && !(mode.system_sound && reply_to.is_none()) && self.other_sound(&mode) == OtherSound::Pause;
-            if can_pause && !crate::audio::recording_commands::is_recording().await {
-                macos::quiet_other_sound(OtherSound::Pause, 0.0);
+            // Not only after the microphone is open, so that less music is recorded
+            let other_sound = self.other_sound(&mode);
+            let can_be_early = is_sure && !(mode.system_sound && reply_to.is_none()) && leaves_start_sound(other_sound, &self.settings);
+            let is_early = can_be_early && !crate::audio::recording_commands::is_recording().await;
+            if is_early {
+                macos::quiet_other_sound(other_sound, 0.0);
             }
-            (target, mode)
+            (target, mode, is_early)
         };
-        let (opened, (target, mode)) = tokio::join!(opened, wanted);
+        let (opened, (target, mode, is_early)) = tokio::join!(opened, wanted);
         let (choice, capture, is_helper) = match opened {
             Ok(opened) => opened,
             Err(e) => {
@@ -734,18 +815,30 @@ impl Controller {
         let system = if mode.system_sound && reply_to.is_none() { self.system_sound().await } else { None };
         if system.is_none() && !crate::audio::recording_commands::is_recording().await {
             let delay = if self.settings.has_effects() { BEFORE_QUIET } else { 0.0 };
-            macos::quiet_other_sound(self.other_sound(&mode), delay);
+            let other_sound = self.other_sound(&mode);
+            // The pause is sent again: the music that goes on after the last dictation can have begun only now
+            if !is_early || other_sound == OtherSound::Pause {
+                macos::quiet_other_sound(other_sound, delay);
+            }
+            if other_sound == OtherSound::Pause {
+                macos::mute_what_plays_on(delay);
+            }
         }
-        let (writer, ahead) = ahead::is_possible(&mode).then(|| Writer::new(capture.listener(Vec::new()), Vec::new())).unzip();
-        tauri::async_runtime::spawn(write_live(self.app.clone(), capture.listener(Vec::new()), mode.clone(), writer));
-        let mut copies = Copies::new(self.data_dir.join("dictations"));
+        let care = Care::of(&self.settings);
+        let (writer, ahead) = ahead::is_possible(&mode).then(|| Writer::new(capture.listener(Vec::new()), Vec::new(), care)).unzip();
+        tauri::async_runtime::spawn(write_live(self.app.clone(), capture.listener(Vec::new()), mode.clone(), care, writer));
+        let mut copies = Copies::new(super::history::writable_folder(&self.data_dir));
         copies.follow(&capture);
         copies.follow_system(system.as_ref());
         let is_built_in = is_helper || choice.is_built_in;
         let next = is_helper.then(|| bring(choice, capture.listener(Vec::new())));
+        self.live_text = mode.live_text;
+        let tell = { let app = self.app.clone(); move |live| { let _ = app.emit(live::CHANGED, live); } };
+        let shown = Shown::new(mode.name.clone(), target.app_id.clone(), target.app_name.clone(), tell);
         self.dictation = Some(Running {
             capture, is_built_in, next, warning: warning(is_built_in), earlier: Recorded::default(), system, copies,
-            awake: Awake::new("Dictation", true), started, target, copied_text, read_copy, mode, reply_to, shots: Vec::new(), ahead, missing: None,
+            awake: Awake::new("Dictation", true), started, target, copied_text, read_copy, mode, reply_to, shots: Vec::new(), ahead,
+            missing: None, download_mb: None, shown,
         });
         self.listen_to_keys();
     }
@@ -838,9 +931,10 @@ impl Controller {
             }
         };
         let whole = whole.filter(|_| ahead::is_possible(&running.mode));
-        let (writer, ahead) = whole.map(|whole| Writer::new(running.capture.listener(Vec::new()), whole)).unzip();
+        let care = Care::of(&self.settings);
+        let (writer, ahead) = whole.map(|whole| Writer::new(running.capture.listener(Vec::new()), whole, care)).unzip();
         running.ahead = ahead;
-        tauri::async_runtime::spawn(write_live(self.app.clone(), running.capture.listener(recent), running.mode.clone(), writer));
+        tauri::async_runtime::spawn(write_live(self.app.clone(), running.capture.listener(recent), running.mode.clone(), care, writer));
     }
 
     /// The one that the user wants now
@@ -869,7 +963,7 @@ impl Controller {
         let Some(running) = self.dictation.take() else { return };
         let (said, copy_age) = (running.seconds(), running.copy_age());
         let if_silent = why_silent(running.is_built_in && macos::is_lid_closed(), said, running.started.elapsed());
-        let Running { capture, next, earlier, system, copies, target, copied_text, mode, reply_to, mut shots, awake, ahead, .. } = running;
+        let Running { capture, next, earlier, system, copies, target, copied_text, mode, reply_to, mut shots, awake, ahead, shown, .. } = running;
         // A headset that is still starting would only spoil the sound of the music
         drop((awake, next));
         // What was copied while the user spoke
@@ -883,19 +977,16 @@ impl Controller {
         let ahead = ahead.filter(|_| shots.is_empty() && system.is_none());
         self.show(Some(Phase::Processing));
         self.listen_to_keys();
-        tokio::time::sleep(TAIL).await;
-        let system = system.filter(|_| mode.system_sound && reply_to.is_none()).map(SystemSound::finish);
+        let system = self.sound_the_end(&capture, system).await.filter(|_| mode.system_sound && reply_to.is_none());
         // Closing waits for the device
         let recorded = tokio::task::spawn_blocking(move || earlier.then(capture.finish())).await;
         LISTENING.store(false, Ordering::Relaxed);
         macos::raise_microphone(false);
-        macos::restore_other_sound();
-        macos::play_effect(&self.settings, Effect::End);
         match recorded {
             Ok(recorded) => {
                 PROCESSING.fetch_add(1, Ordering::Relaxed);
                 // Saved at once, also while an earlier dictation is still being written
-                let saved = tauri::async_runtime::spawn(process::keep(self.app.clone(), recorded, system, copies, mode.name.clone(), target.clone()));
+                let saved = tauri::async_runtime::spawn(process::keep(self.app.clone(), recorded, system, copies, mode.name.clone(), target.clone(), shown));
                 let _ = self.jobs.send(Job { saved, mode, target, copied_text, settings: self.settings.clone(), sends, reply_to, shots, ahead, if_silent });
             }
             Err(e) => {
@@ -906,16 +997,37 @@ impl Controller {
         }
     }
 
+    /// The answer to the key that ends a dictation. It is not in the dictation: neither the microphone nor the tap of the
+    /// system hears it, except for a headset, which plays it into the ear and may listen a moment longer.
+    async fn sound_the_end(&self, capture: &Capture, system: Option<SystemSound>) -> Option<Recorded> {
+        let is_worn = capture.far.as_ref().is_some_and(|name| default_output_device().is_ok_and(|output| &output.name == name));
+        if !is_worn {
+            capture.hear_out().await;
+        }
+        let system = system.map(SystemSound::finish);
+        // First, because a lower volume would take the sound away too
+        macos::restore_other_sound();
+        macos::play_effect(&self.settings, Effect::End);
+        if is_worn {
+            capture.hear_out().await;
+        }
+        system
+    }
+
     async fn tell(&mut self, outcome: Outcome, text: String) {
         let has_text = matches!(outcome, Outcome::Inserted | Outcome::MaybeInserted { .. } | Outcome::Copied { needs_permission: false });
         // In a meeting the window belongs to the meeting
-        let is_wanted = self.settings.window_stays && has_text && !text.is_empty();
+        let is_wanted = self.settings.window_stays && !is_hidden() && has_text && !text.is_empty();
         if is_wanted && !crate::audio::recording_commands::is_recording().await {
-            self.notice = Some(Notice { title: String::new(), message: text, is_text: true, is_done: true, offers_models: false, lasts: TEXT_SHOWN, until: None });
+            self.notice = Some(Notice { title: String::new(), message: text, is_text: true, is_done: true, offers_models: false, download_mb: None, lasts: TEXT_SHOWN, until: None });
             return;
         }
         let is_done = leaves_text(&outcome);
-        let offers_models = matches!(outcome, Outcome::NoModel(_));
+        let missing = if let Outcome::NoModel(missing) = outcome { Some(missing) } else { None };
+        if is_hidden() && is_missed(&outcome, self.settings.auto_paste) {
+            // Macs can hold notifications back, and nothing else of the dictation is on the screen
+            macos::play_effect(&self.settings, Effect::Empty);
+        }
         match outcome {
             Outcome::Inserted => return,
             Outcome::MaybeInserted { is_copied } => self.notify(
@@ -937,23 +1049,43 @@ impl Controller {
                 self.notify("No voice found", reason.into())
             }
             Outcome::FileWritten(name) => self.notify("The file is written down", format!("{name} is in the dictations.")),
+            Outcome::WrittenAgain => self.notify("The dictation is written again", "The new text is in the dictations.".into()),
             Outcome::Failed(reason) => self.notify("Dictation failed", reason),
             Outcome::NoModel(missing) => self.notify("Nothing was written", format!("{}. The sound is in the dictations.", explain(missing))),
         }
+        let download_mb = offered_download(&self.app, missing).await;
         if let Some(notice) = &mut self.notice {
             notice.is_done = is_done;
-            if offers_models {
-                (notice.offers_models, notice.lasts) = (true, OFFER_SHOWN);
+            if missing.is_some() {
+                (notice.offers_models, notice.download_mb, notice.lasts) = (true, download_mb, OFFER_SHOWN);
             }
         }
     }
 
+    /// The usual voice model, after a click on the button with its size. The interface shows how it goes.
+    fn download(&mut self) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = crate::parakeet_engine::commands::parakeet_download_model(app, DEFAULT_PARAKEET_MODEL.to_string()).await {
+                log::error!("The voice model was not downloaded: {}", e);
+            }
+        });
+        match &mut self.dictation {
+            // `wait_for_model` looks again in a moment
+            Some(running) => running.missing = running.missing.map(|_| Missing::Downloading),
+            None => self.notify("The voice model is downloading", "When it is there, process the dictation again. It is in the dictations.".into()),
+        }
+    }
+
     fn notify(&mut self, title: &str, message: String) {
-        self.notice = Some(Notice { title: title.to_string(), message, is_text: false, is_done: false, offers_models: false, lasts: NOTICE_SHOWN, until: None });
+        self.notice = Some(Notice::new(title, message));
     }
 
     /// `phase` is what happens while the controller itself waits
     fn show(&mut self, phase: Option<Phase>) {
+        let modes: Vec<_> = self.modes.modes.iter().map(|mode| Template { id: mode.id.clone(), name: mode.name.clone() }).collect();
+        let keys = |is_answer| end_keys(&self.settings, is_answer).filter(|_| !self.are_shortcuts_paused);
+        show_offer(DictationOffer { modes: modes.clone(), mode: self.modes.active().id.clone(), shortcut: keys(false) });
         let is_free = phase.is_none() && self.dictation.is_none() && PROCESSING.load(Ordering::Relaxed) == 0 && !self.is_list_open;
         if let Some(notice) = self.notice.as_mut().filter(|notice| is_free && notice.until.is_none()) {
             notice.until = Some(Instant::now() + notice.lasts);
@@ -981,17 +1113,22 @@ impl Controller {
             },
             is_text: notice.is_some_and(|notice| notice.is_text),
             is_done: notice.is_some_and(|notice| notice.is_done),
-            offers_models: notice.is_some_and(|notice| notice.offers_models),
+            offers_models: match running {
+                Some(running) => running.warning.is_none() && running.missing == Some(Missing::NotDownloaded),
+                None => notice.is_some_and(|notice| notice.offers_models),
+            },
+            download_mb: running.map_or_else(|| notice.and_then(|notice| notice.download_mb), |running| running.download_mb),
             started: running.map_or_else(Instant::now, |running| running.started),
-            shortcut: end_keys(&self.settings, is_answer).filter(|_| !self.are_shortcuts_paused),
+            shortcut: keys(is_answer),
             cancel: self.settings.cancel.clone(),
-            modes: self.modes.modes.iter().map(|mode| Template { id: mode.id.clone(), name: mode.name.clone() }).collect(),
+            modes,
             choosing: self.choosing.clone(),
             is_list_open: self.is_list_open,
             mode: running.map_or(&self.modes.active().id, |running| &running.mode.id).clone(),
             place: running.and_then(|running| place(&running.mode, &running.target, is_answer)),
             captured: running.map(|running| captured(&running.mode, &running.target, running.copied_text.as_deref(), is_answer)).unwrap_or_default(),
             progress: self.progress.filter(|_| phase == Phase::Processing),
+            live_text: self.live_text,
         }));
     }
 }
@@ -1006,7 +1143,9 @@ async fn open(choice: &Choice) -> anyhow::Result<(Capture, bool)> {
             Err(e) => log::warn!("The microphone of the Mac does not help out: {}", e),
         }
     }
-    Ok((Capture::start(&device(&choice.name)).await?, false))
+    let mut capture = Capture::start(&device(&choice.name)).await?;
+    capture.far = choice.is_far.then(|| choice.name.clone());
+    Ok((capture, false))
 }
 
 /// Starts it in the background, while `current` listens. It is not kept if the answer is dropped before it is ready.
@@ -1014,9 +1153,12 @@ fn bring(choice: Choice, current: Listener) -> DropGuard {
     let unwanted = CancellationToken::new();
     let guard = unwanted.clone().drop_guard();
     tauri::async_runtime::spawn(async move {
-        let device = AudioDevice::new(choice.name, DeviceType::Input);
+        let device = AudioDevice::new(choice.name.clone(), DeviceType::Input);
         match capture::start_behind(Capture::start_waiting(&device), current, &unwanted).await {
-            Ok(Some(capture)) => send(Message::MicrophoneReady { capture, is_default: choice.is_default, unwanted }),
+            Ok(Some(mut capture)) => {
+                capture.far = choice.is_far.then_some(choice.name);
+                send(Message::MicrophoneReady { capture, is_default: choice.is_default, unwanted })
+            }
             Ok(None) => {}
             Err(e) => log::warn!("The dictation goes on without the other microphone: {}", e),
         }
@@ -1034,6 +1176,27 @@ fn refusal(access: MicrophoneAccess) -> Option<(&'static str, &'static str)> {
             tauri::async_runtime::spawn(ask_for_microphone());
             Some(("Meetily needs the microphone", "Allow it, and then start again."))
         }
+    }
+}
+
+/// Whether the start sound can still be heard after this, or there is none: then other sound becomes quiet while the
+/// microphone is still opening. The filter waits, because it changes the devices.
+fn leaves_start_sound(wanted: OtherSound, settings: &Settings) -> bool {
+    match wanted {
+        OtherSound::Pause => true,
+        OtherSound::Lower | OtherSound::Mute => !settings.has_effects(),
+        OtherSound::Muffle | OtherSound::Keep => false,
+    }
+}
+
+/// The folder of the app cannot be written. What is said about the sound then
+fn about_sound(folder: Option<PathBuf>) -> (&'static str, String) {
+    match folder {
+        Some(folder) => {
+            let folder = crate::agents::short_path(&folder.to_string_lossy());
+            ("The sound is in another folder", format!("Meetily cannot write into its own. Until the next start it is in {folder}."))
+        }
+        None => ("The sound was not saved", "Meetily cannot write it to the disk. Only the text is in the history.".into()),
     }
 }
 
@@ -1064,7 +1227,7 @@ fn explain(missing: Missing) -> &'static str {
 /// The keys at the button that ends a dictation
 fn end_keys(settings: &Settings, is_answer: bool) -> Option<String> {
     let own = settings.answer.as_ref().filter(|_| is_answer);
-    own.or(settings.shortcut.as_ref()).or(settings.push_to_talk.as_ref()).or(settings.mouse_button.as_ref()).cloned()
+    own.or(settings.shortcut.as_ref()).or(settings.toggle_key.as_ref()).or(settings.push_to_talk.as_ref()).or(settings.mouse_button.as_ref()).cloned()
 }
 
 /// The keys for the list while those of `change_mode` are held, with their names: up, down and the numbers of the modes
@@ -1096,8 +1259,18 @@ fn place(mode: &Mode, target: &Target, is_answer: bool) -> Option<String> {
 /// Whether there is a text now, if only on the clipboard or in the history. The dot in the menu bar tells it.
 fn leaves_text(outcome: &Outcome) -> bool {
     match outcome {
-        Outcome::Inserted | Outcome::MaybeInserted { .. } | Outcome::Copied { .. } | Outcome::Incomplete(_) | Outcome::FileWritten(_) => true,
+        Outcome::Inserted | Outcome::MaybeInserted { .. } | Outcome::Copied { .. } | Outcome::Incomplete(_) | Outcome::FileWritten(_) | Outcome::WrittenAgain => true,
         Outcome::Interrupted | Outcome::OnlyPictures | Outcome::NoSpeech(_) | Outcome::Failed(_) | Outcome::NoModel(_) => false,
+    }
+}
+
+/// The user waits for a text that is not where the cursor is. For a silent dictation there is the same sound anyway.
+fn is_missed(outcome: &Outcome, auto_paste: bool) -> bool {
+    match outcome {
+        // Nothing else was wanted
+        Outcome::Copied { .. } => auto_paste,
+        Outcome::Interrupted | Outcome::OnlyPictures | Outcome::Failed(_) | Outcome::NoModel(_) => true,
+        Outcome::Inserted | Outcome::MaybeInserted { .. } | Outcome::Incomplete(_) | Outcome::NoSpeech(_) | Outcome::FileWritten(_) | Outcome::WrittenAgain => false,
     }
 }
 
@@ -1119,6 +1292,7 @@ fn captured(mode: &Mode, target: &Target, copied_text: Option<&str>, is_answer: 
 #[cfg(test)]
 mod tests {
     use super::super::modes::{ContextChoice, Preset};
+    use super::super::settings::Effects;
     use super::*;
 
     const ALL: ContextChoice = ContextChoice { application: true, window: false, copied_text: true, selected_text: true };
@@ -1134,6 +1308,7 @@ mod tests {
         assert_eq!(end_keys(&settings, true).as_deref(), Some("F5"));
         let settings = Settings { shortcut: None, ..settings };
         assert_eq!(end_keys(&settings, false).as_deref(), Some("MetaRight"));
+        assert_eq!(end_keys(&Settings { toggle_key: Some("Fn".into()), ..settings.clone() }, false).as_deref(), Some("Fn"));
         let settings = Settings { push_to_talk: None, mouse_button: Some("Mouse4".into()), ..settings };
         assert_eq!(end_keys(&settings, false).as_deref(), Some("Mouse4"));
         assert_eq!(end_keys(&Settings { mouse_button: None, ..settings }, false), None);
@@ -1167,6 +1342,27 @@ mod tests {
     }
 
     #[test]
+    fn without_a_window_a_text_that_did_not_arrive_is_heard() {
+        let missed = [Outcome::Copied { needs_permission: false }, Outcome::Interrupted, Outcome::Failed("No model.".into()), Outcome::NoModel(Missing::Downloading)];
+        assert!(missed.iter().all(|outcome| is_missed(outcome, true)));
+        assert!(!is_missed(&missed[0], false) && is_missed(&missed[1], false));
+        // The last one has its sound with every style
+        let others = [Outcome::Inserted, Outcome::MaybeInserted { is_copied: true }, Outcome::FileWritten("a.wav".into()), Outcome::NoSpeech("")];
+        assert!(!others.iter().any(|outcome| is_missed(outcome, true)));
+    }
+
+    #[test]
+    fn a_lower_volume_does_not_take_the_start_sound_away() {
+        let early = |settings: &Settings| [OtherSound::Pause, OtherSound::Mute, OtherSound::Lower, OtherSound::Muffle, OtherSound::Keep].map(|wanted| leaves_start_sound(wanted, settings));
+        let heard = Settings::default();
+        assert!(heard.has_effects());
+        assert_eq!(early(&heard), [true, false, false, false, false]);
+        for silent in [Settings { effects: Effects::Off, ..heard.clone() }, Settings { volume: 0.0, ..heard }] {
+            assert_eq!(early(&silent), [true, true, true, false, false]);
+        }
+    }
+
+    #[test]
     fn a_silent_dictation_tells_the_likely_reason() {
         let why = |is_off, said, lasted| why_silent(is_off, said, Duration::from_millis(lasted));
         assert!(why(true, 4.0, 4100).contains("closed") && why(true, 0.0, 4100).contains("closed"));
@@ -1174,6 +1370,13 @@ mod tests {
         assert!(why(false, 0.0, 1800).contains("not ready yet"));
         // A tap by mistake, and a long silence
         assert!(why(false, 0.1, 300).contains("Nothing was said") && why(false, 9.0, 9200).contains("Nothing was said"));
+    }
+
+    #[test]
+    fn a_sound_in_another_folder_is_told_with_its_place() {
+        let (title, message) = about_sound(Some("/Volumes/Disk/recordings/dictations".into()));
+        assert!(title.contains("another folder") && message.contains("/Volumes/Disk/recordings/dictations"));
+        assert!(about_sound(None).0.contains("not saved"));
     }
 
     #[test]

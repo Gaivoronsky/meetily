@@ -25,6 +25,7 @@ afterAll(() => {
 let selectedMeeting = 'meeting-a';
 let source: string | null = null;
 let isAutoSummary = false;
+let rewritesContinued = false;
 mock.module('next/navigation', () => ({
   usePathname: () => '/meeting-details', useRouter: () => ({}),
   useSearchParams: () => new URLSearchParams({ id: selectedMeeting, ...(source && { source }) }),
@@ -32,7 +33,7 @@ mock.module('next/navigation', () => ({
 mock.module('../../src/contexts/RecordingStateContext', () => ({
   ...originalRecordingState, useRecordingState: () => ({ isRecording: false }),
 }));
-mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => ({ isAutoSummary }) }));
+mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => ({ isAutoSummary, rewritesContinued }) }));
 const notify = mock(() => {});
 mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify } }));
 mock.module('../../src/lib/analytics', () => ({ default: {
@@ -117,7 +118,7 @@ beforeEach(() => {
   });
   selectedMeeting = 'meeting-a';
   source = null;
-  isAutoSummary = false;
+  [isAutoSummary, rewritesContinued] = [false, false];
   notes = '';
   queue = new SpeakerQueue({ start: async () => {}, cancel: async () => {}, isBusy: async () => false }, () => {}, 1);
   queue.setPaused(false);
@@ -348,6 +349,25 @@ describe('a meeting that was continued after its summary', () => {
     await show();
     expect(page.autoSummary).toBe(true);
     expect(text()).toContain('First part');
+  });
+
+  test('gets a new one without automatic summaries too, if that is switched on, but never the first one', async () => {
+    [isAutoSummary, rewritesContinued] = [false, true];
+    await show();
+    expect(page.autoSummary).toBe(true);
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    savedSummary = { ...savedSummary, status: 'idle', data: null, first_part_only: null };
+    showText(LONG);
+    await show();
+    expect(page.autoSummary).toBe(false);
+  });
+
+  test('keeps what was changed by hand also with that setting', async () => {
+    [isAutoSummary, rewritesContinued] = [false, true];
+    savedSummary = summary(true);
+    await show();
+    expect(page.autoSummary).toBe(false);
   });
 
   test.each(['changed by hand', 'automatic summaries off', 'opened later'])('keeps the old one: %s', async (reason) => {

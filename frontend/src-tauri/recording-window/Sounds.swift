@@ -92,12 +92,13 @@ final class OtherSound {
   }
   private static let key = "dictationVolumes"
 
-  private static let fadeSeconds = 0.25
+  /// The way back is shorter, because the end sound waits for it
+  private static func fadeSeconds(isUp: Bool) -> Double { isUp ? 0.15 : 0.25 }
 
   private var next: DispatchWorkItem?
   private var fade: Fade?
   /// Seconds until the volume is back
-  var rest: Double { fade?.isUp == true ? Self.fadeSeconds : 0 }
+  var rest: Double { fade?.isUp == true ? Self.fadeSeconds(isUp: true) : 0 }
 
   /// By device, until its volume is back. Also on disk, for a crash and for headphones that were taken off.
   private var levels: [String: Level] {
@@ -155,7 +156,7 @@ final class OtherSound {
     stopFade()
     let begun = Date()
     let timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] _ in
-      let progress = Float(min(1, Date().timeIntervalSince(begun) / Self.fadeSeconds))
+      let progress = Float(min(1, Date().timeIntervalSince(begun) / Self.fadeSeconds(isUp: isUp)))
       Self.set(device, start + (end - start) * progress)
       if progress == 1 {
         self?.stopFade()
@@ -206,6 +207,14 @@ final class OtherSound {
     return AudioObjectGetPropertyData(device, &volumeAddress, 0, nil, &size, &volume) == noErr ? volume : nil
   }
 
+  /// A program such as an equalizer takes the sound there and plays it on another device
+  static func isVirtual(_ device: AudioDeviceID) -> Bool {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyTransportType, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var kind = UInt32(0), size = UInt32(MemoryLayout<UInt32>.size)
+    return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &kind) == noErr && kind == kAudioDeviceTransportTypeVirtual
+  }
+
   private static func set(_ device: AudioDeviceID, _ volume: Float) {
     var volume = volume
     AudioObjectSetPropertyData(device, &volumeAddress, 0, nil, UInt32(MemoryLayout<Float>.size), &volume)
@@ -230,6 +239,10 @@ final class Media {
   /// Processes that made sound before the pause
   private var paused: Set<pid_t> = []
   private var next: DispatchWorkItem?
+  /// Whether something plays on
+  private var check: DispatchWorkItem?
+  /// Seconds that a program has for its pause. Some take longer: then the Mac is mute although nothing plays.
+  private static let patience = 1.0
 
   func pause(after delay: Double) {
     next?.cancel()
@@ -243,9 +256,21 @@ final class Media {
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
   }
 
+  /// A game knows no pause, only one of two players gets the command, and macOS may not take it. Then the Mac is mute
+  /// until the volume comes back with the end of the dictation, but not if somebody is in a call.
+  func muteRest(after delay: Double) {
+    check?.cancel()
+    let work = DispatchWorkItem {
+      if !Self.players().isEmpty && !Self.isInCall { OtherSound.shared.lower(to: 0, after: 0) }
+    }
+    check = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay + Self.patience, execute: work)
+  }
+
   /// Some players end their sound seconds after a pause, so this looks more than once.
   func resume(looks: Int = 16) {
     next?.cancel()
+    check?.cancel()
     guard !paused.isEmpty else { return }
     if !paused.isSubset(of: Self.players()) {
       paused = []
@@ -262,6 +287,21 @@ final class Media {
 
   /// Programs that make sound, without calls: those use the microphone too.
   static func players() -> Set<pid_t> {
+    pids(processes().filter { plays($0) && !listens($0) && isProgram($0) })
+  }
+
+  private static var isInCall: Bool { !pids(processes().filter { plays($0) && listens($0) }).isEmpty }
+
+  private static func plays(_ process: AudioObjectID) -> Bool { number(process, kAudioProcessPropertyIsRunningOutput) == 1 }
+  private static func listens(_ process: AudioObjectID) -> Bool { number(process, kAudioProcessPropertyIsRunningInput) != 0 }
+
+  /// Without Meetily
+  private static func pids(_ processes: [AudioObjectID]) -> Set<pid_t> {
+    Set(processes.compactMap { number($0, kAudioProcessPropertyPID).map(pid_t.init(bitPattern:)) }).subtracting([getpid()])
+  }
+
+  /// Everything that has ever used sound
+  private static func processes() -> [AudioObjectID] {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal,
       mElement: kAudioObjectPropertyElementMain)
@@ -270,10 +310,7 @@ final class Media {
     guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return [] }
     var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
     guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return [] }
-    let players = processes.filter {
-      number($0, kAudioProcessPropertyIsRunningOutput) == 1 && number($0, kAudioProcessPropertyIsRunningInput) == 0 && isProgram($0)
-    }
-    return Set(players.compactMap { number($0, kAudioProcessPropertyPID).map(pid_t.init(bitPattern:)) }).subtracting([getpid()])
+    return processes
   }
 
   /// Not the parts of macOS that play the sound of a notification
@@ -319,6 +356,12 @@ public func dictationOtherSound(_ part: Float, _ delay: Double) {
 @_cdecl("dictation_pause_media")
 public func dictationPauseMedia(_ isPaused: Bool, _ delay: Double) {
   DispatchQueue.main.async { if isPaused { Media.shared.pause(after: delay) } else { Media.shared.resume() } }
+}
+
+/// After a pause that begins in `delay` seconds: mute what plays on. `dictation_other_sound` brings the volume back.
+@_cdecl("dictation_mute_rest")
+public func dictationMuteRest(_ delay: Double) {
+  DispatchQueue.main.async { Media.shared.muteRest(after: delay) }
 }
 
 /// Before the program ends. Main thread only.

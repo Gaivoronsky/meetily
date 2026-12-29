@@ -62,6 +62,13 @@ test('nothing after the completed setup makes it unfinished again', async () => 
   expect(stored).toEqual({ completed: true, current_step: 4 });
 });
 
+test('a finished file of an older version stays as it is', async () => {
+  await open({ completed: true, current_step: 4 });
+  await act(async () => { setup.setPermissionStatus('microphone', 'denied'); });
+  await wait();
+  expect(stored).toEqual({ completed: true, current_step: 4 });
+});
+
 test('only the end of the permissions leads to dictation', async () => {
   await open({ completed: false, current_step: 4 });
   // A second click on the button of the step before

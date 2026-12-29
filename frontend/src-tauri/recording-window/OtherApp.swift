@@ -131,6 +131,55 @@ enum Focus {
     AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     return nil
   }
+
+  /// The field with the cursor, and what an insertion there would change
+  struct Place: Equatable {
+    let field: AXUIElement
+    let letters: Int
+    let start: Int
+    let selected: Int
+  }
+
+  /// Nil if the program does not tell all of it at once, or not that its page is loaded. Not on the main thread.
+  static func place(in program: pid_t) -> Place? {
+    let app = AXUIElementCreateApplication(program)
+    AXUIElementSetMessagingTimeout(app, 0.3)
+    guard let field = app.element(kAXFocusedUIElementAttribute) else { return nil }
+    AXUIElementSetMessagingTimeout(field, 0.3)
+    guard field.field == .text, let selection = field.selection, let letters = field.value(kAXNumberOfCharactersAttribute) as? Int,
+      let progress = field.page?.area.value("AXLoadingProgress") as? Double, progress >= 1
+    else { return nil }
+    return Place(field: field, letters: letters, start: selection.location, selected: selection.length)
+  }
+
+  /// Whether a part of a program computes something long, or waits for its memory from the disk, and so may still have keys
+  /// before it that it has not looked at. A browser has a process for each page. Takes a quarter of a second. True if
+  /// nobody knows.
+  static func isBusy(_ program: pid_t) -> Bool {
+    var parts = [pid_t](repeating: 0, count: 1000)
+    let count = proc_listchildpids(program, &parts, Int32(parts.count * MemoryLayout<pid_t>.size))
+    // Without parts it is no browser, or somebody else has started them
+    guard count > 0 else { return true }
+    parts = parts.prefix(Int(count)) + [program]
+    let (before, start) = (parts.map(work), mach_absolute_time())
+    usleep(250_000)
+    let half = (mach_absolute_time() - start) / 2
+    return zip(parts, before).contains { part, before in
+      // One that has ended has nothing before it
+      guard let before, let now = work(of: part) else { return false }
+      return now.time > before.time + half || now.reads > before.reads
+    }
+  }
+
+  /// How long a process has computed until now, in the unit of `mach_absolute_time`, and how often it had to read a part
+  /// of its memory from the disk
+  private static func work(of process: pid_t) -> (time: UInt64, reads: UInt64)? {
+    var usage = rusage_info_v0()
+    let status = withUnsafeMutablePointer(to: &usage) {
+      $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(process, RUSAGE_INFO_V0, $0) }
+    }
+    return status == 0 ? (usage.ri_user_time + usage.ri_system_time, usage.ri_pageins) : nil
+  }
 }
 
 extension AXUIElement {
@@ -234,7 +283,7 @@ extension AXUIElement {
     return text
   }
 
-  private var selection: CFRange? {
+  fileprivate var selection: CFRange? {
     guard let selection = value(kAXSelectedTextRangeAttribute), CFGetTypeID(selection) == AXValueGetTypeID() else { return nil }
     var range = CFRange()
     return AXValueGetValue(selection as! AXValue, .cfRange, &range) && range.location >= 0 ? range : nil
@@ -431,6 +480,13 @@ enum Keyboard {
   /// Command and the key that types this letter, whatever the layout. Main thread only.
   static func press(_ letter: String) { press(key: key(for: letter), flags: .maskCommand) }
 
+  /// How many keys and buttons of the mouse were pressed. macOS counts what `press` sends too.
+  static var presses: UInt32 {
+    [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) {
+      $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1)
+    }
+  }
+
   static func press(key: CGKeyCode, flags: CGEventFlags = []) {
     // Not the state of the real keyboard: the user may still hold Option
     let source = CGEventSource(stateID: .privateState)
@@ -586,17 +642,22 @@ final class Insertion {
     /// The next one waits until this was taken from the clipboard
     var clipboard: Clipboard?
     var isPicture = false
+    /// Once, if nothing was taken after a while. It looks itself whether that is safe.
+    var secondTry: (() -> Void)?
     let run: () -> Void
   }
 
   /// A program can be busy for a while, but many take no pictures at all
   private static let patience = 4.0, patienceWithPicture = 1.5
+  /// A page that has not looked at a key after this time has dropped it, or is busy, which can be seen
+  private static let patienceWithKey = 2.0
 
   private let program: pid_t
   private let isTransient: Bool
   private let done: (Ending) -> Void
   private var last: Step?
   private var isPictureMissing = false
+  private var hasTriedAgain = false
 
   init(into program: pid_t, isTransient: Bool, done: @escaping (Ending) -> Void) {
     (self.program, self.isTransient, self.done) = (program, isTransient, done)
@@ -625,6 +686,10 @@ final class Insertion {
       return next()
     }
     if waited > Self.patience { return done(.ignored) }
+    if waited > Self.patienceWithKey && !hasTriedAgain {
+      hasTriedAgain = true
+      step.secondTry?()
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.after(step, since: start, next: next) }
   }
 
@@ -642,6 +707,21 @@ final class Insertion {
   }
 }
 
+/// Browsers made from Chromium now and then drop Command+V. It is pressed once more only if nothing speaks for a paste that
+/// is still on its way, because that would insert the text twice: the browser has not asked for it, is not busy, and has
+/// the cursor where it was, in the same field with as many letters, and nobody has pressed anything since. `presses`: before
+/// the first Command+V, which is one itself. A page that has stopped without computing cannot be told from one at rest.
+private func pasteAgain(into program: pid_t, _ clipboard: Clipboard, at place: Focus.Place, presses: UInt32) {
+  DispatchQueue.global(qos: .userInitiated).async {
+    guard !Focus.isBusy(program), Focus.place(in: program) == place else { return }
+    DispatchQueue.main.async {
+      guard clipboard.taken == nil, clipboard.isOwn, Focus.program() == program, Keyboard.presses == presses &+ 1, !IsSecureEventInputEnabled()
+      else { return }
+      Keyboard.press("v")
+    }
+  }
+}
+
 /// Called once for each insertion, on the main thread, with an `Ending`
 public typealias OnDone = @convention(c) (Int32) -> Void
 
@@ -652,13 +732,18 @@ private struct Pasted: Decodable {
 }
 
 /// Paste texts and pictures, one after another. The parts are JSON: [{"text": "..."}, {"picture": "/path.png"}]
-/// `program` is the process that was looked at, so that nothing goes to another one.
+/// `program` is the process that was looked at, so that nothing goes to another one. `triesAgain`: it is known to drop
+/// Command+V sometimes. Not on the main thread.
 @_cdecl("dictation_paste")
 public func dictationPaste(
-  _ json: UnsafePointer<CChar>, _ program: Int32, _ keepsClipboard: Bool, _ isTransient: Bool, _ pressesReturn: Bool, _ onDone: @escaping OnDone
+  _ json: UnsafePointer<CChar>, _ program: Int32, _ keepsClipboard: Bool, _ isTransient: Bool, _ pressesReturn: Bool, _ triesAgain: Bool,
+  _ onDone: @escaping OnDone
 ) {
   let parts = (try? JSONDecoder().decode([Pasted].self, from: Data(bytes: json, count: strlen(json)))) ?? []
+  // After the first of several parts everything is different
+  let place = triesAgain && parts.count == 1 ? Focus.place(in: program) : nil
   DispatchQueue.main.async {
+    let presses = Keyboard.presses
     let clipboard = Clipboard()
     let texts = { (parts: ArraySlice<Pasted>) in parts.compactMap(\.text).joined(separator: "\n\n") }
     let text = texts(parts[...])
@@ -686,7 +771,8 @@ public func dictationPaste(
         // It is taken by now, but a picture still has to find its place
         pause: parts.count > 1 ? 0.4 : 0.15,
         clipboard: part.text == nil && picture == nil ? nil : clipboard,
-        isPicture: part.text == nil
+        isPicture: part.text == nil,
+        secondTry: place.map { place in { pasteAgain(into: program, clipboard, at: place, presses: presses) } }
       ) {
         // Always marked as temporary, so that nobody but the program takes it
         if let text = part.text {

@@ -14,13 +14,14 @@ beforeEach(() => { Object.defineProperty(globalThis, 'window', { configurable: t
 afterAll(() => { for (const [path, exports] of [...originals, ...originalParts]) mock.module(path, () => exports); });
 
 let provider = 'localWhisper';
-const NO_KEYS = { claude: null, groq: null, openai: null, openrouter: null };
+const NO_KEYS = { claude: null, groq: null, openai: null, openrouter: null, gemini: null, grok: null };
 let keys: Record<string, string | null> = NO_KEYS;
 let apiKeysStatus: { place: string; error: string | null } | null = { place: 'keychain', error: null };
 let modelConfig: Record<string, unknown> = { provider: 'builtin-ai', model: 'gemma3:1b' };
 const lists: Record<string, unknown> = {
   builtin_ai_list_models: [{ name: 'gemma3:1b', status: { type: 'available' } }, { name: 'gemma3:4b', status: { type: 'not_downloaded' } }],
   get_groq_models: [{ id: 'llama-9' }],
+  get_grok_models: [{ id: 'grok-9' }],
 };
 const asked: string[] = [];
 mock.module(paths[0], () => ({
@@ -34,13 +35,14 @@ mock.module(parts[1], () => ({ ...originalParts[1][1], ShortcutRow: Nothing }));
 mock.module(parts[2], () => ({ ...originalParts[2][1], IconPicker: Nothing }));
 mock.module(parts[3], () => ({ ...originalParts[3][1], VoiceModelRows: Voice }));
 const { ModeEditor } = await import('../../src/components/Dictation/ModeEditor');
+const { readyLanguageModel } = await import('../../src/components/Dictation/languageModel');
 const { SearchSelect } = await import('../../src/components/SearchSelect');
 
 let view: ReactTestRenderer;
 let mode: DictationMode;
-const show = async (next: DictationMode) => {
+const show = async (next: DictationMode, isNew = false) => {
   mode = next;
-  const draw = () => <ModeEditor mode={mode} others={[]} onDelete={() => {}} onChange={async (changed) => { mode = changed; return true; }} />;
+  const draw = () => <ModeEditor mode={mode} isNew={isNew} others={[]} onDelete={() => {}} onChange={async (changed) => { mode = changed; return true; }} />;
   await act(async () => { view = create(draw()); });
   return () => act(async () => { view.update(draw()); });
 };
@@ -74,6 +76,14 @@ test('a spelling says when it needs a language model', async () => {
   await act(async () => { view.unmount(); });
   await show({ ...newMode('message', 'id'), language: 'en-GB' });
   expect(text()).not.toContain('British spelling needs');
+});
+
+test('the older Parakeet says that it knows only English', async () => {
+  await show({ ...newMode('voice_to_text', 'id'), voice_model: 'parakeet/parakeet-tdt-0.6b-v2-int8' });
+  expect(text()).toContain('This voice model knows only English.');
+  await act(async () => { view.unmount(); });
+  await show({ ...newMode('voice_to_text', 'id'), voice_model: 'parakeet/parakeet-tdt-0.6b-v3-int8' });
+  expect(text()).toContain('This transcription model detects it by itself.');
 });
 
 test('Parakeet is not told a language', async () => {
@@ -136,9 +146,12 @@ test('it says where the words go, and when there is no key', async () => {
   await show(newMode('message', 'id'));
 });
 
-test('a greeting that was not said is a choice of mails, and off at first', async () => {
-  const update = await show(newMode('mail', 'id'));
+test('a greeting that was not said is a choice of mails, on in a new one and off in one of an earlier version', async () => {
   const choice = () => view.root.findAllByProps({ id: 'mode-greets', role: 'switch' })[0];
+  await show(newMode('mail', 'id'));
+  expect(choice().props['aria-checked']).toBe(true);
+  await act(async () => { view.unmount(); });
+  const update = await show({ ...newMode('mail', 'id'), always_greets: false });
   expect(choice().props['aria-checked']).toBe(false);
   expect(view.root.findAllByProps({ id: 'mode-closing' })).toHaveLength(0);
   await act(async () => { view.root.findByProps({ id: 'mode-greets' }).props.onCheckedChange(true); });
@@ -170,6 +183,101 @@ test('the text around the cursor is a choice, and off at first', async () => {
   await act(async () => { view.unmount(); });
   await show(newMode('message', 'id'));
   expect(text()).not.toContain('What the language model may see');
+});
+
+test('a new Super mode asks once whether it may see the text around the cursor', async () => {
+  const click = (label: string) => act(async () => { view.root.findAll((node) => node.type === 'button' && node.props.children === label)[0].props.onClick(); });
+  const isAsking = () => text().includes('Should it also see the text around the cursor?');
+  const switches = () => view.root.findAll((node) => node.type === 'button' && node.props.id === 'mode-window');
+  let update = await show(newMode('super', 'id'), true);
+  expect(isAsking()).toBe(true);
+  expect(switches()).toHaveLength(0);
+  for (const part of ['the recipient of a mail', 'Password fields are never read', 'sent to Anthropic through your Claude account']) expect(text()).toContain(part);
+  // Nothing is on before the answer
+  expect(mode.context.window).toBe(false);
+  await click('No');
+  expect([isAsking(), mode.context.window, switches().length]).toEqual([false, false, 1]);
+  await act(async () => { view.unmount(); });
+
+  update = await show(newMode('super', 'id'), true);
+  await click('Yes, let it see this');
+  await update();
+  expect([isAsking(), mode.context.window, switches()[0].props['aria-checked']]).toEqual([false, true, true]);
+  await act(async () => { view.unmount(); });
+
+  // It says where this goes with another model
+  await show({ ...newMode('super', 'id'), language_model: 'ollama/llama3.2' }, true);
+  expect(text()).toContain('Runs on this computer.');
+  expect(text()).not.toContain('sent to Anthropic');
+  await act(async () => { view.unmount(); });
+  // A mode that is there is not asked about
+  await show(newMode('super', 'id'));
+  expect(isAsking()).toBe(false);
+});
+
+test('a mode that becomes Super asks too', async () => {
+  const update = await show(newMode('message', 'id'));
+  const choosePreset = (preset: string) => act(async () => {
+    view.root.findAll((node) => typeof node.props.onValueChange === 'function' && node.props.value === mode.preset)[0].props.onValueChange(preset);
+  });
+  await choosePreset('super');
+  await update();
+  expect(text()).toContain('Should it also see the text around the cursor?');
+  expect(mode).toMatchObject({ preset: 'super', context: { window: false } });
+  await choosePreset('custom');
+  await update();
+  expect(text()).not.toContain('Should it also');
+});
+
+test('the vocabulary goes to a company that charges for it only by choice', async () => {
+  const choice = () => view.root.findAllByProps({ id: 'mode-words', role: 'switch' })[0];
+  await show({ ...newMode('message', 'id'), voice_model: 'deepgram/nova-3' });
+  expect(choice()).toBeUndefined();
+  await act(async () => { view.unmount(); });
+  await show({ ...newMode('message', 'id'), voice_model: 'elevenLabs/scribe_v3' });
+  expect(choice().props['aria-checked']).toBe(false);
+  expect(text()).toContain('charges 20% more');
+  await act(async () => { view.root.findByProps({ id: 'mode-words' }).props.onCheckedChange(true); });
+  expect(mode.paid_words).toBe(true);
+});
+
+test('a mode can have live text of its own', async () => {
+  const update = await show(newMode('message', 'id'));
+  const live = () => view.root.findAll((node) => typeof node.props.onValueChange === 'function' && node.findAllByProps({ id: 'mode-live' }).length > 0).at(-1)!.props;
+  expect(live().value).toBe('default');
+  await act(async () => { live().onValueChange('false'); });
+  expect(mode.live_text).toBe(false);
+  await update();
+  expect(live().value).toBe('false');
+  await act(async () => { live().onValueChange('default'); });
+  expect(mode.live_text).toBeNull();
+});
+
+test('Gemini and Grok are there with a key, and it says who gets the words', async () => {
+  keys = { ...NO_KEYS, gemini: 'secret', grok: 'secret' };
+  await show({ ...newMode('message', 'id'), language_model: 'gemini/gemini-3.8-flash' });
+  expect(text()).toContain('Your words are sent to Google.');
+  await act(async () => { await choice('Language model').onOpen(); });
+  const values = (choice('Language model').options as Array<{ value: string }>).map(({ value }) => value);
+  // Nobody has answered for Gemini, so some names are known anyway
+  expect(values).toContain('gemini/gemini-3.5-flash-lite');
+  expect(values.filter((value) => value.startsWith('grok/'))).toEqual(['grok/grok-9']);
+  await act(async () => { view.unmount(); });
+  await show({ ...newMode('message', 'id'), language_model: 'grok/grok-9' });
+  expect(text()).toContain('Your words are sent to xAI.');
+});
+
+test('only a model that is ready is offered in the setup', async () => {
+  const known = { ...lists };
+  expect(await readyLanguageModel()).toBe('builtin-ai/gemma3:1b');
+  lists.builtin_ai_list_models = [];
+  lists.get_claude_code_status = { installed: true, signed_in: false };
+  expect(await readyLanguageModel()).toBeNull();
+  lists.get_claude_code_status = { installed: true, signed_in: true };
+  expect(await readyLanguageModel()).toBe('haiku');
+  for (const name of Object.keys(lists)) delete lists[name];
+  Object.assign(lists, known);
+  await show(newMode('message', 'id'));
 });
 
 test('own instructions tell which parts they can name', async () => {

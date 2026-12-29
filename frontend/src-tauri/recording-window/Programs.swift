@@ -1,9 +1,21 @@
-// The programs of this Mac for the settings of the modes.
+// The programs of this Mac, for the settings of the modes and for opening a meeting.
 import AppKit
+import UniformTypeIdentifiers
 
 private struct Program: Encodable {
   let id: String
   let name: String
+
+  init?(_ url: URL) {
+    guard let id = Bundle(url: url)?.bundleIdentifier else { return nil }
+    let name = FileManager.default.displayName(atPath: url.path)
+    self.id = id
+    self.name = name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+  }
+}
+
+private func json(_ programs: [Program]) -> UnsafeMutablePointer<CChar>? {
+  (try? JSONEncoder().encode(programs)).flatMap { strdup(String(decoding: $0, as: UTF8.self)) }
 }
 
 /// A JSON list of the installed programs, by name. Not on the main thread.
@@ -15,13 +27,23 @@ public func dictationPrograms() -> UnsafeMutablePointer<CChar>? {
   var programs: [String: Program] = [:]
   for folder in folders.map({ URL(fileURLWithPath: $0) }) + [home] {
     for url in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where url.pathExtension == "app" {
-      guard let id = Bundle(url: url)?.bundleIdentifier, programs[id] == nil else { continue }
-      let name = files.displayName(atPath: url.path)
-      programs[id] = Program(id: id, name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
+      guard let program = Program(url), programs[program.id] == nil else { continue }
+      programs[program.id] = program
     }
   }
-  let sorted = programs.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-  return (try? JSONEncoder().encode(sorted)).flatMap { strdup(String(decoding: $0, as: UTF8.self)) }
+  return json(programs.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending })
+}
+
+/// The same for those that open a Markdown file. The one that the Finder would take comes first.
+@_cdecl("dictation_markdown_programs")
+public func dictationMarkdownPrograms() -> UnsafeMutablePointer<CChar>? {
+  guard let markdown = UTType(filenameExtension: "md") else { return nil }
+  let programs = NSWorkspace.shared.urlsForApplications(toOpen: markdown).compactMap(Program.init)
+  let usual = NSWorkspace.shared.urlForApplication(toOpen: markdown).flatMap(Program.init)
+  // One of them can be there in two versions
+  var others: [String: Program] = [:]
+  for program in programs where program.id != usual?.id && program.id != Bundle.main.bundleIdentifier { others[program.id] = program }
+  return json([usual].compactMap { $0 } + others.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending })
 }
 
 /// The icon as a PNG of 32 pixels in base64

@@ -46,6 +46,17 @@ test('the microphone is on only while the user tests it', async () => {
   expect(calls().at(-1)).toEqual(['stop', undefined]);
 });
 
+test('it can answer a click on something else, and still ends', async () => {
+  await act(async () => { view.update(<MicrophoneTest key="other" device={null} startsAtOnce />); });
+  expect(calls()).toEqual([['start', null]]);
+  await level(0.3, 2);
+  // The newest moment is at the end
+  const bars = () => view.root.findByProps({ role: 'meter' }).findAllByType('span').map(({ props }) => props.style.height);
+  expect(bars().map((height) => height > 2).lastIndexOf(false)).toBe(bars().length - 3);
+  await click();
+  expect(calls().at(-1)![0]).toBe('stop');
+});
+
 test('the test tells whether a voice is heard', async () => {
   await click();
   expect(shown()).toContain('Opening the microphone');

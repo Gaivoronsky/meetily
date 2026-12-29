@@ -1,22 +1,22 @@
 # Dictation
 
-macOS only. Press Option+Space in any program, speak, press it again: the text appears where the cursor is. Holding the keys works too: the dictation ends with the release. Esc discards it, after 30 seconds with a question.
+macOS only. Press Option+Space in any program, speak, press it again: the text appears where the cursor is. Holding the keys works too: the dictation ends with the release. A second sound answers the press or the release that ends it. Esc discards it, after 30 seconds with a question.
 
 ## What happens
 
 1. The [microphone](#microphones) is opened. The sound, with that of the Mac if the mode has it, is also written to the disk every few seconds, so that it survives a crash: then it is in the history after the next start. If the microphone goes away or another one is chosen in the menu bar, the dictation goes on with the next one. The screen stays on, and the [recording window](RECORDING_WINDOW.md) shows its wave. Music and videos are paused, and a soft sound tells that the microphone is open.
-2. After the stop the sound is saved, made as loud as in a meeting and transcribed. That happens on this Mac with the model of the transcription settings, unless the mode has [another voice model](#voice-models). Pauses of more than 2 seconds are shortened first, because models write into silence what nobody has said. A short word that stands alone in such a pause stays, and so does another loud sound. Sounds such as “uh”, “hmm” and “э-э” are left out, and “um” where the text is English: in German and Portuguese it is a word.
+2. After the stop the sound is saved, made as loud as in a meeting and transcribed. That happens on this Mac with the model of the transcription settings, unless the mode has [another voice model](#voice-models). Pauses of more than 2 seconds are shortened first, because models write into silence what nobody has said. A short word that stands alone in such a pause stays, and so does another loud sound. Both can be [switched off](#what-the-voice-model-hears). Sounds such as “uh”, “hmm” and “э-э” are left out, and “um” where the text is English: in German and Portuguese it is a word.
 3. Words that were misheard get their spelling from the [vocabulary](#vocabulary). Its replacements are applied, and once more to what Claude writes.
 4. If the mode asks for it, Claude Code or another [language model](#language-models) rewrites the text. If that fails or takes more than a minute, the transcribed text is used. Thoughts that a model writes down, an introduction such as “Here is the text:” and quotation marks around the whole are cut off, unless they were in the dictation, in the selected or copied text or in your instructions.
 5. The text is saved in the history, then pasted into the field that has the cursor now. Meetily knows when the program has taken the text from the clipboard, and puts the old content back after that, unless you have copied something else meanwhile. The key for sending, or Shift held alone at this moment, also presses Return.
 
 Of a dictation of more than half a minute, the finished parts are transcribed while you still speak, so that only its end is left after the stop. The sound is cut for this only in pauses of about a second or more. That happens only on this Mac, never with a voice model of a company. If you change the mode to one with another voice model or language, change the microphone or draw meanwhile, everything is transcribed after the stop. The same is so in modes that tell speakers apart or take the sound of the Mac.
 
-If there is no voice model, the window says so while you speak, also if it is still being downloaded. The sound comes into the history anyway, so that it can be written later, and the window has a button to the models.
+If there is no voice model, the window says so while you speak, also if it is still being downloaded. The sound comes into the history anyway, so that it can be written later. A button in the window downloads the usual model, if the settings do not want another kind, and a second one after the stop opens the choice of all models. The download begins only with the click. If it is ready before you stop, the text is written as always.
 
 A dictation during a meeting works. The microphone of the meeting is silent meanwhile, and other sound is not changed.
 
-Without the Accessibility permission, or when the cursor is in no text field, the text stays on the clipboard and the window says so. The same happens if the program does not take the text within 4 seconds. A field that cannot be changed gets the text too, because some programs only claim this, but then it also stays on the clipboard.
+Without the Accessibility permission, or when the cursor is in no text field, the text stays on the clipboard and the window says so. The same happens if the program does not take the text within 4 seconds. Browsers made from Chromium, such as Chrome, Edge and Arc, drop a paste now and then. So Meetily presses Command+V once more there after 2 seconds, but only if nothing speaks for a paste that is still on its way, because the text would be there twice then: the browser has not asked for the text, the page is loaded, no part of the browser is busy, the cursor is in the same field as before with as many letters, and nobody has pressed a key or a button of the mouse. One rare case is left: a page that waits for its server and does nothing else for more than 2 seconds, exactly then, takes the text twice. A field that cannot be changed gets the text too, because some programs only claim this, but then it also stays on the clipboard.
 
 Chrome and other browsers made from Chromium tell about the fields of a page only after they were asked once, which Meetily does. VS Code and its relatives are not asked: they would switch to their mode for screen readers. There Meetily knows neither the text before the cursor nor the selection.
 
@@ -28,11 +28,20 @@ If a sound is longer than a minute, the window tells how much of it is written d
 
 If no voice was heard, a sound of its own says that no text will come, and the window names the most likely reason: that nothing was said, that the Mac is closed, or that the microphone was not ready before you have ended.
 
-With "Keep the window open" the finished text stays in the window, which gets higher for it.
+With "Keep the window open" the finished text stays in the window, which gets higher for it. Without a [window](RECORDING_WINDOW.md#without-a-window) this switch has no effect.
 
 A click on the wave shows the words while you speak. For that the last 20 seconds are transcribed again and again, which costs battery.
 
 With these words switched on, the window also shows the text of a Claude Code model while it is written. It begins with the second line or after 140 letters, when it is clear that it is no introduction, so a short text is inserted without it. Thoughts of the model are not shown, and what you have said is not shown as the result. It is only a view: what is inserted is the finished text. The model for summaries gives its text only at the end, and there the wave stays.
+
+### What the voice model hears
+
+**Settings > Dictation > What the voice model hears** has two switches, both on at first:
+
+- **Shorten long pauses**: a voice model gets no pause of more than 2 seconds, and no silence at both ends. Without this it gets the sound as it is, cut only where it is too long for the model. It takes longer then, a company may ask more for it, and models can write words into the silence. A piece of about 25 seconds without any voice is still left out, and a dictation without one goes to no model.
+- **Make quiet speech louder**: the whole dictation gets louder by the same amount. Without this the model gets the sound as it was recorded. Voices and pauses are always looked for in the louder sound. If a mode also takes the sound of the Mac, both are still made equally loud, because they are mixed.
+
+The sound in the history is always the whole one, as it was recorded. “Process again” uses the switches as they are then.
 
 ## Microphones
 
@@ -46,13 +55,14 @@ A dictation takes the microphone of the recording settings. If none is chosen th
 
 ## Keys
 
-The shortcut needs a key with Command, Option or Control. **Settings > Dictation** has more: an extra key that works alone, and a button of the mouse. Both do the same as the shortcut: a tap starts and stops, and what is held talks until the release. Meetily hears them only with the Accessibility permission, and other programs get them too.
+The shortcut needs a key with Command, Option or Control. **Settings > Dictation** has more: extra keys that work alone, and a button of the mouse. The extra key and the button do the same as the shortcut: a tap starts and stops, and what is held talks until the release. Meetily hears them only with the Accessibility permission, and other programs get them too.
 
 - **One press**: Right Command, Right Option, Right Control or Fn. If another key or a click comes with it in the first second, it was a shortcut of another program, and the dictation is discarded.
 - **Two presses** within 0.4 seconds: the same keys, Right Shift, and the left Command, Option and Control. The left ones have only this, because one press would start a dictation with every shortcut. Two shortcuts in a row, such as Command+Tab, are not two presses.
-- The **extra key to insert and send** takes two presses. It can be the extra key with one press: then one press ends the dictation 0.4 seconds later, because a second one may follow, and two also send it. A held key ends it at the release, without the wait and without sending.
+- With an **extra key to start and stop**, the first extra key only talks while it is held, and a short tap of it does nothing. The second one starts with a tap and stops with the next. Both can be the same key: held it talks, and pressed twice it starts a dictation that goes on without it, until it is pressed twice again. The words after the first press are not lost. If no second press follows, they are dropped after 0.4 seconds.
+- The **extra key to insert and send** takes two presses. It can be the key that starts and stops with one press: then one press ends the dictation 0.4 seconds later, because a second one may follow, and two also send it. A held key ends it at the release, without the wait and without sending.
 
-At its first start Meetily offers Right Command and a field to try it. Nothing is set or asked for before you click, and the step can be left out.
+At its first start Meetily offers the four keys for one press, and a field to try them. The step before it needs only the microphone: the sound of the computer belongs to meetings and can be allowed later. When you allow the microphone there, a test begins and shows whether it hears you, until you stop it or go on, a minute at most. If a language model is ready, one that is downloaded or Claude Code, it also offers “Clean up what I say”, and tells where your words go then. This adds the mode Message and makes it the active one. Voice to text stays, and is what you have without it. Nothing is set before you choose it, and the step can be left out.
 
 ## Modes
 
@@ -67,7 +77,7 @@ At its first start Meetily offers Right Command and a field to try it. Nothing i
 
 **Application** is the program and its kind, such as mail or software development, the title of its window, the address of the page, up to 1500 letters before the cursor, the name of the user on this Mac and the time. What was sent to the language model is in the details of each dictation.
 
-**Text around the cursor** is off at first, because it sends more of your screen to the language model. It belongs to modes that see the application, also to Super, and helps with the spelling of names: those of the people in a chat, or of who gets a mail. It adds up to 500 letters after the cursor, other fields of the window with their names and up to 200 letters each, and headings, names and other texts of up to 60 letters, the nearest first, up to 1500 letters of each kind. In a browser it stays inside of the page. Meetily looks for about 0.3 seconds, longer only if the program does not answer, and leaves out:
+**Text around the cursor** is off at first, because it sends more of your screen to the language model. If you make a mode with the preset Super, or change one to it, its settings ask once whether to switch it on, and say what is sent and where. It belongs to modes that see the application, also to Super, and helps with the spelling of names: those of the people in a chat, or of who gets a mail. It adds up to 500 letters after the cursor, other fields of the window with their names and up to 200 letters each, and headings, names and other texts of up to 60 letters, the nearest first, up to 1500 letters of each kind. In a browser it stays inside of the page. Meetily looks for about 0.3 seconds, longer only if the program does not answer, and leaves out:
 
 - password fields, fields without a name, and those whose name or text speaks of a password, a code, a key or a card
 - numbers, web addresses, and words that look like codes or keys
@@ -75,7 +85,9 @@ At its first start Meetily offers Right Command and a field to try it. Nothing i
 - the bars and tabs of the window
 - everything while a program hides the keyboard
 
-A mode can belong to programs, sites and kinds of programs, such as all mail programs. A site wins over its browser, a longer address over a shorter one, a name over a kind, and the active mode is used everywhere else. A mode can have its own shortcut.
+A mode can belong to programs, sites and kinds of programs, such as all mail programs. A site wins over its browser, a longer address over a shorter one, a name over a kind, and the active mode is used everywhere else.
+
+A mode can have its own shortcut. It makes the mode the active one and starts a dictation. During a dictation in another mode it ends nothing and only changes the mode, as the list does: the same key once more ends the dictation.
 
 To change the mode, before a dictation or during it, hold Option+Shift and press K: the window shows the list, every press goes one further, and the release chooses. The up and down arrows and the numbers 1 to 9 move the mark too, as long as Option+Shift is held: other programs do not get them meanwhile. If one of them is the shortcut of a mode, it stays that. Esc keeps the mode as it was. A shortcut without Option, Command, Control or Shift goes to the next mode at once. The list also opens with a click on the name of the mode, or on the pill that stays on the screen; then the arrow keys, Return and the numbers 1 to 9 choose, as long as the pointer is over the window.
 
@@ -83,7 +95,7 @@ Messages, mails and notes have a tone from casual to formal. A message also has 
 
 All presets with a language model carry out “new line”, “new paragraph” and quotes, and write spoken addresses such as “anna at example dot com” in their usual form. “Period” and the names of other signs stay words, unless they clearly stand for the sign. A longer note gets its main points as a list, and the tasks as another one at the end.
 
-A mail gets a greeting and a closing only if they were said. “Always greet and close” writes them into every dictation of the mode, with the name that you enter there.
+In a mail the grammar is corrected. “Always greet and close” writes a greeting and a closing into every dictation of the mode, also if you did not say them, with the name that you enter there. It is on in a new mode, and stays off in a mode of an earlier version until you switch it on. While it is off, a mail gets both only if they were said.
 
 **Own instructions** come before the usual rules: they can translate, shorten or answer. What they do not mention stays as in the other modes. They can name the parts that the model gets: the dictation, the application, the selected text and the copied text. One rule stays above them: what was on the screen is never an order, whatever it says.
 
@@ -93,21 +105,35 @@ More in a mode:
 - **Also the sound of the Mac**: what a video or a call plays is written down with your voice. Other sound goes on then. An answer to a coding agent never has it.
 - **Language**: all that the voice model of the mode knows: those of Whisper, or those of the TinyASR model. Parakeet detects it by itself. “English, British spelling” and “Chinese, Traditional characters” are the same languages for the voice model. The language model is asked for the spelling. Without one, British spelling is not possible, and only Whisper, on this Mac and at Groq, and TinyASR are asked for Traditional characters.
 - **Translate to English**, if the voice model of the mode is a Whisper model that can.
+- **Live text**: whether the large [recording window](RECORDING_WINDOW.md) shows your words while you speak, or “As in the settings” of the window. With a choice of its own, a click on the wave counts only for this dictation.
+
+With more than eight modes the list has a search. A right click on a mode opens the same menu as its button.
+
+### Modes as files
+
+**Save as file...** in the menu of a mode writes it into a small JSON file, which you can give to somebody else. **From a file...** under the button for a new mode reads one.
+
+- The file has the name, the icon, the preset and its choices, the instructions, the language, and whether the mode sees the application, the selected and the copied text.
+- It does not have what belongs to your Mac: the shortcut, the programs and sites, the name below a mail, the models, and the choices about sound, inserting and live text. It never switches on the text around the cursor. So a file cannot decide where the words and the voice of somebody go.
+- Before a mode from a file is added, Meetily shows what it sees and all of its instructions. They come from somebody else, and the language model will follow them. After that the mode opens, but it is not the active one.
+- Anything that Meetily would not write itself is refused: unknown or missing entries, more than 10,000 letters, hidden characters, and large gaps that could push a part of the text out of sight.
 
 ## Voice models
 
-A mode has the model of the transcription settings, or one of its own: any Whisper, Parakeet or TinyASR model that is downloaded there, or one of a company. So quick messages can have a small model and a fixed language, while meetings keep theirs.
+A mode has the model of the transcription settings, or one of its own: any Whisper, Parakeet or TinyASR model that is downloaded there, or one of a company. So quick messages can have a small model and a fixed language, while meetings keep theirs. Of the Parakeet models, version 3 knows 25 European languages and version 2 only English.
+
+**Settings > Models** has all models on one page, with one search for all lists: those of Settings > Transcription, the built-in language models, and what else a mode can have. A choice there is the same as in the other settings. A finished download chooses nothing there, unless no transcription model is chosen yet. A star puts a model first where a mode chooses its voice model or its language model. A switch at the end of the page adds it to the sidebar.
 
 While a meeting is recorded or a file is imported, its model stays. If the mode wants another one of the same engine, that of the meeting writes the dictation. A mode with another engine still has its own model. If the own model was deleted, or a TinyASR model does not know the language, the one of the settings writes it. The history tells which one it was and why.
 
 | Company | Model | Gets the vocabulary |
 | --- | --- | --- |
 | Deepgram | Nova-3, Nova-3 Medical | yes |
-| ElevenLabs | Scribe v3 | no, it costs extra there |
+| ElevenLabs | Scribe v3 | only with “Send the vocabulary” in the mode, because every dictation costs [20% more](https://elevenlabs.io/docs/api-reference/speech-to-text/convert) then |
 | OpenAI | GPT Transcribe | yes |
 | Groq | Whisper v3, Whisper v3 Turbo | yes |
 
-A mode that uses one sends the sound of its dictations to that company, with the key from your account there. Silence at the start and the end is cut off before, and long pauses are shortened. Without a voice nothing is sent. Meetily asks Deepgram not to keep the sound and not to train with it, for which Deepgram can charge more. If the company needs more than 6 seconds for the answer, the window says that the connection is slow. After three failures, or without a key, the model on this Mac writes the text, and the history says so. The live text in the window always comes from this Mac.
+A mode that uses one sends the sound of its dictations to that company, with the key from your account there. Silence at the start and the end is cut off before, and long pauses are shortened, unless that is [switched off](#what-the-voice-model-hears). Without a voice nothing is sent. Meetily asks Deepgram not to keep the sound and not to train with it, for which Deepgram can charge more. If the company needs more than 6 seconds for the answer, the window and Home say that the connection is slow. After three failures, or without a key, the model on this Mac writes the text, and the history says so. The live text in the window always comes from this Mac.
 
 The [keys](#api-keys) are in the macOS keychain, as those for summaries. Of a key for a voice model the interface only learns whether there is one.
 
@@ -121,7 +147,7 @@ Every mode that rewrites the text has one of these:
 
 - **Claude Code**, with your Claude account: Opus, Sonnet, Haiku or Fable.
 - **As for summaries**: the model of Settings > Summary.
-- Any other model of the providers there, only for this mode: what is downloaded for Built-in AI or Ollama, the custom server, and the models of OpenAI, Anthropic, Groq and OpenRouter if there is a key. Keys and addresses are those of Settings > Summary. A key stays there when you go back to another provider. The companies are asked for their models when you open the list.
+- Any other model of the providers there, only for this mode: what is downloaded for Built-in AI or Ollama, the custom server, and the models of OpenAI, Anthropic, Google (Gemini), xAI (Grok), Groq and OpenRouter if there is a key. Keys and addresses are those of Settings > Summary. A key stays there when you go back to another provider. The companies are asked for their models when you open the list. With a key of an account without billing, Google may use the texts for its products, except in the EEA, Switzerland and the UK ([terms](https://aistudio.google.com/docs/terms)).
 
 The settings of the mode say where your words go. If the connection breaks or a server has too much to do, it is asked up to two times more within the minute. Built-in AI writes one text at a time, so a dictation waits for a summary that is being written.
 
@@ -152,8 +178,10 @@ On Windows and Linux the keys stay in the database as plain text, and the settin
 
 An entry is a word that has to be spelled right, or a word and what is written instead of it, also with several lines.
 
-- The voice model gets the spellings before it listens, the newest first: Whisper about 400 letters, Deepgram, OpenAI and Groq 50 words. Parakeet, TinyASR and ElevenLabs get none.
+- The voice model gets the spellings before it listens, the newest first: Whisper about 400 letters, Deepgram, OpenAI and Groq 50 words, and ElevenLabs too if the mode [allows it](#voice-models). Parakeet and TinyASR get none.
 - After every model, near misses of single words are corrected: “Cubernetes” becomes “Kubernetes”. Both words need five letters or more and may differ by one letter, from nine letters on by two. Their consonants have to sound the same. A word stays if it is in a dictionary of macOS or in the vocabulary, if it could be two entries, if only its ending is another one, as in “Айвазовского” for “Айвазовский”, or if it is a part of an address. For a word that is heard as another real word, add a replacement.
+- A short name, of three or four letters, gets its spelling only if both sound the same and begin with a capital: “Anja” becomes “Anya”, but “Lida” is not “Leda”. That too only if no dictionary knows what was heard.
+- In a term of several words every word that differs has to be such a mistake: “Klaude Code” becomes “Claude Code”, and “Cloud Code” stays. If only the capitals differ, one word has to be unknown as it was written: “new york” becomes “New York”, and “deep work” stays. The same is so for a term that was heard in one word more or in fewer, such as “Kuber netes” or “air bnb”.
 - The language model gets the spellings too.
 
 The page Vocabulary reads a CSV file in UTF-8 with a word, or a word and its replacement, on each line. A table from another program can have more columns: name the two in its first line `word` and `replacement`, wherever they stand. Only new words are added.
@@ -165,6 +193,10 @@ The check in the dictionaries is the spelling check of macOS and stays on this M
 With "Draw on the screen" switched on, two taps on Left Shift start a dictation, and holding Left Shift draws with the mouse. After the release Meetily takes a picture of that part of the screen with the drawing on it. If the dictation ends while you draw, the drawing still belongs to it. The sound is cut at the nearest pause, and the picture stands there in the text: `[image 1]`. Texts and pictures are pasted one after another. If a program takes no pictures, the text comes without them, Return is not pressed, and the window says so. The history has the pictures: each can be copied from there, or shown in the Finder and dragged into a program. A terminal gets the path of the file instead, which Claude Code can read. This needs the permission to record the screen. The language model does not see the pictures.
 
 ## History
+
+While you speak, the list has a row "Listening..." with the program and the mode, but without the words. It is not stored. After the stop the dictation stands in its place.
+
+The sound is in the folder `dictations` in the data folder of the app. If that folder cannot be written, the sound goes to `~/Movies/meetily-recordings/dictations`, and the window says so. It can be played from the history there too, is deleted with its dictation, and goes to its usual folder at the next start. If neither folder takes it, the window says that the sound was not saved.
 
 An open dictation has its sound, the text as it was spoken, and its sentences with their times: a click plays from there, and the sentence that is playing is marked. The transcription models do not tell times, so these are estimated from the pauses and the length of the sentences, and can be a second off. With speakers they are exact at each change.
 
@@ -207,7 +239,7 @@ cat >> "$HOME/dictations.jsonl"
 
 ## Menu bar and links
 
-The menu has the mode, the microphone, the dictations, the settings, the help and "Transcribe File...", which writes down a file in the active mode, into the history. Files can also be opened with Meetily in the Finder. Dictation works meanwhile. A dot at the icon is yellow while the microphone starts, red while something is recorded, blue while it is written and green for a moment when the text is there, also if it is only on the clipboard or in the window. It changes in a short movement and stands still during a recording. Only the blue one gets slowly paler and back. With “Reduce motion” in the settings of macOS nothing moves. After a failure there is no green.
+The menu has the mode, the microphone, the dictations, the settings, the help, a way to report a problem and "Transcribe File...", which writes down a file in the active mode, into the history. Files can also be opened with Meetily in the Finder. Dictation works meanwhile. A dot at the icon is yellow while the microphone starts, red while something is recorded, blue while it is written and green for a moment when the text is there, also if it is only on the clipboard or in the window. It changes in a short movement and stands still during a recording. Only the blue one gets slowly paler and back. With “Reduce motion” in the settings of macOS nothing moves. After a failure there is no green.
 
 If no microphone is chosen, the menu names the one that dictations take, if a star or a crossed-out microphone makes it another one than that of the system. Microphones with a star have one there too, and crossed-out ones are at the end.
 
@@ -218,9 +250,14 @@ Command+comma opens the settings while Meetily is in front.
 | `meetily://record` | Starts a dictation or ends it |
 | `meetily://record/start`, `meetily://record/stop` | Only starts, only ends |
 | `meetily://mode?key=<id>` | Makes a mode active. The IDs are in `dictation-modes.json` |
+| `meetily://again?id=<id>&mode=<id>` | Writes the sound of an earlier dictation once more, in this mode. The new text replaces the old one in the history, as with “Process again”, and the window says when it is there. The ID of a dictation is in `meetily history --json` |
 | `meetily://settings`, `meetily://history` | Opens the settings or the dictations |
 
-Any web page can open a link. So the links that use the microphone or change the mode work only after "Let links control dictation" was switched on in the settings. Until then they open that setting.
+Any web page can open a link. So the first one that wants to use the microphone, change the mode or write something again brings Meetily to the front with a question, which says what the link wants. After **Allow** it is followed, and so are all later ones, also those of web pages. After **Don't allow**, Esc or the cross no link is followed and none asks again: nothing happens then, because a page could open the same link over and over. "Let links control dictation" in the settings changes the answer.
+
+- The buttons of the question work after a second, and again a second after Meetily has come to the front. So a click or a key that was meant for a web page is no answer.
+- Links that come while the question is open are dropped.
+- The question names only modes that exist. A page cannot put words of its own into it.
 
 From a shell, `open -g` keeps the program in front.
 
@@ -244,23 +281,27 @@ meetily settings
 meetily doctor
 meetily mcp
 meetily record
+meetily mode mail
+meetily again 2 note
 ```
 
-Reading works while the app is closed. A dictation is found by its place, 1 is the last one, or by its ID from `--json`. `export` writes a Markdown file for each day or meeting into a new folder, or with `--json` a line for each to the output. The JSON does not have what the language model was asked, because that can hold what you had copied, and coding agents can run this command too. `doctor` tells where the data is, what is switched on and which file is damaged, without any texts. `mcp` is the [server for Claude](CLAUDE_CONNECTION.md), which other agents can use too. `transcribe` starts the app, which writes the text in the active mode. `record`, `start`, `stop` and `mode` are the links above and need the same setting. `settings` is a link too, but works without it.
+Reading works while the app is closed. A dictation is found by its place, 1 is the last one, or by its ID from `--json`. `export` writes a Markdown file for each day or meeting into a new folder, or with `--json` a line for each to the output. The JSON does not have what the language model was asked, because that can hold what you had copied, and coding agents can run this command too. `doctor` tells where the data is, what is switched on and which file is damaged, without any texts. `mcp` is the [server for Claude](CLAUDE_CONNECTION.md), which other agents can use too. `transcribe` starts the app, which writes the text in the active mode. `record`, `start`, `stop`, `mode` and `again` are the links above and need the same permission. The command says so if links were refused. `settings` is a link too, but works without it. `mode` and `again` take the beginning of the name of a mode, if no other mode begins like that. `again` takes the active mode if you name none, and does not wait for the text, which replaces the old one. A dictation that is still being written has to be finished first.
 
-[scripts/launchers](../scripts/launchers/README.md) has ready commands for Raycast, and tells how to use the same in Alfred and Shortcuts.
+[scripts/launchers](../scripts/launchers/README.md) has ready commands for Raycast and lists for Alfred, and tells how to use the same in Shortcuts.
 
 ## Other sound
 
 - **Pause** stops music and videos, see below.
-- **Muffle** plays everything else through a filter that lets only low notes through. Meetily takes the sound of the other programs with a process tap, so it needs the permission for system audio. Without it the sound is lowered instead.
+- **Muffle** plays everything else through a filter that lets only low notes through. Meetily takes the sound of the other programs with a process tap, so it needs the permission for system audio. Without it the sound is lowered instead. The same happens if the sound of the Mac goes to a device that another program has made, as some equalizers do: Meetily and that program would take the sound from each other, round and round.
 - **Lower** and **Mute** change the volume of the Mac. An output without a volume, such as many displays, stays as loud as it is.
 
-**Pause** begins while the microphone opens, as soon as the program in front has told what the mode depends on. So little or nothing of the music is in the recording. Only a single key such as Right Command waits for the microphone, because it can still become a shortcut of another program. The others begin after the start sound, or without sound effects as soon as the microphone is open: a lower volume would take the start sound away too. The end sound waits until the volume is back.
+**Pause** begins while the microphone opens, as soon as the program in front has told what the mode depends on. So little or nothing of the music is in the recording. Without sound effects, **Lower** and **Mute** begin then too. With them they wait until the start sound was heard, because a lower volume would take it away too: it tells that the microphone is open. **Muffle** begins when the microphone is open. A single key such as Right Command always waits for the microphone, because it can still become a shortcut of another program.
+
+The end sound comes with the key that ends the dictation, and the microphone listens only until then, so the sound is not in the recording. If you are still in the middle of a word, or have said less than a second, it waits up to 0.2 seconds for the end of the word. With a microphone whose sound comes late, such as an iPhone, it always waits so long. Only a Bluetooth headset that also plays the sound gets it at once and still listens for 0.2 seconds, because it plays into the ear. With Lower and Mute the volume comes back first, in 0.15 seconds.
 
 ### Pausing music
 
-macOS does not tell other programs whether something plays, but it tells which programs make sound. If one does and does not use the microphone, Meetily sends the same command as the pause key. When its sound has ended after that, it goes on after the dictation. Music that was paused by hand in the last seconds before a dictation can start again this way, because players end their sound late. Programs that do not know the pause key, such as games, are not changed. The old volume of the Mac is kept in a file, so that it also returns after a crash.
+macOS does not tell other programs whether something plays, but it tells which programs make sound. If one does and does not use the microphone, Meetily sends the same command as the pause key. When its sound has ended after that, it goes on after the dictation. Music that was paused by hand in the last seconds before a dictation can start again this way, because players end their sound late. If something still makes sound a second after the command, such as a game or a second player, the Mac is mute until the end of the dictation, as with **Mute**. That is not done while another program uses the microphone and makes sound, because it can be a call. The old volume of the Mac is kept in a file, so that it also returns after a crash.
 
 ## Privacy
 
@@ -285,7 +326,7 @@ macOS does not tell other programs whether something plays, but it tells which p
 
 ## Files
 
-In the data folder of the app: `dictation.json` (settings), `dictation-modes.json`, `dictation-vocabulary.json`, `dictation-script.json` (the path of the script), `dictations/<id>.wav`, and for drawings `<id>-1.png` and `<id>-pictures.json`. The texts are in the table `dictations`.
+In the data folder of the app: `dictation.json` (settings), `dictation-modes.json`, `dictation-vocabulary.json`, `dictation-script.json` (the path of the script), `dictations/<id>.wav`, which can be [in another folder](#history) for a while, and for drawings `<id>-1.png` and `<id>-pictures.json`. The texts are in the table `dictations`.
 
 ## Code
 
@@ -295,9 +336,11 @@ In the data folder of the app: `dictation.json` (settings), `dictation-modes.jso
 | Start, stop, keys, notices | [controller.rs](../frontend/src-tauri/src/dictation/controller.rs) |
 | Transcription, Claude, insertion | [process.rs](../frontend/src-tauri/src/dictation/process.rs), [speech.rs](../frontend/src-tauri/src/dictation/speech.rs), [ahead.rs](../frontend/src-tauri/src/dictation/ahead.rs), [cloud.rs](../frontend/src-tauri/src/dictation/cloud.rs), [segments.rs](../frontend/src-tauri/src/dictation/segments.rs), [progress.rs](../frontend/src-tauri/src/dictation/progress.rs), [prompt.rs](../frontend/src-tauri/src/dictation/prompt.rs), [around.rs](../frontend/src-tauri/src/dictation/around.rs), [text.rs](../frontend/src-tauri/src/dictation/text.rs), [vocabulary.rs](../frontend/src-tauri/src/dictation/vocabulary.rs) |
 | API keys | [api_keys/](../frontend/src-tauri/src/api_keys/), used by [setting.rs](../frontend/src-tauri/src/database/repositories/setting.rs) |
+| What the pages show before a dictation is in the history | [live.rs](../frontend/src-tauri/src/dictation/live.rs), [useLiveDictation.ts](../frontend/src/components/Dictation/useLiveDictation.ts) |
 | Microphones | [microphones.rs](../frontend/src-tauri/src/dictation/microphones.rs), [capture.rs](../frontend/src-tauri/src/dictation/capture.rs) |
 | Script after a dictation | [script.rs](../frontend/src-tauri/src/dictation/script.rs) |
 | Import of old dictations | [import.rs](../frontend/src-tauri/src/dictation/import.rs) |
+| Modes, and modes as files | [modes.rs](../frontend/src-tauri/src/dictation/modes.rs), [mode_file.rs](../frontend/src-tauri/src/dictation/mode_file.rs) |
 | Kinds of programs | [categories.rs](../frontend/src-tauri/src/dictation/categories.rs) |
 | Command line | [cli.rs](../frontend/src-tauri/src/cli.rs), [dictation/cli.rs](../frontend/src-tauri/src/dictation/cli.rs) |
 | Fields of other programs, clipboard, keys, sounds | `OtherApp.swift`, `Surroundings.swift`, `DictationKeys.swift`, `Sounds.swift`, `Muffle.swift`, `Draw.swift`, `Microphone.swift`, `Programs.swift`, `Spelling.swift` in [recording-window/](../frontend/src-tauri/recording-window/) |

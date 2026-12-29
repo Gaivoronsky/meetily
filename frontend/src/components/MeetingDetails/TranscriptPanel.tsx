@@ -7,10 +7,16 @@ import { useMeetingAttendees } from '@/hooks/useMeetingAttendees';
 import type { MeetingSpeaker } from '@/lib/speakers';
 import type { TranscriptSegmentData } from '@/types';
 import { SpeakerBar } from './SpeakerBar';
+import { SpeakerOffer } from './SpeakerOffer';
 import { SpeakerProgress } from './SpeakerProgress';
 
 interface TranscriptPanelProps {
   meetingId: string;
+  title: string;
+  /** Where the recording is */
+  folderPath?: string | null;
+  /** Too short to tell anybody apart */
+  isShort: boolean;
   segments: TranscriptSegmentData[];
   speakers: MeetingSpeaker[];
   onRenameSpeaker: (key: string, name: string) => Promise<void>;
@@ -30,6 +36,9 @@ interface TranscriptPanelProps {
 
 export function TranscriptPanel({
   meetingId,
+  title,
+  folderPath,
+  isShort,
   segments,
   speakers,
   onRenameSpeaker,
@@ -48,6 +57,7 @@ export function TranscriptPanel({
   return (
     <div className="flex h-full min-w-0 flex-col">
       <SpeakerProgress meetingId={meetingId} />
+      <SpeakerOffer meetingId={meetingId} title={title} folderPath={folderPath} isUseful={!isShort && !segments.some(({ speaker }) => speaker)} />
       <SpeakerBar speakers={speakers} attendees={attendees} onRename={onRenameSpeaker} onMerge={onMergeSpeakers} />
       <div className="min-h-0 flex-1">
         <VirtualizedTranscriptView

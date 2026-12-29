@@ -6,14 +6,15 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection, Result, SqliteConnection, SqliteExecutor, SqlitePool};
 use std::path::PathBuf;
 
-const COLUMNS: [(&str, &str); 11] = [
+const COLUMNS: [(&str, &str); 12] = [
     ("settings", "openaiApiKey"),
     ("settings", "anthropicApiKey"),
     ("settings", "groqApiKey"),
     ("settings", "ollamaApiKey"),
     ("settings", "openRouterApiKey"),
-    // Nothing reads these two, but there can be a key in them
     ("settings", "geminiApiKey"),
+    ("settings", "grokApiKey"),
+    // Nothing reads this one, but there can be a key in it
     ("transcript_settings", "whisperApiKey"),
     ("transcript_settings", "deepgramApiKey"),
     ("transcript_settings", "elevenLabsApiKey"),

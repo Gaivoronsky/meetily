@@ -3,6 +3,7 @@ import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { LANGUAGES } from '@/lib/languages';
+import { isEnglishOnly } from '@/lib/parakeet';
 import {
   TinyAsrAPI,
   languageForModel,
@@ -101,9 +102,11 @@ export function LanguageSelection({
     return (
       <SettingsRow
         label="Language"
-        description="Parakeet detects the language by itself. Use Whisper if you need to set it."
+        description={isEnglishOnly(model ?? '')
+          ? 'This model knows no other language. Version 3 of Parakeet knows 25.'
+          : 'Parakeet detects the language by itself. Use Whisper if you need to set it.'}
       >
-        <span className="text-ink-muted">Automatic</span>
+        <span className="text-ink-muted">{isEnglishOnly(model ?? '') ? 'English' : 'Automatic'}</span>
       </SettingsRow>
     );
   }

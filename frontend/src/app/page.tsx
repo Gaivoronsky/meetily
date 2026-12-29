@@ -20,6 +20,7 @@ import { RecordingNotes } from './_components/RecordingNotes';
 import { SavingProgress } from './_components/SavingProgress';
 import { Dictations } from '@/components/Dictation/Dictations';
 import { PermissionCard } from '@/components/Dictation/PermissionCard';
+import { SlowConnection } from '@/components/Dictation/SlowConnection';
 import { SettingsModals } from './_components/SettingsModal';
 import { TranscriptPanel } from './_components/TranscriptPanel';
 import { UnsavedTranscript } from './_components/UnsavedTranscript';
@@ -288,6 +289,7 @@ export default function Home() {
               )}
               <UnsavedTranscript />
               <PermissionCard />
+              <SlowConnection />
               <RecentMeetings {...meetingCards} />
               <Dictations />
             </div>

@@ -1,12 +1,75 @@
 //! Past dictations.
 
 use super::segments::{self, Segment};
+use crate::audio::recording_preferences::get_default_recordings_folder;
 use serde::Serialize;
 use sqlx::{SqliteExecutor, SqlitePool};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+/// Where the sound of dictations can be. The second folder is only for the time in which the first one cannot be written:
+/// with the next start everything comes back from there.
+pub fn sound_folders(data_dir: &Path) -> [PathBuf; 2] {
+    let second = if cfg!(test) { data_dir.join("second") } else { get_default_recordings_folder().join("dictations") };
+    [data_dir.join("dictations"), second]
+}
+
+/// The first of them that takes a file now, or the usual one if none does
+pub fn writable_folder(data_dir: &Path) -> PathBuf {
+    let [usual, second] = sound_folders(data_dir);
+    let takes_files = |folder: &Path| std::fs::create_dir_all(folder).and_then(|_| tempfile::NamedTempFile::new_in(folder)).is_ok();
+    if takes_files(&usual) || !takes_files(&second) { usual } else { second }
+}
+
+/// The file with the sound of a dictation, wherever it is
 pub fn audio_path(data_dir: &Path, id: &str) -> PathBuf {
-    data_dir.join("dictations").join(format!("{id}.wav"))
+    let [usual, second] = sound_folders(data_dir).map(|folder| folder.join(format!("{id}.wav")));
+    if !usual.is_file() && second.is_file() { second } else { usual }
+}
+
+/// Writes it into the first folder that takes it, and returns that folder.
+pub fn save_audio(data_dir: &Path, id: &str, wav: &[u8]) -> std::io::Result<PathBuf> {
+    let save = |folder: PathBuf| {
+        let path = folder.join(format!("{id}.wav"));
+        let saved = std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&path, wav));
+        saved.map(|_| folder).inspect_err(|e| {
+            log::error!("The sound of a dictation was not saved: {}", e);
+            // A full disk has taken only a part of it
+            let _ = std::fs::remove_file(&path);
+        })
+    };
+    let [usual, second] = sound_folders(data_dir);
+    save(usual).or_else(|_| save(second))
+}
+
+pub fn remove_audio(data_dir: &Path, id: &str) -> std::io::Result<()> {
+    let removed = sound_folders(data_dir).map(|folder| std::fs::remove_file(folder.join(format!("{id}.wav"))));
+    let is_failure = |e: &std::io::Error| !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
+    removed.into_iter().filter_map(Result::err).find(is_failure).map_or(Ok(()), Err)
+}
+
+/// After a start: the sound that is in the second folder goes to the others, as far as its dictation is still there.
+pub async fn bring_back(pool: &SqlitePool, data_dir: &Path) -> sqlx::Result<()> {
+    let [usual, second] = sound_folders(data_dir);
+    let Ok(files) = std::fs::read_dir(&second) else { return Ok(()) };
+    for path in files.flatten().map(|file| file.path()).filter(|path| path.extension().is_some_and(|kind| kind == "wav")) {
+        let id = path.file_stem().unwrap_or_default().to_string_lossy();
+        if uuid::Uuid::parse_str(&id).is_err() || get(pool, &id).await?.is_none() {
+            continue;
+        }
+        let back = usual.join(format!("{id}.wav"));
+        // They can be on different disks
+        let moved = std::fs::create_dir_all(&usual).and_then(|_| std::fs::rename(&path, &back).or_else(|_| std::fs::copy(&path, &back).and_then(|_| std::fs::remove_file(&path))));
+        if let Err(e) = moved {
+            log::error!("The sound of a dictation is still in the second folder: {}", e);
+            if path.is_file() {
+                let _ = std::fs::remove_file(&back);
+            }
+        }
+    }
+    // Only if it is empty
+    let _ = std::fs::remove_dir(&second);
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, sqlx::FromRow)]
@@ -253,6 +316,44 @@ mod tests {
             sqlx::raw_sql(migration).execute(&pool).await.unwrap();
         }
         pool
+    }
+
+    #[tokio::test]
+    async fn sound_that_the_folder_does_not_take_is_kept_elsewhere_and_comes_back() {
+        let (pool, dir) = (pool().await, tempfile::tempdir().unwrap());
+        let [usual, second] = sound_folders(dir.path());
+        let ids: Vec<String> = (0..3).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+        assert_eq!(writable_folder(dir.path()), usual);
+        assert_eq!(save_audio(dir.path(), &ids[0], b"first").unwrap(), usual);
+        assert!(!second.exists(), "nobody needs it");
+
+        // The folder is broken
+        std::fs::remove_dir_all(&usual).unwrap();
+        std::fs::write(&usual, "a file").unwrap();
+        assert_eq!(writable_folder(dir.path()), second);
+        for id in &ids[1..] {
+            assert_eq!(save_audio(dir.path(), id, id.as_bytes()).unwrap(), second);
+            // It can be played there
+            assert_eq!(std::fs::read(audio_path(dir.path(), id)).unwrap(), id.as_bytes());
+        }
+        save(&pool, &Dictation { id: ids[1].clone(), ..Default::default() }).await.unwrap();
+        bring_back(&pool, dir.path()).await.unwrap();
+        assert_eq!(audio_path(dir.path(), &ids[1]), second.join(format!("{}.wav", ids[1])), "it is lost while the folder is still broken");
+
+        std::fs::remove_file(&usual).unwrap();
+        std::fs::write(second.join("mine.wav"), "of the user").unwrap();
+        bring_back(&pool, dir.path()).await.unwrap();
+        let back = audio_path(dir.path(), &ids[1]);
+        assert_eq!((back.parent().unwrap(), std::fs::read(&back).unwrap()), (usual.as_path(), ids[1].clone().into_bytes()));
+        // What belongs to no dictation stays where it is
+        assert!(second.join(format!("{}.wav", ids[2])).is_file() && second.join("mine.wav").is_file());
+
+        // A deleted dictation leaves nothing in either folder
+        ids[1..].iter().for_each(|id| remove_audio(dir.path(), id).unwrap());
+        assert!(remove_audio(dir.path(), &ids[0]).is_ok(), "one that is gone is no failure");
+        std::fs::remove_file(second.join("mine.wav")).unwrap();
+        bring_back(&pool, dir.path()).await.unwrap();
+        assert!(!second.exists() && std::fs::read_dir(&usual).unwrap().count() == 0);
     }
 
     #[tokio::test]

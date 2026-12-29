@@ -24,6 +24,7 @@ import { RecordingAnnouncer } from '@/components/RecordingAnnouncer'
 import { RecordingPhaseReporter } from '@/components/RecordingPhaseReporter'
 import { RecordingRequestListener } from '@/components/RecordingRequestListener'
 import { DamagedSettings } from '@/components/DamagedSettings'
+import { LinkQuestion } from '@/components/LinkQuestion'
 import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
@@ -275,6 +276,7 @@ export default function RootLayout({
                                   <Sidebar />
                                   <main className="h-full min-w-0 flex-1 overflow-hidden bg-surface">{children}</main>
                                   <SettingsDialog />
+                                  <LinkQuestion />
                                 </div>
                               )}
                               {/* Import audio overlay and dialog */}

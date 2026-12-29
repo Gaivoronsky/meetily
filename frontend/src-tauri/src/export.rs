@@ -1,6 +1,7 @@
 //! Meetings as Markdown files: saved where the user wants, or given to another program.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::{command, AppHandle, Runtime};
 
 /// A name that every file system takes
@@ -53,6 +54,35 @@ fn write_shared(folder: &Path, title: &str, text: &str) -> std::io::Result<PathB
     Ok(file)
 }
 
+/// Opens it in a program that the user has chosen
+#[command]
+pub async fn open_meeting_in(title: String, text: String, program: String) -> Result<(), String> {
+    let file = write_opened(&std::env::temp_dir().join("meetily-open"), &title, &text).map_err(|e| e.to_string())?;
+    let status = tokio::process::Command::new("/usr/bin/open").args(["-b", &program]).arg(file).status().await.map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err("The program did not open.".to_string()) }
+}
+
+/// An opened file can be on the screen for so long
+const OPENED_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Each file has a folder of its own, so the ones before stay. It cannot be changed: otherwise somebody could write into a
+/// file that goes away again.
+fn write_opened(folder: &Path, title: &str, text: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(folder)?;
+    for entry in std::fs::read_dir(folder)?.flatten() {
+        let age = entry.metadata().and_then(|about| about.modified()).ok().and_then(|time| time.elapsed().ok());
+        if age.is_some_and(|age| age > OPENED_KEPT) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    let file = tempfile::Builder::new().prefix("meeting-").tempdir_in(folder)?.keep().join(file_name(title));
+    std::fs::write(&file, text)?;
+    let mut permissions = std::fs::metadata(&file)?.permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions)?;
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,6 +93,21 @@ mod tests {
         assert_eq!(file_name("../../etc/passwd"), "etc passwd.md");
         assert_eq!(file_name(" / "), "Meeting.md");
         assert_eq!(file_name(&"я".repeat(200)).chars().count(), 83);
+    }
+
+    #[test]
+    fn an_opened_meeting_stays_for_a_day_and_cannot_be_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("open");
+        let first = write_opened(&folder, "Weekly", "1").unwrap();
+        // Another meeting of the same name
+        let second = write_opened(&folder, "Weekly", "2").unwrap();
+        assert_eq!([&first, &second].map(|file| std::fs::read_to_string(file).unwrap()), ["1", "2"]);
+        assert!(second.ends_with("Weekly.md") && std::fs::metadata(&second).unwrap().permissions().readonly());
+        let yesterday = std::time::SystemTime::now() - OPENED_KEPT - Duration::from_secs(1);
+        std::fs::File::open(first.parent().unwrap()).unwrap().set_modified(yesterday).unwrap();
+        let third = write_opened(&folder, "Retro", "3").unwrap();
+        assert!(!first.exists() && second.exists() && third.exists());
     }
 
     #[test]

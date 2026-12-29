@@ -30,6 +30,8 @@ const SILENT_LIMIT: Duration = Duration::from_millis(if cfg!(test) { 200 } else 
 /// Until then a pause is looked for, so that the change cuts no word
 const PAUSE_LIMIT: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 1500 });
 const LOOK: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 50 });
+/// The last word is still on its way when the user lets go
+const TAIL: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 struct Sound {
@@ -59,6 +61,21 @@ impl Sound {
             self.samples.extend_from_slice(mono);
         }
         true
+    }
+
+    /// The last moment is much quieter than the voice in the `seconds` before. So many moments with `knocks` are not taken
+    /// for the voice.
+    fn is_quiet(&self, rate: u32, seconds: f64, knocks: usize) -> bool {
+        const MOMENT: f64 = 0.15;
+        const QUIET: f32 = 0.1;
+        let count = |seconds: f64| (seconds * rate as f64) as usize;
+        let from = self.samples.len().saturating_sub(count(seconds));
+        // The last moment comes first
+        let moments = self.samples[from..].rchunks(count(MOMENT).max(1));
+        let mut loudest: Vec<f32> = moments.map(|moment| moment.iter().fold(0.0f32, |loudest, sample| loudest.max(sample.abs()))).collect();
+        let Some(last) = loudest.first().copied() else { return false };
+        loudest.sort_by(|one, other| other.total_cmp(one));
+        loudest.get(knocks).is_some_and(|voice| last < QUIET * voice)
     }
 }
 
@@ -416,17 +433,10 @@ impl Listener {
         Some(self.recent.clone())
     }
 
-    /// Nothing is said right now, compared with the last seconds. Also after the end.
+    /// Nothing is said right now, compared with the last 3 seconds. Also after the end.
     fn is_pause(&self) -> bool {
-        const PAUSE: f64 = 0.15;
-        const BEFORE: f64 = 3.0;
-        const QUIET: f32 = 0.1;
         let sound = self.sound.lock().unwrap_or_else(|e| e.into_inner());
-        let loudest = |seconds: f64| {
-            let from = sound.samples.len().saturating_sub((seconds * self.rate as f64) as usize);
-            sound.samples[from..].iter().fold(0.0f32, |loudest, sample| loudest.max(sample.abs()))
-        };
-        sound.is_closed || loudest(PAUSE) < QUIET * loudest(BEFORE)
+        sound.is_closed || sound.is_quiet(self.rate, 3.0, 0)
     }
 }
 
@@ -468,6 +478,8 @@ pub async fn start_behind(
 /// A running microphone. Dropping it lets go of the device.
 pub struct Capture {
     pub id: u64,
+    /// The name, if its sound comes late: over Bluetooth, or from a phone
+    pub far: Option<String>,
     sound: Arc<Mutex<Sound>>,
     rate: u32,
     stop: Option<mpsc::Sender<()>>,
@@ -520,7 +532,7 @@ impl Capture {
                 }
             }
         })?;
-        let capture = Self { id, sound, rate, stop: Some(stop), thread: Some(thread), waiting };
+        let capture = Self { id, far: None, sound, rate, stop: Some(stop), thread: Some(thread), waiting };
         is_ready.await.map_err(|_| anyhow::anyhow!("The microphone did not start"))??;
         Ok(capture)
     }
@@ -585,6 +597,20 @@ impl Capture {
     /// `recent` is what the microphone before has heard, at `SAMPLE_RATE`.
     pub fn listener(&self, recent: Vec<f32>) -> Listener {
         Listener { sound: self.sound.clone(), rate: self.rate, next: 0, recent }
+    }
+
+    /// Waits for the end of the last word, but not long, and keeps nothing that comes later, such as the end sound. The
+    /// device runs until `finish`, which takes its time.
+    pub async fn hear_out(&self) {
+        // The key that has started it, or a cup on the table: next to that a voice seems to be silence
+        const KNOCKS: usize = 4;
+        // A pause of a moment ago is not known yet if the sound comes late
+        let is_over = || self.far.is_none() && self.sound.lock().unwrap_or_else(|e| e.into_inner()).is_quiet(self.rate, 10.0, KNOCKS);
+        let asked = Instant::now();
+        while asked.elapsed() < TAIL && !is_over() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        self.sound.lock().unwrap_or_else(|e| e.into_inner()).is_closed = true;
     }
 
     /// End it and take what was said.
@@ -696,7 +722,7 @@ mod tests {
     fn made_up(rate: u32, is_waiting: bool) -> (Capture, Arc<Mutex<Sound>>) {
         let sound = Arc::new(Mutex::new(Sound { is_waiting, ..Default::default() }));
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        (Capture { id, sound: sound.clone(), rate, stop: None, thread: None, waiting: is_waiting.then(Waiting::begin) }, sound)
+        (Capture { id, far: None, sound: sound.clone(), rate, stop: None, thread: None, waiting: is_waiting.then(Waiting::begin) }, sound)
     }
 
     fn hear(sound: &Mutex<Sound>, value: f32, count: usize) -> bool {
@@ -779,6 +805,54 @@ mod tests {
         assert_eq!(mac.finish().0[0].0.len(), 500);
     }
 
+    #[tokio::test]
+    async fn the_end_sound_comes_at_once_in_a_pause_and_is_never_in_the_dictation() {
+        let end = |far: Option<&str>, last: f32| {
+            let (mut mac, sound) = made_up(1000, false);
+            mac.far = far.map(str::to_string);
+            hear(&sound, 0.5, 1000);
+            hear(&sound, last, 200);
+            async move {
+                let pressed = Instant::now();
+                let ((), ()) = tokio::join!(mac.hear_out(), async {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    hear(&sound, 0.4, 100);
+                });
+                let waited = pressed.elapsed();
+                // The end sound
+                assert!(!hear(&sound, 0.9, 100));
+                (waited, mac.finish().0[0].0.len())
+            }
+        };
+        let (waited, kept) = end(None, 0.01).await;
+        assert!(waited < TAIL && kept == 1200, "{waited:?} {kept}");
+        // In the middle of the last word, and with a headset, which tells it only later
+        for (far, last) in [(None, 0.5), (Some("Headset"), 0.01)] {
+            let (waited, kept) = end(far, last).await;
+            assert!(waited >= TAIL && kept == 1300, "{waited:?} {kept}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_knock_does_not_make_the_voice_a_pause() {
+        let quiet = |parts: &[(f32, usize)]| {
+            let sound = Mutex::new(Sound::default());
+            parts.iter().for_each(|(value, count)| { hear(&sound, *value, *count); });
+            let sound = sound.into_inner().unwrap();
+            [0, 4].map(|knocks| sound.is_quiet(1000, 10.0, knocks))
+        };
+        // Two keys, and then somebody who speaks softly and is not done
+        assert_eq!(quiet(&[(0.9, 20), (0.0, 200), (0.9, 20), (0.05, 2000)]), [true, false]);
+        assert_eq!(quiet(&[(0.9, 20), (0.05, 2000), (0.001, 200)]), [true, true]);
+        // Too short to tell, or nothing yet
+        assert_eq!((quiet(&[(0.5, 300), (0.001, 200)]), quiet(&[])), ([true, false], [false, false]));
+        let (mac, sound) = made_up(1000, false);
+        assert!(hear(&sound, 0.9, 20) && hear(&sound, 0.05, 2000));
+        let pressed = Instant::now();
+        mac.hear_out().await;
+        assert!(pressed.elapsed() >= TAIL);
+    }
+
     #[test]
     fn two_microphones_have_the_same_moment_only_once() {
         let change = |is_lost| {
@@ -837,7 +911,7 @@ mod tests {
     fn a_running_dictation_is_on_the_disk() {
         let dir = tempfile::tempdir().unwrap();
         let sound = Arc::new(Mutex::new(Sound { samples: vec![0.5; 800], ..Default::default() }));
-        let capture = Capture { id: 1, sound: sound.clone(), rate: 8000, stop: None, thread: None, waiting: None };
+        let capture = Capture { id: 1, far: None, sound: sound.clone(), rate: 8000, stop: None, thread: None, waiting: None };
         assert_eq!((capture.since(799).len(), capture.since(800).len()), (1, 0));
         let mut copies = Copies::new(dir.path().join("dictations"));
         copies.follow(&capture);
@@ -895,7 +969,7 @@ mod tests {
 
     fn microphone(value: f32) -> Capture {
         let sound = Arc::new(Mutex::new(Sound { samples: vec![value; 1600], ..Default::default() }));
-        Capture { id: 1, sound, rate: 16_000, stop: None, thread: None, waiting: None }
+        Capture { id: 1, far: None, sound, rate: 16_000, stop: None, thread: None, waiting: None }
     }
 
     #[test]

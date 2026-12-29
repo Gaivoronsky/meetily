@@ -41,8 +41,10 @@ pub struct View<'a> {
     pub message: Option<&'a str>,
     /// `message` is the text of a dictation, and nothing has failed
     pub is_text: bool,
-    /// A button opens the choice of a transcription model
+    /// There is no model to transcribe with, and a button opens the choice
     pub offers_models: bool,
+    /// The button downloads the usual one instead, with so many MB
+    pub download_mb: Option<u32>,
     /// The failure is not about the start
     pub saving_failed: bool,
     /// Seconds without pauses. The window counts on.
@@ -58,6 +60,11 @@ pub struct View<'a> {
     pub meeting: u32,
     pub templates: &'a [Template],
     pub template: &'a str,
+    /// Of dictation, for the window without a recording. It offers both.
+    pub modes: &'a [Template],
+    pub mode: &'a str,
+    /// Starts a dictation
+    pub dictation_shortcut: Option<&'a str>,
     /// The list is open, and this one is marked, because the keys for the next one are held
     pub choosing: Option<&'a str>,
     /// The list is open, because the user has asked for it at the pill
@@ -91,6 +98,8 @@ pub enum Request {
     OpenSettings,
     /// The settings of the transcription models
     OpenModels,
+    /// The usual one, whose size was at the button
+    DownloadModel,
     OpenMeetings,
     OpenDictations,
     Dismiss,
@@ -98,9 +107,15 @@ pub enum Request {
     Copy,
     /// Esc in the list that the keys have opened
     StopChoosing,
+    /// The main window goes into the Dock
+    Minimized,
     Style { value: Style },
+    /// Only for the next recording or the one that runs, without a change of the settings
+    Size { value: Style },
     LiveText { value: bool },
     Template { value: String },
+    /// The mode of the next dictations, chosen without one
+    Mode { value: String },
     Position { style: Style, x: f64, y: f64 },
 }
 
@@ -128,7 +143,8 @@ mod tests {
             phase: Phase::Recording,
             message: None,
             is_text: false,
-            offers_models: false,
+            offers_models: true,
+            download_mb: Some(670),
             saving_failed: false,
             elapsed: 12.5,
             mic_silent: false,
@@ -138,6 +154,9 @@ mod tests {
             meeting: 2,
             templates: &[Template { id: "standard_meeting".into(), name: "Standard Meeting".into() }],
             template: "standard_meeting",
+            modes: &[Template { id: "default".into(), name: "Voice to text".into() }],
+            mode: "default",
+            dictation_shortcut: Some("alt+Space"),
             choosing: None,
             is_list_open: false,
             place: Some("mail.example.com"),
@@ -148,10 +167,11 @@ mod tests {
         };
         let agreed = json!({
             "kind": "meeting", "title": null, "style": "classic", "keepOnScreen": false, "liveText": false,
-            "phase": "recording", "message": null, "isText": false, "offersModels": false, "savingFailed": false, "elapsed": 12.5,
+            "phase": "recording", "message": null, "isText": false, "offersModels": true, "downloadMb": 670, "savingFailed": false, "elapsed": 12.5,
             "micSilent": false, "shortcut": "alt+shift+KeyR", "cancelShortcut": null,
             "meetingShortcut": "alt+shift+KeyR", "meeting": 2,
             "templates": [{ "id": "standard_meeting", "name": "Standard Meeting" }], "template": "standard_meeting", "choosing": null,
+            "modes": [{ "id": "default", "name": "Voice to text" }], "mode": "default", "dictationShortcut": "alt+Space",
             "isListOpen": false, "place": "mail.example.com", "captured": ["selected", "copied"], "progress": 45,
             "classicPosition": { "x": 0.5, "y": 0.1 }, "miniPosition": null
         });
@@ -172,6 +192,8 @@ mod tests {
             ("cancel", Request::Cancel),
             ("openSettings", Request::OpenSettings),
             ("openModels", Request::OpenModels),
+            ("downloadModel", Request::DownloadModel),
+            ("minimized", Request::Minimized),
             ("openMeetings", Request::OpenMeetings),
             ("openDictations", Request::OpenDictations),
             ("dismiss", Request::Dismiss),
@@ -183,6 +205,8 @@ mod tests {
         assert_eq!(read(r#"{"type":"style","value":"mini"}"#), Request::Style { value: Style::Mini });
         assert_eq!(read(r#"{"type":"liveText","value":true}"#), Request::LiveText { value: true });
         assert_eq!(read(r#"{"type":"template","value":"id"}"#), Request::Template { value: "id".into() });
+        assert_eq!(read(r#"{"type":"mode","value":"id"}"#), Request::Mode { value: "id".into() });
+        assert_eq!(read(r#"{"type":"size","value":"classic"}"#), Request::Size { value: Style::Classic });
         assert_eq!(
             read(r#"{"type":"position","style":"mini","x":0.5,"y":0.95}"#),
             Request::Position { style: Style::Mini, x: 0.5, y: 0.95 }

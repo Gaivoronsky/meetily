@@ -2,22 +2,29 @@
 
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { ArrowLeft, FileUp, Plus } from 'lucide-react';
+import { toast } from 'sonner';
 import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { ModeEditor } from '@/components/Dictation/ModeEditor';
+import { ModeFromFile } from '@/components/Dictation/ModeFromFile';
 import { ModeList } from '@/components/Dictation/ModeList';
 import { PermissionCard } from '@/components/Dictation/PermissionCard';
 import { PresetIcon } from '@/components/Dictation/PresetIcon';
 import { TryIt } from '@/components/Dictation/TryIt';
 import { EmptyState } from '@/components/Meetings/EmptyState';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
 import { SettingsLoading } from '@/components/ui/settings-group';
 import { useDictation } from '@/contexts/DictationContext';
-import { newMode, PRESETS, replaceMode, type DictationMode, type Preset } from '@/lib/dictation';
+import { newMode, PRESETS, replaceMode, type DictationMode } from '@/lib/dictation';
 import { shortcutName } from '@/lib/shortcut';
 import { cn } from '@/lib/utils';
+
+/** With more modes than this the list has a search */
+const FEW_MODES = 8;
 
 function Dictate() {
   const { overview, error, reload, changeModes } = useDictation();
@@ -26,7 +33,11 @@ function Dictate() {
   const router = useRouter();
   /** Where a click leads: into a mode or back to the list. Null for who comes from the sidebar. */
   const [way, setWay] = useState<'in' | 'back' | null>(null);
+  /** The mode that was made just now, as long as it is open */
+  const [newId, setNewId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
   const setOpenId = (id: string | null) => {
+    setNewId(null);
     setWay(id ? 'in' : 'back');
     router.push(id ? `/dictate?mode=${id}` : '/dictate');
   };
@@ -40,10 +51,28 @@ function Dictate() {
   const [deleted, setDeleted] = useState<DictationMode | null>(null);
   const mode = overview?.modes.modes.find(({ id }) => id === openId);
 
-  const add = (preset: Preset) => {
-    const added = newMode(preset);
+  const add = (added: DictationMode) => {
     changeModes((all) => ({ ...all, modes: [...all.modes, added] }));
     setOpenId(added.id);
+    setNewId(added.id);
+  };
+  /** From a file. The dialog keeps it while it closes */
+  const [read, setRead] = useState<{ mode: DictationMode; isOpen: boolean } | null>(null);
+  const readFile = async () => {
+    try {
+      const mode = await invoke<DictationMode | null>('open_dictation_mode');
+      if (mode) setRead({ mode, isOpen: true });
+    } catch (error) {
+      toast.error('The mode was not added', { description: String(error) });
+    }
+  };
+  const saveFile = async (mode: DictationMode) => {
+    try {
+      const isSaved = await invoke<boolean>('save_dictation_mode', { id: mode.id });
+      if (isSaved) toast.success('The file is saved', { description: 'It has no shortcut, no apps and no models: these belong to this Mac.' });
+    } catch (error) {
+      toast.error('The file was not saved', { description: String(error) });
+    }
   };
   const remove = () => {
     const id = deleted?.id;
@@ -61,17 +90,19 @@ function Dictate() {
   } else if (mode) {
     content = (
       <ModeEditor
-        key={mode.id} mode={mode} others={overview!.modes.modes.filter(({ id }) => id !== mode.id)} onDelete={() => setDeleted(mode)}
+        key={mode.id} mode={mode} isNew={mode.id === newId} others={overview!.modes.modes.filter(({ id }) => id !== mode.id)} onDelete={() => setDeleted(mode)}
         onChange={(next) => changeModes((all) => ({ ...all, modes: replaceMode(all.modes, next) }))}
       />
     );
   } else if (overview) {
     const { change_mode } = overview.settings;
+    const hasMany = overview.modes.modes.length > FEW_MODES;
     content = (
       <div className="space-y-4">
         <PermissionCard />
         <TryIt className="rounded-card border border-line bg-card p-4" />
-        <ModeList modes={overview.modes} onOpen={setOpenId} onChange={changeModes} onDelete={setDeleted} />
+        {hasMany && <Input aria-label="Find a mode" placeholder="Find a mode" value={search} onChange={(event) => setSearch(event.target.value)} />}
+        <ModeList modes={overview.modes} search={hasMany ? search : ''} onOpen={setOpenId} onChange={changeModes} onDelete={setDeleted} onSave={saveFile} />
         {change_mode && overview.modes.modes.length > 1 && (
           <p className="text-center text-ctl text-ink-muted">{shortcutName(change_mode)} switches to the next mode, also while you speak.</p>
         )}
@@ -99,11 +130,13 @@ function Dictate() {
             <DropdownMenuContent align="end" className="w-72">
               <DropdownMenuLabel>New mode</DropdownMenuLabel>
               {PRESETS.map(({ id, name, description }) => (
-                <DropdownMenuItem key={id} onSelect={() => add(id)} className="items-start">
+                <DropdownMenuItem key={id} onSelect={() => add(newMode(id))} className="items-start">
                   <PresetIcon preset={id} className="mt-0.5" />
                   <span><span className="block">{name}</span><span className="block text-xs text-ink-muted">{description}</span></span>
                 </DropdownMenuItem>
               ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={readFile}><FileUp /> From a file...</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -112,6 +145,10 @@ function Dictate() {
         {/* Not before the page has changed: the old one stands still */}
         <div className={cn('mx-auto max-w-[720px]', way === (mode ? 'in' : 'back') && ['duration-150 ease-out animate-in fade-in-50', mode ? 'slide-in-from-right-2' : 'slide-in-from-left-2'])}>{content}</div>
       </div>
+      <ModeFromFile
+        mode={read?.mode ?? null} isOpen={read?.isOpen ?? false} onCancel={() => setRead((last) => last && { ...last, isOpen: false })}
+        onAdd={() => { setRead((last) => last && { ...last, isOpen: false }); if (read) add(read.mode); }}
+      />
       <ConfirmationModal
         isOpen={deleted !== null} onCancel={() => setDeleted(null)} onConfirm={remove}
         text={`The mode “${deleted?.name ?? ''}” will be deleted. Its dictations stay in the history.`}

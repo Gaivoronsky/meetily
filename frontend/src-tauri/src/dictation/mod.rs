@@ -14,9 +14,11 @@ mod controller;
 mod history;
 pub mod import;
 mod key;
+pub mod live;
 #[cfg(target_os = "macos")]
 mod macos;
 mod microphones;
+pub mod mode_file;
 mod modes;
 mod pictures;
 #[cfg(target_os = "macos")]
@@ -78,6 +80,8 @@ pub enum Message {
     ShowModes,
     /// Esc in the list of modes
     StopChoosing,
+    /// A click on the wave or the words, in a dictation whose mode has its own choice. It counts only for this one.
+    LiveText(bool),
     /// Files have changed
     Reload,
     /// The settings wait for new keys
@@ -86,8 +90,13 @@ pub enum Message {
     Slow,
     /// How much of the dictation that is being written is done, in percent
     Progress(Option<u8>),
-    /// Nothing can write a dictation with this voice model of a mode, or something can again
-    NoModel { voice_model: Option<String>, missing: Option<Missing> },
+    /// Nothing can write a dictation with this voice model of a mode, or something can again. `download_mb`: see
+    /// `speech::offered_download`
+    NoModel { voice_model: Option<String>, missing: Option<Missing>, download_mb: Option<u32> },
+    /// The user wants the usual voice model
+    Download,
+    /// The sound of a dictation is only in this folder, or nowhere. The user has to know it.
+    SoundElsewhere(Option<std::path::PathBuf>),
     /// How it ended, and the text
     Done(Outcome, String),
 }
@@ -121,6 +130,8 @@ pub enum Outcome {
     NoModel(Missing),
     /// The text of a file is in the history
     FileWritten(String),
+    /// A link has asked for it, and the new text is in the history
+    WrittenAgain,
 }
 
 /// 16-bit WAV, 16 kHz mono
@@ -181,9 +192,9 @@ fn stored_settings<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<setti
     settings::Settings::load(&app.path().app_data_dir().ok()?).ok()
 }
 
-/// Whether the user lets links control dictation. Not if the settings cannot be read.
-pub fn allows_links<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
-    stored_settings(app).is_some_and(|settings| settings.allow_links)
+/// Whether the user lets links control dictation. Not if the settings cannot be read: the answer could not be kept then.
+pub fn links<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> settings::Links {
+    stored_settings(app).map_or(settings::Links::Refused, |settings| settings.links())
 }
 
 /// Microphones that are not offered anywhere

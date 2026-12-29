@@ -9,14 +9,14 @@ import { Button } from '@/components/ui/button';
 interface AudioLevelUpdate { levels: Array<{ rms_level: number; peak_level: number }> }
 
 interface Test {
-  rms: number;
-  peak: number;
+  /** Of the last moments, the newest at the end */
+  peaks: number[];
   /** Something louder than the noise of a room has come */
   hasHeard: boolean;
   updates: number;
 }
 
-const START: Test = { rms: 0, peak: 0, hasHeard: false, updates: 0 };
+const START: Test = { peaks: Array<number>(24).fill(0), hasHeard: false, updates: 0 };
 const SPEECH_PEAK = 0.02;
 const UPDATES_WITHOUT_SPEECH = 50;
 
@@ -41,11 +41,13 @@ interface MicrophoneTestProps {
   /** Null: the one that a recording takes by itself */
   device: string | null;
   disabled?: boolean;
+  /** Only as the answer to a click: the microphone is on during the test */
+  startsAtOnce?: boolean;
 }
 
 /** The real level of a microphone, only while the user tests it. */
-export function MicrophoneTest({ device, disabled = false }: MicrophoneTestProps) {
-  const [test, setTest] = useState<Test | null>(null);
+export function MicrophoneTest({ device, disabled = false, startsAtOnce = false }: MicrophoneTestProps) {
+  const [test, setTest] = useState<Test | null>(startsAtOnce ? START : null);
   const isTesting = test !== null;
 
   useEffect(() => {
@@ -59,8 +61,7 @@ export function MicrophoneTest({ device, disabled = false }: MicrophoneTestProps
     const listening = listen<AudioLevelUpdate>('audio-levels', ({ payload: { levels: [level] } }) => {
       if (!isCurrent) return;
       setTest((before) => (before && level ? {
-        rms: level.rms_level,
-        peak: level.peak_level,
+        peaks: [...before.peaks.slice(1), level.peak_level],
         hasHeard: before.hasHeard || level.peak_level >= SPEECH_PEAK,
         updates: before.updates + 1,
       } : null));
@@ -81,7 +82,7 @@ export function MicrophoneTest({ device, disabled = false }: MicrophoneTestProps
   return (
     <div className="flex min-h-7 items-center gap-4">
       <p role="status" className="min-w-0 flex-1 text-xs text-ink-muted">{describe(test)}</p>
-      {test && <AudioLevelMeter label="Level of the microphone" rmsLevel={test.rms} peakLevel={test.peak} />}
+      {test && <AudioLevelMeter label="Level of the microphone" peaks={test.peaks} />}
       <Button
         variant="outline" className="shrink-0" disabled={disabled}
         onClick={() => setTest(isTesting ? null : START)}

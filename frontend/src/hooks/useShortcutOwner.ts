@@ -12,6 +12,7 @@ export function useShortcutOwner(own: string): (shortcut: string) => string | nu
       ['recording', 'the recording of meetings', recording?.shortcut],
       ['dictation', 'dictation', dictation?.settings.shortcut],
       ['push-to-talk', 'dictation', dictation?.settings.push_to_talk],
+      ['toggle-key', 'dictation', dictation?.settings.toggle_key],
       ['next-mode', 'the next mode of dictation', dictation?.settings.change_mode],
       ['answer', 'answers to coding agents', dictation?.settings.answer],
       ['cancel', 'cancelling a dictation', dictation?.settings.cancel],

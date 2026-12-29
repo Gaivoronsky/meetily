@@ -6,10 +6,12 @@ use super::history;
 use super::modes::{Mode, BRITISH, TRADITIONAL};
 use super::progress::Progress;
 use super::segments::{self, Segment, Spoken};
+use super::settings::Settings;
 use super::{cloud, text};
 use crate::audio::common::split_segment_at_silence;
-use crate::audio::transcription::engine::{get_engine_for_dictation, missing_model, LocalModel, Missing, TranscriptionEngine};
+use crate::audio::transcription::engine::{configured_model, get_engine_for_dictation, missing_model, LocalModel, Missing, TranscriptionEngine};
 use crate::audio::vad::{get_speech_chunks, SpeechSegment};
+use crate::config::DEFAULT_PARAKEET_MODEL;
 use std::future::Future;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -29,6 +31,27 @@ pub const LEAD_SECONDS: f64 = LEAD.len() as f64 / SAMPLE_RATE as f64;
 pub const LONG_PAUSE_MS: u32 = 2000;
 /// The loudness of silence, when the speech is as loud as `louder` makes it. The same as in `split_segment_at_silence`
 pub const SILENCE: f32 = 0.02;
+
+/// What is done with the sound before a model gets it. Voices and pauses are looked for in the louder sound in any case:
+/// without a voice there is nothing to write, whatever the user has chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Care {
+    /// Long pauses and the silence at both ends are left out.
+    pub shortens_pauses: bool,
+    pub evens_loudness: bool,
+}
+
+impl Care {
+    pub fn of(settings: &Settings) -> Self {
+        Self { shortens_pauses: settings.shortens_pauses, evens_loudness: settings.evens_loudness }
+    }
+}
+
+impl Default for Care {
+    fn default() -> Self {
+        Self::of(&Settings::default())
+    }
+}
 
 static LAST_USE: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -206,6 +229,16 @@ pub async fn missing<R: Runtime>(app: &AppHandle<R>, mode: &Mode) -> Option<Miss
     missing_model(app).await
 }
 
+/// The size of the usual model in MB, if a click can bring it: the settings want its engine. What else they want is a
+/// choice of the user.
+pub async fn offered_download<R: Runtime>(app: &AppHandle<R>) -> Option<u32> {
+    if configured_model(app).await.provider != "parakeet" {
+        return None;
+    }
+    let models = crate::parakeet_engine::commands::parakeet_get_available_models().await.ok()?;
+    models.iter().find(|model| model.name == DEFAULT_PARAKEET_MODEL).map(|model| model.size_mb)
+}
+
 /// With the voice model of the mode. If its company does not answer, a model on this computer writes it.
 /// `ahead`: what was written while the user spoke. It is used only if the rest is written in the same way.
 pub async fn write_down<R: Runtime>(
@@ -213,14 +246,15 @@ pub async fn write_down<R: Runtime>(
     samples: Vec<f32>,
     mode: &Mode,
     words: &[String],
+    care: Care,
     progress: Option<&Progress>,
     ahead: Option<Ahead>,
 ) -> Result<Written, String> {
     let Some(model) = company(mode) else {
-        return transcribe(app, samples, Wanted::of_mode(mode, words), progress, ahead).await;
+        return transcribe(app, samples, Wanted::of_mode(mode, words), care, progress, ahead).await;
     };
     estimate(app, progress, &format!("{} {}", model.company, model.name)).await;
-    let failure = match in_cloud(app, model, samples.clone(), mode, words, progress).await {
+    let failure = match in_cloud(app, model, samples.clone(), mode, words, care, progress).await {
         Ok(written) => return Ok(written),
         Err(e) => e,
     };
@@ -228,7 +262,7 @@ pub async fn write_down<R: Runtime>(
     if let Some(progress) = progress {
         progress.start_over();
     }
-    match transcribe(app, samples, Wanted::new(None, mode, words), progress, None).await {
+    match transcribe(app, samples, Wanted::new(None, mode, words), care, progress, None).await {
         Ok(written) => Ok(Written { note: Some(format!("{failure} A model on this Mac has written it.")), ..written }),
         Err(e) => {
             log::error!("There is no model on this computer either: {}", e);
@@ -247,20 +281,27 @@ async fn estimate<R: Runtime>(app: &AppHandle<R>, progress: Option<&Progress>, m
     }
 }
 
+/// Words that cost extra are sent only if the user wants it.
+fn words_for<'a>(model: cloud::Model, mode: &Mode, words: &'a [String]) -> &'a [String] {
+    if model.charges_for_words() && !mode.paid_words { &[] } else { words }
+}
+
 async fn in_cloud<R: Runtime>(
     app: &AppHandle<R>,
     model: cloud::Model,
     samples: Vec<f32>,
     mode: &Mode,
     words: &[String],
+    care: Care,
     progress: Option<&Progress>,
 ) -> Result<Written, String> {
     let state = app.try_state::<crate::state::AppState>().ok_or("Finish the setup of Meetily first.")?;
-    let pieces = pieces_of(samples, cloud::LONGEST_PIECE).await?;
+    let pieces = pieces_of(samples, cloud::LONGEST_PIECE, care).await?;
     if pieces.is_empty() {
         return Ok(Default::default());
     }
     let language = mode.language.clone().or_else(crate::get_language_preference_internal);
+    let words = words_for(model, mode, words);
     let mut texts = Vec::new();
     for piece in pieces {
         piece.begin(progress);
@@ -297,8 +338,8 @@ fn join(texts: Vec<Heard>, language: Option<&str>) -> (String, Vec<Segment>) {
 }
 
 /// Only the text, for the live view
-pub async fn preview<R: Runtime>(app: &AppHandle<R>, samples: Vec<f32>, mode: &Mode) -> Result<String, String> {
-    transcribe(app, samples, Wanted::of_mode(mode, &[]), None, None).await.map(|written| written.text)
+pub async fn preview<R: Runtime>(app: &AppHandle<R>, samples: Vec<f32>, mode: &Mode, care: Care) -> Result<String, String> {
+    transcribe(app, samples, Wanted::of_mode(mode, &[]), care, None, None).await.map(|written| written.text)
 }
 
 /// Writes a finished part of a running dictation. Returns false if this ends here: the model has failed, or it is another
@@ -325,18 +366,20 @@ async fn transcribe<R: Runtime>(
     app: &AppHandle<R>,
     samples: Vec<f32>,
     wanted: Wanted,
+    care: Care,
     progress: Option<&Progress>,
     ahead: Option<Ahead>,
 ) -> Result<Written, String> {
     let samples = Arc::new(samples);
-    let (mut ahead, mut pieces) = pieces_after(ahead.filter(Ahead::is_begun), samples.clone()).await?;
+    let ahead = ahead.filter(|ahead| ahead.is_begun() && ahead.care() == care);
+    let (mut ahead, mut pieces) = pieces_after(ahead, samples.clone(), care).await?;
     if pieces.is_empty() && !ahead.as_ref().is_some_and(Ahead::has_texts) {
         return Ok(Default::default());
     }
     let mut voice = wanted.voice(app).await?;
     if ahead.as_ref().is_some_and(|ahead| !ahead.fits(&voice.told)) {
         log::info!("The start of a dictation is written again: the model, the language or the vocabulary has changed");
-        (ahead, pieces) = pieces_after(None, samples).await?;
+        (ahead, pieces) = pieces_after(None, samples, care).await?;
     }
     estimate(app, progress, &voice.told.model).await;
     let rest = voice.hear_all(|| wanted.voice(app), pieces, progress).await?;
@@ -351,7 +394,7 @@ async fn transcribe<R: Runtime>(
 }
 
 /// What is left to write: everything, or only the end
-async fn pieces_after(ahead: Option<Ahead>, samples: Arc<Vec<f32>>) -> Result<(Option<Ahead>, Vec<Piece>), String> {
+async fn pieces_after(ahead: Option<Ahead>, samples: Arc<Vec<f32>>, care: Care) -> Result<(Option<Ahead>, Vec<Piece>), String> {
     let pieces = tokio::task::spawn_blocking(move || {
         if let Some(mut ahead) = ahead {
             match ahead.rest(&samples) {
@@ -359,7 +402,7 @@ async fn pieces_after(ahead: Option<Ahead>, samples: Arc<Vec<f32>>) -> Result<(O
                 Err(e) => log::warn!("The start of a dictation is written again: {}", e),
             }
         }
-        pieces(&louder(samples.to_vec()), LONGEST_PIECE).map(|pieces| (None, pieces))
+        pieces(&samples, LONGEST_PIECE, care).map(|pieces| (None, pieces))
     });
     pieces.await.map_err(|e| e.to_string())?.map_err(|e: anyhow::Error| e.to_string())
 }
@@ -414,8 +457,8 @@ impl Piece {
     }
 }
 
-async fn pieces_of(samples: Vec<f32>, longest: usize) -> Result<Vec<Piece>, String> {
-    let pieces = tokio::task::spawn_blocking(move || pieces(&louder(samples), longest));
+async fn pieces_of(samples: Vec<f32>, longest: usize, care: Care) -> Result<Vec<Piece>, String> {
+    let pieces = tokio::task::spawn_blocking(move || pieces(&samples, longest, care));
     pieces.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
@@ -424,10 +467,11 @@ fn index(second: f64, length: usize) -> usize {
 }
 
 /// What a model gets of a sound
-pub fn pieces(samples: &[f32], longest: usize) -> anyhow::Result<Vec<Piece>> {
-    let speech = get_speech_chunks(&[&LEAD[..], samples].concat(), LONG_PAUSE_MS)?;
+pub fn pieces(samples: &[f32], longest: usize, care: Care) -> anyhow::Result<Vec<Piece>> {
+    let loud = louder(samples.to_vec());
+    let speech = get_speech_chunks(&[&LEAD[..], &loud].concat(), LONG_PAUSE_MS)?;
     let speech = speech.iter().map(|part| (part.start_timestamp_ms / 1000.0 - LEAD_SECONDS, part.end_timestamp_ms / 1000.0 - LEAD_SECONDS)).collect();
-    Ok(cut(samples, &with_short_words(samples, speech, false, false), longest))
+    Ok(cut(&loud, samples, &with_short_words(&loud, speech, false, false), longest, care))
 }
 
 /// The VAD often misses a short word like "it" or "yes" that stands alone in a long pause. But it is louder than the rest
@@ -476,8 +520,9 @@ fn loud_parts(samples: &[f32], from: f64, to: f64) -> Vec<(f64, f64)> {
 
 /// Everything from the first to the last word. Of a long pause only the edges stay: models write into silence what nobody
 /// has said, and it takes their time. But the first word needs a moment of silence before it. `speech` in seconds, with a
-/// long pause after each part.
-pub fn cut(samples: &[f32], speech: &[(f64, f64)], longest: usize) -> Vec<Piece> {
+/// long pause after each part. `recorded` is the same sound before it was made louder, for users who want that.
+/// If all pauses stay, only a whole piece without any voice is left out.
+pub fn cut(samples: &[f32], recorded: &[f32], speech: &[(f64, f64)], longest: usize, care: Care) -> Vec<Piece> {
     let seconds = |samples: usize| samples as f64 / SAMPLE_RATE as f64;
     let mut kept: Vec<Range<usize>> = Vec::new();
     let speech: Vec<(f64, f64)> = speech.iter().map(|(start, end)| (start.max(0.0), end.min(seconds(samples.len())))).filter(|(start, end)| end > start).collect();
@@ -486,7 +531,7 @@ pub fn cut(samples: &[f32], speech: &[(f64, f64)], longest: usize) -> Vec<Piece>
     let mut said: Vec<(f64, f64, f64)> = Vec::new();
     let mut left_out = 0;
     for (start, end) in speech {
-        let part = index(start - MARGIN, samples.len())..index(end + MARGIN, samples.len());
+        let part = if care.shortens_pauses { index(start - MARGIN, samples.len())..index(end + MARGIN, samples.len()) } else { 0..samples.len() };
         match kept.last_mut() {
             Some(last) if last.end >= part.start => last.end = part.end,
             last => {
@@ -496,7 +541,8 @@ pub fn cut(samples: &[f32], speech: &[(f64, f64)], longest: usize) -> Vec<Piece>
         }
         said.push((start, end, (left_out as f64 - silence as f64) / SAMPLE_RATE as f64));
     }
-    let samples: Vec<f32> = std::iter::repeat_n(0.0, silence).chain(kept.into_iter().flat_map(|part| &samples[part]).copied()).collect();
+    let joined = |sound: &[f32]| std::iter::repeat_n(0.0, silence).chain(kept.iter().flat_map(|part| &sound[part.clone()]).copied()).collect::<Vec<f32>>();
+    let samples = joined(samples);
     let end_timestamp_ms = seconds(samples.len()) * 1000.0;
     let whole = SpeechSegment { samples, start_timestamp_ms: 0.0, end_timestamp_ms, confidence: 1.0 };
     let inside = |from: f64, to: f64| {
@@ -510,6 +556,14 @@ pub fn cut(samples: &[f32], speech: &[(f64, f64)], longest: usize) -> Vec<Piece>
             before.samples.append(&mut last.samples);
             before.end_timestamp_ms = last.end_timestamp_ms;
             pieces.pop();
+        }
+    }
+    if !care.evens_loudness {
+        // Only where to cut was found in the louder sound
+        let recorded = joined(recorded);
+        for piece in &mut pieces {
+            let begin = (piece.start_timestamp_ms / 1000.0 * SAMPLE_RATE as f64).round() as usize;
+            piece.samples = recorded[begin..begin + piece.samples.len()].to_vec();
         }
     }
     let pieces = pieces.into_iter().map(|piece| Piece { speech: inside(piece.start_timestamp_ms / 1000.0, piece.end_timestamp_ms / 1000.0), samples: piece.samples });
@@ -533,6 +587,14 @@ mod tests {
         clicked[8000] = 1.0;
         assert!(louder(clicked)[..4000].iter().any(|s| *s > 0.4));
         assert!(louder(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn words_that_cost_extra_are_a_choice() {
+        let words = ["Priya".to_string()];
+        let sent = |id, paid_words| words_for(cloud::Model::find(id).unwrap(), &Mode { paid_words, ..Default::default() }, &words).len();
+        assert_eq!((sent("elevenLabs/scribe_v3", false), sent("elevenLabs/scribe_v3", true)), (0, 1));
+        assert_eq!((sent("deepgram/nova-3", false), sent("openai/gpt-transcribe", false)), (1, 1));
     }
 
     #[test]
@@ -618,12 +680,17 @@ mod tests {
         assert!(with_short_words(&vec![0.5; rate], Vec::new(), false, true).is_empty());
     }
 
+    /// As it is if the user has changed nothing
+    fn cut_all(sound: &[f32], speech: &[(f64, f64)]) -> Vec<Piece> {
+        cut(sound, sound, speech, LONGEST_PIECE, Care::default())
+    }
+
     #[test]
     fn a_long_pause_is_left_out_and_the_times_stay() {
         let rate = SAMPLE_RATE as usize;
         // The last two parts are so near that nothing is left out between them
         let sound: Vec<f32> = (0..80 * rate).map(|at| at as f32).collect();
-        let pieces = cut(&sound, &[(1.0, 4.0), (64.0, 66.0), (66.3, 70.0)], LONGEST_PIECE);
+        let pieces = cut_all(&sound, &[(1.0, 4.0), (64.0, 66.0), (66.3, 70.0)]);
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].speech, [(1.0, 4.0), (64.0, 66.0), (66.3, 70.0)]);
         let kept = &pieces[0].samples;
@@ -632,9 +699,9 @@ mod tests {
         // Straight from one edge to the other
         let border = (3.4 * rate as f64) as usize;
         assert_eq!((kept[border - 1], kept[border]), (4.2 * rate as f32 - 1.0, 63.8 * rate as f32));
-        assert!(cut(&sound, &[], LONGEST_PIECE).is_empty());
+        assert!(cut_all(&sound, &[]).is_empty());
         // What lies outside, or has no end yet
-        let last = cut(&sound, &[(-5.0, -1.0), (-1.0, 2.0), (78.0, f64::INFINITY)], LONGEST_PIECE);
+        let last = cut_all(&sound, &[(-5.0, -1.0), (-1.0, 2.0), (78.0, f64::INFINITY)]);
         assert_eq!(last[0].speech, [(0.0, 2.0), (78.0, 80.0)]);
     }
 
@@ -644,12 +711,12 @@ mod tests {
         let mut sound = vec![0.3; 50 * rate];
         // The quietest place for a cut is at the very end
         sound[(26.0 * rate as f64) as usize..].fill(0.0);
-        let pieces = cut(&sound, &[(1.0, 26.0)], LONGEST_PIECE);
+        let pieces = cut_all(&sound, &[(1.0, 26.0)]);
         assert_eq!((pieces.len(), pieces[0].samples.len(), &pieces[0].speech[..]), (1, (25.4 * rate as f64) as usize, &[(1.0, 26.0)][..]));
         // A longer end is a piece of its own
-        assert_eq!(cut(&sound, &[(1.0, 32.0)], LONGEST_PIECE).len(), 2);
+        assert_eq!(cut_all(&sound, &[(1.0, 32.0)]).len(), 2);
         let many: Vec<_> = (0..5).map(|part| (part as f64 * 10.0, part as f64 * 10.0 + 6.0)).collect();
-        let pieces = cut(&sound, &many, LONGEST_PIECE);
+        let pieces = cut_all(&sound, &many);
         assert_eq!(pieces.len(), 2);
         let said: f64 = pieces.iter().flat_map(|piece| &piece.speech).map(|(start, end)| end - start).sum();
         assert!((said - 30.0).abs() < 0.01, "{said}");
@@ -659,18 +726,60 @@ mod tests {
     fn the_first_word_has_silence_before_it() {
         let quiet = SAMPLE_RATE as usize / 5;
         let sound = vec![0.4; 3 * SAMPLE_RATE as usize];
-        let piece = &cut(&sound, &[(0.0, 1.0)], LONGEST_PIECE)[0];
+        let piece = &cut_all(&sound, &[(0.0, 1.0)])[0];
         assert!(piece.samples[..quiet].iter().all(|sample| *sample == 0.0) && piece.samples[quiet] == 0.4);
         // The times are still those of the sound
         assert_eq!(piece.speech, [(0.0, 1.0)]);
         // Here the sound itself has enough before the word
-        let piece = &cut(&sound, &[(1.0, 2.0)], LONGEST_PIECE)[0];
+        let piece = &cut_all(&sound, &[(1.0, 2.0)])[0];
         assert!(piece.samples[0] == 0.4 && piece.speech.len() == 1 && (piece.speech[0].0 - 1.0).abs() < 0.001);
     }
 
     #[test]
     fn silence_has_no_pieces() {
-        assert!(pieces(&vec![0.0; 3 * SAMPLE_RATE as usize], LONGEST_PIECE).unwrap().is_empty());
-        assert!(pieces(&[], LONGEST_PIECE).unwrap().is_empty());
+        for care in [Care::default(), Care { shortens_pauses: false, evens_loudness: false }] {
+            assert!(pieces(&vec![0.0; 30 * SAMPLE_RATE as usize], LONGEST_PIECE, care).unwrap().is_empty());
+            assert!(pieces(&[], LONGEST_PIECE, care).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn with_all_pauses_the_model_gets_the_whole_sound() {
+        let rate = SAMPLE_RATE as usize;
+        let care = Care { shortens_pauses: false, ..Default::default() };
+        let sound: Vec<f32> = (0..20 * rate).map(|at| 0.1 + at as f32 * 1e-7).collect();
+        let speech = [(3.0, 5.0), (12.0, 14.0)];
+        let pieces = cut(&sound, &sound, &speech, LONGEST_PIECE, care);
+        assert!(pieces.len() == 1 && pieces[0].samples == sound);
+        assert_eq!(pieces[0].speech, speech);
+        // Every piece has its own words, and one that has none is not given to the model
+        let sound = vec![0.0; 100 * rate];
+        let speech = [(3.0, 5.0), (90.0, 95.0)];
+        let pieces = cut(&sound, &sound, &speech, LONGEST_PIECE, care);
+        assert_eq!(pieces.iter().flat_map(|piece| piece.speech.clone()).collect::<Vec<_>>(), speech);
+        assert!(pieces.len() == 2 && pieces.iter().all(|piece| piece.samples.len() > 10 * rate));
+        // The first word still has a moment before it, and its time stays
+        let piece = &cut(&sound, &sound, &[(0.0, 1.0)], LONGEST_PIECE, care)[0];
+        assert_eq!(piece.speech, [(0.0, 1.0)]);
+    }
+
+    #[test]
+    fn a_model_can_get_the_sound_as_it_was_recorded() {
+        let rate = SAMPLE_RATE as usize;
+        let care = Care { evens_loudness: false, ..Default::default() };
+        // The pause for the cut is at 24 seconds. Without the louder sound every place would seem quiet enough.
+        let sound: Vec<f32> = (0..60 * rate).map(|at| if at / rate == 24 { 0.0 } else { (at as f32 * 0.1).sin() * 0.01 }).collect();
+        let loud = louder(sound.clone());
+        let speech = [(1.0, 55.0)];
+        let (evened, plain) = (cut(&loud, &sound, &speech, LONGEST_PIECE, Care::default()), cut(&loud, &sound, &speech, LONGEST_PIECE, care));
+        let shape = |pieces: &[Piece]| pieces.iter().map(|piece| (piece.samples.len(), piece.speech.clone())).collect::<Vec<_>>();
+        assert!(plain.len() >= 2 && shape(&evened) == shape(&plain));
+        assert!((20 * rate..25 * rate).contains(&plain[0].samples.len()), "it was not cut in the pause");
+        let begin = (0.8 * rate as f64) as usize;
+        assert_eq!(plain[0].samples, sound[begin..begin + plain[0].samples.len()]);
+        let last = plain.last().unwrap();
+        let end = (55.2 * rate as f64) as usize;
+        assert_eq!(last.samples, sound[end - last.samples.len()..end]);
+        assert!(evened[0].samples.iter().fold(0.0, |peak: f32, sample| peak.max(*sample)) > 0.25);
     }
 }

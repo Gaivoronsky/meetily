@@ -105,6 +105,22 @@ test('asks for the models of a key once, and never with the key of another provi
   expect(requests).toEqual([['get_openai_models', { apiKey: 'sk-1' }]] as never);
 });
 
+test('Gemini and Grok have keys and models of their own', async () => {
+  await show();
+  await choose('gemini');
+  expect(screen()).toContain('With a free key, Google may use the texts');
+  expect(screen()).toContain('gemini-3.8-flash');
+  expect(saveButton().props.disabled).toBe(true);
+  await typeKey('made-up');
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)); });
+  expect(invoke.mock.calls.filter(([command]) => command === 'get_gemini_models')).toEqual([['get_gemini_models', { apiKey: 'made-up' }]] as never);
+  await act(async () => saveButton().props.onClick());
+  expect(onSave.mock.calls[0][0]).toMatchObject({ provider: 'gemini', model: 'gemini-3.8-flash', apiKey: 'made-up' });
+  // The key does not go to the other company
+  await choose('grok');
+  expect(screen()).toContain('Enter the API key first');
+});
+
 test('says that an edited key is not saved yet', async () => {
   saved = { provider: 'groq', model: 'llama-3.3-70b-versatile', whisperModel: 'large-v3' };
   await show();

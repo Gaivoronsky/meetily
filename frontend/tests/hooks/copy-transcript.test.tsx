@@ -15,9 +15,10 @@ afterAll(() => {
 });
 
 let transcripts: Array<Record<string, unknown>>;
-const invoke = mock(async (command: string): Promise<unknown> => {
+const invoke = mock(async (command: string, _args?: Record<string, string>): Promise<unknown> => {
   if (command === 'api_get_meeting_transcripts') return { transcripts, total_count: transcripts.length };
   if (command === 'get_meeting_speakers') return [{ key: 'spk_0', name: 'Anna', seconds: 5 }];
+  if (command === 'open_meeting_in' || command === 'share_meeting') return null;
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
@@ -32,7 +33,7 @@ beforeEach(() => {
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText } } });
 });
 
-async function copiedLines(): Promise<string[]> {
+async function open(): Promise<ReturnType<typeof useCopyOperations>> {
   let copy!: ReturnType<typeof useCopyOperations>;
   const Probe = () => {
     copy = useCopyOperations({
@@ -42,6 +43,11 @@ async function copiedLines(): Promise<string[]> {
     return null;
   };
   await act(async () => { create(<Probe />); });
+  return copy;
+}
+
+async function copiedLines(): Promise<string[]> {
+  const copy = await open();
   await act(async () => { await copy.handleCopyTranscript(); });
   return writeText.mock.calls[0][0].split('\n').filter((line) => line.startsWith('[')).map((line) => line.trim());
 }
@@ -52,6 +58,16 @@ test('copied text says who is speaking', async () => {
     { text: 'Yes.', timestamp: '', audio_start_time: 62, speaker: 'spk_1' },
   ];
   expect(await copiedLines()).toEqual(['[00:01] Anna: Shall we begin?', '[01:02] Speaker 2: Yes.']);
+});
+
+test('a program gets the same file as the sharing menu', async () => {
+  transcripts = [{ text: 'Shall we begin?', timestamp: '', audio_start_time: 1, speaker: 'spk_0' }];
+  const { handleExport } = await open();
+  await act(async () => { await handleExport('share_meeting'); });
+  await act(async () => { await handleExport('open_meeting_in', 'com.example.editor'); });
+  const [shared, opened] = ['share_meeting', 'open_meeting_in'].map((wanted) => invoke.mock.calls.find(([command]) => command === wanted)![1]);
+  expect(shared!.text).toContain('Anna: Shall we begin?');
+  expect(opened).toEqual({ ...shared, program: 'com.example.editor' });
 });
 
 test('text without speakers is copied as before', async () => {

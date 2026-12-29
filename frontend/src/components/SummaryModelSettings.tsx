@@ -25,7 +25,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
     ollamaEndpoint: null
   });
 
-  const { isAutoSummary, toggleIsAutoSummary } = useConfig();
+  const { isAutoSummary, toggleIsAutoSummary, rewritesContinued, setRewritesContinued } = useConfig();
 
   // Reusable fetch function
   const fetchModelConfig = useCallback(async () => {
@@ -130,6 +130,14 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       <SettingsGroup>
         <SettingsRow label="Write a summary after each recording" htmlFor="auto-summary">
           <Switch id="auto-summary" checked={isAutoSummary} onCheckedChange={toggleIsAutoSummary} />
+        </SettingsRow>
+        <SettingsRow
+          label="Write it again after a meeting is continued" htmlFor="rewrite-continued"
+          description={isAutoSummary
+            ? 'Automatic summaries do this too, if you have not changed the old one.'
+            : 'If the meeting has a summary that you have not changed. The old one stays in the earlier summaries. A model on the internet gets the whole meeting then, without a click.'}
+        >
+          <Switch id="rewrite-continued" checked={isAutoSummary || rewritesContinued} disabled={isAutoSummary} onCheckedChange={setRewritesContinued} />
         </SettingsRow>
         <SummaryTemplateSettings />
         <SummaryLanguageSettings />

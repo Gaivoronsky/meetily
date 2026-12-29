@@ -40,6 +40,7 @@ pub mod agents;
 pub mod calendar;
 pub mod cli;
 pub mod export;
+pub mod help;
 pub mod meeting_events;
 pub mod meeting_notes;
 pub mod text_import;
@@ -884,6 +885,7 @@ pub fn run() {
             recording_window::commands::set_recording_window_phase,
             recording_window::commands::pause_recording_shortcut,
             dictation::commands::get_dictation_overview,
+            dictation::live::get_live_dictation,
             dictation::commands::set_dictation_settings,
             dictation::commands::set_dictation_modes,
             dictation::commands::set_dictation_vocabulary,
@@ -909,12 +911,16 @@ pub fn run() {
             dictation::commands::show_dictation_picture,
             dictation::commands::ask_for_drawing_permission,
             dictation::commands::process_dictation_again,
+            links::get_link_question,
+            links::answer_link_question,
             dictation::commands::rename_dictation_speaker,
             dictation::commands::merge_dictation_speakers,
             dictation::commands::list_programs,
             dictation::commands::get_program_icon,
             dictation::commands::play_dictation_sound,
             dictation::import::import_dictations,
+            dictation::mode_file::save_dictation_mode,
+            dictation::mode_file::open_dictation_mode,
             dictation::script::get_dictation_script,
             dictation::script::choose_dictation_script,
             dictation::script::forget_dictation_script,
@@ -968,6 +974,8 @@ pub fn run() {
             openai::openai::get_openai_models,
             anthropic::anthropic::get_anthropic_models,
             groq::groq::get_groq_models,
+            summary::hosted_models::get_gemini_models,
+            summary::hosted_models::get_grok_models,
             api::api_get_meetings,
             api::api_search_transcripts,
             api::api_get_profile,
@@ -986,6 +994,7 @@ pub fn run() {
             audio::join::join_meetings,
             export::save_meeting_file,
             export::share_meeting,
+            export::open_meeting_in,
             api::api_get_meeting,
             api::api_get_meeting_metadata,
             api::api_get_meeting_transcripts,
@@ -995,6 +1004,7 @@ pub fn run() {
             api::test_backend_connection,
             api::debug_backend_connection,
             api::open_external_url,
+            help::get_help,
             // Custom OpenAI commands
             api::api_save_custom_openai_config,
             api::api_get_custom_openai_config,

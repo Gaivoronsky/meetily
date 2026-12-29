@@ -78,7 +78,7 @@ struct MiniView: View {
   }
 
   private var status: String {
-    if state.kind == .dictation { return state.phase == .processing ? "The dictation is being written" : warning ?? "Dictating" }
+    if state.kind == .dictation { return state.phase == .processing ? state.message ?? "The dictation is being written" : warning ?? "Dictating" }
     return switch state.phase {
     case .idle, .failed: "Meetily does not record"
     case .starting: "The recording starts"
@@ -126,15 +126,16 @@ struct MiniView: View {
   /// Besides the button for a recording
   private var offers: some View {
     HStack(spacing: 2) {
-      PillButton(icon: "mic.fill", name: "Start a dictation") { model.send("dictate") }
+      PillButton(icon: "mic.fill", name: withKeys("Start a dictation", state.dictationShortcut)) { model.send("dictate") }
       PillButton(icon: "doc.text", name: "Choose the mode of dictation") { model.send("showModes") }
       PillButton(icon: "arrow.up.left.and.arrow.down.right", name: "Open the large window") { Controller.shared.openIdle() }
     }
   }
 
-  private var buttonHelp: String {
-    let keys = Shortcut.caps(state.shortcut).joined(separator: " ")
-    let name = state.phase == .idle ? "Start a recording" : "Stop"
+  private var buttonHelp: String { withKeys(state.phase == .idle ? "Start a recording" : "Stop", state.shortcut) }
+
+  private func withKeys(_ name: String, _ shortcut: String?) -> String {
+    let keys = Shortcut.caps(shortcut).joined(separator: " ")
     return keys.isEmpty ? name : "\(name) (\(keys))"
   }
 

@@ -49,7 +49,7 @@ function MeetingDetailsContent() {
   const meetingId = searchParams.get('id');
   const source = searchParams.get('source'); // Check if navigated from recording
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
-  const { isAutoSummary } = useConfig(); // Get auto-summary toggle state
+  const { isAutoSummary, rewritesContinued } = useConfig(); // Get auto-summary toggle state
   const speakerQueue = useSpeakerQueue();
   const waitsForSpeakers = useSpeakerJob(meetingId) !== null;
   const [meetingDetails, setMeetingDetails] = useState<MeetingDetailsResponse | null>(null);
@@ -105,7 +105,7 @@ function MeetingDetailsContent() {
     }
 
     // Respect user's auto-summary toggle preference
-    if (!isAutoSummary) {
+    if (!isAutoSummary && !(canRewrite && rewritesContinued)) {
       console.log('Auto-summary is disabled in settings');
       setHasCheckedAutoGen(true);
       return;
@@ -159,7 +159,7 @@ function MeetingDetailsContent() {
     }
 
     setHasCheckedAutoGen(true);
-  }, [hasCheckedAutoGen, checkForGemmaModel, source, isAutoSummary, meetingId, speakerQueue, canRewrite]);
+  }, [hasCheckedAutoGen, checkForGemmaModel, source, isAutoSummary, rewritesContinued, meetingId, speakerQueue, canRewrite]);
 
   // Show the transcript with speakers when it is ready
   const waitedMeetingRef = useRef<string | null>(null);

@@ -54,6 +54,7 @@ test('the menu bar opens the dictations and the help', async () => {
   await emit('open-settings');
   await emit('open-help');
   expect(section).toBeNull();
+  await emit('open-help', 'report');
   await emit('open-dictations');
-  expect(push.mock.calls).toEqual([['/feedback'], ['/dictations']]);
+  expect(push.mock.calls).toEqual([['/feedback'], ['/feedback?part=report'], ['/dictations']]);
 });

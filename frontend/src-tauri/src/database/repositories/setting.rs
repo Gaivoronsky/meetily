@@ -26,7 +26,7 @@ pub struct SaveTranscriptConfigRequest {
 pub struct SettingsRepository;
 
 // Transcript providers: localWhisper, deepgram, elevenLabs, groq, openai
-// Summary providers: openai, claude, ollama, groq, added openrouter
+// Summary providers: openai, claude, ollama, groq, gemini, grok, added openrouter
 // NOTE: Handle data exclusion in the higher layer as this is database abstraction layer(using SELECT *)
 // On macOS the API keys are in the keychain, see `api_keys`. Then only keys that could not be moved yet are in the columns.
 
@@ -86,6 +86,8 @@ impl SettingsRepository {
             "claude" => "anthropicApiKey",
             "ollama" => "ollamaApiKey",
             "groq" => "groqApiKey",
+            "gemini" => "geminiApiKey",
+            "grok" => "grokApiKey",
             "openrouter" => "openRouterApiKey",
             "builtin-ai" | "claude-code" => return Ok(()), // No API key needed
             _ => {
@@ -128,6 +130,8 @@ impl SettingsRepository {
             "openai" => "openaiApiKey",
             "ollama" => "ollamaApiKey",
             "groq" => "groqApiKey",
+            "gemini" => "geminiApiKey",
+            "grok" => "grokApiKey",
             "claude" => "anthropicApiKey",
             "openrouter" => "openRouterApiKey",
             "builtin-ai" | "claude-code" => return Ok(None), // No API key needed
@@ -262,6 +266,8 @@ impl SettingsRepository {
             "openai" => "openaiApiKey",
             "ollama" => "ollamaApiKey",
             "groq" => "groqApiKey",
+            "gemini" => "geminiApiKey",
+            "grok" => "grokApiKey",
             "claude" => "anthropicApiKey",
             "openrouter" => "openRouterApiKey",
             "builtin-ai" | "claude-code" => return Ok(()), // No API key needed

@@ -47,7 +47,11 @@ fn habits(mode: &Mode) -> String {
     if is_light {
         habits.push("Drop filler words and false starts. Keep the rest, also where the speaker repeats or corrects something.");
     } else {
-        habits.push("Drop filler words, false starts and repetitions. When the speaker corrects something, keep only the correction.");
+        // Without the example Haiku often takes what was corrected
+        habits.push(
+            "Drop filler words, false starts and repetitions. When the speaker corrects something, keep only the correction: \
+             \"we can, no, we must go\" becomes \"we must go\".",
+        );
         habits.push("Where a word makes no sense, use the one that was most likely said.");
     }
     habits.push(
@@ -98,6 +102,7 @@ fn task(mode: &Mode) -> String {
     let polish = match (mode.preset, mode.polish) {
         (Preset::Message, Polish::Light) => " Keep the speaker's words and correct only punctuation, capital letters and spelling.",
         (Preset::Message, Polish::Standard) => " Correct the grammar and otherwise keep the speaker's words.",
+        (Preset::Mail, _) => " Correct the grammar.",
         (Preset::Message, Polish::Heavy) => " Rewrite clumsy sentences, so that the message reads as if it had been typed with care.",
         _ => "",
     };
@@ -355,6 +360,9 @@ mod tests {
         let task = |preset| task(&Mode { preset, tone: Tone::Formal, polish: Polish::Heavy, ..Default::default() });
         assert!(task(Preset::Message).contains("formally") && task(Preset::Message).contains("clumsy"));
         assert!(task(Preset::Mail).contains("formally") && !task(Preset::Mail).contains("clumsy"));
+        assert!(task(Preset::Mail).contains("Correct the grammar") && !task(Preset::Note).contains("grammar"));
+        // A formal mail needs other words than the spoken ones
+        assert!(!task(Preset::Mail).contains("otherwise keep"));
         assert!(!task(Preset::Super).contains("formally"));
         assert_eq!(task(Preset::Custom), "");
         let light = Mode { preset: Preset::Message, tone: Tone::Formal, polish: Polish::Light, ..Default::default() };

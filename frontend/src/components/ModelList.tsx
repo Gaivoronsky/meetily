@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, AlertTriangle, Check, Loader2, Trash2, type LucideIcon } from 'lucide-react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { AlertCircle, AlertTriangle, Check, Loader2, Star, Trash2, type LucideIcon } from 'lucide-react';
 import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { Button } from '@/components/ui/button';
 import { SettingsBlock, SettingsGroup } from '@/components/ui/settings-group';
+import { DictationContext } from '@/contexts/DictationContext';
 import { RATING_STEPS, formatModelSize, modelRatings } from '@/lib/model-list';
 import { cn } from '@/lib/utils';
 import type { ModelStatus } from '@/lib/whisper';
@@ -24,12 +25,15 @@ interface ModelListProps {
   onRetry?: () => void;
   /** Shown when there are no rows */
   empty?: React.ReactNode;
+  /** A search for models of all lists. Without a match this list is not there */
+  query?: string;
   children?: React.ReactNode;
 }
 
 /** The models of one engine or provider. Its children are ModelRow. */
-export function ModelList({ title, description, action, ratings, isLoading, error, onRetry, empty, children }: ModelListProps) {
+export function ModelList({ title, description, action, ratings, isLoading, error, onRetry, empty, query, children }: ModelListProps) {
   const hasRows = !isLoading && !error && React.Children.toArray(children).length > 0;
+  if (query && !isLoading && !error && !hasRows) return null;
   return (
     <SettingsGroup title={title} description={description} action={action}>
       {isLoading && (
@@ -86,8 +90,26 @@ function Ratings({ speed, accuracy }: { speed?: string; accuracy?: string }) {
   );
 }
 
+/** Puts a model first where a mode chooses one. Only where there are modes. */
+export function ModelStar({ id, name }: { id: string; name: string }) {
+  const dictation = useContext(DictationContext);
+  if (!dictation?.overview?.supported) return null;
+  const starred = dictation.overview.settings.starred_models ?? [];
+  const isStarred = starred.includes(id);
+  return (
+    <Button
+      size="icon" variant="ghost" className="size-6" aria-pressed={isStarred} aria-label={`Star ${name}`} title="First in the lists of the modes"
+      onClick={() => dictation.changeSettings({ starred_models: isStarred ? starred.filter((other) => other !== id) : [...starred, id] })}
+    >
+      <Star className={isStarred ? 'fill-warn text-warn' : undefined} />
+    </Button>
+  );
+}
+
 interface ModelRowProps {
   name: string;
+  /** As a mode names it, for its star */
+  id?: string;
   /** What the model is good for, in a few words */
   about?: string;
   isRecommended?: boolean;
@@ -113,6 +135,7 @@ interface ModelRowProps {
 /** One model with everything that can be done with it. */
 export function ModelRow({
   name,
+  id,
   about,
   isRecommended,
   speed,
@@ -160,6 +183,7 @@ export function ModelRow({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="min-w-0 text-sm [overflow-wrap:anywhere]">{name}</span>
             {isRecommended && <span className="rounded bg-raised px-1.5 text-2xs font-medium">Recommended</span>}
+            {id && isAvailable && <ModelStar id={id} name={name} />}
           </div>
           {isDownloading ? (
             <p className="text-xs tabular-nums text-ink-muted">

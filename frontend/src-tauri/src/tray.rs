@@ -166,9 +166,10 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
                 log::error!("Tray: Failed to open the settings: {}", e);
             }
         }
-        "help" => {
+        "help" | "report" => {
             focus_main_window(app);
-            if let Err(e) = app.emit("open-help", ()) {
+            // The page for both has a part for reports
+            if let Err(e) = app.emit("open-help", (item_id == "report").then_some("report")) {
                 log::error!("Tray: Failed to open the help: {}", e);
             }
         }
@@ -745,6 +746,7 @@ fn build_menu<R: Runtime>(
         .item(&MenuItemBuilder::with_id("open_window", "Open Main Window").build(app)?)
         .item(&settings_item(app, "Settings")?)
         .item(&MenuItemBuilder::with_id("help", "Help").build(app)?)
+        .item(&MenuItemBuilder::with_id("report", "Report a Problem...").build(app)?)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&MenuItemBuilder::new(format!("Meetily {}", app.package_info().version)).enabled(false).build(app)?)
         .item(&MenuItemBuilder::with_id("quit", "Quit").build(app)?)
@@ -769,6 +771,7 @@ pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     }
     if let Some(help) = items.iter().find(|item| item.id() == HELP_SUBMENU_ID).and_then(|item| item.as_submenu()) {
         help.append(&MenuItemBuilder::with_id("help", "Meetily Help").build(app)?)?;
+        help.append(&MenuItemBuilder::with_id("report", "Report a Problem...").build(app)?)?;
     }
     Ok(menu)
 }

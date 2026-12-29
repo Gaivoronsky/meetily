@@ -24,7 +24,7 @@ import { toast } from 'sonner';
 import { CLAUDE_CODE_MODELS, ClaudeCodeStatus, claudeModelName } from '@/components/ClaudeCodeStatus';
 
 export interface ModelConfig {
-  provider: 'ollama' | 'groq' | 'claude' | 'claude-code' | 'openai' | 'openrouter' | 'builtin-ai' | 'custom-openai';
+  provider: 'ollama' | 'groq' | 'claude' | 'claude-code' | 'openai' | 'openrouter' | 'gemini' | 'grok' | 'builtin-ai' | 'custom-openai';
   model: string;
   whisperModel: string;
   apiKey?: string | null;
@@ -80,11 +80,20 @@ export const GROQ_FALLBACK_MODELS = [
   'gemma2-9b-it',
 ];
 
+/** From https://aistudio.google.com/docs/models */
+export const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+
+/** From https://docs.grok.com/docs/models */
+export const GROK_FALLBACK_MODELS = ['grok-4.7', 'grok-4.6', 'grok-4.5'];
+
 const PROVIDERS: Array<{ value: ModelConfig['provider']; name: string; about: string }> = [
   { value: 'builtin-ai', name: 'Built-in AI', about: 'Runs on this computer' },
   { value: 'claude-code', name: 'Claude Code', about: 'Uses your Claude account' },
   { value: 'claude', name: 'Claude API', about: 'Needs an API key' },
   { value: 'custom-openai', name: 'Custom server', about: 'An OpenAI-compatible server' },
+  // Terms: https://aistudio.google.com/docs/terms
+  { value: 'gemini', name: 'Gemini', about: 'Needs an API key. With a free key, Google may use the texts' },
+  { value: 'grok', name: 'Grok', about: 'Needs an API key of xAI' },
   { value: 'groq', name: 'Groq', about: 'Needs an API key' },
   { value: 'ollama', name: 'Ollama', about: 'Your own Ollama models' },
   { value: 'openai', name: 'OpenAI', about: 'Needs an API key' },
@@ -96,6 +105,8 @@ export const MODEL_LIST_COMMANDS: Partial<Record<ModelConfig['provider'], string
   openai: 'get_openai_models',
   claude: 'get_anthropic_models',
   groq: 'get_groq_models',
+  gemini: 'get_gemini_models',
+  grok: 'get_grok_models',
 };
 
 const RECOMMENDED_OLLAMA_MODEL = 'gemma3:1b';
@@ -163,7 +174,7 @@ export function ModelSettingsModal({
   const [isTestingConnection, setIsTestingConnection] = useState<boolean>(false);
   const [loadedServer, setLoadedServer] = useState<{ hasKey: boolean } | null>(null);
 
-  // Models that OpenAI, Claude and Groq list for the API key
+  // Models that the companies list for the API key
   const [listedModels, setListedModels] = useState<Partial<Record<ModelConfig['provider'], string[]>>>({});
   const [isLoadingListed, setIsLoadingListed] = useState<boolean>(false);
 
@@ -216,6 +227,8 @@ export function ModelSettingsModal({
     groq: listedModels.groq?.length ? listedModels.groq : GROQ_FALLBACK_MODELS,
     openai: listedModels.openai?.length ? listedModels.openai : OPENAI_FALLBACK_MODELS,
     openrouter: openRouterModels.map((m) => m.id),
+    gemini: listedModels.gemini?.length ? listedModels.gemini : GEMINI_FALLBACK_MODELS,
+    grok: listedModels.grok?.length ? listedModels.grok : GROK_FALLBACK_MODELS,
     'builtin-ai': [], // BuiltInModelManager has the list and chooses the first model
     'custom-openai': customOpenAIModel ? [customOpenAIModel] : [], // User specifies model manually
   };
@@ -223,6 +236,8 @@ export function ModelSettingsModal({
   const requiresApiKey =
     modelConfig.provider === 'claude' ||
     modelConfig.provider === 'groq' ||
+    modelConfig.provider === 'gemini' ||
+    modelConfig.provider === 'grok' ||
     modelConfig.provider === 'openai' ||
     modelConfig.provider === 'openrouter';
 
