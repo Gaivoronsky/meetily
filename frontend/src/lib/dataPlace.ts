@@ -24,6 +24,8 @@ export interface DataProposal {
   size: string;
   /** The copy takes no time and no room */
   is_clone: boolean;
+  /** Other users of this Mac can read and change what is on its disk */
+  is_open_to_others: boolean;
   here: DataCount;
   /** The data that is there already */
   found: DataCount | null;

@@ -81,7 +81,7 @@ fn refusal(place: &Path) -> String {
 
 /// Disks from outside usually do. There macOS tells every user that all files are their own.
 #[cfg(target_os = "macos")]
-fn ignores_owners(path: &Path) -> bool {
+pub(crate) fn ignores_owners(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return true };
     let mut disk: libc::statfs = unsafe { std::mem::zeroed() };

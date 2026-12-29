@@ -708,6 +708,8 @@ fn what_the_user_has_confirmed_happens_at_the_next_start() {
     let proposal = serde_json::to_value(proposal).unwrap();
     assert_eq!((&proposal["here"]["meetings"], &proposal["found"], &proposal["is_clone"], &proposal["is_usual"]), (&2.into(), &serde_json::Value::Null, &true.into(), &false.into()));
     assert_eq!(proposal["size"], "1 MB");
+    // One that ignores them has to be tried by hand, as in dictation/script.rs
+    assert_eq!(proposal["is_open_to_others"], false);
     let folder = PathBuf::from(proposal["folder"].as_str().unwrap());
     assert_eq!(folder, mac.disk());
     confirm(&mac.usual, Some(&folder), false, &mac.root).unwrap().save(&mac.usual).unwrap();

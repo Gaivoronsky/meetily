@@ -39,6 +39,8 @@ pub struct Proposal {
     size: String,
     /// The copy takes no time and no room
     is_clone: bool,
+    /// Its disk ignores the owners of files, as most disks from outside do. Then other users of this Mac can read the data.
+    is_open_to_others: bool,
     here: Count,
     /// The data that is there already
     found: Option<Count>,
@@ -129,6 +131,7 @@ pub(super) fn propose(usual: &Usual, chosen: Option<&Path>, home: &Path) -> anyh
         is_usual: chosen.is_none(),
         size: in_words(bytes),
         is_clone: target::is_clone(&from, on)?,
+        is_open_to_others: crate::dictation::script::ignores_owners(on),
         here: count(&database::read_quickly(&from)?),
         found: found.as_ref().map(count),
     })
