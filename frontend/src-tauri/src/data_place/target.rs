@@ -105,19 +105,20 @@ pub fn place_of(folder: &Path) -> &Path {
 pub enum OpenBy {
     /// It ignores the owners of files, as most disks from outside do
     Disk,
-    /// Its permissions let them in
+    /// Its permissions let them in, or those of a folder around it
     Folder,
 }
 
-/// `has_data`: it keeps its permissions. A new folder is for this user only, and gets no more than the access list of the
-/// folder around it.
+/// `has_data`: it keeps its permissions. A new folder is for this user only, see `files::make`, but whoever can change a
+/// folder around it can put another one in its place.
 pub fn open_by(place: &Path, has_data: bool) -> Option<OpenBy> {
     if script::ignores_owners(place) {
         return Some(OpenBy::Disk);
     }
     let user = unsafe { libc::getuid() };
-    let is_listed = script::lets_others(place, user, &["read", "execute"]) || script::lets_others(place, user, &script::CHANGES);
-    (is_listed || has_data && is_open(place, user)).then_some(OpenBy::Folder)
+    let can_change = script::changeable_by_others(place).map_or(true, |found| found.is_some());
+    let can_read = || script::lets_others(place, user, &["read", "execute"]) || is_open(place, user);
+    (can_change || has_data && can_read()).then_some(OpenBy::Folder)
 }
 
 /// One folder on the way that others cannot enter is enough, such as the Library in the home folder.
@@ -240,10 +241,22 @@ mod tests {
         let shared = Path::new("/usr/share");
         assert!(is_open(shared, 0) && is_open(shared, user) && !is_open(&folder, user));
         assert_eq!([open_by(shared, true), open_by(shared, false)], [Some(OpenBy::Folder), None]);
-        // An access list goes over to what is new in the folder
-        let list = std::process::Command::new("/bin/chmod").args(["+a", "everyone allow list,search,file_inherit,directory_inherit"]).arg(&folder).status();
-        assert!(list.unwrap().success());
-        assert_eq!([open_by(&folder, true), open_by(&folder, false)], [Some(OpenBy::Folder); 2]);
+        let allow = |rights: &str| assert!(std::process::Command::new("/bin/chmod").args(["+a", &format!("everyone allow {rights}")]).arg(&folder).status().unwrap().success());
+        allow("list,search,file_inherit,directory_inherit");
+        assert_eq!([open_by(&folder, true), open_by(&folder, false)], [Some(OpenBy::Folder), None]);
+        // Without this, others could read what is new in the folder
+        let user_can_read = |name: &str| script::lets_others(&folder.join(name), user, &["read", "execute"]);
+        std::fs::create_dir(folder.join("any")).unwrap();
+        super::super::files::make(&folder.join("Meetily")).unwrap();
+        assert_eq!([user_can_read("any"), user_can_read("Meetily")], [true, false]);
+        allow("add_subdirectory,delete_child");
+        assert_eq!([open_by(&folder, true), open_by(&folder.join("Meetily"), false)], [Some(OpenBy::Folder); 2]);
+        let mode = |mode| std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        assert!(std::process::Command::new("/bin/chmod").arg("-N").arg(&folder).status().unwrap().success());
+        mode(0o777);
+        assert_eq!(open_by(&folder, false), Some(OpenBy::Folder));
+        mode(0o1777);
+        assert_eq!(open_by(&folder, false), None);
     }
 
     #[test]

@@ -100,7 +100,7 @@ function DataFolderQuestion({ proposal, isOpen, onClose }: DataFolderQuestionPro
           {open_by && (
             <p className="text-ink"><span className="font-medium">Other users of this Mac can get at your meetings there.</span> {open_by === 'disk'
               ? 'This disk ignores who owns a file. If you share this Mac, cancel, select the disk in the Finder, choose File > Get Info, and turn off “Ignore ownership on this volume” first.'
-              : 'The permissions of the folder let them in. If you share this Mac, cancel, select the folder in the Finder, choose File > Get Info, and change “Sharing & Permissions” first.'}</p>
+              : 'The permissions of this folder, or of one around it, let them in. If you share this Mac, cancel, select the folder in the Finder, choose File > Get Info, and change “Sharing & Permissions” first.'}</p>
           )}
           {!is_usual && !is_clone && <p>If the folder is on a disk that you unplug, quit Meetily before that, and connect the disk before you open Meetily.</p>}
         </div>

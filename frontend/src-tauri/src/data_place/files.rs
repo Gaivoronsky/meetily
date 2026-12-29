@@ -103,7 +103,30 @@ pub fn compare(originals: &[Item], copy: &Path) -> Result<()> {
 pub fn make(folder: &Path) -> Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().mode(0o700).create(folder).with_context(|| folder.display().to_string())?;
+    // The folder around it can hand down rights for others
+    remove_access_list(folder).with_context(|| folder.display().to_string())?;
     Ok(sync_around(folder)?)
+}
+
+/// See `man acl_set_file`
+fn remove_access_list(path: &Path) -> io::Result<()> {
+    extern "C" {
+        fn acl_init(count: libc::c_int) -> *mut libc::c_void;
+        fn acl_set_file(path: *const libc::c_char, kind: libc::c_int, list: *mut libc::c_void) -> libc::c_int;
+        fn acl_free(object: *mut libc::c_void) -> libc::c_int;
+    }
+    const EXTENDED: libc::c_int = 0x100;
+    let path = c_path(path)?;
+    let empty = unsafe { acl_init(0) };
+    if empty.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let result = match unsafe { acl_set_file(path.as_ptr(), EXTENDED, empty) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    };
+    unsafe { acl_free(empty) };
+    result
 }
 
 pub fn rename(old: &Path, new: &Path) -> io::Result<()> {

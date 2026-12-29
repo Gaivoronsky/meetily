@@ -59,6 +59,16 @@ fn check(path: &Path) -> Result<()> {
     if !about.is_file() || about.mode() & 0o111 == 0 {
         bail!("This file is not a program. If it is a script, allow it to run: chmod +x");
     }
+    match changeable_by_others(path)? {
+        Some(place) => bail!(refusal(place)),
+        None => Ok(()),
+    }
+}
+
+/// The file itself, or the first folder above it, in which other users can put something else in its place
+#[cfg(unix)]
+pub(crate) fn changeable_by_others(path: &Path) -> std::io::Result<Option<&Path>> {
+    use std::os::unix::fs::MetadataExt;
     let user = unsafe { libc::getuid() };
     for place in path.ancestors() {
         let about = std::fs::symlink_metadata(place)?;
@@ -66,10 +76,10 @@ fn check(path: &Path) -> Result<()> {
         let is_shared = about.is_dir() && about.mode() & 0o1000 != 0;
         let is_open = about.mode() & 0o022 != 0 && !is_shared;
         if is_open || ![0, user].contains(&about.uid()) || lets_others(place, user, &CHANGES) || ignores_owners(place) {
-            bail!(refusal(place));
+            return Ok(Some(place));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// `meetily doctor` says it too, which can be shown to others. So the name of the user is not in it.
@@ -100,7 +110,7 @@ fn check(_path: &Path) -> Result<()> {
 }
 
 /// The rights of an access list that change something
-pub(crate) const CHANGES: [&str; 6] = ["write", "append", "delete", "delete_child", "writesecurity", "chown"];
+const CHANGES: [&str; 6] = ["write", "append", "delete", "delete_child", "writesecurity", "chown"];
 
 /// By the access list, which macOS has besides the usual permissions
 #[cfg(target_os = "macos")]

@@ -31,7 +31,7 @@ Meetily does not take every folder, and says why:
 - One on another computer or in the network, and disks that do not have the format APFS or Mac OS Extended. The database is not safe there.
 - One without enough room, one that Meetily cannot write to, and one that is a part of the data.
 
-macOS ignores on most disks from outside who owns a file. Then every user of this Mac can read and change the data there, and Meetily says so before the move. To prevent that, select the disk in the Finder, choose **File > Get Info**, and turn off **Ignore ownership on this volume** first. Meetily also says so if a folder with data that is there already lets other users in.
+macOS ignores on most disks from outside who owns a file. Then every user of this Mac can read and change the data there, and Meetily says so before the move. To prevent that, select the disk in the Finder, choose **File > Get Info**, and turn off **Ignore ownership on this volume** first. Meetily also says so if other users can change a folder around the data, or read a folder with data that is there already.
 
 If the folder has data of Meetily already, for example because you have chosen it before, you can use that data instead. It is read and checked first. The two are never put together: what you have now stays in its own folder, and you can go back to it by choosing that folder. If its name has to change, it gets “other data” and the day, because there is no copy of it. A folder with “old data” or “other data” in its name loses these words when you use it again. To get to a folder in `~/Library`, press Command+Shift+G in the window that asks for the folder.
 
