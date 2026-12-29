@@ -118,7 +118,7 @@ macOS does not tell other programs whether something plays, but it tells which p
 - A program that is not known counts as one for code if it calls itself a tool for developers, runs scripts or opens SSH connections.
 - If you go to another program while a text is inserted, the rest of it stays on the clipboard, and Return is not pressed. A text that is typed key by key can lose up to 20 letters to the other program at this moment. The rest on the clipboard begins with them.
 - Pictures of the screen are taken only of what was drawn on, and only with the switch on.
-- Password fields are never read. Text that a password manager marks as a secret on the clipboard is never used.
+- Password fields are never read. While any program hides the keyboard from the others, as for a password, Meetily reads nothing from any field. Then it knows neither the text before the cursor nor the selection. Text that a password manager marks as a secret on the clipboard is never used.
 - Dictated text is not written to the logs.
 - Text on the clipboard is marked as temporary, so clipboard managers skip it, unless the settings say otherwise.
 - The history also keeps what the language model was asked, with the selected or copied text that it got. It can be deleted one by one, several at once or by age, always with the sound and the pictures.

@@ -435,9 +435,8 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
         is_transient,
         presses_return: wants_return && refusal.is_none(),
     };
-    // An editor that tells what the cursor is in would also tell that it is a terminal. A field of one line drops
-    // line breaks, or takes a typed one for the end.
-    let is_flat = is_terminal || place.is_for_code && (settings.types_text || !is_sure) || target.is_single_line;
+    // A field of one line drops line breaks, or takes a typed one for the end.
+    let is_flat = place.is_flat(mode, is_sure && !settings.types_text) || target.is_single_line;
     // A terminal can read files, for example for Claude Code. A line break or a tab would do something there.
     let text = match is_flat {
         true if pictures.is_empty() || settings.types_text && !is_terminal => fit(&text::one_line(&plain)),
@@ -495,6 +494,12 @@ impl Place {
         let has_others_words = mode.system_sound || mode.speakers || prompt::needs_model(mode) && mode.context.any();
         let is_own = !has_others_words && !prompt::needs_model(mode);
         !is_own && (self.is_terminal || self.is_for_code || has_others_words && !self.is_among_people)
+    }
+
+    /// Whether a line break could run something. An editor that tells what the cursor is in would also tell that it is
+    /// a terminal, but a page in a browser that tells nothing can be one too.
+    fn is_flat(&self, mode: &Mode, is_field_known: bool) -> bool {
+        self.is_terminal || (self.is_for_code || self.is_risky(mode)) && !is_field_known
     }
 }
 
@@ -619,6 +624,13 @@ mod tests {
         assert_eq!(risks(&terminal), [false, true, true, true]);
         assert_eq!(risks(&assistant), [false, false, true, true]);
         assert_eq!(risks(&chat), [false, false, false, false]);
+        // A browser that tells neither its page nor its field
+        let browser = Target { app_id: Some("com.google.Chrome".into()), ..Default::default() };
+        let silent = Place { is_terminal: is_terminal(&browser), is_for_code: is_for_code(&browser), is_among_people: is_among_people(&browser) };
+        let flat = |place: &Place, is_known| [&own, &model, &page, &room].map(|mode| place.is_flat(mode, is_known));
+        assert_eq!(flat(&silent, false), [false, false, true, true]);
+        assert_eq!(flat(&silent, true), [false; 4]);
+        assert_eq!((flat(&terminal, true), flat(&chat, false)), ([true; 4], [false; 4]));
     }
 
     #[test]

@@ -41,15 +41,19 @@ struct Target: Encodable {
     let element = AXUIElementCreateApplication(pid)
     let focused = Focus.element(of: element, app)
     target.field = focused?.field ?? .unknown
-    // Any program can have switched this on for all the others, so only if nothing else is known
-    if target.field == .unknown && IsSecureEventInputEnabled() { target.field = .secure }
+    // Somebody hides the keyboard, as for a password. macOS does not tell who: a terminal can do it all the time, and
+    // some programs forget to end it. So a known field still gets the text, but nothing is read from it.
+    let isHidden = IsSecureEventInputEnabled()
+    if target.field == .unknown && isHidden { target.field = .secure }
     guard let focused, target.field != .secure else { return target }
     let role = focused.string(kAXRoleAttribute)
     target.isSingleLine = role == kAXTextFieldRole || role == kAXComboBoxRole
     target.isReadOnly = target.field == .text && !focused.isSettable(kAXValueAttribute)
     target.url = focused.pageAddress ?? element.element(kAXFocusedWindowAttribute)?.string(kAXDocumentAttribute)
-    target.selectedText = focused.string(kAXSelectedTextAttribute).flatMap { $0.isEmpty ? nil : $0 }
-    target.textBefore = focused.textBefore(textLength)
+    if !isHidden {
+      target.selectedText = focused.string(kAXSelectedTextAttribute).flatMap { $0.isEmpty ? nil : $0 }
+      target.textBefore = focused.textBefore(textLength)
+    }
     target.windowTitle = element.element(kAXFocusedWindowAttribute)?.string(kAXTitleAttribute)
     let names = [kAXDescriptionAttribute, kAXTitleAttribute, kAXRoleDescriptionAttribute, kAXIdentifierAttribute, "AXDOMIdentifier"]
     let classes = (focused.value("AXDOMClassList") as? [String] ?? []).joined(separator: " ")
