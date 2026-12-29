@@ -64,6 +64,7 @@ impl Period {
 /// Not opened with SQLite's read-only mode: that fails while the app is closed, because the
 /// database uses a write-ahead log. `query_only` makes SQLite refuse every change instead.
 pub async fn open(data_dir: &Path) -> Result<SqliteConnection> {
+    crate::data_place::check(data_dir)?;
     let file = data_dir.join("meeting_minutes.sqlite");
     if !file.exists() {
         return Err(anyhow!("There are no meetings in Meetily yet."));

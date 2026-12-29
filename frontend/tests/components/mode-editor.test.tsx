@@ -1,7 +1,7 @@
 import React from 'react';
 import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { newMode, type DictationMode } from '../../src/lib/dictation';
+import { newMode, withTuning, type DictationMode } from '../../src/lib/dictation';
 
 const paths = ['../../src/contexts/ConfigContext', '../../src/hooks/useShortcutOwner', '@tauri-apps/api/core'];
 const originals = await Promise.all(paths.map(async (path) => [path, { ...await import(path) }] as const));
@@ -318,6 +318,9 @@ test('the live text says when a company gets the sound at once, and what that co
   for (const change of [{ voice_model: 'deepgram/nova-3', language: 'ru' }, { voice_model: 'elevenLabs/scribe_v3' }]) expect(await shown(change)).not.toContain(dearer);
   selectedLanguage = 'ru';
   expect(await shown({ voice_model: 'deepgram/nova-3' })).not.toContain(dearer);
+  const tuned = (language: string) => withTuning({ ...newMode('message', 'id'), sites: ['example.com'] }, 'example.com', { language });
+  expect(await shown({ ...tuned('auto'), voice_model: 'deepgram/nova-3' })).toContain(dearer);
+  expect(await shown({ ...tuned('de'), voice_model: 'deepgram/nova-3' })).not.toContain(dearer);
   expect(await shown({ voice_model: 'deepgram/nova-3', language: 'auto' })).toContain(dearer);
   selectedLanguage = 'auto';
   for (const voice_model of [null, 'localWhisper/small', 'openai/gpt-transcribe', 'groq/whisper-large-v3']) {
@@ -358,4 +361,111 @@ test('only a model that is ready is offered in the setup', async () => {
 test('own instructions tell which parts they can name', async () => {
   await show(newMode('custom', 'id'));
   for (const part of ['“dictation”', '“application”', '“selected text”', '“copied text”']) expect(text()).toContain(part);
+});
+
+const SLACK = 'com.tinyspeck.slackmacgap';
+const button = (label: RegExp) => view.root.findAll((node) => node.type === 'button' && label.test(String(node.props['aria-label'] ?? node.props.title ?? node.props.children)))[0];
+const press = (label: RegExp) => act(async () => { button(label).props.onClick(); });
+/** The choices of a place, by the end of their IDs */
+const tuning = (id: string) => view.root.findAll((node) => typeof node.props.onValueChange === 'function' && node.findAllByProps({ id: `tuning-${id}` }).length > 0).at(-1)?.props;
+const words = () => view.root.findAllByProps({ id: 'tuning-instructions' }).find(({ type }) => type === 'textarea')?.props;
+
+test('a click on a place shows what can differ there, at first as in the mode', async () => {
+  lists.list_programs = [{ id: SLACK, name: 'Slack' }];
+  const places: Partial<DictationMode> = { apps: [SLACK], sites: ['example.com'], categories: ['messages'] };
+  const shown = () => ['polish', 'tone', 'paste', 'capital'].map((id) => tuning(id)?.value);
+  for (const [preset, expected] of [
+    ['message', ['mode', 'mode', 'mode', 'mode']], ['mail', [undefined, 'mode', 'mode', 'mode']], ['custom', [undefined, undefined, 'mode', 'mode']], ['voice_to_text', [undefined, undefined, 'mode', 'mode']],
+  ] as const) {
+    await show({ ...newMode(preset, 'id'), ...places });
+    expect(text()).not.toContain('Only what you choose here');
+    await press(/for Slack$/);
+    expect([preset, ...shown()]).toEqual([preset, ...expected]);
+    expect([preset, words()?.value, words()?.maxLength]).toEqual(preset === 'voice_to_text' ? [preset, undefined, undefined] : [preset, '', 500]);
+    expect(choice('Language in Slack').value).toBe('mode');
+    expect(choice('Language in Slack').options.slice(0, 2).map(({ label }: { label: string }) => label)).toEqual(['As in the mode', 'Auto-detect']);
+    expect(button(/for Slack$/).props['aria-expanded']).toBe(true);
+    await press(/for All messengers$/);
+    expect(choice('Language in all messengers')).toBeDefined();
+    await press(/for All messengers$/);
+    expect(shown()).toEqual([undefined, undefined, undefined, undefined]);
+    await act(async () => { view.unmount(); });
+  }
+  delete lists.list_programs;
+  await show(newMode('message', 'id'));
+});
+
+test('the next mode has the names of its apps at once', async () => {
+  lists.list_programs = [{ id: SLACK, name: 'Slack' }];
+  await show({ ...newMode('message', 'id'), apps: [SLACK] });
+  await act(async () => { view.unmount(); });
+  // The list of this one never comes
+  lists.list_programs = new Promise(() => {});
+  await show({ ...newMode('note', 'other'), apps: [SLACK] });
+  delete lists.list_programs;
+  expect(button(/for Slack$/)).toBeDefined();
+});
+
+test('a place is tuned value by value, and shows it until all are as in the mode', async () => {
+  const update = await show({ ...newMode('message', 'id'), apps: [SLACK], sites: ['example.com'] });
+  const signs = () => view.root.findAll((node) => node.type === 'span' && node.props.children === 'tuned').length;
+  await press(/for example.com$/);
+  for (const [id, value, expected] of [['tone', 'formal', { tone: 'formal' }], ['polish', 'heavy', { polish: 'heavy' }], ['paste', 'false', { auto_paste: false }], ['capital', 'true', { fit_capital: true }]] as const) {
+    await act(async () => { tuning(id)!.onValueChange(value); });
+    expect(mode.tunings['example.com']).toMatchObject(expected);
+    await update();
+    expect(tuning(id)!.value).toBe(value);
+  }
+  await act(async () => { choice('Language in example.com').onChange('de'); });
+  await update();
+  // The mode itself is as before, and so is the other place
+  expect(mode).toMatchObject({ tone: 'neutral', polish: 'standard', language: null, auto_paste: null, fit_capital: true });
+  expect([signs(), Object.keys(mode.tunings)]).toEqual([1, ['example.com']]);
+  await act(async () => { tuning('tone')!.onValueChange('mode'); });
+  await update();
+  expect(mode.tunings['example.com']).toEqual({ tone: null, polish: 'heavy', language: 'de', auto_paste: false, fit_capital: true, instructions: '' });
+  // With light corrections the words stay, and with them the tone
+  expect(tuning('tone')!.disabled).toBe(false);
+  await act(async () => { tuning('polish')!.onValueChange('light'); });
+  await update();
+  expect(tuning('tone')!.disabled).toBe(true);
+  await press(/^All as in the mode$/);
+  await update();
+  expect([mode.tunings, signs()]).toEqual([{}, 0]);
+  expect(button(/^All as in the mode$/)).toBeUndefined();
+});
+
+test('words for a place are saved there when another one is opened, and go with it', async () => {
+  const update = await show({ ...newMode('message', 'id'), apps: [SLACK], sites: ['example.com'] });
+  await press(/for example.com$/);
+  await act(async () => { words()!.onChange({ target: { value: ' No greeting. ' } }); });
+  await press(new RegExp(`for ${SLACK}$`));
+  await update();
+  expect(mode.tunings).toMatchObject({ 'example.com': { instructions: 'No greeting.' } });
+  expect([Object.keys(mode.tunings), words()!.value]).toEqual([['example.com'], '']);
+  await press(/^Remove example.com$/);
+  expect([mode.apps, mode.sites, mode.tunings]).toEqual([[SLACK], [], {}]);
+  // Also if the field was not left before that
+  await update();
+  await act(async () => { words()!.onChange({ target: { value: 'Short.' } }); });
+  await press(new RegExp(`^Remove ${SLACK}$`));
+  await update();
+  expect([mode.apps, mode.tunings]).toEqual([[], {}]);
+});
+
+test('a place keeps no translation that its voice model cannot do', async () => {
+  const translated = { tone: null, polish: null, language: 'auto-translate', auto_paste: false, fit_capital: null, instructions: '' };
+  const update = await show({ ...newMode('voice_to_text', 'id'), voice_model: 'localWhisper/small', language: 'ru', sites: ['example.com'], tunings: { 'example.com': translated } });
+  await act(async () => { view.root.findByType(Voice).props.onChange('localWhisper/medium'); });
+  await update();
+  expect(mode.tunings['example.com']).toEqual(translated);
+  await act(async () => { view.root.findByType(Voice).props.onChange('localWhisper/large-v3-turbo'); });
+  expect(mode).toMatchObject({ language: 'ru', tunings: { 'example.com': { ...translated, language: null } } });
+});
+
+test('a language cannot be chosen for a place if the voice model takes none', async () => {
+  provider = 'parakeet';
+  await show({ ...newMode('voice_to_text', 'id'), sites: ['example.com'] });
+  await press(/for example.com$/);
+  expect(choice('Language in example.com').disabled).toBe(true);
 });

@@ -1,7 +1,7 @@
 //! A mode as a file, to give it to somebody else.
 //!
-//! It has what the mode makes of the words, and nothing that belongs to this Mac: no shortcut, no programs and sites, no
-//! name below a mail, no models, and nothing about the sound. So a file never decides where somebody's words and voice go.
+//! It has what the mode makes of the words, and nothing that belongs to this Mac: no shortcut, no programs and sites with
+//! their tunings, no name below a mail, no models, and nothing about the sound. So a file never decides where somebody's words and voice go.
 //! Nor does it switch on the text around the cursor. Whatever Meetily would not write itself is refused, and the
 //! interface shows the mode before the user adds it.
 
@@ -221,7 +221,7 @@ pub async fn open_dictation_mode<R: Runtime>(app: AppHandle<R>) -> Result<Option
 #[cfg(test)]
 mod tests {
     use super::super::categories::Category;
-    use super::super::modes::OtherSound;
+    use super::super::modes::{OtherSound, Tuning};
     use super::*;
     use serde_json::{json, Value};
 
@@ -252,6 +252,8 @@ mod tests {
             other_sound: Some(OtherSound::Mute),
             auto_paste: Some(false),
             fit_capital: false,
+            tunings: [("com.apple.mail".to_string(), Tuning { instructions: "No signature.".into(), ..Default::default() })].into(),
+            here: None,
         }
     }
 
@@ -264,7 +266,7 @@ mod tests {
     #[test]
     fn a_file_has_nothing_that_belongs_to_this_mac() {
         let text = write(&mode()).unwrap();
-        for own in ["mine", "Anna", "deepgram", "groq", "com.apple.mail", "example.com", "alt+", "mute", "window", "paid", "live"] {
+        for own in ["mine", "Anna", "deepgram", "groq", "com.apple.mail", "example.com", "alt+", "mute", "window", "paid", "live", "tuning", "signature"] {
             assert!(!text.contains(own), "{own}: {text}");
         }
         let read = read(&text).unwrap();
@@ -290,7 +292,7 @@ mod tests {
     #[test]
     fn a_file_that_meetily_has_not_written_is_refused() {
         assert!(changed(|_| {}).is_ok());
-        for name in ["shortcut", "language_model", "apps", "voice_model", "closing_name", "id", "anything"] {
+        for name in ["shortcut", "language_model", "apps", "tunings", "voice_model", "closing_name", "id", "anything"] {
             assert_eq!(changed(|file| file[name] = json!("x")).unwrap_err(), UNKNOWN, "{name}");
         }
         assert_eq!(changed(|file| file["sees"]["window"] = json!(true)).unwrap_err(), UNKNOWN);

@@ -100,6 +100,13 @@ pub struct Dictation {
     /// Of Meetily, when it has written the text. Older dictations have none.
     #[sqlx(default)]
     pub app_version: Option<String>,
+    /// Where it began, see `Modes::place` and `NOWHERE`. Only for "Process again", so nobody else is told.
+    #[serde(skip)]
+    #[sqlx(default)]
+    pub place: Option<String>,
+    /// The mode was another one at this place than usually
+    #[sqlx(default)]
+    pub tuned: bool,
 }
 
 /// Shorter ones without a voice are not kept
@@ -155,8 +162,8 @@ pub async fn add(db: impl SqliteExecutor<'_>, dictation: &Dictation) -> sqlx::Re
 async fn insert(db: impl SqliteExecutor<'_>, or: &str, dictation: &Dictation) -> sqlx::Result<bool> {
     let query = format!(
         "INSERT OR {or} INTO dictations (id, created_at, raw_text, result, error, mode_name, app_id, app_name,
-         duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, segments, imported, app_version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+         duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, segments, imported, app_version, place, tuned)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
     let done = sqlx::query(&query)
     .bind(&dictation.id)
@@ -177,6 +184,8 @@ async fn insert(db: impl SqliteExecutor<'_>, or: &str, dictation: &Dictation) ->
     .bind(&dictation.segments)
     .bind(dictation.imported)
     .bind(&dictation.app_version)
+    .bind(&dictation.place)
+    .bind(dictation.tuned)
     .execute(db)
     .await?;
     Ok(done.rows_affected() > 0)
@@ -316,10 +325,13 @@ mod tests {
     }
 
     const APP_VERSION: &str = include_str!("../../migrations/20270323000000_add_app_version_to_dictations.sql");
+    const PLACE: &str = include_str!("../../migrations/20270401000000_add_place_to_dictations.sql");
 
     async fn pool() -> SqlitePool {
         let pool = older_pool().await;
-        sqlx::raw_sql(APP_VERSION).execute(&pool).await.unwrap();
+        for migration in [APP_VERSION, PLACE] {
+            sqlx::raw_sql(migration).execute(&pool).await.unwrap();
+        }
         pool
     }
 
@@ -336,16 +348,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn older_dictations_have_no_version() {
+    async fn older_dictations_have_no_version_and_no_place() {
         let pool = older_pool().await;
         sqlx::raw_sql("INSERT INTO dictations (id, created_at, raw_text, mode_name, duration_ms, voice_ms, words) VALUES ('old', '2026-12-01T10:00:00+00:00', 'Yes', 'Note', 900, 90, 1)").execute(&pool).await.unwrap();
         // The command line can come before the first start of the new app
-        assert_eq!(list(&pool, "", 1, 0).await.unwrap()[0].app_version, None);
-        sqlx::raw_sql(APP_VERSION).execute(&pool).await.unwrap();
-        let old = get(&pool, "old").await.unwrap().unwrap();
-        assert_eq!((old.raw_text.as_str(), old.app_version.as_ref()), ("Yes", None));
-        save(&pool, &Dictation { id: "new".into(), app_version: Some("0.5.0".into()), ..old }).await.unwrap();
-        assert_eq!(get(&pool, "new").await.unwrap().unwrap().app_version.as_deref(), Some("0.5.0"));
+        let old = list(&pool, "", 1, 0).await.unwrap().remove(0);
+        for migration in [APP_VERSION, PLACE] {
+            sqlx::raw_sql(migration).execute(&pool).await.unwrap();
+        }
+        assert_eq!(get(&pool, "old").await.unwrap().unwrap(), old);
+        assert_eq!((old.raw_text.as_str(), &old.app_version, &old.place, old.tuned), ("Yes", &None, &None, false));
+        let new = Dictation { id: "new".into(), app_version: Some("0.5.0".into()), place: Some("mail.example.com".into()), tuned: true, ..old };
+        save(&pool, &new).await.unwrap();
+        assert_eq!(get(&pool, "new").await.unwrap().unwrap(), new);
+        // The place is only for writing it again
+        let told = serde_json::to_string(&new).unwrap();
+        assert!(told.contains("\"tuned\":true") && !told.contains("mail.example.com"), "{told}");
     }
 
     #[tokio::test]
@@ -429,6 +447,8 @@ mod tests {
             segments: None,
             imported: false,
             app_version: Some("0.5.0".into()),
+            place: None,
+            tuned: false,
         };
         assert_eq!(stats(&pool).await.unwrap(), Stats { words: 0, duration_ms: 0 });
         save(&pool, &dictation("old", 1)).await.unwrap();
@@ -459,11 +479,13 @@ mod tests {
         for id in ["long", "longer", "failed"] {
             assert!(delete(&pool, id).await.unwrap());
         }
-        let pending = Dictation { error: Some(PENDING.into()), ..dictation("pending", 4) };
+        let pending = Dictation { error: Some(PENDING.into()), place: Some("example.com".into()), ..dictation("pending", 4) };
         assert!(!update(&pool, &pending).await.unwrap());
         save(&pool, &pending).await.unwrap();
         end_pending(&pool).await.unwrap();
-        assert!(get(&pool, "pending").await.unwrap().unwrap().error.unwrap().contains("closed"));
+        let ended = get(&pool, "pending").await.unwrap().unwrap();
+        // The user is told to process it again, and that needs the place
+        assert!(ended.error.unwrap().contains("closed") && ended.place == pending.place);
         assert!(update(&pool, &dictation("pending", 4)).await.unwrap());
         assert!(delete(&pool, "pending").await.unwrap());
         let russian = Dictation { raw_text: "Добрый День".into(), ..dictation("russian", 3) };

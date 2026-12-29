@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 /// First argument that starts the hook instead of the app.
 pub const HOOK_FLAG: &str = "--agent-hook";
 
-/// The programs that can be answered
+/// The programs that can be answered, and one that only tells something
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Agent {
@@ -34,10 +34,12 @@ pub enum Agent {
     #[serde(rename = "opencode")]
     OpenCode,
     Pi,
+    #[serde(rename = "deepseek")]
+    DeepSeek,
 }
 
 impl Agent {
-    pub const ALL: [Self; 6] = [Self::ClaudeCode, Self::Codex, Self::Cursor, Self::Grok, Self::OpenCode, Self::Pi];
+    pub const ALL: [Self; 7] = [Self::ClaudeCode, Self::Codex, Self::Cursor, Self::Grok, Self::OpenCode, Self::Pi, Self::DeepSeek];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -47,6 +49,7 @@ impl Agent {
             Self::Grok => "Grok",
             Self::OpenCode => "OpenCode",
             Self::Pi => "Pi",
+            Self::DeepSeek => "DeepSeek Harness",
         }
     }
 
@@ -59,6 +62,7 @@ impl Agent {
             Self::Grok => "grok",
             Self::OpenCode => "opencode",
             Self::Pi => "pi",
+            Self::DeepSeek => "deepseek",
         }
     }
 

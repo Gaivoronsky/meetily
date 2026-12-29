@@ -83,6 +83,35 @@ The built-in language model runs in the helper process `llama-helper`. The app e
 
 Model directories and acceleration behavior depend on application configuration and the compiled backend. Use the current initialization and loading code as the source of truth rather than hardcoding storage paths or assuming runtime GPU fallback. See the [build instructions](BUILDING.md) and [GPU acceleration guide](GPU_ACCELERATION.md) for platform setup.
 
+## Folder of the Data
+
+Most of what Meetily keeps is in `app_data_dir()`; [MEETINGS.md](MEETINGS.md#what-does-not-move) has what is not. On macOS the user can [move it](MEETINGS.md#folder-with-all-data). The usual folder is a symbolic link to the new one then, and nothing else in the code knows about it. A setting with the path would have to be read at every place that asks for the folder, and by the hooks of the agents and the server for Claude, whose command lines name the usual one. SQLite follows the link before it names its journal, so all programs share one, and files that are replaced as a whole are replaced in the folder, not the link itself.
+
+The change happens in [data_place/](../frontend/src-tauri/src/data_place/), at the beginning of `run` in [lib.rs](../frontend/src-tauri/src/lib.rs), before the log, the settings or the database are opened. There is no window yet, so macOS shows the questions, see [question.rs](../frontend/src-tauri/src/data_place/question.rs). Beside the usual folder are:
+
+| File | Use |
+| --- | --- |
+| `com.meetily.ai.place.json` | What the user wants, and what became of it. See [note.rs](../frontend/src-tauri/src/data_place/note.rs) |
+| `com.meetily.ai.lock` | The app has a shared lock on it as long as it runs. Who moves the data has it alone |
+| `com.meetily.ai.new` | The new folder or link, only during a change |
+| `com.meetily.ai (old data, <day>)` | The data from before a move. Only the user deletes it |
+| `com.meetily.ai (other data, <day>)` | The data from before the user has chosen other data. There is no copy of it |
+
+The link alone says where the data is. So a change has one step that counts, and it can be interrupted at any time:
+
+1. The note says `started`, with all names that are needed to go on.
+2. The database is locked against everybody, with the locks of SQLite itself, after its journal was written back. If somebody has it open, the change fails.
+3. The files are copied, as clones on the same disk. The copy has the file `NOT FINISHED.txt` from its beginning.
+4. The copy is checked: the names and sizes of all files, `PRAGMA integrity_check`, and the number of rows in every table. It is written to the disk with `F_FULLFSYNC`. Then the old folder must be as it was at the beginning, and `NOT FINISHED.txt` goes.
+5. **The link changes**, in one step: `renamex_np` with `RENAME_SWAP` exchanges it with the folder, or `rename` replaces the link from before.
+6. The old folder gets its new name, if it has not got it with the step before, and the note says `done`.
+
+If the user chooses data that is there already, nothing is copied. A folder with “old data” or “other data” in its name gets another one just before step 5, because the user is told to delete old data. If the change fails, it gets its name back.
+
+If the note still says `started` at the next start, `conclude` in [moving.rs](../frontend/src-tauri/src/data_place/moving.rs) looks at the link. If it leads to the new place, step 6 is done again. Otherwise nothing has changed, and what was copied is deleted. After a change Meetily looks for the folder again, so a disk that goes in the middle of it brings the question of the start too. The same question comes if the database has migrations that this version does not know: sqlx refuses it, and the app would end. Only a folder that is empty or has `NOT FINISHED.txt` is ever deleted. A copy that was complete, but is not used, stays, and the user learns where it is.
+
+The other programs of Meetily call `data_place::check` before they read, so that they do not say that there are no meetings when a disk is missing. [tests.rs](../frontend/src-tauri/src/data_place/tests.rs) stops each kind of change after each step. All places are parameters there, and no test uses the real folder.
+
 ## Settings Files
 
 Most settings are small JSON files in the data folder. Those that Rust writes itself go to a temporary file first, so a crash leaves the old one whole. `tauri-plugin-store` writes its files directly.

@@ -2,7 +2,8 @@
 //! Claude Code: <https://code.claude.com/docs/en/hooks>. Codex has nearly the same, see `codex-rs/hooks/src/schema.rs`
 //! in <https://github.com/openai/codex>, and so has Grok: <https://docs.grok.com/build/features/hooks>.
 //! Cursor only tells that it has finished, and takes the next message: <https://docs.grok.com/build/agents-window/hooks>.
-//! The plugins for OpenCode and Pi are part of Meetily. They speak as Claude Code does, and get shorter answers.
+//! The plugins for OpenCode, Pi and DeepSeek Harness are part of Meetily. They speak as Claude Code does, and get shorter
+//! answers. The last one gets none.
 
 use serde::{Deserialize, Serialize};
 use super::Agent;
@@ -18,7 +19,7 @@ const MOST_RULES: usize = 12;
 /// Claude Code cuts a longer context
 const LONGEST_CONTEXT: usize = 9_500;
 
-/// How Claude Code, Codex, Grok and OpenCode call the tool that asks the user
+/// How Claude Code, Codex, Grok and OpenCode call the tool that asks the user. DeepSeek Harness has the same name as Grok.
 const QUESTION_TOOLS: [&str; 4] = ["AskUserQuestion", "request_user_input", "ask_user_question", "question"];
 
 /// The input of a hook. Everything else in it is not needed.
@@ -59,6 +60,8 @@ pub struct Input {
     pub reason: Value,
     pub notification_type: Value,
     pub message: Value,
+    /// DeepSeek Harness: `true` if the session is a page in the browser
+    pub page: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -113,12 +116,21 @@ pub struct Request {
     /// Which message of the user this is about. Only Cursor needs it, and it is empty for the others.
     #[serde(default)]
     pub turn: String,
+    /// The session is a page in the browser, so none of the `ancestors` has its window.
+    #[serde(default)]
+    pub page: bool,
 }
 
 impl Request {
     /// The others only tell something.
     pub fn takes_answer(&self) -> bool {
-        !matches!(self.matter, Matter::Failed { .. } | Matter::Waits { .. } | Matter::Message { .. })
+        self.agent != Agent::DeepSeek && !matches!(self.matter, Matter::Failed { .. } | Matter::Waits { .. } | Matter::Message { .. })
+    }
+
+    /// Whether the hook stays as long as the card. The plugin for DeepSeek Harness gets no answer, but it stops its hook
+    /// when the session goes on.
+    pub fn stays(&self) -> bool {
+        self.takes_answer() || self.agent == Agent::DeepSeek
     }
 }
 
@@ -183,7 +195,7 @@ impl Input {
             ("afterAgentResponse", _) => {
                 self.text.as_str().filter(|text| !text.trim().is_empty()).map(|text| Matter::Message { text: text.into() })
             }
-            // Grok shows a permission, and Pi the question of one of its extensions
+            // Grok shows a permission, Pi the question of one of its extensions, and DeepSeek Harness what it knows
             ("Notification", _) => match self.notification_type.as_str() {
                 Some("permission_prompt") => Some(Matter::Waits { text: "It needs your permission to use a tool.".into() }),
                 Some("ui_prompt") => Some(Matter::Waits { text: self.message.as_str().unwrap_or_default().into() }),
@@ -208,8 +220,9 @@ impl Input {
             }
             ("PreToolUse", Some(tool)) if QUESTION_TOOLS.contains(&tool.as_str()) => {
                 let questions: Vec<Question> = serde_json::from_value(self.tool_input["questions"].clone()).unwrap_or_default();
-                // Grok could get an answer only as the reason of a refusal, and cuts that after 256 letters
-                if agent == Agent::Grok {
+                // Grok could get an answer only as the reason of a refusal, and cuts that after 256 letters. DeepSeek Harness
+                // gets none.
+                if matches!(agent, Agent::Grok | Agent::DeepSeek) {
                     return Some(Matter::Waits { text: questions.iter().map(as_list).collect::<Vec<_>>().join("\n\n") });
                 }
                 (!questions.is_empty()).then_some(Matter::Questions { questions, input: self.tool_input })
@@ -385,6 +398,9 @@ fn refusal(text: &str) -> String {
 
 /// What the hook prints. `None`: nothing, and the agent goes on as if there was no hook.
 pub fn output(agent: Agent, matter: &Matter, decision: Decision) -> Option<Value> {
+    if agent == Agent::DeepSeek {
+        return None;
+    }
     if matches!(agent, Agent::OpenCode | Agent::Pi) {
         return output_for_plugin(matter, decision);
     }
@@ -716,6 +732,36 @@ mod tests {
     }
 
     #[test]
+    fn deepseek_harness_only_tells() {
+        let tell = |more: Value| {
+            let mut input = json!({ "session_id": "s", "cwd": "/w", "page": true });
+            input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let input = Input::read(&input.to_string()).unwrap();
+            assert!(input.page == true);
+            input.matter(Agent::DeepSeek).unwrap()
+        };
+        let request = |agent, matter: &Matter| Request { agent, cwd: "/w".into(), ancestors: vec![1], matter: matter.clone(), session: "s".into(), project: "/w".into(), turn: String::new(), page: true };
+        let finished = tell(json!({ "hook_event_name": "Stop", "last_assistant_message": "Done." }));
+        assert_eq!(finished, Matter::Finished { text: "Done.".into() });
+        let failed = tell(json!({ "hook_event_name": "StopFailure", "error_details": "Overloaded" }));
+        assert_eq!(failed, Matter::Failed { text: "Overloaded".into() });
+        let permission = tell(json!({ "hook_event_name": "Notification", "notification_type": "ui_prompt", "message": "It needs your permission to use bash." }));
+        assert_eq!(permission, Matter::Waits { text: "It needs your permission to use bash.".into() });
+        let questions = json!({ "questions": [{ "id": "q", "question": "Which color?", "options": [{ "label": "Blue" }, { "label": "Red" }] }] });
+        let question = tell(json!({ "hook_event_name": "PreToolUse", "tool_name": "ask_user_question", "tool_input": questions }));
+        assert_eq!(question, Matter::Waits { text: "Which color?\n- Blue\n- Red".into() });
+        for matter in [&finished, &failed, &permission, &question] {
+            // Nothing goes back, but the hook stays until the session goes on
+            let request = request(Agent::DeepSeek, matter);
+            assert!(!request.takes_answer() && request.stays());
+            for decision in [Decision::Text("Go on".into()), Decision::Allow, Decision::Answers(vec!["Blue".into()])] {
+                assert_eq!(output(Agent::DeepSeek, matter, decision), None);
+            }
+        }
+        assert!(request(Agent::Pi, &finished).takes_answer() && !request(Agent::Pi, &failed).stays());
+    }
+
+    #[test]
     fn hooks_of_one_agent_are_silent_in_another() {
         let stop = json!({ "hook_event_name": "Stop", "session_id": "s", "last_assistant_message": "Done." });
         let with = |name: &str, value: &str| {
@@ -726,7 +772,7 @@ mod tests {
         assert!(matter(stop.clone()).is_some());
         // What another agent means by these names does no harm
         let mut other = stop.clone();
-        other.as_object_mut().unwrap().extend(json!({ "reason": { "a": 1 }, "message": [], "text": 1, "notification_type": null }).as_object().unwrap().clone());
+        other.as_object_mut().unwrap().extend(json!({ "reason": { "a": 1 }, "message": [], "text": 1, "notification_type": null, "page": "a" }).as_object().unwrap().clone());
         assert!(matter(other).is_some());
         // Cursor reads the settings of Claude Code, and Grok those of both
         assert_eq!(matter(with("cursor_version", "3.1.0")), None);

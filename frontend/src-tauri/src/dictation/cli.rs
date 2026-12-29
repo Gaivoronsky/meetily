@@ -232,6 +232,8 @@ pub mod tests {
             segments: None,
             imported: false,
             app_version: None,
+            place: None,
+            tuned: false,
         };
         let changed = Dictation {
             app_version: Some("0.5.0".into()),

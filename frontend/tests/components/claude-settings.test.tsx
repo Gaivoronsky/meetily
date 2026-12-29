@@ -143,14 +143,16 @@ test('hooks that are new can be added', async () => {
 
 test('every agent that is there says what it can do and what an older version lacks', async () => {
   const agent = (id: string, more = {}) => ({ id, name: `Agent ${id}`, found: true, connected: true, outdated: false, file: `~/.${id}`, problem: null, ...more });
-  agents = [claudeCode, agent('codex', { outdated: true }), agent('cursor', { outdated: true }), agent('grok', { outdated: true }), agent('opencode', { outdated: true }), agent('pi', { found: false, connected: false })];
+  agents = [claudeCode, agent('codex', { outdated: true }), agent('cursor', { outdated: true }), agent('grok', { outdated: true }), agent('opencode', { outdated: true }), agent('pi', { found: false, connected: false }), agent('deepseek', { outdated: true })];
   await showAgents();
-  for (const id of ['codex', 'cursor', 'grok', 'opencode']) expect(view.root.findByProps({ id: `agent-${id}`, role: 'switch' }).props['aria-checked']).toBe(true);
+  for (const id of ['codex', 'cursor', 'grok', 'opencode', 'deepseek']) expect(view.root.findByProps({ id: `agent-${id}`, role: 'switch' }).props['aria-checked']).toBe(true);
   expect(view.root.findAllByProps({ id: 'agent-pi' })).toHaveLength(0);
   expect(text()).toContain('the card only says so');
   expect(text()).toContain('you cannot answer its questions here');
   expect(text()).toContain('does not show its last message');
   expect(text()).toContain('a permission can only be given once here');
+  expect(text()).toContain('you answer in its own page. It is a preview');
+  expect(text()).toContain('Start DeepSeek Harness again after that');
   expect(text()).toContain('They are from another version of Meetily.');
 });
 
@@ -169,7 +171,8 @@ const dictation = { overview: { supported: true, modes: { modes: [] }, settings:
 const showAnswer = () => act(async () => { view = create(<DictationContext.Provider value={dictation}><AnswerShortcut /></DictationContext.Provider>); });
 
 test('the keys for an answer are offered only with a connected agent', async () => {
-  agents = [{ ...claudeCode, connected: false }];
+  // This one takes no answer
+  agents = [{ ...claudeCode, connected: false }, { ...claudeCode, id: 'deepseek' }];
   await showAnswer();
   expect(view.toJSON()).toBeNull();
   agents = [claudeCode];

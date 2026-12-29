@@ -1,7 +1,7 @@
 import React from 'react';
 import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { newMode } from '../../src/lib/dictation';
+import { newMode, withTuning } from '../../src/lib/dictation';
 
 const paths = [
   '@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/contexts/ConfigContext', '../../src/contexts/SettingsContext',
@@ -163,6 +163,11 @@ test('Shift can send only where a text is inserted', async () => {
   expect(JSON.stringify(view.toJSON())).toContain('Needs “Insert where the cursor is”');
   await act(async () => { view.unmount(); });
   stored.modes.modes.push({ ...newMode('mail', 'b'), auto_paste: true });
+  await show(<TextInputSettings />);
+  expect(shift().disabled).toBe(false);
+  await act(async () => { view.unmount(); });
+  // At one place of a mode
+  stored.modes.modes[1] = withTuning({ ...newMode('mail', 'b'), sites: ['example.com'] }, 'example.com', { auto_paste: true });
   await show(<TextInputSettings />);
   expect(shift().disabled).toBe(false);
 });

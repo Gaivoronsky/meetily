@@ -42,8 +42,12 @@ impl Quitting {
         Self { saving_since: None, is_asking: false, is_wanted: false }
     }
 
+    fn is_saving(&self, now: Instant) -> bool {
+        self.saving_since.is_some_and(|since| now - since < SAVING_LIMIT)
+    }
+
     fn request(&mut self, now: Instant, recording: Recording) -> Answer {
-        let is_saving = self.saving_since.is_some_and(|since| now - since < SAVING_LIMIT);
+        let is_saving = self.is_saving(now);
         match recording {
             Recording::Running if self.is_asking => Answer::Wait,
             Recording::Running => {
@@ -86,6 +90,11 @@ pub fn may_quit<R: Runtime>(app: &AppHandle<R>) -> bool {
         }
     }
     false
+}
+
+/// Whether nothing is being recorded or saved. The new Meetily of a restart waits only for a moment.
+pub fn is_free() -> bool {
+    recording_commands::recording() == Recording::None && !quitting().is_saving(Instant::now())
 }
 
 /// Not on the thread that has asked: it is the main thread, and macOS waits for it.

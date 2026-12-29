@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export interface AgentStatus {
-  id: 'claude-code' | 'codex' | 'cursor' | 'grok' | 'opencode' | 'pi';
+  id: 'claude-code' | 'codex' | 'cursor' | 'grok' | 'opencode' | 'pi' | 'deepseek';
   name: string;
   /** It is on this computer */
   found: boolean;

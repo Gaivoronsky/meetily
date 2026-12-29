@@ -31,6 +31,7 @@ fn ask(data_dir: &Path, agent: Agent) -> Option<String> {
     let tells_both = matches!(agent, Agent::ClaudeCode | Agent::Grok);
     let own = std::env::var("CLAUDE_PROJECT_DIR").ok().filter(|project| tells_both && !project.is_empty());
     let project = own.unwrap_or_else(|| cwd.clone());
+    let page = input.page == true;
     let matter = input.matter(agent)?;
     // Before the list of processes, which takes longer: usually the app is not open
     let mut app = UnixStream::connect(super::socket_path(data_dir)).ok()?;
@@ -42,10 +43,10 @@ fn ask(data_dir: &Path, agent: Agent) -> Option<String> {
     if ancestors.iter().any(|(_, command)| is_unattended(command)) {
         return None;
     }
-    let request = Request { agent, cwd, ancestors: ancestors.into_iter().map(|(pid, _)| pid).collect(), matter, session, project, turn };
+    let request = Request { agent, cwd, ancestors: ancestors.into_iter().map(|(pid, _)| pid).collect(), matter, session, project, turn, page };
     writeln!(app, "{}", serde_json::to_string(&request).ok()?).ok()?;
     // The agent takes no answer to an error, for example, so it must not wait for one
-    if !request.takes_answer() {
+    if !request.stays() {
         return None;
     }
     app.set_read_timeout(Some(PATIENCE)).ok()?;
@@ -114,7 +115,7 @@ fn ancestors(processes: &[Process], pid: i32) -> Vec<(i32, String)> {
     found
 }
 
-/// `claude -p` or `codex exec`, whatever else stands there. The plugins of OpenCode and Pi know it themselves.
+/// `claude -p` or `codex exec`, whatever else stands there. The plugins know it themselves.
 fn is_unattended(command: &str) -> bool {
     let mut words = command.split_whitespace();
     match words.next().and_then(|program| program.rsplit('/').next()) {

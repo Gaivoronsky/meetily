@@ -731,7 +731,9 @@ impl Controller {
     async fn choose(&mut self, id: &str) {
         // A click in the list ends the choice with the keys
         self.close_list();
-        let Some(mode) = self.modes.modes.iter().find(|mode| mode.id == id).cloned() else { return };
+        let Some(mode) = self.modes.modes.iter().find(|mode| mode.id == id) else { return };
+        // The dictation stays where it began
+        let mode = self.dictation.as_ref().map_or_else(|| mode.clone(), |running| at(mode, &running.target, running.reply_to.is_some()));
         self.modes.active = mode.id.clone();
         if let Err(e) = Modes::activate(&self.data_dir, id) {
             log::error!("The mode is not remembered: {}", e);
@@ -793,7 +795,9 @@ impl Controller {
                 None => target,
             };
             let chosen = mode.and_then(|id| self.modes.modes.iter().find(|mode| mode.id == id));
-            let mode = chosen.unwrap_or_else(|| self.modes.choose(target.app_id.as_deref(), target.url.as_deref())).clone();
+            let mode = chosen.unwrap_or_else(|| self.modes.choose(target.app_id.as_deref(), target.url.as_deref()));
+            // From here on there is only this one mode, also after the stop
+            let mode = at(mode, &target, reply_to.is_some());
             // Not only after the microphone is open, so that less music is recorded
             let other_sound = self.other_sound(&mode);
             let can_be_early = is_sure && !(mode.system_sound && reply_to.is_none()) && leaves_start_sound(other_sound, &self.settings);
@@ -1003,7 +1007,7 @@ impl Controller {
             Ok(recorded) => {
                 PROCESSING.fetch_add(1, Ordering::Relaxed);
                 // Saved at once, also while an earlier dictation is still being written
-                let saved = tauri::async_runtime::spawn(process::keep(self.app.clone(), recorded, system, copies, mode.name.clone(), target.clone(), shown));
+                let saved = tauri::async_runtime::spawn(process::keep(self.app.clone(), recorded, system, copies, mode.name.clone(), target.clone(), reply_to.is_some(), shown));
                 let _ = self.jobs.send(Job { saved, mode, target, copied_text, settings: self.settings.clone(), sends, reply_to, shots, ahead, stream, if_silent });
             }
             Err(e) => {
@@ -1264,6 +1268,11 @@ fn line_for(key: &str, current: usize, count: usize) -> Option<usize> {
     }
 }
 
+/// A mode with what is tuned where the dictation began. An answer goes to an agent, not to the program of its session.
+fn at(mode: &Mode, target: &Target, is_answer: bool) -> Mode {
+    if is_answer { mode.clone() } else { mode.at(target.app_id.as_deref(), target.url.as_deref()) }
+}
+
 /// Where a dictation began, if its mode looks at it. An agent has its name there.
 fn place(mode: &Mode, target: &Target, is_answer: bool) -> Option<String> {
     if !is_answer && !(prompt::needs_model(mode) && mode.context.application) {
@@ -1308,7 +1317,7 @@ fn captured(mode: &Mode, target: &Target, copied_text: Option<&str>, is_answer: 
 
 #[cfg(test)]
 mod tests {
-    use super::super::modes::{ContextChoice, Preset};
+    use super::super::modes::{ContextChoice, Preset, Tuning};
     use super::super::settings::Effects;
     use super::*;
 
@@ -1401,6 +1410,24 @@ mod tests {
         assert_eq!(refusal(MicrophoneAccess::Allowed), None);
         let (title, message) = refusal(MicrophoneAccess::Refused).unwrap();
         assert!(title.contains("may not use the microphone") && message.contains("Privacy & Security, Microphone"));
+    }
+
+    #[test]
+    fn a_mode_is_tuned_where_the_dictation_began_but_not_for_an_answer() {
+        let app = "com.apple.Terminal";
+        let tuned = |id: &str, language: &str| Mode {
+            id: id.into(), language: Some("de".into()), apps: vec![app.into()],
+            tunings: [(app.to_string(), Tuning { language: Some(language.into()), ..Default::default() })].into(), ..Default::default()
+        };
+        let target = Target { app_id: Some(app.into()), ..Default::default() };
+        let (one, other) = (tuned("one", "en"), tuned("other", "en"));
+        assert_eq!(at(&one, &target, false).language.as_deref(), Some("en"));
+        assert_eq!(at(&one, &target, true), one);
+        assert_eq!(at(&one, &Target::default(), false), one);
+        // What was written until a change of the mode stays only if the language is the same there
+        assert!(ahead::is_same_voice(&at(&one, &target, false), &at(&other, &target, false)));
+        assert!(!ahead::is_same_voice(&at(&one, &target, false), &at(&tuned("other", "ru"), &target, false)));
+        assert!(!ahead::is_same_voice(&at(&one, &target, false), &other));
     }
 
     #[test]

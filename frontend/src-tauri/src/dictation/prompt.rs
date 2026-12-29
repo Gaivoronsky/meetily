@@ -25,6 +25,11 @@ For this text the user has written own instructions. They come before everything
 the language, the form and the length, and whether the dictation is written down, changed or answered. Carry them out \
 on the dictation:";
 
+/// Before what the user has added for one place, see `Tuning`. It stands last for the same reason.
+const HERE: &str = "\
+For the program or page where this text goes, the user has added something to the task. It comes before what usually \
+holds, also about the language, the form and the length. Everything that it does not mention stays as it is:";
+
 /// What was on the screen. Only the parts that the mode asks for are filled.
 #[derive(Debug, Default)]
 pub struct Context {
@@ -126,14 +131,21 @@ pub fn needs_model(mode: &Mode) -> bool {
     mode.preset != Preset::VoiceToText && !mode.speakers
 }
 
+/// What the user has added for the place where the text goes
+fn added(mode: &Mode) -> &str {
+    mode.here.as_ref().map_or("", |here| here.instructions.trim())
+}
+
 /// The instructions and the message. `mark` is a new number for every request, so that a text on the screen cannot
 /// pretend that it has ended.
 pub fn build(mode: &Mode, text: &str, context: &Context, spellings: &[&str], mark: &str) -> (String, String) {
-    let (task, habits) = (task(mode), habits(mode));
-    let instructions = match mode.preset {
-        Preset::Custom if !task.is_empty() => format!("{RULES}\n\nUsually this holds:\n{habits}\n\n{OWN}\n\n{task}"),
-        _ => format!("{RULES}\n{habits}\n\n{task}"),
-    };
+    let (task, habits, added) = (task(mode), habits(mode), added(mode));
+    let is_own = mode.preset == Preset::Custom && !task.is_empty();
+    // The rules stand apart from what own words can change
+    let usually = if is_own || !added.is_empty() { "\n\nUsually this holds:" } else { "" };
+    let task = if is_own { format!("{OWN}\n\n{task}") } else { task };
+    let added = if added.is_empty() { String::new() } else { format!("\n\n{HERE}\n\n{added}") };
+    let instructions = format!("{RULES}{usually}\n{habits}\n\n{task}{added}");
     let name = greets(mode).then(|| mode.closing_name.clone());
     let spellings = (!spellings.is_empty()).then(|| spellings.join("\n"));
     let mut message = String::new();
@@ -158,22 +170,23 @@ pub fn finished(mode: &Mode, answer: &str, said: &str, context: &Context, spelli
     /// "Code" in the languages that are dictated most: then a fence around the whole can be wanted
     const CODE: [&str; 5] = ["```", "code", "код", "códig", "codic"];
     let own = if mode.preset == Preset::Custom { mode.instructions.as_str() } else { "" };
+    let (added, wishes) = (added(mode), format!("{own}\n{}", added(mode)));
     let given = [Some(said), context.selected_text.as_deref(), context.copied_text.as_deref()];
     let given = given.into_iter().flatten().collect::<Vec<_>>().join("\n");
     let mut answer = text::printable(answer);
-    if !contains_reasoning_marker(&given) && !contains_reasoning_marker(own) {
+    if !contains_reasoning_marker(&given) && !contains_reasoning_marker(&wishes) {
         answer = without_reasoning(&answer).trim().to_string();
         if contains_reasoning_marker(&answer) {
             return Err("The language model has mixed its thoughts with the text.".into());
         }
-        let wants_fence = [given.to_lowercase(), own.to_lowercase()].iter().any(|text| CODE.iter().any(|word| text.contains(word)));
+        let wants_fence = [given.to_lowercase(), wishes.to_lowercase()].iter().any(|text| CODE.iter().any(|word| text.contains(word)));
         if !wants_fence {
             answer = clean_llm_markdown_detailed(&answer).markdown;
         }
     }
-    let mut answer = text::without_wrapping(&answer, &given, own);
+    let mut answer = text::without_wrapping(&answer, &given, &wishes);
     if own.is_empty() {
-        let given = format!("{given}\n{}", context.application.as_deref().unwrap_or_default()).to_lowercase();
+        let given = format!("{given}\n{added}\n{}", context.application.as_deref().unwrap_or_default()).to_lowercase();
         for spelling in spellings.iter().filter(|spelling| !given.contains(&spelling.to_lowercase())) {
             answer = text::without_added(&answer, said, spelling);
         }
@@ -206,6 +219,7 @@ fn shorten(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::modes::Tuning;
     use super::*;
 
     #[test]
@@ -234,6 +248,40 @@ mod tests {
         assert!(own.ends_with("Translate into English and answer."));
         // Without instructions it is as in the other modes
         assert!(!instructions(Mode { preset: Preset::Custom, ..Default::default() }).contains("own instructions"));
+    }
+
+    fn at_a_place(mode: Mode, addition: &str) -> Mode {
+        Mode { here: Some(Tuning { instructions: addition.into(), ..Default::default() }), ..mode }
+    }
+
+    #[test]
+    fn an_addition_for_a_place_comes_last_and_below_the_rules() {
+        let own = Mode { preset: Preset::Custom, instructions: "Translate into English.".into(), ..Default::default() };
+        for mode in [Mode { preset: Preset::Message, ..Default::default() }, Mode { preset: Preset::Super, ..Default::default() }, own] {
+            let usual = instructions(mode.clone());
+            let here = instructions(at_a_place(mode.clone(), " No greeting. "));
+            let places = [
+                "Answer only with the finished text", "Usually this holds:", "Drop filler words", &task(&mode), "has added something to the task", "No greeting.",
+            ]
+            .map(|text| here.find(text).unwrap_or_else(|| panic!("{text} is missing: {here}")));
+            assert!(places.is_sorted() && here.ends_with("stays as it is:\n\nNo greeting."), "{here}");
+            // Without one everything is as before
+            assert!(!usual.contains("has added") && usual == instructions(at_a_place(mode, " \n")), "{usual}");
+        }
+        assert_eq!(instructions(Mode { preset: Preset::Note, ..Default::default() }).matches("Usually this holds:").count(), 0);
+    }
+
+    #[test]
+    fn what_an_addition_asks_for_belongs_to_the_text() {
+        let message = Mode { preset: Preset::Message, ..Default::default() };
+        let finished = |mode: &Mode, answer: &str| super::finished(mode, answer, "please send us the contract", &Context::default(), &["BUDGET", "Priya"]).unwrap();
+        let code = "```\nls\n```";
+        assert_eq!((finished(&message, code), finished(&at_a_place(message.clone(), "Write it as a block of code."), code)), ("ls".into(), code.into()));
+        // The other words of the vocabulary are still not added
+        let answer = "Please send us the BUDGET contract, Priya and Tom.";
+        let named = at_a_place(message, "The last line is: Priya and Tom");
+        assert_eq!(finished(&named, answer), "Please send us the contract, Priya and Tom.");
+        assert_eq!(finished(&named, "Please send us the Priya contract."), "Please send us the Priya contract.");
     }
 
     #[test]

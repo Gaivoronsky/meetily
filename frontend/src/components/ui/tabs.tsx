@@ -20,7 +20,8 @@ function Chosen() {
       setPlace((last) => ({ left: tab?.offsetLeft ?? 0, width: tab?.offsetWidth ?? 0, slides: last.width > 0 }))
     }
     const choices = new MutationObserver(look)
-    choices.observe(list, { subtree: true, attributeFilter: ["data-state"] })
+    // Another choice, or a tab that comes, goes, moves or gets another name
+    choices.observe(list, { subtree: true, childList: true, characterData: true, attributeFilter: ["data-state"] })
     const sizes = new ResizeObserver(look)
     sizes.observe(list)
     look()

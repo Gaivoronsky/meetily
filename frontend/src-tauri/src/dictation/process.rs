@@ -4,7 +4,7 @@ use super::ahead::{self, Ahead};
 use super::history::{self, audio_path, Dictation};
 use super::live::Shown;
 use super::macos::{self, Ending, Field, Pasted, Target};
-use super::modes::{Mode, SUMMARY_MODEL};
+use super::modes::{Mode, Modes, NOWHERE, SUMMARY_MODEL};
 use super::pictures::{self, Part, Shot};
 use super::progress::Progress;
 use super::prompt::{self, Context};
@@ -101,6 +101,7 @@ async fn not_written(app: &AppHandle, mode: &Mode, reason: String) -> Result<Out
 
 /// Puts the sound into the history before anything else, so that nothing that was said is lost. Then the `copies`
 /// on the disk can go, and what the pages have `shown` instead.
+#[allow(clippy::too_many_arguments)]
 pub async fn keep(
     app: AppHandle,
     recorded: Recorded,
@@ -108,9 +109,12 @@ pub async fn keep(
     copies: Copies,
     mode_name: String,
     target: Target,
+    is_answer: bool,
     shown: Shown,
 ) -> Result<Kept, String> {
-    let kept = remember(app, move || sound(recorded, system), mode_name, target.app_id, target.app_name).await;
+    // Not only with the text: if Meetily is closed before that, the user is told to process it again
+    let place = app.path().app_data_dir().ok().and_then(|data_dir| began_at(&data_dir, &target, is_answer));
+    let kept = remember(app, move || sound(recorded, system), mode_name, target.app_id, target.app_name, place).await;
     drop(shown);
     if !kept.as_ref().is_ok_and(|kept| kept.is_safe) {
         // They come into the history after the next start
@@ -142,7 +146,7 @@ pub async fn recover(app: &AppHandle, data_dir: &Path) {
         });
         let is_done = match samples.await {
             Ok(Ok(samples)) if samples.len() < capture::SAMPLE_RATE as usize / 2 => true,
-            Ok(Ok(samples)) => match remember(app.clone(), move || Ok(samples), "Interrupted".into(), None, None).await {
+            Ok(Ok(samples)) => match remember(app.clone(), move || Ok(samples), "Interrupted".into(), None, None, None).await {
                 Ok(kept) => kept.is_safe,
                 Err(_) => false,
             },
@@ -162,7 +166,7 @@ pub async fn recover(app: &AppHandle, data_dir: &Path) {
 /// The same for the sound of a file.
 async fn keep_file(app: AppHandle, path: PathBuf, mode_name: String) -> Result<Kept, String> {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
-    remember(app, move || Ok(decode_audio_file(&path)?.to_whisper_format()), mode_name, None, name).await
+    remember(app, move || Ok(decode_audio_file(&path)?.to_whisper_format()), mode_name, None, name, None).await
 }
 
 fn own_version() -> Option<String> {
@@ -175,6 +179,7 @@ async fn remember(
     mode_name: String,
     app_id: Option<String>,
     app_name: Option<String>,
+    place: Option<String>,
 ) -> Result<Kept, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let id = uuid::Uuid::new_v4().to_string();
@@ -204,6 +209,8 @@ async fn remember(
         segments: None,
         imported: false,
         app_version: own_version(),
+        place,
+        tuned: false,
     };
     if let Err(e) = &samples {
         dictation.error = Some(e.clone());
@@ -224,6 +231,14 @@ async fn remember(
     let is_safe = folder.is_some() && is_in_history;
     let is_elsewhere = is_in_history && folder.as_ref() != Some(&history::sound_folders(&data_dir)[0]);
     Ok(Kept { dictation, samples, is_safe, about_sound: is_elsewhere.then_some(super::Message::SoundElsewhere(folder)) })
+}
+
+/// For `Mode::again_at`. An answer has the program of its session in the history, but is not tuned for it.
+fn began_at(data_dir: &Path, target: &Target, is_answer: bool) -> Option<String> {
+    if is_answer {
+        return Some(NOWHERE.into());
+    }
+    Modes::load(data_dir).ok()?.place(target.app_id.as_deref(), target.url.as_deref())
 }
 
 /// `done` is the text, and `finished` the whole dictation if it is in the history
@@ -311,7 +326,8 @@ pub async fn file(app: &AppHandle, path: PathBuf, mode: Mode) -> Outcome {
     })
 }
 
-/// The same sound in another mode. What was on the screen then is not known any more.
+/// The same sound in another mode, as it is at the place of the dictation. What was on the screen then is not known any
+/// more.
 pub async fn again(app: &AppHandle, id: &str, mode: Mode) -> Result<Dictation, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let state = app.try_state::<AppState>().ok_or("The history is not ready.")?;
@@ -321,6 +337,8 @@ pub async fn again(app: &AppHandle, id: &str, mode: Mode) -> Result<Dictation, S
         // Two would write the same dictation, and the last one wins
         return Err("This dictation is still being written.".into());
     }
+    // Older dictations know only their program
+    let mode = mode.again_at(dictation.place.as_deref(), dictation.app_id.as_deref());
     let path = audio_path(&data_dir, id);
     let samples = tokio::task::spawn_blocking(move || {
         decode_audio_file(&path).map(|audio| audio.to_whisper_format())
@@ -412,7 +430,7 @@ async fn write(
     dictation.segments = Some(&segments).filter(|segments| !segments.is_empty()).and_then(|segments| serde_json::to_string(segments).ok());
     // All the work of the model, also for the estimate of the next dictations
     dictation.voice_ms = (begun.elapsed() + before_stop).as_millis() as i64;
-    dictation.mode_name = mode.name.clone();
+    (dictation.mode_name, dictation.tuned) = (mode.name.clone(), mode.here.is_some());
     (dictation.result, dictation.error, dictation.language_ms) = (None, note, None);
     (dictation.language_model, dictation.prompt) = (None, None);
     if prompt::needs_model(mode) && !pictures::without_marks(&dictation.raw_text).is_empty() {
@@ -1036,6 +1054,49 @@ mod tests {
         // It never makes a rule weaker
         let room = Origin::of(&Mode { speakers: true, ..Default::default() }, true);
         assert!(Place::of(&field("org.example.notes")).is_risky(room));
+    }
+
+    #[test]
+    fn a_tuning_makes_no_rule_weaker() {
+        use super::super::modes::{ContextChoice, Polish, Preset, Tone, Tuning};
+        let tuning = Tuning {
+            tone: Some(Tone::Casual), polish: Some(Polish::Light), language: Some("en".into()), auto_paste: Some(true), fit_capital: Some(false),
+            instructions: "Press Return after it.".into(),
+        };
+        let place = "com.apple.Terminal";
+        for preset in [Preset::VoiceToText, Preset::Message, Preset::Mail, Preset::Note, Preset::Super, Preset::Custom] {
+            for (speakers, application) in [(false, false), (true, false), (false, true)] {
+                let mode = Mode {
+                    preset, speakers, context: ContextChoice { application, ..Default::default() }, apps: vec![place.into()],
+                    tunings: [(place.to_string(), tuning.clone())].into(), ..Default::default()
+                };
+                let here = mode.at(Some(place), None);
+                assert!(here.here.is_some());
+                assert_eq!(Origin::of(&here, false), Origin::of(&mode, false), "{preset:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_dictation_is_written_again_as_it_was_tuned_but_an_answer_is_not() {
+        use super::super::modes::Tuning;
+        let dir = tempfile::tempdir().unwrap();
+        let tuned = |places: [&str; 2]| places.map(|place| (place.to_string(), Tuning { language: Some(place.into()), ..Default::default() })).into();
+        let mode = Mode {
+            id: "mode".into(), apps: vec!["com.apple.Terminal".into()], sites: vec!["example.com".into()], tunings: tuned(["com.apple.Terminal", "example.com"]), ..Default::default()
+        };
+        let modes = Modes { active: mode.id.clone(), modes: vec![mode.clone()] };
+        modes.save(dir.path()).unwrap();
+        let again = |target: &Target, is_answer| mode.again_at(began_at(dir.path(), target, is_answer).as_deref(), target.app_id.as_deref()).language;
+        let terminal = Target { app_id: Some("com.apple.Terminal".into()), ..Default::default() };
+        assert_eq!(again(&terminal, false).as_deref(), Some("com.apple.Terminal"));
+        assert_eq!(again(&terminal, true), None);
+        let site = Target { app_id: Some("com.apple.Safari".into()), url: Some("https://www.example.com/a?b=c".into()), ..Default::default() };
+        assert_eq!(again(&site, false).as_deref(), Some("example.com"));
+        // Only what the user has written into the list is kept, not the address
+        assert_eq!(began_at(dir.path(), &site, false).as_deref(), Some("example.com"));
+        let other = Target { url: Some("https://example.org/a".into()), ..site };
+        assert_eq!(began_at(dir.path(), &other, false), None);
     }
 
     #[test]

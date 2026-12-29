@@ -5,7 +5,7 @@ import { useDictation } from '@/contexts/DictationContext';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
 import { agentStatus } from '@/lib/agents';
 
-/** The keys that speak an answer to a coding agent. Without a connected agent there is no card, and nothing to answer. */
+/** The keys that speak an answer to a coding agent. Without a connected agent there is no card, and DeepSeek Harness takes no answer. */
 export function AnswerShortcut() {
   const { overview, changeSettings } = useDictation();
   const answerOwner = useShortcutOwner('answer');
@@ -13,7 +13,7 @@ export function AnswerShortcut() {
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
-      setIsAnyConnected((await agentStatus()).some(({ connected }) => connected));
+      setIsAnyConnected((await agentStatus()).some(({ id, connected }) => connected && id !== 'deepseek'));
       setError(null);
     } catch (reason) {
       setError(String(reason));

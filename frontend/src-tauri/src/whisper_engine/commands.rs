@@ -412,7 +412,7 @@ pub async fn whisper_get_models_directory() -> Result<String, String> {
 
     if let Some(engine) = engine {
         let path = engine.get_models_directory().await;
-        Ok(path.to_string_lossy().to_string())
+        Ok(crate::data_place::real(&path).to_string_lossy().to_string())
     } else {
         Err("Whisper engine not initialized".to_string())
     }

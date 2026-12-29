@@ -104,6 +104,7 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 - Data encrypted at rest using your device's security features
 - No transmission of sensitive meeting data
 - Standard file system permissions protect your data
+- On macOS you can move the data to a folder of your choice. Meetily refuses folders that it knows to be synchronised with a cloud service. The old folder stays until you delete it, also with meetings that you delete in Meetily later
 
 ### Open Source Transparency
 - Full source code available for security review

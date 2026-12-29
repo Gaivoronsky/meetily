@@ -10,6 +10,18 @@ export type OtherSound = 'keep' | 'pause' | 'muffle' | 'lower' | 'mute';
 export type Tone = 'casual' | 'relaxed' | 'neutral' | 'polite' | 'formal';
 export type Polish = 'light' | 'standard' | 'heavy';
 
+/** What is different at one place of a mode. Null: as in the mode */
+export interface Tuning {
+  /** This, `polish` and `instructions` count only for presets that have them */
+  tone: Tone | null;
+  polish: Polish | null;
+  language: string | null;
+  auto_paste: boolean | null;
+  fit_capital: boolean | null;
+  /** Added to the task of the language model, at most LONGEST_ADDITION letters */
+  instructions: string;
+}
+
 export interface DictationMode {
   id: string;
   name: string;
@@ -52,6 +64,8 @@ export interface DictationMode {
   other_sound: OtherSound | null;
   auto_paste: boolean | null;
   fit_capital: boolean;
+  /** By place: one of the apps, sites or categories */
+  tunings: Record<string, Tuning>;
 }
 
 /** As in src-tauri/src/dictation/categories.rs */
@@ -183,6 +197,8 @@ export interface Dictation {
   imported: boolean;
   /** Of Meetily, when it has written the text. Older and imported ones have none */
   app_version: string | null;
+  /** The mode was another one at this place than usually */
+  tuned: boolean;
 }
 
 /** How many of them there were. As in src-tauri/src/dictation/import.rs */
@@ -314,6 +330,9 @@ export const voiceCompany = (mode: Pick<DictationMode, 'voice_model'>): string |
 export const liveCompany = (mode: Pick<DictationMode, 'voice_model' | 'speakers' | 'system_sound'>): string | null =>
   /^(deepgram|elevenLabs)\//.test(mode.voice_model ?? '') && !mode.speakers && !mode.system_sound ? voiceCompany(mode) : null;
 
+/** In the order of the slider */
+export const TONES: Array<[Tone, string]> = [['casual', 'Casual'], ['relaxed', 'Relaxed'], ['neutral', 'As spoken'], ['polite', 'Polite'], ['formal', 'Formal']];
+export const POLISH: Array<[Polish, string]> = [['light', 'Light'], ['standard', 'Standard'], ['heavy', 'Heavy']];
 export const hasTone = (preset: Preset) => preset === 'message' || preset === 'mail' || preset === 'note';
 export const presetName = (preset: Preset) => PRESETS.find(({ id }) => id === preset)?.name ?? preset;
 /** Instead of a model of Claude Code: the one that writes the summaries */
@@ -344,18 +363,53 @@ export function newMode(preset: Preset, id: string = crypto.randomUUID()): Dicta
     // Only mails greet. A mode of an earlier version that becomes one keeps its own choice.
     id, name: presetName(preset), preset, instructions: '', tone: 'neutral', polish: 'standard', always_greets: true, closing_name: '',
     context: NO_CONTEXT, language: null, language_model: 'haiku',
-    voice_model: null, paid_words: false, live_text: null, speakers: false, system_sound: false, icon: null, categories: [], apps: [], sites: [], shortcut: null, other_sound: null, auto_paste: null, fit_capital: true,
+    voice_model: null, paid_words: false, live_text: null, speakers: false, system_sound: false, icon: null, categories: [], apps: [], sites: [], shortcut: null, other_sound: null, auto_paste: null, fit_capital: true, tunings: {},
   }, preset);
 }
 
+/** Takes apps, sites and kinds out of a mode, with what is tuned there */
+export function withoutPlaces(mode: DictationMode, places: string[]): DictationMode {
+  const isLeft = (place: string) => !places.includes(place);
+  return {
+    ...mode,
+    apps: mode.apps.filter(isLeft),
+    sites: mode.sites.filter(isLeft),
+    categories: mode.categories.filter(isLeft),
+    tunings: Object.fromEntries(Object.entries(mode.tunings).filter(([place]) => isLeft(place))),
+  };
+}
+
+export const placesOf = ({ apps, sites, categories }: DictationMode): string[] => [...apps, ...sites, ...categories];
+
 /** Saves a mode. Its programs and sites belong to no other mode any more, because only one can be used there. */
 export function replaceMode(modes: DictationMode[], next: DictationMode): DictationMode[] {
-  return modes.map((mode) => (mode.id === next.id ? next : {
-    ...mode,
-    apps: mode.apps.filter((app) => !next.apps.includes(app)),
-    sites: mode.sites.filter((site) => !next.sites.includes(site)),
-    categories: mode.categories.filter((category) => !next.categories.includes(category)),
-  }));
+  return modes.map((mode) => (mode.id === next.id ? next : withoutPlaces(mode, placesOf(next))));
+}
+
+/** A copy for something else, so without what can belong to only one mode */
+export function copyMode(mode: DictationMode, id: string = crypto.randomUUID()): DictationMode {
+  return { ...withoutPlaces(mode, placesOf(mode)), id, name: `${mode.name} copy`.slice(0, 40), shortcut: null };
+}
+
+/** As in src-tauri/src/dictation/modes.rs */
+export const LONGEST_ADDITION = 500;
+export const AS_IN_THE_MODE: Tuning = { tone: null, polish: null, language: null, auto_paste: null, fit_capital: null, instructions: '' };
+
+export const tuningAt = (mode: DictationMode, place: string): Tuning => ({ ...AS_IN_THE_MODE, ...mode.tunings[place] });
+
+/** Whether something is different there. What the preset does not have does not count. */
+export function isTuned(mode: DictationMode, place: string): boolean {
+  const { tone, polish, instructions, ...others } = tuningAt(mode, place);
+  const ofModel = [instructions !== '', tone !== null && hasTone(mode.preset), polish !== null && mode.preset === 'message'];
+  return Object.values(others).some((value) => value !== null) || (usesModel(mode) && ofModel.includes(true));
+}
+
+/** Nothing is left of a tuning that is as the mode */
+export function withTuning(mode: DictationMode, place: string, change: Partial<Tuning>): DictationMode {
+  const { [place]: _, ...tunings } = mode.tunings;
+  const next = { ...tuningAt(mode, place), ...change };
+  const isDifferent = Object.values(next).some((value) => value !== null && value !== '');
+  return { ...mode, tunings: isDifferent ? { ...tunings, [place]: next } : tunings };
 }
 
 /** "https://Mail.Google.com/mail/u/0" as "mail.google.com", or null if it is no address of a site */

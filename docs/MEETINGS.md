@@ -14,6 +14,46 @@ A recording takes the microphone of **Settings > Sound**. If that is the one of 
 
 If the folder is not there when a recording starts, for example on a disk that is not connected, the recording goes to the usual folder, and if that fails too, to the data folder of Meetily. If the disk gets full during a recording, the sound is kept in the memory, and Meetily tries again every 30 seconds. In all these cases the recording window and Meetily itself say so at once. If there is still no space at the stop, the sound of the meeting is not complete, and Meetily says that too. An import goes to the same places, but without a message.
 
+## Folder with all data
+
+Everything else is in one folder: the meetings and transcripts, the dictations with their sound, the modes, the vocabulary, the settings, the models and the logs. At first it is `~/Library/Application Support/com.meetily.ai`. On macOS **Settings > Application > Meetings and transcripts > Change...** moves it, for example to a disk with more room.
+
+- You choose a folder, and the data gets a folder `Meetily` in it. Meetily says what will happen and how large the data is. Nothing changes before you confirm.
+- Meetily restarts, copies everything and checks the copy: every file with its size, and the whole database. Only then it uses the new folder. With much data this takes some minutes, and a message shows how far it is.
+- **The old folder is not deleted.** It stays where it was, with “old data” and the day in its name. Meetily tells you where it is, in a message and in the settings. When you have seen that everything is there, put it into the Trash. What you delete in Meetily after the move is still in the old folder until then.
+- If something fails, or if the Mac has no power in the middle of it, everything stays as it was, and Meetily says why.
+- Claude and commands in a terminal can use the data too. If one of them does it at that moment, Meetily waits a little, and then leaves the data where it is and says so. Close the other program and try again.
+- **Move back...** brings the data to the usual folder in the same way.
+
+Meetily does not take every folder, and says why:
+
+- One that is synchronised by iCloud Drive, Dropbox, OneDrive, Google Drive, Syncthing or another service that Meetily knows. Such a service copies the database while Meetily writes into it, and that damages it.
+- One on another computer or in the network, and disks that do not have the format APFS or Mac OS Extended. The database is not safe there.
+- One without enough room, one that Meetily cannot write to, and one that is a part of the data.
+
+If the folder has data of Meetily already, for example because you have chosen it before, you can use that data instead. It is read and checked first. The two are never put together: what you have now stays in its own folder, and you can go back to it by choosing that folder. If its name has to change, it gets “other data” and the day, because there is no copy of it. A folder with “old data” or “other data” in its name loses these words when you use it again. To get to a folder in `~/Library`, press Command+Shift+G in the window that asks for the folder.
+
+In this way another Mac can use the folder on a disk too. Keep Meetily at the same version there: when a newer one has opened the data, an older one cannot read it, and asks you to update it. The recordings and the API keys stay on the first Mac.
+
+### If the disk is not connected
+
+Quit Meetily before you unplug the disk. If the folder is not there when Meetily starts, it asks:
+
+- **Try Again**, when the disk is connected. Meetily also goes on by itself when it finds the folder.
+- **Quit** changes nothing.
+- **Use the Usual Folder** begins with a new, empty one on this Mac, and with the first setup. Your meetings stay on the disk. When it is there again, finish the setup and choose its folder in the settings to go back.
+
+The same question comes if the folder is empty, if macOS does not open it, if nothing can be written there, or if a newer Meetily has changed the data. Claude and the commands in a terminal say too why there is no data. macOS can ask once whether they may open files on the disk.
+
+### What does not move
+
+- The recordings of meetings, which have [their own folder](#folder-of-the-recordings).
+- The [API keys](DICTATION.md#api-keys), which are in the keychain.
+- The [templates of summaries](#templates-of-summaries) and the settings of the notifications. They are in the folder `Meetily` in `~/Library/Application Support`.
+- What macOS keeps for the window, such as the light or dark theme.
+
+FileVault protects the disk of the Mac, not another one. Encrypt that one in the Finder if somebody else could get it, and see whether your backup includes it.
+
 ## Sound of a meeting
 
 `audio.mp4` in the folder of the meeting has your microphone and the sound of the computer mixed into one. That is what players play, in both ears.
@@ -127,6 +167,7 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Choice of the microphone | `automatic_microphone` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs), `Settings::microphone` in [settings.rs](../frontend/src-tauri/src/dictation/settings.rs) |
 | Test of the microphone | [level_monitor.rs](../frontend/src-tauri/src/audio/level_monitor.rs), [MicrophoneTest.tsx](../frontend/src/components/MicrophoneTest.tsx) |
 | Folder of the recordings, and what happens without it | `recording_folders` in [recording_preferences.rs](../frontend/src-tauri/src/audio/recording_preferences.rs), [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs) |
+| Folder with all data | [data_place/](../frontend/src-tauri/src/data_place/), [DataFolderRow.tsx](../frontend/src/components/Settings/DataFolderRow.tsx), [DataPlaceNotice.tsx](../frontend/src/components/DataPlaceNotice.tsx), see [architecture.md](architecture.md#folder-of-the-data) |
 | Mixed sound and second track | [tracks.rs](../frontend/src-tauri/src/audio/tracks.rs), [incremental_saver.rs](../frontend/src-tauri/src/audio/incremental_saver.rs) |
 | Retranscribing, also by a company | [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs), [cloud.rs](../frontend/src-tauri/src/dictation/cloud.rs), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
 | A company that writes every meeting | [companyAfterRecording.ts](../frontend/src/lib/companyAfterRecording.ts), [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), [MeetingWriterRow.tsx](../frontend/src/components/Settings/MeetingWriterRow.tsx), [SpeakerProgress.tsx](../frontend/src/components/MeetingDetails/SpeakerProgress.tsx) |

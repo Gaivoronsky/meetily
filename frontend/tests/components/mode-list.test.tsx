@@ -18,7 +18,13 @@ const { ModeList } = await import('../../src/components/Dictation/ModeList');
 let modes: DictationModes;
 let view: ReactTestRenderer;
 const saved: DictationMode[] = [];
-const draw = (search?: string) => <ModeList modes={modes} search={search} onOpen={() => {}} onDelete={() => {}} onSave={(mode) => saved.push(mode)} onChange={(change) => { modes = change(modes); }} />;
+const copied: DictationMode[] = [];
+const draw = (search?: string) => (
+  <ModeList
+    modes={modes} search={search} onOpen={() => {}} onDelete={() => {}} onSave={(mode) => saved.push(mode)} onDuplicate={(mode) => copied.push(mode)}
+    onChange={(change) => { modes = change(modes); }}
+  />
+);
 const show = (search?: string) => act(async () => { view = create(draw(search)); });
 const rows = () => view.root.findAllByType('li');
 const names = () => rows().map((row) => row.findAll((node) => node.type === 'button' && node.props.title)[0].props.title);
@@ -33,6 +39,7 @@ const rightClick = async (index: number, isInRow = true) => {
 beforeEach(() => {
   modes = { active: 'a', modes: [newMode('voice_to_text', 'a'), { ...newMode('mail', 'b'), name: 'Work' }, newMode('note', 'c')] };
   saved.length = 0;
+  copied.length = 0;
 });
 afterEach(async () => { await act(async () => { view.unmount(); }); });
 
@@ -48,7 +55,8 @@ test('a right click opens the menu of that mode at the pointer', async () => {
   await act(async () => { menu.findAllByType(Item)[0].props.onSelect(); });
   expect(modes.active).toBe('b');
   await act(async () => { menu.findAllByType(Item)[2].props.onSelect(); });
-  expect(saved.map(({ id }) => id)).toEqual(['b']);
+  await act(async () => { menu.findAllByType(Item)[1].props.onSelect(); });
+  expect([saved, copied].map((modes) => modes.map(({ id }) => id))).toEqual([['b'], ['b']]);
 
   // Another mode has its own, and a click somewhere else closes it
   await rightClick(2);
@@ -64,7 +72,7 @@ test('a search shows the modes with this name or preset, and moves the right one
   expect(names()).toEqual(['Work']);
   // A row cannot be dragged past those that are not shown
   expect(view.root.findAll((node) => typeof node.props.onPointerDown === 'function')).toHaveLength(0);
-  await act(async () => { view.root.findAllByType(Item).find(({ props }) => [props.children].flat().at(-1) === ' Move up')!.props.onSelect(); });
+  await act(async () => { view.root.findAllByType(Item).find(({ props }) => [props.children].flat().at(-1) === 'Move up')!.props.onSelect(); });
   expect(modes.modes.map(({ id }) => id)).toEqual(['b', 'a', 'c']);
   await act(async () => { view.update(draw('xyz')); });
   expect(JSON.stringify(view.toJSON())).toContain('There is no mode with this name.');

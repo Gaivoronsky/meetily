@@ -220,7 +220,7 @@ pub async fn get_database_directory(app: AppHandle) -> Result<String, String> {
         .app_data_dir()
         .map_err(|e| format!("Failed to get app data dir: {}", e))?;
 
-    Ok(app_data_dir.to_string_lossy().to_string())
+    Ok(crate::data_place::real(&app_data_dir).to_string_lossy().to_string())
 }
 
 /// Open the database folder in the system file explorer

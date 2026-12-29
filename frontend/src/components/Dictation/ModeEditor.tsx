@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Globe, LayoutGrid, Plus, X } from 'lucide-react';
+import { Globe, LayoutGrid, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { ClaudeCodeStatus } from '@/components/ClaudeCodeStatus';
 import { SearchSelect } from '@/components/SearchSelect';
 import { ShortcutRow } from '@/components/Settings/ShortcutRow';
@@ -18,16 +18,20 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useDraft } from '@/hooks/useDraft';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
 import { COHERE_LANGUAGES } from '@/lib/cohere';
-import { CATEGORIES, chargesForWords, hasTone, liveCompany, localModel, PRESETS, siteHost, usesModel, voiceCompany, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
+import { CATEGORIES, chargesForWords, hasTone, isTuned, liveCompany, localModel, placesOf, POLISH, PRESETS, siteHost, TONES, usesModel, voiceCompany, withoutPlaces, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
 import { LANGUAGES, withSpellings, type Language } from '@/lib/languages';
 import { isEnglishOnly } from '@/lib/parakeet';
 import { languageNames, TinyAsrAPI } from '@/lib/tinyasr';
+import { cn } from '@/lib/utils';
 import { isClaudeCode, useLanguageModelAbout, useLanguageModels } from './languageModel';
 import { IconPicker } from './IconPicker';
+import { PlaceTuning, type LanguageChoice } from './PlaceTuning';
 import { VoiceModelRows } from './VoiceModel';
 import { ProgramIcon } from './ProgramIcon';
 
 interface Program { id: string; name: string }
+/** As they were listed last, so that the next mode has the names of its apps at once */
+let knownPrograms: Program[] = [];
 
 /** Not every stored value is a language, and `Intl` throws then */
 function languageName(code: string): string {
@@ -78,7 +82,8 @@ function canTranslate(mode: DictationMode, inSettings: { provider: string; model
  */
 function liveTextAbout(mode: DictationMode, languageInSettings: string): string {
   const company = liveCompany(mode);
-  const isDearer = mode.voice_model === 'deepgram/nova-3' && /^auto/.test(mode.language ?? languageInSettings);
+  const languages = [mode.language ?? languageInSettings, ...Object.values(mode.tunings).map((tuning) => tuning.language ?? '')];
+  const isDearer = mode.voice_model === 'deepgram/nova-3' && languages.some((language) => /^auto/.test(language));
   return `Your words in the large recording window while you speak. ${company
     ? `${company} then gets the sound meanwhile, also if you discard the dictation, and charges about 10% more${isDearer ? ', or up to 35% as long as no language is chosen' : ''}. The text comes sooner after the stop.`
     : 'This costs battery.'}`;
@@ -96,10 +101,19 @@ function languageAbout(mode: DictationMode, { provider, model }: { provider: str
   return company && mode.language && mode.language !== 'auto' ? `If ${company} does not know this language, this Mac writes the text.` : undefined;
 }
 
-function Chip({ children, name, onRemove }: { children: React.ReactNode; name: string; onRemove: () => void }) {
+interface ChipProps { children: React.ReactNode; name: string; isTuned: boolean; isOpen: boolean; onToggle: () => void; onRemove: () => void }
+
+/** A place of a mode. A click shows what is different there. */
+function Chip({ children, name, isTuned, isOpen, onToggle, onRemove }: ChipProps) {
   return (
-    <li className="flex h-7 items-center gap-1.5 rounded-md border border-line bg-control pl-2 text-ctl">
-      {children}<span className="max-w-[180px] truncate">{name}</span>
+    <li className={cn('flex h-7 items-center rounded-md border border-line text-ctl', isOpen ? 'bg-raised' : 'bg-control')}>
+      <button
+        type="button" aria-expanded={isOpen} title={`Tune the mode for ${name}`} onClick={onToggle}
+        className="flex h-full items-center gap-1.5 rounded-md pl-2 pr-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {children}<span className="max-w-[180px] truncate">{name}</span>
+        {isTuned && <><SlidersHorizontal aria-hidden="true" className="size-3" /><span className="sr-only">tuned</span></>}
+      </button>
       <button type="button" onClick={onRemove} aria-label={`Remove ${name}`} className="mr-1 rounded-sm p-0.5 text-ink-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <X className="size-3" />
       </button>
@@ -107,14 +121,30 @@ function Chip({ children, name, onRemove }: { children: React.ReactNode; name: s
   );
 }
 
-function Places({ mode, others, onChange }: { mode: DictationMode; others: DictationMode[]; onChange: (change: Partial<DictationMode>) => void }) {
-  const [programs, setPrograms] = useState<Program[]>([]);
+interface PlacesProps { mode: DictationMode; others: DictationMode[]; language: LanguageChoice; onChange: (mode: DictationMode) => Promise<boolean> }
+
+function Places({ mode, others, language, onChange }: PlacesProps) {
+  const [programs, setPrograms] = useState(knownPrograms);
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   useEffect(() => {
-    invoke<Program[]>('list_programs').then(setPrograms).catch((error) => console.error('Failed to list the programs:', error));
+    invoke<Program[]>('list_programs')
+      .then((programs) => { knownPrograms = programs; setPrograms(programs); })
+      .catch((error) => console.error('Failed to list the programs:', error));
   }, []);
 
+  /** The one whose tuning is shown */
+  const [open, setOpen] = useState<string | null>(null);
+  const latest = useRef(mode);
+  latest.current = mode;
+  /** Words that are saved when their place is taken out must not bring it back */
+  const tune = (place: string, next: DictationMode) => (placesOf(latest.current).includes(place) ? onChange(next) : Promise.resolve(true));
+  const nameOf = (place: string) => [...programs, ...CATEGORIES].find(({ id }) => id === place)?.name ?? place;
+  const chip = (place: string) => ({
+    name: nameOf(place), isTuned: isTuned(mode, place), isOpen: open === place,
+    onToggle: () => setOpen(open === place ? null : place),
+    onRemove: () => { void onChange(withoutPlaces(mode, [place])); },
+  });
   const site = siteHost(search);
   /** Adding it here takes it from there */
   const usedBy = (kind: 'apps' | 'sites' | 'categories', place: string) => {
@@ -123,57 +153,54 @@ function Places({ mode, others, onChange }: { mode: DictationMode; others: Dicta
   };
   const close = () => { setIsOpen(false); setSearch(''); };
   return (
-    <SettingsBlock className="flex flex-wrap items-center gap-2">
-      <ul className="contents">
-        {mode.apps.map((id) => (
-          <Chip key={id} name={programs.find((program) => program.id === id)?.name ?? id} onRemove={() => onChange({ apps: mode.apps.filter((app) => app !== id) })}>
-            <ProgramIcon id={id} />
-          </Chip>
-        ))}
-        {mode.sites.map((host) => (
-          <Chip key={host} name={host} onRemove={() => onChange({ sites: mode.sites.filter((other) => other !== host) })}>
-            <Globe aria-hidden="true" className="size-3.5 text-ink-muted" />
-          </Chip>
-        ))}
-        {CATEGORIES.filter(({ id }) => mode.categories.includes(id)).map(({ id, name }) => (
-          <Chip key={id} name={name} onRemove={() => onChange({ categories: mode.categories.filter((other) => other !== id) })}>
-            <LayoutGrid aria-hidden="true" className="size-3.5 text-ink-muted" />
-          </Chip>
-        ))}
-      </ul>
-      <Popover open={isOpen} onOpenChange={(open) => { setIsOpen(open); if (!open) setSearch(''); }} modal>
-        <PopoverTrigger asChild><Button variant="outline"><Plus /> Add app or site</Button></PopoverTrigger>
-        <PopoverContent align="start" className="w-72 p-0">
-          <Command>
-            <CommandInput placeholder="App, or address of a site" value={search} onValueChange={setSearch} />
-            <CommandList>
-              <CommandEmpty>No such app. For a site, type its address.</CommandEmpty>
-              <CommandGroup>
-                {site && !mode.sites.includes(site) && (
-                  <CommandItem value={search} onSelect={() => { onChange({ sites: [...mode.sites, site] }); close(); }}>
-                    <Globe /> {site} {usedBy('sites', site)}
-                  </CommandItem>
-                )}
-                {CATEGORIES.filter(({ id }) => !mode.categories.includes(id)).map(({ id, name }) => (
-                  <CommandItem key={id} value={name} onSelect={() => { onChange({ categories: [...mode.categories, id] }); close(); }}>
-                    <LayoutGrid /> {name} {usedBy('categories', id)}
-                  </CommandItem>
-                ))}
-                {programs.filter(({ id }) => !mode.apps.includes(id)).map(({ id, name }) => (
-                  <CommandItem key={id} value={`${name} ${id}`} onSelect={() => { onChange({ apps: [...mode.apps, id] }); close(); }}>
-                    {isOpen && <ProgramIcon id={id} />} {name} {usedBy('apps', id)}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </CommandList>
-          </Command>
-        </PopoverContent>
-      </Popover>
-    </SettingsBlock>
+    <>
+      <SettingsBlock className="flex flex-wrap items-center gap-2">
+        <ul className="contents">
+          {mode.apps.map((id) => (
+            <Chip key={id} {...chip(id)}><ProgramIcon id={id} /></Chip>
+          ))}
+          {mode.sites.map((host) => (
+            <Chip key={host} {...chip(host)}><Globe aria-hidden="true" className="size-3.5 text-ink-muted" /></Chip>
+          ))}
+          {CATEGORIES.filter(({ id }) => mode.categories.includes(id)).map(({ id }) => (
+            <Chip key={id} {...chip(id)}><LayoutGrid aria-hidden="true" className="size-3.5 text-ink-muted" /></Chip>
+          ))}
+        </ul>
+        <Popover open={isOpen} onOpenChange={(open) => { setIsOpen(open); if (!open) setSearch(''); }} modal>
+          <PopoverTrigger asChild><Button variant="outline"><Plus /> Add app or site</Button></PopoverTrigger>
+          <PopoverContent align="start" className="w-72 p-0">
+            <Command>
+              <CommandInput placeholder="App, or address of a site" value={search} onValueChange={setSearch} />
+              <CommandList>
+                <CommandEmpty>No such app. For a site, type its address.</CommandEmpty>
+                <CommandGroup>
+                  {site && !mode.sites.includes(site) && (
+                    <CommandItem value={search} onSelect={() => { void onChange({ ...mode, sites: [...mode.sites, site] }); close(); }}>
+                      <Globe /> {site} {usedBy('sites', site)}
+                    </CommandItem>
+                  )}
+                  {CATEGORIES.filter(({ id }) => !mode.categories.includes(id)).map(({ id, name }) => (
+                    <CommandItem key={id} value={name} onSelect={() => { void onChange({ ...mode, categories: [...mode.categories, id] }); close(); }}>
+                      <LayoutGrid /> {name} {usedBy('categories', id)}
+                    </CommandItem>
+                  ))}
+                  {programs.filter(({ id }) => !mode.apps.includes(id)).map(({ id, name }) => (
+                    <CommandItem key={id} value={`${name} ${id}`} onSelect={() => { void onChange({ ...mode, apps: [...mode.apps, id] }); close(); }}>
+                      {isOpen && <ProgramIcon id={id} />} {name} {usedBy('apps', id)}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
+      </SettingsBlock>
+      {/* Another place has its own unsaved words */}
+      {open && placesOf(mode).includes(open) && <PlaceTuning key={open} mode={mode} place={open} name={nameOf(open)} language={language} onChange={(next) => tune(open, next)} />}
+    </>
   );
 }
 
-const TONES: Array<[Tone, string]> = [['casual', 'Casual'], ['relaxed', 'Relaxed'], ['neutral', 'As spoken'], ['polite', 'Polite'], ['formal', 'Formal']];
 const TONE_ABOUT: Record<Tone, string> = {
   casual: 'Small letters and little punctuation, as to a close friend.', relaxed: 'As to a colleague you know well.',
   neutral: 'Your own tone.', polite: 'Polite and professional.', formal: 'Complete sentences, no slang, no short forms.',
@@ -183,7 +210,6 @@ const TONE_EXAMPLE: Record<Tone, string> = {
   casual: 'hey anna, can we do friday instead', relaxed: 'Hey Anna, can we do Friday instead?', neutral: 'Hi Anna, can we move it to Friday?',
   polite: 'Hello Anna, could we move the meeting to Friday, please?', formal: 'Dear Anna, would it be possible to move the meeting to Friday?',
 };
-const POLISH: Array<[Polish, string]> = [['light', 'Light'], ['standard', 'Standard'], ['heavy', 'Heavy']];
 const POLISH_ABOUT: Record<Polish, string> = {
   light: 'Your words and your tone, with punctuation. What you correct yourself stays too.',
   standard: 'Your words, with correct grammar. Where you correct yourself, only the correction stays.', heavy: 'Clumsy sentences are rewritten.',
@@ -224,8 +250,9 @@ export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: 
   const translates = canTranslate(mode, transcriptModelConfig);
   const changeVoice = (voice_model: string | null) => {
     const next = { ...mode, voice_model };
-    const isLost = mode.language === 'auto-translate' && !canTranslate(next, transcriptModelConfig);
-    return onChange(isLost ? { ...next, language: null } : next);
+    if (canTranslate(next, transcriptModelConfig)) return onChange(next);
+    const withLanguage = <T extends { language: string | null }>(each: T): T => (each.language === 'auto-translate' ? { ...each, language: null } : each);
+    return onChange({ ...withLanguage(next), tunings: Object.fromEntries(Object.entries(mode.tunings).map(([place, tuning]) => [place, withLanguage(tuning)])) });
   };
   /** A mode that becomes Super asks for the text around the cursor once, where its switch stands afterwards */
   const [question, setQuestion] = useState<'open' | 'answered' | null>(isNew && mode.preset === 'super' ? 'open' : null);
@@ -236,8 +263,20 @@ export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: 
   /** Then the words stay, and with them the tone */
   const isLight = mode.preset === 'message' && mode.polish === 'light';
   const tone = isLight ? 'neutral' : mode.tone;
-  // The model may have been changed since
-  const isUnknownLanguage = mode.language !== null && mode.language !== 'auto' && !languages.some(({ code }) => code === mode.language) && !(translates && mode.language === 'auto-translate');
+  const language: LanguageChoice = {
+    options: (chosen) => {
+      // The model may have been changed since
+      const isUnknown = chosen !== null && chosen !== 'auto' && !languages.some(({ code }) => code === chosen) && !(translates && chosen === 'auto-translate');
+      return [
+        { value: 'auto', label: 'Auto-detect' },
+        ...(translates ? [{ value: 'auto-translate', label: 'Translate to English' }] : []),
+        ...(isUnknown ? [{ value: chosen, label: `${languageName(chosen)} (not in this model)` }] : []),
+        ...languages.map(({ code, name }) => ({ value: code, label: name, hint: code })),
+      ];
+    },
+    about: (chosen) => languageAbout({ ...mode, language: chosen }, localModel(mode) ?? transcriptModelConfig, languages.length > 0),
+    isFixed: languages.length === 0,
+  };
 
   return (
     <div className="space-y-6">
@@ -319,18 +358,12 @@ export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: 
       )}
 
       <SettingsGroup title="Models">
-        <SettingsRow label="Language" description={languageAbout(mode, localModel(mode) ?? transcriptModelConfig, languages.length > 0)}>
+        <SettingsRow label="Language" description={language.about(mode.language)}>
           <SearchSelect
             label="Language" className="w-56" placeholder="Select language" searchPlaceholder="Find a language" empty="No language found"
-            value={mode.language ?? 'default'} disabled={languages.length === 0 && mode.language === null}
-            onChange={(language) => change({ language: language === 'default' ? null : language })}
-            options={[
-              { value: 'default', label: 'As in the settings' },
-              { value: 'auto', label: 'Auto-detect' },
-              ...(translates ? [{ value: 'auto-translate', label: 'Translate to English' }] : []),
-              ...(isUnknownLanguage ? [{ value: mode.language!, label: `${languageName(mode.language!)} (not in this model)` }] : []),
-              ...languages.map(({ code, name }) => ({ value: code, label: name, hint: code })),
-            ]}
+            value={mode.language ?? 'default'} disabled={language.isFixed && mode.language === null}
+            onChange={(chosen) => change({ language: chosen === 'default' ? null : chosen })}
+            options={[{ value: 'default', label: 'As in the settings' }, ...language.options(mode.language)]}
           />
         </SettingsRow>
         <VoiceModelRows value={mode.voice_model} onChange={changeVoice} />
@@ -360,8 +393,8 @@ export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: 
         {isClaude && <SettingsBlock><ClaudeCodeStatus /></SettingsBlock>}
       </SettingsGroup>
 
-      <SettingsGroup title="Activate for apps" description="This mode is used when you dictate there. An app counts more than its kind, and a site more than its browser.">
-        <Places mode={mode} others={others} onChange={change} />
+      <SettingsGroup title="Activate for apps" description="This mode is used when you dictate there. An app counts more than its kind, and a site more than its browser. Click one to tune the mode for it.">
+        <Places mode={mode} others={others} language={language} onChange={onChange} />
       </SettingsGroup>
 
       <SettingsGroup title="More">

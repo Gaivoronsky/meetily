@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-/** What Meetily writes into the folders of OpenCode and Pi, see src-tauri/src/agents/install.rs */
+/** What Meetily writes into the folders of OpenCode, Pi and DeepSeek Harness, see src-tauri/src/agents/install.rs */
 const plugins = join(import.meta.dir, '../../src-tauri/src/agents/plugins');
 let folder: string;
+/** What a test has changed outside of itself */
+let undo = () => {};
 
 /** Instead of Meetily: writes down what it is told, and answers when the test says so */
 const HOOK = `#!/bin/sh
@@ -19,9 +21,13 @@ beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "it's a plugin "));
   writeFileSync(join(folder, 'meetily'), HOOK, { mode: 0o755 });
 });
-afterEach(() => rmSync(folder, { recursive: true }));
+afterEach(() => {
+  undo();
+  undo = () => {};
+  rmSync(folder, { recursive: true });
+});
 
-const load = async (name: 'opencode' | 'pi') => {
+const load = async (name: 'opencode' | 'pi' | 'deepseek') => {
   const text = readFileSync(join(plugins, `${name}.js`), 'utf8');
   expect(text.split('const COMMAND = []')).toHaveLength(2);
   const file = join(folder, `${name}.mjs`);
@@ -225,4 +231,226 @@ test('nobody is told by a Pi that no person sits in front of, and a missing Meet
   tell('agent_settled');
   await Bun.sleep(150);
   expect(sent).toEqual([]);
+});
+
+/**
+ * As much of DeepSeek Harness as the plugin uses, with the events in the order of
+ * https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/agent-lifecycle.md. Its time stands still: `pass` lets the timers end.
+ */
+const startDeepSeek = async (services: Record<string, unknown> = { webServer: {} }) => {
+  const listeners = new Map<string, (...input: any[]) => void>();
+  const timers = new Map<object, () => void>();
+  const wait = spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, time: number) => {
+    // Long enough for what goes on by itself
+    expect(time).toBeGreaterThanOrEqual(1000);
+    const timer = {};
+    timers.set(timer, run);
+    return timer;
+  }) as any);
+  const stop = spyOn(globalThis, 'clearTimeout').mockImplementation(((timer: object) => { timers.delete(timer); }) as any);
+  const ssh = { SSH_CONNECTION: process.env.SSH_CONNECTION, SSH_TTY: process.env.SSH_TTY };
+  Object.keys(ssh).forEach((name) => delete process.env[name]);
+  let dispose = () => {};
+  undo = () => {
+    // Otherwise its hooks wait for ever
+    dispose();
+    wait.mockRestore();
+    stop.mockRestore();
+    Object.entries(ssh).forEach(([name, value]) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+  };
+  const plugin = await load('deepseek');
+  plugin.apply({ on: (type: string, handler: any) => { listeners.set(type, handler); }, get: (name: string) => services[name], effect: (run: () => () => void) => { dispose = run(); } });
+  const session = (id: string, header = {}) => ({ id, header: { id, cwd: `/work/${id}`, ...header } });
+  const status = (of: any, now: string) => listeners.get('agent/status')?.({ agent: { session: of }, status: now });
+  const log = (of: any, type: string, data: object = {}) => listeners.get('session/event')?.(of, { type, data });
+  const say = (of: any, ...texts: string[]) => log(of, 'assistant/message', { message: { role: 'assistant', content: [{ type: 'reasoning', text: 'Hm' }, ...texts.map((text) => ({ type: 'text', text }))] } });
+  const pause = (of: any, id: string, ended = false) => listeners.get(ended ? 'agent/resumed' : 'agent/paused')?.({ agent: { session: of }, id });
+  /** A whole turn, from the message of the user to the end */
+  const run = (of: any, reason: object = { kind: 'completed' }, text = 'Done.') => {
+    status(of, 'running');
+    log(of, 'turn/start');
+    say(of, text);
+    log(of, 'turn/end', { reason });
+    status(of, 'idle');
+  };
+  const pass = () => { const due = [...timers.values()]; timers.clear(); due.forEach((end) => end()); return due.length; };
+  return { listeners, main: session('main'), session, status, log, say, pause, run, pass, dispose: () => dispose() };
+};
+
+test('DeepSeek Harness finds the plugin through a row in the list of the user', () => {
+  const row = readFileSync(join(plugins, 'deepseek.yml'), 'utf8');
+  const insert = { insert: [{ id: 'meetily', name: './meetily/plugin.mjs' }] };
+  expect(Bun.YAML.parse(row)).toEqual([insert]);
+  // The rows of the user stand behind it
+  expect(Bun.YAML.parse(`${row}# Mine\n- id: tool-session-control\n  disabled: false\n`)).toEqual([insert, { id: 'tool-session-control', disabled: false }]);
+});
+
+test('DeepSeek Harness has finished, and the card goes when the session goes on', async () => {
+  const { main, status, log, say, run, pass } = await startDeepSeek();
+  status(main, 'running');
+  log(main, 'turn/start');
+  say(main, 'First I look at it');
+  say(main, 'All tests', 'pass.');
+  // The last one had only calls of tools
+  say(main);
+  log(main, 'turn/end', { reason: { kind: 'completed' } });
+  expect(pass()).toBe(0);
+  // Nothing waits for the hook
+  expect(status(main, 'idle')).toBeUndefined();
+  expect(pass()).toBe(1);
+  expect(await asked()).toEqual({ session_id: 'main', cwd: '/work/main', page: true, hook_event_name: 'Stop', last_assistant_message: 'All tests\npass.' });
+  expect(readFileSync(join(folder, 'calls'), 'utf8')).toBe(`--agent-hook ${folder} deepseek\n`);
+  status(main, 'running');
+  await until(() => existsSync(join(folder, 'stopped')));
+  log(main, 'turn/start');
+  log(main, 'turn/end', { reason: { kind: 'error', error: { message: 'Overloaded', code: 'SERVER' } } });
+  status(main, 'idle');
+  pass();
+  // Nothing from the turn before
+  expect(await asked()).toEqual({ session_id: 'main', cwd: '/work/main', page: true, hook_event_name: 'StopFailure', error_details: 'Overloaded' });
+  run(main, { kind: 'max-tokens' }, 'Cut');
+  pass();
+  expect(await asked()).toMatchObject({ hook_event_name: 'Stop', last_assistant_message: 'Cut' });
+  // The second of two turns has said nothing
+  status(main, 'running');
+  for (const text of ['First', '']) {
+    log(main, 'turn/start');
+    say(main, text);
+    log(main, 'turn/end', { reason: { kind: 'completed' } });
+  }
+  status(main, 'idle');
+  pass();
+  expect(await asked()).toMatchObject({ hook_event_name: 'Stop', last_assistant_message: '' });
+});
+
+test('DeepSeek Harness has not finished while something goes on, and the user knows what they have stopped', async () => {
+  const { main, session, status, listeners, run, pass } = await startDeepSeek();
+  run(main, { kind: 'aborted', reason: { kind: 'user' } });
+  expect(pass()).toBe(0);
+  run(main, { kind: 'blocked' });
+  expect(pass()).toBe(0);
+  // Work without a turn, such as a shorter history
+  status(main, 'running');
+  status(main, 'idle');
+  expect(pass()).toBe(0);
+  // The next message was in the queue already
+  run(main);
+  status(main, 'running');
+  expect(pass()).toBe(0);
+  status(main, 'idle');
+  // The report of a helper wakes the session again
+  const helper = session('helper', { origin: 'subagent', parentSession: 'main' });
+  status(helper, 'running');
+  run(main);
+  expect(pass()).toBe(0);
+  run(helper);
+  expect(pass()).toBe(0);
+  run(main);
+  expect(pass()).toBe(1);
+  await asked();
+  // One that is another program
+  const other = { runId: 'r1', id: 'x', parentSessionId: 'main', local: false };
+  listeners.get('subagent/start')?.(other);
+  run(main);
+  expect(pass()).toBe(0);
+  listeners.get('subagent/end')?.(other);
+  // A copy of a session is one of the user
+  run(session('rewound', { origin: 'rewind', parentSession: 'main' }));
+  run(main);
+  expect(pass()).toBe(2);
+});
+
+test('a permission and a question of DeepSeek Harness are told until they are answered', async () => {
+  const { main, session, status, log, pause, pass } = await startDeepSeek();
+  status(main, 'running');
+  log(main, 'turn/start');
+  log(main, 'approval/asked', { id: 'a1', toolName: 'bash', reason: 'Writes outside of the folder' });
+  pause(main, 'p1');
+  pass();
+  expect(await asked()).toEqual({
+    session_id: 'main', cwd: '/work/main', page: true, hook_event_name: 'Notification', notification_type: 'ui_prompt',
+    message: 'It needs your permission to use bash.\nWrites outside of the folder',
+  });
+  pause(main, 'p1', true);
+  await until(() => existsSync(join(folder, 'stopped')));
+  // Something has answered at once
+  pause(main, 'p2');
+  pause(main, 'p2', true);
+  expect(pass()).toBe(0);
+  const questions = [{ id: 'q', question: 'Which color?', options: [{ label: 'Blue' }] }];
+  log(main, 'tool/call', { name: 'ask_user_question', arguments: JSON.stringify({ questions }) });
+  pause(main, 'p3');
+  pass();
+  expect(await asked()).toMatchObject({ hook_event_name: 'PreToolUse', tool_name: 'ask_user_question', tool_input: { questions } });
+  // Nobody knows what this is about: not the question that was told, and not that of the step before
+  const unknown = { session_id: 'main', cwd: '/work/main', page: true, hook_event_name: 'Notification', notification_type: 'ui_prompt' };
+  pause(main, 'p3', true);
+  pause(main, 'p3b');
+  pass();
+  expect(await asked()).toEqual(unknown);
+  log(main, 'tool/call', { name: 'ask_user_question', arguments: '{"questions' });
+  log(main, 'tool/call', { name: 'ask_user_question', arguments: JSON.stringify({ questions }) });
+  log(main, 'step/end');
+  pause(main, 'p4');
+  pass();
+  expect(await asked()).toEqual(unknown);
+  // The page lets the model write programs, and their calls have an event of their own, with the input as it is
+  log(main, 'tool/ptc-dispatch-start', { name: 'bash', arguments: { command: 'ls' } });
+  log(main, 'tool/ptc-dispatch-start', { name: 'ask_user_question', arguments: { questions } });
+  log(main, 'tool/ptc-dispatch', { name: 'bash' });
+  pause(main, 'p4b');
+  pass();
+  expect(await asked()).toMatchObject({ hook_event_name: 'PreToolUse', tool_name: 'ask_user_question', tool_input: { questions } });
+  // Over without a wait, in the same step: a call that has failed, and a permission that nobody was asked for
+  log(main, 'tool/ptc-dispatch-start', { name: 'ask_user_question', arguments: { questions } });
+  log(main, 'tool/ptc-dispatch', { name: 'ask_user_question', isError: true });
+  pause(main, 'p4c');
+  pass();
+  expect(await asked()).toEqual(unknown);
+  log(main, 'approval/asked', { id: 'a3', toolName: 'bash' });
+  log(main, 'approval/decided', { id: 'a3', outcome: 'rejected' });
+  pause(main, 'p4d');
+  pass();
+  expect(await asked()).toEqual(unknown);
+  // A helper needs the user too
+  const helper = session('helper', { origin: 'subagent', parentSession: 'main' });
+  log(helper, 'turn/start');
+  log(helper, 'approval/asked', { id: 'a2', toolName: 'edit' });
+  pause(helper, 'p5');
+  pass();
+  expect(await asked()).toMatchObject({ session_id: 'helper', message: 'It needs your permission to use edit.' });
+});
+
+test('DeepSeek Harness is silent where nobody sits in front of it, and a missing Meetily does no harm', async () => {
+  const headless = await startDeepSeek({});
+  headless.run(headless.main);
+  expect(headless.pass()).toBe(0);
+  undo();
+  const services: Record<string, unknown> = { webServer: {}, profileContext: { name: 'desktop' } };
+  const { main, run, pass, dispose } = await startDeepSeek(services);
+  process.env.SSH_CONNECTION = '192.0.2.1 1 192.0.2.2 22';
+  run(main);
+  expect(pass()).toBe(0);
+  delete process.env.SSH_CONNECTION;
+  // Its own program has a window of its own
+  run(main);
+  pass();
+  expect(await asked()).toMatchObject({ page: false });
+  // That program brings the command `dsh`, which runs on Electron as well, but opens the page
+  services.profileContext = { name: 'web' };
+  Object.defineProperty(process.versions, 'electron', { value: '39.0.0', configurable: true });
+  run(main);
+  pass();
+  delete (process.versions as Record<string, string>).electron;
+  expect(await asked()).toMatchObject({ page: true });
+  dispose();
+  await until(() => existsSync(join(folder, 'stopped')));
+  rmSync(join(folder, 'meetily'));
+  run(main);
+  expect(pass()).toBe(1);
+  // The error of the missing program comes later, and nobody but the plugin takes it
+  await Bun.sleep(150);
+  run(main);
+  dispose();
+  expect(pass()).toBe(0);
 });

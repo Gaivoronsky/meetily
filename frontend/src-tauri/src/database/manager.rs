@@ -3,6 +3,8 @@ use std::fs;
 use std::path::Path;
 use tauri::Manager;
 
+pub static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
 #[derive(Clone)]
 pub struct DatabaseManager {
     pool: SqlitePool,
@@ -34,7 +36,7 @@ impl DatabaseManager {
 
         let pool = SqlitePool::connect(tauri_db_path).await?;
 
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        MIGRATIONS.run(&pool).await?;
         if is_import {
             crate::api_keys::note_import(&pool).await?;
         }

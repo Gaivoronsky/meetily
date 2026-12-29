@@ -70,6 +70,8 @@ Release builds normally log `app_lib` at Info level under `logs/`. To enable Deb
 | macOS | `~/Library/Application Support/com.meetily.ai` |
 | Windows | `%APPDATA%\com.meetily.ai` |
 
+On macOS this can be a link to another place, see [MEETINGS.md](MEETINGS.md#folder-with-all-data).
+
 Append `logs-dev/` for development builds or `logs/` for release builds. If the persistent log path is unavailable or unwritable, logging may fall back to a stream, so log files are not guaranteed.
 
 `RUST_LOG` does not control Meetily's configured application logger; build tools or dependencies may handle it separately.

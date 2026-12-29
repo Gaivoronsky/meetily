@@ -9,14 +9,19 @@ interface FolderRowProps {
   path: string;
   /** What the folder is for */
   note?: string;
+  /** Below the path */
+  extra?: React.ReactNode;
   onOpen: () => void;
   onChange?: () => void;
+  /** Another button */
+  children?: React.ReactNode;
 }
 
-export function FolderRow({ label, path, note, onOpen, onChange }: FolderRowProps) {
+export function FolderRow({ label, path, note, extra, onOpen, onChange, children }: FolderRowProps) {
   return (
-    <SettingsRow label={label} description={<>{note && <p>{note}</p>}<span className="selectable break-words">{path}</span></>}>
+    <SettingsRow label={label} description={<>{note && <p>{note}</p>}<span className="selectable break-words">{path}</span>{extra && <p>{extra}</p>}</>}>
       {onChange && <Button variant="outline" aria-label={`Change: ${label}`} onClick={onChange}>Change...</Button>}
+      {children}
       <Button variant="outline" aria-label={`Open: ${label}`} onClick={onOpen}>Open</Button>
     </SettingsRow>
   );

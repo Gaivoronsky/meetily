@@ -247,6 +247,10 @@ impl ServerHandler for MeetilyServer {}
 impl MeetilyServer {
     /// Run a request if the user allows it. Errors are for Claude to read and explain.
     async fn answer(&self, needed: Permission, request: impl std::future::Future<Output = Result<String>>) -> CallToolResult {
+        // Without the data nothing is allowed, which would be the wrong reason
+        if let Err(error) = crate::data_place::check(&self.data_dir) {
+            return CallToolResult::error(vec![ContentBlock::text(format!("{:#}", error))]);
+        }
         if !(needed.is_given)(&Access::load(&self.data_dir)) {
             return CallToolResult::error(vec![ContentBlock::text(needed.refusal)]);
         }
@@ -464,6 +468,17 @@ mod tests {
         assert!(content(&allowed).contains("Планирование релиза"));
         Access::default().save(dir.path()).unwrap();
         assert_eq!(server.list_meetings(Parameters(list(None, None, None))).await.is_error, Some(true));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn without_its_data_claude_hears_why_and_not_that_nothing_is_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::os::unix::fs::symlink(dir.path().join("Disk/Meetily"), &data_dir).unwrap();
+        let server = MeetilyServer { data_dir };
+        let answer = server.list_meetings(Parameters(list(None, None, None))).await;
+        assert!(answer.is_error == Some(true) && content(&answer).contains("Is its disk connected?"), "{}", content(&answer));
     }
 
     fn find(query: &str) -> SearchDictations {

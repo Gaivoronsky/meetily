@@ -1,5 +1,5 @@
 // A card at the upper right corner: a coding agent has finished, asks or needs a permission, and the user answers here.
-// An error that has stopped it, and what it asks only in its own window, is only told.
+// An error that has stopped it, what it asks only in its own window, and all of an agent that takes no answer is only told.
 import AppKit
 import SwiftUI
 
@@ -14,6 +14,8 @@ struct AgentState: Decodable, Equatable {
   /// Which of several questions
   var step = 0
   var kind = ""
+  /// Otherwise the card only tells something
+  var takesAnswer = true
   var title = ""
   var folder = ""
   /// The bundle identifier of the program with the session
@@ -39,9 +41,6 @@ struct AgentState: Decodable, Equatable {
 
   /// What the user decides about. Another one needs a new look.
   var subject: String { "\(id)/\(step)" }
-
-  /// Otherwise the card only tells something
-  var takesAnswer: Bool { kind != "failed" && kind != "waits" }
 }
 
 final class AgentModel: ObservableObject {
@@ -285,7 +284,7 @@ struct AgentView: View {
       Group {
         if state.kind == "permission" {
           Text(state.text).font(.system(size: 12, design: .monospaced))
-        } else if !state.takesAnswer {
+        } else if state.kind == "failed" || state.kind == "waits" {
           Text(state.text).font(.system(size: 13))
         } else {
           Text(Self.markdown(state.text)).font(.system(size: 13))
@@ -541,4 +540,15 @@ public func agentProgram(_ pids: UnsafePointer<Int32>, _ count: Int32) -> Unsafe
   UnsafeBufferPointer(start: pids, count: Int(count)).lazy
     .compactMap { NSRunningApplication(processIdentifier: $0) }
     .first { $0.activationPolicy == .regular }?.bundleIdentifier.flatMap { strdup($0) }
+}
+
+/// The bundle identifier of the browser that opens pages, and its process, or 0 if it does not run
+@_cdecl("agent_browser")
+public func agentBrowser(_ pid: UnsafeMutablePointer<Int32>) -> UnsafeMutablePointer<CChar>? {
+  pid.pointee = 0
+  guard let page = URL(string: "http://127.0.0.1"), let place = NSWorkspace.shared.urlForApplication(toOpen: page),
+    let id = Bundle(url: place)?.bundleIdentifier
+  else { return nil }
+  if let browser = NSRunningApplication.runningApplications(withBundleIdentifier: id).first { pid.pointee = browser.processIdentifier }
+  return strdup(id)
 }

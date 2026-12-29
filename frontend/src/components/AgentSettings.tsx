@@ -17,6 +17,7 @@ const ABOUT: Record<AgentStatus['id'], string> = {
   grok: 'Tells when it has finished or stops with an error, and your answer goes on with the work. When it asks or needs a permission, the card only says so. In sessions that you start from now on.',
   opencode: 'Tells when it has finished, asks, needs a permission or stops with an error. For the terminal of OpenCode 2, after a restart.',
   pi: 'Tells when it has finished or stops with an error. Your answer is the next message. In sessions that you start from now on.',
+  deepseek: 'Only tells when it has finished, stops with an error or waits for you: you answer in its own page. It is a preview, and a new version of it can end this. After a restart.',
 };
 
 /** What an agent with hooks of an older version does not do */
@@ -25,6 +26,7 @@ const MISSING: Partial<Record<AgentStatus['id'], string>> = {
   codex: 'Without them you cannot answer its questions here. Codex asks you to trust the new ones: /hooks.',
   cursor: 'Without them the card does not show its last message.',
   opencode: 'Without them a permission can only be given once here. Start OpenCode again after that.',
+  deepseek: 'Its plugin is from another version of Meetily. Start DeepSeek Harness again after that.',
 };
 
 /** Answers to coding agents by voice, see src-tauri/src/agents. */

@@ -1,5 +1,6 @@
 //! Adds the hooks to the settings of an agent, and takes them away again. Nothing else in the file changes.
-//! OpenCode and Pi have no such list. They load a small program from a file of its own, which is written here.
+//! OpenCode and Pi have no such list. They load a small program from a file of its own, which is written here. DeepSeek
+//! Harness has both: a program, and a file with the plugins of the user, which gets a row for it.
 
 use super::Agent;
 use anyhow::{bail, Context, Result};
@@ -13,6 +14,11 @@ const TIMEOUT: u32 = 30 * 60;
 const FAILURE: &str = "StopFailure";
 /// The end of the name of the copy
 const COPY: &str = ".before-meetily";
+/// What DeepSeek Harness gets in its file. It finds the plugin next to this file:
+/// <https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/boot/app-boot/README.md#profiles>
+const ROW: &str = include_str!("plugins/deepseek.yml");
+/// How that row is known, also after somebody has formatted the file
+const ROW_PLUGIN: &str = "./meetily/plugin.mjs";
 /// The line of a plugin that gets the hook
 const PLUGIN_COMMAND: &str = "const COMMAND = []";
 
@@ -23,7 +29,7 @@ fn events(agent: Agent) -> &'static [(&'static str, Option<&'static str>)] {
         // Only the first one has the last message. Grok reads this file too, and would run it after every tool.
         Agent::Cursor => &[("afterAgentResponse", Some("AgentResponse")), ("stop", None)],
         Agent::Grok => &[("Stop", None), (FAILURE, None), ("Notification", Some("permission_prompt")), ("PreToolUse", Some("ask_user_question"))],
-        Agent::OpenCode | Agent::Pi => &[],
+        Agent::OpenCode | Agent::Pi | Agent::DeepSeek => &[],
     }
 }
 
@@ -32,6 +38,7 @@ fn plugin(agent: Agent, program: &Path, data_dir: &Path) -> Option<String> {
     let text = match agent {
         Agent::OpenCode => include_str!("plugins/opencode.js"),
         Agent::Pi => include_str!("plugins/pi.js"),
+        Agent::DeepSeek => include_str!("plugins/deepseek.js"),
         _ => return None,
     };
     Some(text.replacen(PLUGIN_COMMAND, &plugin_command(agent, program, data_dir), 1))
@@ -59,11 +66,12 @@ pub fn folder(agent: Agent) -> Option<PathBuf> {
         Agent::Grok => ("GROK_HOME", ".grok"),
         Agent::OpenCode => ("OPENCODE_CONFIG_DIR", ".config/opencode"),
         Agent::Pi => ("PI_CODING_AGENT_DIR", ".pi/agent"),
+        Agent::DeepSeek => ("DSH_HOME", ".dsh"),
     };
     std::env::var_os(variable).map(PathBuf::from).or_else(|| Some(dirs::home_dir()?.join(folder)))
 }
 
-/// The file with the hooks. The last three belong to Meetily alone.
+/// The file with the hooks. Those of Grok, OpenCode and Pi belong to Meetily alone.
 pub fn settings_file(agent: Agent) -> Option<PathBuf> {
     let file = match agent {
         Agent::ClaudeCode => "settings.json",
@@ -71,8 +79,52 @@ pub fn settings_file(agent: Agent) -> Option<PathBuf> {
         Agent::Grok => "hooks/meetily.json",
         Agent::OpenCode => "plugins/meetily/tui.js",
         Agent::Pi => "extensions/meetily.js",
+        // For all profiles
+        Agent::DeepSeek => "cordis.patch.yml",
     };
     Some(folder(agent)?.join(file))
+}
+
+/// Where the plugin is. Only DeepSeek Harness has it not in the file of the settings.
+fn plugin_file(agent: Agent, file: &Path) -> PathBuf {
+    if agent == Agent::DeepSeek { file.with_file_name("meetily").join("plugin.mjs") } else { file.to_path_buf() }
+}
+
+fn is_comment(line: &str) -> bool {
+    line.trim().is_empty() || line.trim_start().starts_with('#')
+}
+
+fn is_listed(text: &str) -> bool {
+    text.lines().any(|line| !is_comment(line) && line.contains(ROW_PLUGIN))
+}
+
+/// With the row of Meetily before everything else. A mistake in this file, and DeepSeek Harness does not start: so only a
+/// list whose rows begin at the edge is changed, or the empty one, which is written as `[]`.
+fn list(text: &str) -> Result<String> {
+    let rest = match text.lines().find(|line| !is_comment(line)) {
+        None => text.to_string(),
+        Some(line) if line == "-" || line.starts_with("- ") => text.to_string(),
+        Some(line) if line.trim_end() == "[]" => {
+            text.split_inclusive('\n').filter(|line| line.trim_end() != "[]").collect()
+        }
+        Some(_) => bail!("The settings of the agent have an unknown form"),
+    };
+    Ok(format!("{ROW}{rest}"))
+}
+
+fn unlist(text: &str) -> Result<String> {
+    let mut rest = text.replacen(ROW, "", 1);
+    if is_listed(&rest) {
+        bail!("The lines of Meetily in this file were changed, so take them out there");
+    }
+    // DeepSeek Harness does not start with a file that has only comments
+    if rest.lines().all(is_comment) {
+        if !rest.is_empty() && !rest.ends_with('\n') {
+            rest.push('\n');
+        }
+        rest.push_str("[]\n");
+    }
+    Ok(rest)
 }
 
 fn quote(text: &str) -> String {
@@ -143,8 +195,9 @@ fn is_own(hook: &Value, data_dir: &Path) -> bool {
 /// Which hooks are there, for the program at this place
 pub fn installed(agent: Agent, file: &Path, program: &Path, data_dir: &Path) -> Result<Installed> {
     if let Some(plugin) = plugin(agent, program, data_dir) {
-        let found = read_text(file)?;
-        return Ok(match found.contains(&plugin_command(agent, program, data_dir)) {
+        let found = read_text(&plugin_file(agent, file))?;
+        let is_loaded = agent != Agent::DeepSeek || is_listed(&read_text(file)?);
+        return Ok(match is_loaded && found.contains(&plugin_command(agent, program, data_dir)) {
             true if found == plugin => Installed::Yes,
             // As another version has written it
             true => Installed::Partly,
@@ -191,11 +244,23 @@ pub fn install(agent: Agent, file: &Path, program: &Path, data_dir: &Path, knows
         bail!("Move Meetily to the Applications folder first");
     }
     if let Some(plugin) = plugin(agent, program, data_dir) {
-        let found = read_text(file)?;
+        let place = plugin_file(agent, file);
+        let found = read_text(&place)?;
         if !found.is_empty() && !found.contains(super::HOOK_FLAG) {
             bail!("There is another file in the place of the plugin");
         }
-        return write_text(file, &plugin);
+        if agent != Agent::DeepSeek {
+            return write_text(&place, &plugin);
+        }
+        let text = read_text(file)?;
+        let listed = if is_listed(&text) { None } else { Some(list(&text)?) };
+        // Before its row, which would lead nowhere
+        write_text(&place, &plugin)?;
+        let Some(listed) = listed else { return Ok(()) };
+        if file.exists() {
+            keep_copy(file)?;
+        }
+        return write_text(file, &listed);
     }
     let mut settings = read(file)?;
     let command = command(program, data_dir, agent);
@@ -221,13 +286,19 @@ pub fn install(agent: Agent, file: &Path, program: &Path, data_dir: &Path, knows
 }
 
 pub fn uninstall(agent: Agent, file: &Path, data_dir: &Path) -> Result<()> {
-    if matches!(agent, Agent::OpenCode | Agent::Pi) {
+    if matches!(agent, Agent::OpenCode | Agent::Pi | Agent::DeepSeek) {
         // Written by the app with these data, wherever it was then
         let own = json!([super::HOOK_FLAG, data_dir.to_string_lossy()]).to_string();
-        if read_text(file)?.contains(own.trim_matches(['[', ']'])) {
-            std::fs::remove_file(file)?;
+        let place = plugin_file(agent, file);
+        if read_text(&place)?.contains(own.trim_matches(['[', ']'])) {
+            // The row before the plugin, so that it never leads nowhere
+            let text = if agent == Agent::DeepSeek { read_text(file)? } else { String::new() };
+            if is_listed(&text) {
+                write_text(file, &unlist(&text)?)?;
+            }
+            std::fs::remove_file(&place)?;
             // The folder of the plugin, if nothing else is in it
-            if let Some(folder) = file.parent().filter(|_| agent == Agent::OpenCode) {
+            if let Some(folder) = place.parent().filter(|_| agent != Agent::Pi) {
                 let _ = std::fs::remove_dir(folder);
             }
         }
@@ -511,6 +582,75 @@ mod tests {
             uninstall(agent, &file, data).unwrap();
             assert!(!file.exists() && file.parent().unwrap().exists() != (agent == Agent::OpenCode));
         }
+    }
+
+    #[test]
+    fn deepseek_harness_gets_a_plugin_and_a_row_for_it() {
+        let (program, data, agent) = (Path::new(PROGRAM), Path::new(DATA), Agent::DeepSeek);
+        let mine = "- id: tool-session-control\n  disabled: false\n";
+        let cases = [
+            // (the file before, what stands behind the row, the file after that)
+            (None, "", "[]\n"),
+            (Some("[]\n"), "", "[]\n"),
+            (Some(mine), mine, mine),
+            (Some("# Mine\n\n[]\n"), "# Mine\n\n", "# Mine\n\n[]\n"),
+            (Some("# Mine\n-\n  id: a"), "# Mine\n-\n  id: a", "# Mine\n-\n  id: a"),
+            // Broken already: DeepSeek Harness does not start with only a comment
+            (Some("# Mine"), "# Mine", "# Mine\n[]\n"),
+        ];
+        for (before, behind, after) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (file, plugin) = (dir.path().join("cordis.patch.yml"), dir.path().join("meetily/plugin.mjs"));
+            if let Some(before) = before {
+                std::fs::write(&file, before).unwrap();
+            }
+            let state = |program: &Path| installed(agent, &file, program, data).unwrap();
+            assert_eq!(state(program), Installed::No);
+            install(agent, &file, program, data, true).unwrap();
+            install(agent, &file, program, data, true).unwrap();
+            assert_eq!((state(program), state(Path::new("/elsewhere"))), (Installed::Yes, Installed::No));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{ROW}{behind}"));
+            let copy = std::fs::read_to_string(dir.path().join("cordis.patch.yml.before-meetily")).ok();
+            assert_eq!(copy.as_deref(), before);
+            // From an older version
+            let text = std::fs::read_to_string(&plugin).unwrap();
+            std::fs::write(&plugin, plugin_command(agent, program, data)).unwrap();
+            assert_eq!(state(program), Installed::Partly);
+            install(agent, &file, program, data, true).unwrap();
+            assert_eq!(std::fs::read_to_string(&plugin).unwrap(), text);
+            // An app with other data leaves it alone
+            uninstall(agent, &file, Path::new("/other")).unwrap();
+            assert_eq!(state(program), Installed::Yes);
+            uninstall(agent, &file, data).unwrap();
+            uninstall(agent, &file, data).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
+            assert!(!plugin.parent().unwrap().exists() && state(program) == Installed::No);
+        }
+    }
+
+    #[test]
+    fn a_file_of_deepseek_harness_in_another_form_is_left_alone() {
+        let (program, data, agent) = (Path::new(PROGRAM), Path::new(DATA), Agent::DeepSeek);
+        // One wrong line, and it would not start any more
+        for unknown in ["  - id: a\n", "---\n- id: a\n", "[{ id: a }]\n", "a: 1\n", "\u{feff}- id: a\n", "\u{feff}# Mine\n- id: a\n"] {
+            let (dir, file) = check(unknown);
+            assert!(install(agent, &file, program, data, true).is_err(), "{unknown}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), unknown);
+            assert!(!dir.path().join("meetily").exists());
+        }
+        // Somebody has formatted the row: it works, and nobody knows what else belongs to it now
+        let (dir, file) = check("[]\n");
+        install(agent, &file, program, data, true).unwrap();
+        let formatted = "- insert:\n  - {id: meetily, name: ./meetily/plugin.mjs}\n";
+        std::fs::write(&file, formatted).unwrap();
+        install(agent, &file, program, data, true).unwrap();
+        assert_eq!(installed(agent, &file, program, data).unwrap(), Installed::Yes);
+        assert!(uninstall(agent, &file, data).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), formatted);
+        assert!(dir.path().join("meetily/plugin.mjs").exists());
+        // Switched off by hand
+        std::fs::write(&file, ROW.replace("- insert", "# - insert").replace("    ", "#   ")).unwrap();
+        assert_eq!(installed(agent, &file, program, data).unwrap(), Installed::No);
     }
 
     #[test]

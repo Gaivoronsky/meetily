@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { addEntries, dictationKeys, howToDictate, newMode, PRESETS, readVocabulary, readVocabularyCsv, replaceEntry, replaceMode, segmentAt, siteHost, speakersIn, starredFirst, timeAgo, withPreset, localModel, localModelName, voiceCompany } from '../src/lib/dictation';
+import { addEntries, AS_IN_THE_MODE, copyMode, dictationKeys, howToDictate, isTuned, newMode, PRESETS, readVocabulary, readVocabularyCsv, replaceEntry, replaceMode, segmentAt, siteHost, speakersIn, starredFirst, timeAgo, withoutPlaces, withPreset, withTuning, localModel, localModelName, voiceCompany, type DictationMode } from '../src/lib/dictation';
 import { LANGUAGES, withSpellings } from '../src/lib/languages';
 
 test('addresses become hosts', () => {
@@ -167,6 +167,36 @@ test('a program belongs to one mode', () => {
   const mail = { ...newMode('mail', 'mail'), apps: ['com.apple.mail', 'x'], sites: ['mail.google.com'] };
   const note = { ...newMode('note', 'note'), apps: ['com.apple.mail'], sites: ['mail.google.com'] };
   expect(replaceMode([mail, newMode('note', 'note')], note)).toEqual([{ ...mail, apps: ['x'], sites: [] }, note]);
+});
+
+test('a tuning goes with its place, and when nothing is different any more', () => {
+  const mode: DictationMode = { ...newMode('message', 'id'), apps: ['com.apple.mail', 'x'], sites: ['example.com'], categories: ['mail'] };
+  const formal = withTuning(withTuning(mode, 'com.apple.mail', { tone: 'formal' }), 'mail', { fit_capital: false });
+  expect(formal.tunings).toEqual({ 'com.apple.mail': { ...AS_IN_THE_MODE, tone: 'formal' }, mail: { ...AS_IN_THE_MODE, fit_capital: false } });
+  const both = withTuning(formal, 'com.apple.mail', { instructions: 'Short.' });
+  expect(both.tunings['com.apple.mail']).toMatchObject({ tone: 'formal', instructions: 'Short.' });
+  // One value after the other, or all at once
+  expect(withTuning(withTuning(both, 'com.apple.mail', { tone: null }), 'com.apple.mail', { instructions: '' }).tunings).toEqual({ mail: formal.tunings.mail });
+  expect(Object.keys(withTuning(both, 'com.apple.mail', AS_IN_THE_MODE).tunings)).toEqual(['mail']);
+  expect(withoutPlaces(both, ['com.apple.mail'])).toMatchObject({ apps: ['x'], sites: ['example.com'], categories: ['mail'], tunings: { mail: formal.tunings.mail } });
+  // Another mode takes the place, and with it nothing that was tuned here
+  const other: DictationMode = { ...newMode('note', 'other'), categories: ['mail'] };
+  expect(Object.keys(replaceMode([both, other], other)[0].tunings)).toEqual(['com.apple.mail']);
+  // A copy has neither
+  expect(copyMode({ ...both, shortcut: 'alt+KeyM' }, 'copy')).toEqual({ ...mode, id: 'copy', name: 'Message copy', apps: [], sites: [], categories: [] });
+});
+
+test('only what a preset has makes a place different', () => {
+  const at = (preset: Parameters<typeof newMode>[0], change: object, more = {}) => isTuned({ ...withTuning(newMode(preset, 'id'), 'x', change), ...more }, 'x');
+  const presets = PRESETS.map(({ id }) => id);
+  const having = (change: object) => presets.filter((preset) => at(preset, change));
+  expect(having({ tone: 'polite' })).toEqual(['message', 'mail', 'note']);
+  expect(having({ polish: 'heavy' })).toEqual(['message']);
+  expect(having({ instructions: 'Short.' })).toEqual(['message', 'mail', 'note', 'super', 'custom']);
+  for (const change of [{ language: 'de' }, { auto_paste: false }, { fit_capital: false }]) expect(having(change)).toEqual(presets);
+  // The speakers are told apart without a language model
+  expect(at('message', { tone: 'polite', instructions: 'Short.' }, { speakers: true })).toBe(false);
+  expect(isTuned(newMode('message', 'id'), 'x')).toBe(false);
 });
 
 test('the speakers of a dictation look like those of a meeting', () => {

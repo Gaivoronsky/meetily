@@ -54,6 +54,7 @@ pub mod recording_window;
 pub mod claude;
 pub mod config;
 pub mod console_utils;
+pub mod data_place;
 pub mod database;
 pub mod doodle;
 pub mod notifications;
@@ -580,6 +581,11 @@ fn show_with_theme(app: &AppHandle) {
 }
 
 pub fn run() {
+    let context: tauri::Context = tauri::generate_context!();
+    // Before anything opens a file of the app
+    if !data_place::start(&context.config().identifier) {
+        return;
+    }
     let mut builder = tauri::Builder::default();
 
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -668,7 +674,12 @@ pub fn run() {
             }
 
             // The window is created hidden. At login it stays so until the user opens it.
-            if !std::env::args().any(|arg| arg == call_detection::BACKGROUND_FLAG) {
+            // A restart to move the data has the same arguments, and its result must be seen.
+            #[cfg(target_os = "macos")]
+            let has_news = _app.path().app_data_dir().is_ok_and(|dir| data_place::has_news(&dir));
+            #[cfg(not(target_os = "macos"))]
+            let has_news = false;
+            if has_news || !std::env::args().any(|arg| arg == call_detection::BACKGROUND_FLAG) {
                 show_with_theme(_app.handle());
             }
             call_detection::start(_app.handle());
@@ -1111,6 +1122,20 @@ pub fn run() {
             // Database and Models path commands
             database::commands::get_database_directory,
             database::commands::open_database_folder,
+            #[cfg(target_os = "macos")]
+            data_place::commands::get_data_place,
+            #[cfg(target_os = "macos")]
+            data_place::commands::choose_data_folder,
+            #[cfg(target_os = "macos")]
+            data_place::commands::propose_usual_data_folder,
+            #[cfg(target_os = "macos")]
+            data_place::commands::change_data_folder,
+            #[cfg(target_os = "macos")]
+            data_place::commands::get_data_place_news,
+            #[cfg(target_os = "macos")]
+            data_place::commands::data_place_news_read,
+            #[cfg(target_os = "macos")]
+            data_place::commands::show_former_data,
             whisper_engine::commands::open_models_folder,
             // Onboarding commands
             onboarding::get_onboarding_status,
@@ -1132,7 +1157,7 @@ pub fn run() {
             audio::import::cancel_import_command,
             audio::import::is_import_in_progress_command,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             match event {

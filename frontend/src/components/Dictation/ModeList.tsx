@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Check, ChevronRight, Copy, Ellipsis, FileDown, Globe, GripVertical, LayoutGrid, MoveDown, MoveUp, Trash2 } from 'lucide-react';
+import { Check, ChevronRight, Copy, Ellipsis, FileDown, Globe, GripVertical, LayoutGrid, MoveDown, MoveLeft, MoveRight, MoveUp, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { CATEGORIES, localModelName, presetName, usesModel, voiceCompany, type DictationMode, type DictationModes } from '@/lib/dictation';
@@ -9,15 +9,20 @@ import { useLanguageModelName } from './languageModel';
 import { ModeIcon } from './PresetIcon';
 import { ProgramIcon } from './ProgramIcon';
 
-interface ModeListProps {
+/** What can be done with a mode without opening it */
+export interface ModeHandlers {
+  onChange: (change: (modes: DictationModes) => DictationModes) => void;
+  onDuplicate: (mode: DictationMode) => void;
+  onDelete: (mode: DictationMode) => void;
+  /** As a file, for somebody else */
+  onSave: (mode: DictationMode) => void;
+}
+
+interface ModeListProps extends ModeHandlers {
   modes: DictationModes;
   /** Only modes with this in their name or preset */
   search?: string;
   onOpen: (id: string) => void;
-  onChange: (change: (modes: DictationModes) => DictationModes) => void;
-  onDelete: (mode: DictationMode) => void;
-  /** As a file, for somebody else */
-  onSave: (mode: DictationMode) => void;
 }
 
 function move(modes: DictationMode[], from: number, to: number) {
@@ -26,8 +31,41 @@ function move(modes: DictationMode[], from: number, to: number) {
   return next;
 }
 
-export function ModeList({ modes, search = '', onOpen, onChange, onDelete, onSave }: ModeListProps) {
+/** The items of the menu of a mode, the same in the list, at its tab and in the header */
+export function ModeActions({ modes: { active, modes: list }, mode, isInLine = false, onChange, onDuplicate, onDelete, onSave }: ModeHandlers & { modes: DictationModes; mode: DictationMode; isInLine?: boolean }) {
+  const index = list.findIndex(({ id }) => id === mode.id);
+  const moveBy = (step: number) => onChange((all) => ({ ...all, modes: move(all.modes, index, index + step) }));
+  return (
+    <>
+      <DropdownMenuItem disabled={mode.id === active} onSelect={() => onChange((all) => ({ ...all, active: mode.id }))}><Check /> Make active</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onDuplicate(mode)}><Copy /> Duplicate</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onSave(mode)}><FileDown /> Save as file...</DropdownMenuItem>
+      <DropdownMenuItem disabled={index === 0} onSelect={() => moveBy(-1)}>{isInLine ? <MoveLeft /> : <MoveUp />} {isInLine ? 'Move left' : 'Move up'}</DropdownMenuItem>
+      <DropdownMenuItem disabled={index === list.length - 1} onSelect={() => moveBy(1)}>{isInLine ? <MoveRight /> : <MoveDown />} {isInLine ? 'Move right' : 'Move down'}</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem disabled={list.length === 1} onSelect={() => onDelete(mode)}><Trash2 /> Delete</DropdownMenuItem>
+    </>
+  );
+}
+
+interface PointerMenuProps { left: number; top: number; onClose: () => void; onCloseAutoFocus: () => void; children: React.ReactNode }
+
+/** The menu of a right click, at this point of the element around it */
+export function PointerMenu({ left, top, onClose, onCloseAutoFocus, children }: PointerMenuProps) {
+  return (
+    <DropdownMenu open onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
+      <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left, top }} /></DropdownMenuTrigger>
+      {/* Beside the pointer: the release of the button would choose what is below it */}
+      <DropdownMenuContent side="right" align="start" sideOffset={2} onCloseAutoFocus={(event) => { event.preventDefault(); onCloseAutoFocus(); }}>{children}</DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export const ActiveDot = () => <span title="Used where no other mode fits" className="size-2 shrink-0 rounded-full bg-ok"><span className="sr-only">Active</span></span>;
+
+export function ModeList({ modes, search = '', onOpen, ...handlers }: ModeListProps) {
   const { active, modes: list } = modes;
+  const { onChange } = handlers;
   const modelName = useLanguageModelName();
   const rows = useRef<HTMLUListElement>(null);
   const wanted = search.trim().toLowerCase();
@@ -91,17 +129,6 @@ export function ModeList({ modes, search = '', onOpen, onChange, onDelete, onSav
     if (index < drag.from && index >= drag.to) return drag.step;
     return 0;
   };
-  const actions = (mode: DictationMode, index: number) => (
-    <>
-      <DropdownMenuItem disabled={mode.id === active} onSelect={() => onChange((all) => ({ ...all, active: mode.id }))}><Check /> Make active</DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => onChange((all) => ({ ...all, modes: [...all.modes, { ...mode, id: crypto.randomUUID(), name: `${mode.name} copy`.slice(0, 40), shortcut: null, apps: [], sites: [], categories: [] }] }))}><Copy /> Duplicate</DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => onSave(mode)}><FileDown /> Save as file...</DropdownMenuItem>
-      <DropdownMenuItem disabled={index === 0} onSelect={() => onChange((all) => ({ ...all, modes: move(all.modes, index, index - 1) }))}><MoveUp /> Move up</DropdownMenuItem>
-      <DropdownMenuItem disabled={index === list.length - 1} onSelect={() => onChange((all) => ({ ...all, modes: move(all.modes, index, index + 1) }))}><MoveDown /> Move down</DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem disabled={list.length === 1} onSelect={() => onDelete(mode)}><Trash2 /> Delete</DropdownMenuItem>
-    </>
-  );
   const openMenu = (event: React.MouseEvent<HTMLElement>, id: string) => {
     event.preventDefault();
     // The menus are in the row only for React
@@ -134,7 +161,7 @@ export function ModeList({ modes, search = '', onOpen, onChange, onDelete, onSav
               title={mode.name} className="flex max-w-full items-center gap-2 font-medium after:absolute after:inset-0 after:rounded-card focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
             >
               <span className="min-w-0 truncate">{mode.name}</span>
-              {mode.id === active && <span title="Used where no other mode fits" className="size-2 shrink-0 rounded-full bg-ok"><span className="sr-only">Active</span></span>}
+              {mode.id === active && <ActiveDot />}
             </button>
             <p className="mt-0.5 truncate text-ctl text-ink-muted">
               {[mode.name !== presetName(mode.preset) && presetName(mode.preset), voiceCompany(mode) ?? localModelName(mode), usesModel(mode) ? modelName(mode.language_model) : !voiceCompany(mode) && 'On this Mac'].filter(Boolean).join(' · ')}
@@ -150,19 +177,12 @@ export function ModeList({ modes, search = '', onOpen, onChange, onDelete, onSav
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" title={`More for ${mode.name}`} className="relative"><Ellipsis /></Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">{actions(mode, index)}</DropdownMenuContent>
+            <DropdownMenuContent align="end"><ModeActions modes={modes} mode={mode} {...handlers} /></DropdownMenuContent>
           </DropdownMenu>
           {menu?.id === mode.id && (
-            <DropdownMenu open onOpenChange={(isOpen) => { if (!isOpen) setMenu(null); }}>
-              <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left: menu.left, top: menu.top }} /></DropdownMenuTrigger>
-              {/* Beside the pointer: the release of the button would choose what is below it */}
-              <DropdownMenuContent
-                side="right" align="start" sideOffset={2}
-                onCloseAutoFocus={(event) => { event.preventDefault(); document.getElementById(`mode-${mode.id}`)?.focus({ preventScroll: true }); }}
-              >
-                {actions(mode, index)}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <PointerMenu left={menu.left} top={menu.top} onClose={() => setMenu(null)} onCloseAutoFocus={() => document.getElementById(`mode-${mode.id}`)?.focus({ preventScroll: true })}>
+              <ModeActions modes={modes} mode={mode} {...handlers} />
+            </PointerMenu>
           )}
           <ChevronRight aria-hidden="true" className="size-4 text-ink-faint" />
         </li>

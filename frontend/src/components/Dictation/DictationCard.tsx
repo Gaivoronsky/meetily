@@ -23,7 +23,7 @@ const SLIDE_MS = 200;
 const seconds = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 function Details({ dictation }: { dictation: Dictation }) {
-  const { created_at, mode_name, duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, imported } = dictation;
+  const { created_at, mode_name, duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, imported, tuned } = dictation;
   const modelName = useLanguageModelName();
   const [isCopied, setIsCopied] = useState(false);
   const copyPrompt = async () => {
@@ -38,7 +38,7 @@ function Details({ dictation }: { dictation: Dictation }) {
   const spent = voice_ms + (language_ms ?? 0);
   const facts = [
     ['Recorded', new Date(created_at).toLocaleString()],
-    ['Mode', mode_name],
+    ['Mode', tuned ? `${mode_name}, tuned for this place` : mode_name],
     ['Words', String(words)],
     // Nothing of the rest is known of a text from another program
     ...(imported ? [] : [

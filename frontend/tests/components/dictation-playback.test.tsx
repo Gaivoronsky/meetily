@@ -52,6 +52,7 @@ const dictation: Dictation = {
   ]),
   imported: false,
   app_version: '0.5.0',
+  tuned: false,
 };
 
 const talk = (name?: string): Dictation => ({
@@ -198,8 +199,8 @@ test('a long file tells how far it is', async () => {
 
 test('a text from another program has no player', async () => {
   const other = Object.assign(new EventTarget(), { focus() {} });
-  const show = (imported: boolean) => act(async () => {
-    view = create(<DictationCard dictation={{ ...dictation, segments: null, imported }} isOpen onToggle={() => {}} onDelete={() => {}} onChanged={() => {}} isSelected={null} onSelect={() => {}} />, { createNodeMock: () => other });
+  const show = (imported: boolean, tuned = false) => act(async () => {
+    view = create(<DictationCard dictation={{ ...dictation, segments: null, imported, tuned }} isOpen onToggle={() => {}} onDelete={() => {}} onChanged={() => {}} isSelected={null} onSelect={() => {}} />, { createNodeMock: () => other });
   });
   const again = () => view.root.findAll(({ type, props }) => type === 'button' && /process(ed)? again/i.test(props.title ?? ''))[0].props.disabled;
   const details = async () => {
@@ -216,4 +217,10 @@ test('a text from another program has no player', async () => {
   expect(view.root.findAllByType('audio')).toHaveLength(1);
   expect(again()).toBe(false);
   expect(await details()).toContain('Transcription');
+  const mode = () => view.root.findAllByType('dd')[1].props.children;
+  expect(mode()).toBe('Voice to text');
+  await act(async () => { view.unmount(); });
+  await show(false, true);
+  await details();
+  expect(mode()).toBe('Voice to text, tuned for this place');
 });

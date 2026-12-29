@@ -91,7 +91,7 @@ fn attend(hook: UnixStream) -> anyhow::Result<()> {
     let mut reader = BufReader::new(hook.try_clone()?.take(LONGEST_REQUEST));
     let mut line = String::new();
     reader.read_line(&mut line)?;
-    let request: Request = serde_json::from_str(&line)?;
+    let mut request: Request = serde_json::from_str(&line)?;
     if DATA_DIR.get().is_some_and(|data_dir| silence::is_silent(data_dir, &request.project)) {
         return Ok(());
     }
@@ -100,17 +100,21 @@ fn attend(hook: UnixStream) -> anyhow::Result<()> {
         return Ok(());
     }
     // In tmux, for example, nobody can tell when the user looks at the session, and it would stand still
-    let Some(program) = card::program_of(&request.ancestors) else { return Ok(()) };
+    let Some(program) = program_of(&mut request) else { return Ok(()) };
     if matches!(request.matter, Matter::Finished { .. }) {
         hook.set_read_timeout(Some(FINISHED_WAITS))?;
     }
-    let takes_answer = request.takes_answer();
+    let (takes_answer, stays) = (request.takes_answer(), request.stays());
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     change(|desk| desk.open(id, request, program, hook));
     if !takes_answer {
-        // Its hook does not wait, so nothing else would end the card
         while let Some(rest) = change(|desk| desk.rest(id)) {
-            std::thread::sleep(rest);
+            if !stays {
+                // Its hook does not wait, so nothing else would end the card
+                std::thread::sleep(rest);
+            } else if ends_within(reader.get_ref().get_ref(), rest) {
+                break;
+            }
         }
         change(|desk| desk.leave(id));
         return Ok(());
@@ -130,6 +134,27 @@ fn attend(hook: UnixStream) -> anyhow::Result<()> {
             return Ok(());
         }
     }
+}
+
+/// The program with the window of the session. While its process is in front, the user looks at it.
+fn program_of(request: &mut Request) -> Option<String> {
+    if !request.page {
+        return card::program_of(&request.ancestors);
+    }
+    // Nobody knows which page is open there, as with the tabs of a terminal
+    let (program, pid) = card::browser()?;
+    request.ancestors = pid.into_iter().collect();
+    Some(program)
+}
+
+/// Whether the agent stops its hook in this time, because the session goes on
+fn ends_within(mut hook: &UnixStream, time: Duration) -> bool {
+    use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+    // macOS takes no limit for a socket whose other end is closed already
+    if hook.set_read_timeout(Some(time)).is_err() {
+        return true;
+    }
+    !matches!(hook.read(&mut [0; 1]), Err(e) if matches!(e.kind(), Interrupted | TimedOut | WouldBlock))
 }
 
 /// The card always shows how the desk is after a change.
@@ -380,6 +405,7 @@ impl Desk {
             step: waiting.answers.len(),
             folder: visible_name(&super::short_path(&waiting.request.cwd)),
             program: waiting.program.clone(),
+            takes_answer: waiting.request.takes_answer(),
             has_session: !waiting.request.session.is_empty(),
             project: visible_name(&super::short_path(&waiting.request.project)),
             more: self.waiting.len() - 1,
@@ -448,7 +474,7 @@ mod tests {
     fn open_turn(desk: &mut Desk, id: u64, matter: Matter, session: &str, project: &str, turn: &str) -> UnixStream {
         let (hook, app) = UnixStream::pair().unwrap();
         let (session, project, turn) = (session.into(), project.into(), turn.into());
-        let request = Request { agent: Agent::ClaudeCode, cwd: "/work/site".into(), ancestors: vec![700, 500], matter, session, project, turn };
+        let request = Request { agent: Agent::ClaudeCode, cwd: "/work/site".into(), ancestors: vec![700, 500], matter, session, project, turn, page: false };
         desk.open(id, request, "com.example.terminal".into(), app);
         hook
     }
@@ -578,6 +604,40 @@ mod tests {
         // Nobody knows whose these are
         let _unknown = (open_in(&mut desk, 4, failed(), "", ""), open_in(&mut desk, 5, failed(), "", ""));
         assert_eq!(desk.waiting.len(), 4);
+    }
+
+    #[test]
+    fn an_end_without_an_answer_is_told_as_an_error_is() {
+        let mut desk = Desk::new();
+        let open_deepseek = |desk: &mut Desk, id: u64, matter: Matter| {
+            let (hook, app) = UnixStream::pair().unwrap();
+            let request = Request { agent: Agent::DeepSeek, cwd: "/work".into(), ancestors: vec![900], matter, session: "d1".into(), project: "/work".into(), turn: String::new(), page: true };
+            desk.open(id, request, "com.example.browser".into(), app);
+            hook
+        };
+        let hook = open_deepseek(&mut desk, 1, finished());
+        let view = desk.view().unwrap();
+        assert_eq!((view.kind, view.title.as_str(), view.text.as_str(), view.takes_answer), ("finished", "DeepSeek Harness has finished", "Done.", false));
+        desk.waiting[0].shown = Some(Instant::now() - TOO_NEW);
+        assert!(!desk.takes_answers() && desk.begin(Some(1)).is_none() && desk.rest(1).is_some());
+        // What wants an answer comes before it
+        let _other = open(&mut desk, 2, finished());
+        assert_eq!((desk.view().unwrap().id, desk.view().unwrap().takes_answer), (2, true));
+        // The browser is in front
+        desk.come_to_front(900);
+        assert_eq!(desk.waiting.iter().map(|waiting| waiting.id).collect::<Vec<_>>(), [2]);
+        assert_eq!(read(&mut desk, hook), "");
+        let hook = open_deepseek(&mut desk, 3, finished());
+        assert_eq!((read(&mut desk, hook).as_str(), desk.waiting.len()), ("", 1));
+    }
+
+    #[test]
+    fn a_hook_that_stays_ends_its_card() {
+        let (hook, app) = UnixStream::pair().unwrap();
+        assert!(!ends_within(&app, Duration::from_millis(1)));
+        drop(hook);
+        // Both at once and when it is asked again
+        assert!(ends_within(&app, Duration::from_secs(600)) && ends_within(&app, Duration::from_secs(600)));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 import { useContext, useEffect, useState, useRef } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { toast } from "sonner"
+import { DataFolderRow } from "@/components/Settings/DataFolderRow"
 import { changeRecordingsFolder, FolderRow } from "@/components/Settings/FolderRow"
 import { KeepDictationsRow } from "@/components/Settings/KeepDictationsRow"
 import { SettingsError, SettingsGroup, SettingsLoading, SettingsRow } from "@/components/ui/settings-group"
@@ -165,11 +166,7 @@ export function ApplicationSettings() {
           onOpen={() => handleOpenFolder('recordings')}
           onChange={changeRecordingsFolder}
         />
-        <FolderRow
-          label="Meetings and transcripts"
-          path={storageLocations?.database ?? unknownPath}
-          onOpen={() => handleOpenFolder('database')}
-        />
+        <DataFolderRow path={storageLocations?.database ?? unknownPath} onOpen={() => handleOpenFolder('database')} />
         <FolderRow
           label="Models"
           path={storageLocations?.models ?? unknownPath}

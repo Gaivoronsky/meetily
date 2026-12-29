@@ -21,6 +21,11 @@ pub enum Category {
 use Category::*;
 
 impl Category {
+    /// As in the file of the modes
+    pub fn id(self) -> String {
+        serde_json::to_value(self).ok().and_then(|id| id.as_str().map(str::to_string)).unwrap_or_default()
+    }
+
     /// For the language model, which may not know the program by its name
     pub fn in_words(self) -> &'static str {
         match self {
@@ -135,6 +140,14 @@ mod tests {
         assert_eq!(of_site("mail.google.com"), Some(Mail));
         assert_eq!(of_site("gist.github.com"), Some(Code));
         assert_eq!(of_site("notgithub.com"), None);
+    }
+
+    #[test]
+    fn a_kind_has_the_name_from_the_file() {
+        for (kind, _) in APPS {
+            assert_eq!(serde_json::from_value::<Category>(kind.id().into()).unwrap(), *kind);
+        }
+        assert_eq!((Mail.id().as_str(), Assistants.id().as_str()), ("mail", "assistants"));
     }
 
     #[test]

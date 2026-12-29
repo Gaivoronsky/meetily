@@ -24,6 +24,7 @@ import { RecordingAnnouncer } from '@/components/RecordingAnnouncer'
 import { RecordingPhaseReporter } from '@/components/RecordingPhaseReporter'
 import { RecordingRequestListener } from '@/components/RecordingRequestListener'
 import { DamagedSettings } from '@/components/DamagedSettings'
+import { DataPlaceNotice } from '@/components/DataPlaceNotice'
 import { ClaudeChangesNotice } from '@/components/Dictation/ClaudeChanges'
 import { LinkQuestion } from '@/components/LinkQuestion'
 import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
@@ -307,6 +308,7 @@ export default function RootLayout({
         </AnalyticsProvider>
 
         <DamagedSettings />
+        <DataPlaceNotice />
         {/* Below the header, and in a meeting below the toolbar too: a message under the pointer does not go away.
             At the bottom are the controls of a recording and the field of the chat */}
         <Toaster theme={theme} position="top-center" offset={{ top: pathname === '/meeting-details' ? 106 : 58 }} richColors closeButton style={TOAST_COLORS}

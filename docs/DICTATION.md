@@ -85,7 +85,9 @@ At its first start Meetily offers the four keys for one press, and a field to tr
 - the bars and tabs of the window
 - everything while a program hides the keyboard
 
-A mode can belong to programs, sites and kinds of programs, such as all mail programs. A site wins over its browser, a longer address over a shorter one, a name over a kind, and the active mode is used everywhere else.
+A mode can belong to programs, sites and kinds of programs, such as all mail programs. A site wins over its browser, a longer address over a shorter one, a name over a kind, and the active mode is used everywhere else. In each of them it can be [a little different](#one-mode-tuned-for-an-app).
+
+The page Dictate has a tab for each mode, with its setup below. The active one has a green dot and is open first. The plus after the tabs makes a new one. **All modes** at the end of the tabs opens the list, with a search and with what each mode uses. Drag a mode there to give it another place: the tabs, the list in the window and the keys for the next mode have the same order. A right click on a tab or in the list opens the menu of a mode, for example to make it the active one. The button in the corner of the page has the same menu for the open mode.
 
 A mode can have its own shortcut. It makes the mode the active one and starts a dictation. During a dictation in another mode it ends nothing and only changes the mode, as the list does: the same key once more ends the dictation.
 
@@ -107,14 +109,25 @@ More in a mode:
 - **Translate to English**, if the voice model of the mode is a Whisper model that can.
 - **Live text**: whether the large [recording window](RECORDING_WINDOW.md) shows your words while you speak, or “As in the settings” of the window. With a choice of its own, a click on the wave counts only for this dictation. With a voice model of Deepgram or ElevenLabs it also decides [when the company gets the sound](#while-you-still-speak).
 
-With more than eight modes the list has a search. A right click on a mode opens the same menu as its button.
+### One mode, tuned for an app
+
+A click on an app, a site or a kind under **Activate for apps** shows what can be different there: the language, “Insert the text” and “Fit the first letter”, corrections and tone if the preset has them, and with a language model up to 500 letters that are added to its task, such as “no greeting”. All of it is “As in the mode” until you choose something else. An app that is tuned has a small sign with sliders.
+
+- The preset, the models and what the mode sees are the same everywhere. For another choice of these, make another mode. So the mode itself always says who gets your words.
+- Only the most exact place counts, in the order above. A site of the mode that is not tuned is as the mode, also if its browser is tuned.
+- It counts where a dictation began, also if you go to another program meanwhile or change the mode: the other mode is then as it is tuned for the same place. It does not matter whether you have chosen the mode yourself or the app has.
+- What is added comes before the usual rules, as [own instructions](#modes) do, and what was on the screen is still never an order.
+- An answer to a coding agent and a file are never tuned.
+- “Process again” uses the tuning for the place where the dictation began. If another mode has this app or site, the tuning for its kind may not be found. An older dictation knows only its program, not the site, and an older answer to a coding agent counts as a dictation there.
+- The details of a dictation say whether its mode was tuned, and what the language model was asked has the added words.
+- If you take the app out of the mode, or give it to another one, its tuning is gone. A copy of a mode has none.
 
 ### Modes as files
 
 **Save as file...** in the menu of a mode writes it into a small JSON file, which you can give to somebody else. **From a file...** under the button for a new mode reads one.
 
 - The file has the name, the icon, the preset and its choices, the instructions, the language, and whether the mode sees the application, the selected and the copied text.
-- It does not have what belongs to your Mac: the shortcut, the programs and sites, the name below a mail, the models, and the choices about sound, inserting and live text. It never switches on the text around the cursor. So a file cannot decide where the words and the voice of somebody go.
+- It does not have what belongs to your Mac: the shortcut, the programs and sites and what is tuned there, the name below a mail, the models, and the choices about sound, inserting and live text. It never switches on the text around the cursor. So a file cannot decide where the words and the voice of somebody go.
 - Before a mode from a file is added, Meetily shows what it sees and all of its instructions. They come from somebody else, and the language model will follow them. After that the mode opens, but it is not the active one.
 - Anything that Meetily would not write itself is refused: unknown or missing entries, more than 10,000 letters, hidden characters, and large gaps that could push a part of the text out of sight.
 
@@ -318,7 +331,7 @@ meetily mode mail
 meetily again 2 note
 ```
 
-Reading works while the app is closed. A dictation is found by its place, 1 is the last one, or by its ID from `--json`. `export` writes a Markdown file for each day or meeting into a new folder, or with `--json` a line for each to the output. The JSON does not have what the language model was asked, because that can hold what you had copied, and coding agents can run this command too. `app_version` in it is the version of Meetily that has written the text. Older and imported dictations have none. `doctor` tells where the data is, what is switched on and which file is damaged, without any texts. `mcp` is the [server for Claude](CLAUDE_CONNECTION.md), which other agents can use too. `transcribe` starts the app, which writes the text in the active mode. `record`, `start`, `stop`, `mode` and `again` are the links above and need the same permission. The command says so if links were refused. `settings` is a link too, but works without it. `mode` and `again` take the beginning of the name of a mode, if no other mode begins like that. `again` takes the active mode if you name none, and does not wait for the text, which replaces the old one. A dictation that is still being written has to be finished first.
+Reading works while the app is closed. A dictation is found by its place, 1 is the last one, or by its ID from `--json`. `export` writes a Markdown file for each day or meeting into a new folder, or with `--json` a line for each to the output. The JSON does not have what the language model was asked, because that can hold what you had copied, and coding agents can run this command too. `app_version` in it is the version of Meetily that has written the text. Older and imported dictations have none. `tuned` says whether the mode was [tuned](#one-mode-tuned-for-an-app) for the app or site. `doctor` tells where the data is, what is switched on and which file is damaged, without any texts. `mcp` is the [server for Claude](CLAUDE_CONNECTION.md), which other agents can use too. `transcribe` starts the app, which writes the text in the active mode. `record`, `start`, `stop`, `mode` and `again` are the links above and need the same permission. The command says so if links were refused. `settings` is a link too, but works without it. `mode` and `again` take the beginning of the name of a mode, if no other mode begins like that. `again` takes the active mode if you name none, and does not wait for the text, which replaces the old one. A dictation that is still being written has to be finished first.
 
 [scripts/launchers](../scripts/launchers/README.md) has ready commands for Raycast and lists for Alfred, and tells how to use the same in Shortcuts.
 
@@ -356,12 +369,12 @@ macOS does not tell other programs whether something plays, but it tells which p
 - Dictated text is not written to the logs.
 - No other program gets the texts by itself: a [script](#a-script-after-each-dictation) runs only if you have chosen one.
 - Text on the clipboard is marked as temporary, so clipboard managers skip it, unless the settings say otherwise.
-- The history also keeps what the language model was asked, with the selected or copied text that it got. It can be deleted one by one, several at once or by age, always with the sound and the pictures.
+- The history also keeps what the language model was asked, with the selected or copied text that it got. For “Process again” it keeps which app, site or kind from the lists of your modes a dictation began in. It can be deleted one by one, several at once or by age, always with the sound and the pictures.
 - Claude gets dictations over its [connection](CLAUDE_CONNECTION.md) only with a switch of their own, and changes the vocabulary only with another one, and what is written instead of a word only with a third one. A program that runs in your terminal, such as a coding agent, can use the command `meetily` without them, if you have switched the command on.
 
 ## Files
 
-In the data folder of the app: `dictation.json` (settings), `dictation-modes.json`, `dictation-vocabulary.json`, `dictation-vocabulary-changes.json` (what Claude has changed in it and you have not kept or undone yet), `dictation-script.json` (the path of the script), `dictations/<id>.wav`, which can be [in another folder](#history) for a while, and for drawings `<id>-1.png` and `<id>-pictures.json`. The texts are in the table `dictations`.
+In the data folder of the app, which can be [moved](MEETINGS.md#folder-with-all-data): `dictation.json` (settings), `dictation-modes.json`, `dictation-vocabulary.json`, `dictation-vocabulary-changes.json` (what Claude has changed in it and you have not kept or undone yet), `dictation-script.json` (the path of the script), `dictations/<id>.wav`, which can be [in another folder](#history) for a while, and for drawings `<id>-1.png` and `<id>-pictures.json`. The texts are in the table `dictations`.
 
 ## Code
 

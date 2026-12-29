@@ -15,6 +15,8 @@ pub struct View {
     pub step: usize,
     /// "finished", "permission", "question", "failed" or "waits"
     pub kind: &'static str,
+    /// Otherwise the card only tells something
+    pub takes_answer: bool,
     pub title: String,
     pub folder: String,
     /// The bundle identifier of the program with the session
@@ -62,6 +64,7 @@ extern "C" {
     fn agent_card_start(on_event: extern "C" fn(*const c_char));
     fn agent_card_show(json: *const c_char);
     fn agent_program(pids: *const i32, count: i32) -> *mut c_char;
+    fn agent_browser(pid: *mut i32) -> *mut c_char;
     fn dictation_free(text: *mut c_char);
 }
 
@@ -102,7 +105,18 @@ pub fn show(view: Option<&View>) {
 
 /// The bundle identifier of the first program with windows among these processes
 pub fn program_of(pids: &[i32]) -> Option<String> {
-    let id = unsafe { agent_program(pids.as_ptr(), pids.len() as i32) };
+    take(unsafe { agent_program(pids.as_ptr(), pids.len() as i32) })
+}
+
+/// The bundle identifier of the browser that opens pages, and its process if it runs
+pub fn browser() -> Option<(String, Option<i32>)> {
+    let mut pid = 0;
+    let id = take(unsafe { agent_browser(&mut pid) })?;
+    Some((id, (pid > 0).then_some(pid)))
+}
+
+/// A text that Swift has made
+fn take(id: *mut c_char) -> Option<String> {
     if id.is_null() {
         return None;
     }

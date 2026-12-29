@@ -11,8 +11,8 @@ export function TextInputSettings() {
   const { overview, changeSettings } = useDictation();
   if (!overview) return <DictationNotLoaded />;
   const { settings } = overview;
-  // A mode can insert the text although the setting is off
-  const canInsert = settings.auto_paste || overview.modes.modes.some((mode) => mode.auto_paste);
+  // A mode can insert the text although the setting is off, also only at one of its places
+  const canInsert = settings.auto_paste || overview.modes.modes.some((mode) => mode.auto_paste || Object.values(mode.tunings).some((tuning) => tuning.auto_paste));
 
   return (
     <div className="space-y-6">

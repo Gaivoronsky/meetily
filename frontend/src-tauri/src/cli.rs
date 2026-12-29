@@ -58,6 +58,9 @@ pub fn run(args: &[String]) -> Result<()> {
     let is_json = !flags.is_empty();
     let app = App::find()?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    if !matches!(words.as_slice(), [] | ["help" | "--help" | "-h" | "doctor" | "settings" | "mcp"]) {
+        crate::data_place::check(&app.data_dir)?;
+    }
     match words.as_slice() {
         [] | ["help" | "--help" | "-h"] => println!("{HELP}"),
         ["history"] => print(runtime.block_on(dictation::list(&app.data_dir, "", 20))?, is_json)?,
@@ -276,7 +279,7 @@ async fn doctor(data_dir: &Path, agents: Vec<(&'static str, String)>) -> String 
         .collect();
     let mut facts = vec![
         ("Version", env!("CARGO_PKG_VERSION").to_string()),
-        ("Data", crate::agents::short_path(&data_dir.to_string_lossy())),
+        ("Data", or_error(crate::data_place::check(data_dir).map(|()| crate::agents::short_path(&crate::data_place::real(data_dir).to_string_lossy())))),
         ("Database", count),
         ("Voice model", model),
         ("Mode", or_error(dictation::modes(data_dir).map(|modes| modes.into_iter().find(|(.., is_active)| *is_active).map_or(String::new(), |(_, name, _)| name)))),
@@ -292,7 +295,8 @@ async fn doctor(data_dir: &Path, agents: Vec<(&'static str, String)>) -> String 
     facts.extend(agents);
     // macOS would answer for the terminal here, not for the app
     facts.push(("Permissions", "see Settings > Shortcuts in the app".into()));
-    facts.iter().map(|(name, value)| format!("{name:<13}{}\n", one_line(&printable(value)))).collect()
+    // Some agents have longer names than the column
+    facts.iter().map(|(name, value)| format!("{:<13}{}\n", format!("{name} "), one_line(&printable(value)))).collect()
 }
 
 /// The app writes it, so that there is only one model in the memory.
@@ -491,6 +495,8 @@ mod tests {
         dictation::add_word(dir.path(), "my address", Some("Example Street 1".into())).unwrap();
         let report = doctor(dir.path(), vec![("Codex", "is not connected".into())]).await;
         assert!(report.contains("Script       none\n"), "{report}");
+        let long = doctor(dir.path(), vec![("DeepSeek Harness", "is not connected".into())]).await;
+        assert!(long.contains("DeepSeek Harness is not connected\n"), "{long}");
         assert!(report.contains("Links        ask before they control dictation\n"), "{report}");
         assert!(report.contains("2 meetings, 3 dictations") && report.contains("1 word\n") && report.contains("may use nothing") && report.contains("Codex        is not connected\n"), "{report}");
         assert!(!report.contains("Example Street") && !report.contains("Monday"), "{report}");
@@ -502,6 +508,10 @@ mod tests {
         // The home folder has the name of the user
         let missing = dirs::home_dir().unwrap().join("no folder of Meetily");
         assert!(doctor(&missing, Vec::new()).await.contains("Data         ~/no folder of Meetily\n"));
+        // Its disk is not connected
+        let link = empty.path().join("data");
+        std::os::unix::fs::symlink(missing, &link).unwrap();
+        assert!(doctor(&link, Vec::new()).await.contains("Data         ! The folder with the data of Meetily is not there: ~/no folder of Meetily."));
     }
 
     #[test]
