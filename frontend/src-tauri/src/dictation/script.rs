@@ -65,7 +65,7 @@ fn check(path: &Path) -> Result<()> {
         // In a folder such as /tmp everybody can add files, but not replace those of others
         let is_shared = about.is_dir() && about.mode() & 0o1000 != 0;
         let is_open = about.mode() & 0o022 != 0 && !is_shared;
-        if is_open || ![0, user].contains(&about.uid()) || lets_others_write(place, user) || ignores_owners(place) {
+        if is_open || ![0, user].contains(&about.uid()) || lets_others(place, user, &CHANGES) || ignores_owners(place) {
             bail!(refusal(place));
         }
     }
@@ -99,9 +99,12 @@ fn check(_path: &Path) -> Result<()> {
     bail!("This needs macOS")
 }
 
+/// The rights of an access list that change something
+pub(crate) const CHANGES: [&str; 6] = ["write", "append", "delete", "delete_child", "writesecurity", "chown"];
+
 /// By the access list, which macOS has besides the usual permissions
 #[cfg(target_os = "macos")]
-fn lets_others_write(path: &Path, user: u32) -> bool {
+pub(crate) fn lets_others(path: &Path, user: u32, rights: &[&str]) -> bool {
     use std::ffi::{c_char, c_int, c_void, CStr, CString};
     use std::os::unix::ffi::OsStrExt;
     extern "C" {
@@ -116,7 +119,7 @@ fn lets_others_write(path: &Path, user: u32) -> bool {
         return false;
     }
     let text = unsafe { acl_to_text(list, std::ptr::null_mut()) };
-    let is_open = text.is_null() || gives_write_access(&unsafe { CStr::from_ptr(text) }.to_string_lossy(), user);
+    let is_open = text.is_null() || gives_access(&unsafe { CStr::from_ptr(text) }.to_string_lossy(), user, rights);
     unsafe {
         if !text.is_null() {
             acl_free(text.cast());
@@ -127,19 +130,18 @@ fn lets_others_write(path: &Path, user: u32) -> bool {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn lets_others_write(_path: &Path, _user: u32) -> bool {
+fn lets_others(_path: &Path, _user: u32, _rights: &[&str]) -> bool {
     false
 }
 
 /// Of lines such as "group:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:allow,file_inherit:read,write"
-fn gives_write_access(list: &str, user: u32) -> bool {
-    const CHANGES: [&str; 6] = ["write", "append", "delete", "delete_child", "writesecurity", "chown"];
+fn gives_access(list: &str, user: u32, wanted: &[&str]) -> bool {
     let own = user.to_string();
     list.lines().any(|line| {
         let mut parts = line.rsplitn(4, ':');
         let (Some(rights), Some(tag), Some(id), Some(who)) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return false };
         let is_own = who.starts_with("user:") && id == own;
-        !is_own && tag.split(',').any(|word| word == "allow") && rights.split(',').any(|right| CHANGES.contains(&right))
+        !is_own && tag.split(',').any(|word| word == "allow") && rights.split(',').any(|right| wanted.contains(&right))
     })
 }
 
@@ -350,7 +352,7 @@ mod tests {
         assert!(change("everyone deny delete") && change("everyone allow read,execute"));
         assert!(!change("everyone allow write") && !change("group:staff allow append") && !change("everyone allow writesecurity"));
         // As file sharing gives it to the owner of a folder
-        let own = |id: u32| gives_write_access("!#acl 1\nuser:A-B:me:501:allow,file_inherit:read,write\n", id);
+        let own = |id: u32| gives_access("!#acl 1\nuser:A-B:me:501:allow,file_inherit:read,write\n", id, &CHANGES);
         assert!(!own(501) && own(502));
     }
 

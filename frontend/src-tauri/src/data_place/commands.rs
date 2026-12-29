@@ -39,8 +39,8 @@ pub struct Proposal {
     size: String,
     /// The copy takes no time and no room
     is_clone: bool,
-    /// Its disk ignores the owners of files, as most disks from outside do. Then other users of this Mac can read the data.
-    is_open_to_others: bool,
+    /// Other users of this Mac can read the data there
+    open_by: Option<target::OpenBy>,
     here: Count,
     /// The data that is there already
     found: Option<Count>,
@@ -118,7 +118,8 @@ pub(super) fn propose(usual: &Usual, chosen: Option<&Path>, home: &Path) -> anyh
         None if usual.link().is_none() => anyhow::bail!("The data is in the usual folder already."),
         None => (usual.0.clone(), None),
     };
-    let on = folder.parent().unwrap_or(&folder);
+    // The usual folder is a link to the data now
+    let on = if chosen.is_some() { target::place_of(&folder) } else { folder.parent().unwrap_or(&folder) };
     let bytes = files::list(&from)?.iter().map(Item::size).sum();
     if found.is_none() {
         target::check_room(&from, on, bytes)?;
@@ -131,7 +132,7 @@ pub(super) fn propose(usual: &Usual, chosen: Option<&Path>, home: &Path) -> anyh
         is_usual: chosen.is_none(),
         size: in_words(bytes),
         is_clone: target::is_clone(&from, on)?,
-        is_open_to_others: crate::dictation::script::ignores_owners(on),
+        open_by: target::open_by(on, found.is_some()),
         here: count(&database::read_quickly(&from)?),
         found: found.as_ref().map(count),
     })

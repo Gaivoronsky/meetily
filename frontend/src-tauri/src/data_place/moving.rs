@@ -90,7 +90,7 @@ fn new_folder(usual: &Usual, note: &Note) -> PathBuf {
 fn copy(usual: &Usual, from: &Path, to: &Path, alone: &Alone, report: &mut dyn FnMut(Step)) -> Result<()> {
     let items = files::list(from)?;
     let all = items.iter().map(Item::size).sum();
-    target::check_room(from, to.parent().context("The new folder is in no other one")?, all)?;
+    target::check_room(from, target::place_of(to), all)?;
     if to.exists() {
         files::discard(to)?;
     }

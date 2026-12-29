@@ -61,7 +61,7 @@ interface DataFolderQuestionProps {
 
 /** Says what will happen. Nothing happens before the restart. */
 function DataFolderQuestion({ proposal, isOpen, onClose }: DataFolderQuestionProps) {
-  const { folder, to, from, is_usual, size, is_clone, is_open_to_others, here, found } = proposal;
+  const { folder, to, from, is_usual, size, is_clone, open_by, here, found } = proposal;
   const [isRestarting, setIsRestarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { if (isOpen) setError(null); }, [isOpen, proposal]);
@@ -97,8 +97,10 @@ function DataFolderQuestion({ proposal, isOpen, onClose }: DataFolderQuestionPro
               <p>Meetily restarts, copies everything and checks the copy. Only then it uses the new folder. {!is_clone && 'With much data this takes some minutes. '}The old folder stays with another name until you put it into the Trash.</p>
             </>
           )}
-          {is_open_to_others && (
-            <p className="text-ink"><span className="font-medium">Other users of this Mac can read and change your meetings there.</span> This disk ignores who owns a file. If you share this Mac, cancel, select the disk in the Finder, choose File &gt; Get Info, and turn off “Ignore ownership on this volume” first.</p>
+          {open_by && (
+            <p className="text-ink"><span className="font-medium">Other users of this Mac can get at your meetings there.</span> {open_by === 'disk'
+              ? 'This disk ignores who owns a file. If you share this Mac, cancel, select the disk in the Finder, choose File > Get Info, and turn off “Ignore ownership on this volume” first.'
+              : 'The permissions of the folder let them in. If you share this Mac, cancel, select the folder in the Finder, choose File > Get Info, and change “Sharing & Permissions” first.'}</p>
           )}
           {!is_usual && !is_clone && <p>If the folder is on a disk that you unplug, quit Meetily before that, and connect the disk before you open Meetily.</p>}
         </div>

@@ -41,7 +41,7 @@ const named = (command: string) => calls.mock.calls.filter(([name]) => name === 
 const row = <DataFolderRow path="/data" onOpen={() => {}} />;
 const place = (more: Partial<DataPlace> = {}) => { answers.get_data_place = (): DataPlace => ({ path: '/data', is_usual: true, former: null, is_former_other: false, ...more }); };
 const proposal = (more: Partial<DataProposal> = {}): DataProposal => ({
-  folder: '/Volumes/Disk/Meetily', to: '/Volumes/Disk/Meetily', from: '~/usual', is_usual: false, size: '4.2 GB', is_clone: false, is_open_to_others: false,
+  folder: '/Volumes/Disk/Meetily', to: '/Volumes/Disk/Meetily', from: '~/usual', is_usual: false, size: '4.2 GB', is_clone: false, open_by: null,
   here: { meetings: 1, dictations: 12 }, found: null, ...more,
 });
 
@@ -85,15 +85,14 @@ test('data that is there is never put together with the own data', async () => {
   expect(named('change_data_folder')).toEqual([{ folder: '/Volumes/Disk/Meetily', usesFound: true }]);
 });
 
-test('the user learns before the move that others can read the disk', async () => {
-  const warning = 'Other users of this Mac can read and change your meetings there.';
+test('the user learns before the move that others can get at the data', async () => {
+  const words = ['Other users of this Mac can get at your meetings there.', 'Ignore ownership on this volume', 'Sharing & Permissions'];
   for (const found of [null, { meetings: 3, dictations: 0 }]) {
-    for (const is_open_to_others of [true, false]) {
-      answers.choose_data_folder = () => proposal({ is_open_to_others, found });
+    for (const [open_by, expected] of [['disk', [true, true, false]], ['folder', [true, false, true]], [null, [false, false, false]]] as const) {
+      answers.choose_data_folder = () => proposal({ open_by, found });
       await show(row);
       await click('Change...');
-      expect(text().includes(warning)).toBe(is_open_to_others);
-      expect(text().includes('Ignore ownership on this volume')).toBe(is_open_to_others);
+      expect(words.map((part) => text().includes(part))).toEqual([...expected]);
       await act(async () => { view.unmount(); });
     }
   }

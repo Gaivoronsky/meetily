@@ -701,6 +701,21 @@ fn the_first_start_and_a_damaged_note_need_no_question() {
     mac.assert_whole();
 }
 
+/// `hdiutil create -size 1g -type SPARSE -fs APFS -volname Meetily disk`, then
+/// `hdiutil attach -nobrowse -owners off -mountpoint .../Meetily disk.sparseimage`, and that folder in MEETILY_TEST_DISK
+#[test]
+#[ignore = "needs a disk of its own, see the comment"]
+fn a_disk_that_is_the_folder_itself_is_looked_at() {
+    let disk = PathBuf::from(std::env::var_os("MEETILY_TEST_DISK").expect("set MEETILY_TEST_DISK to the empty disk"));
+    let mac = Mac::new();
+    let proposal = |folder: &Path| serde_json::to_value(propose(&mac.usual, Some(folder), &mac.root).unwrap()).unwrap();
+    let new = proposal(&disk);
+    assert_eq!((&new["open_by"], &new["is_clone"], &new["found"]), (&"disk".into(), &false.into(), &serde_json::Value::Null));
+    fill(&disk, &["Third"]);
+    let found = proposal(&disk);
+    assert_eq!((&found["open_by"], &found["is_clone"], &found["found"]["meetings"]), (&"disk".into(), &false.into(), &1.into()));
+}
+
 #[test]
 fn what_the_user_has_confirmed_happens_at_the_next_start() {
     let mac = Mac::new();
@@ -708,8 +723,7 @@ fn what_the_user_has_confirmed_happens_at_the_next_start() {
     let proposal = serde_json::to_value(proposal).unwrap();
     assert_eq!((&proposal["here"]["meetings"], &proposal["found"], &proposal["is_clone"], &proposal["is_usual"]), (&2.into(), &serde_json::Value::Null, &true.into(), &false.into()));
     assert_eq!(proposal["size"], "1 MB");
-    // One that ignores them has to be tried by hand, as in dictation/script.rs
-    assert_eq!(proposal["is_open_to_others"], false);
+    assert_eq!(proposal["open_by"], serde_json::Value::Null);
     let folder = PathBuf::from(proposal["folder"].as_str().unwrap());
     assert_eq!(folder, mac.disk());
     confirm(&mac.usual, Some(&folder), false, &mac.root).unwrap().save(&mac.usual).unwrap();

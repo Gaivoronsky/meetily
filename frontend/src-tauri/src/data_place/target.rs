@@ -3,9 +3,12 @@
 use super::database::{self, Rows};
 use super::files::{in_words, is_free};
 use super::{Usual, DATABASE};
+use crate::dictation::script;
 use anyhow::{bail, Context, Result};
+use serde::Serialize;
 use std::ffi::{CStr, CString};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The folder of the data in the one that the user chooses
@@ -88,6 +91,39 @@ impl Disk {
     fn clones_from(&self, other: &Self) -> bool {
         self.id == other.id && self.format == "apfs"
     }
+}
+
+/// What is there of a folder that can be new. The folder of the data can be a whole disk itself, and what is around it is on
+/// another one then.
+pub fn place_of(folder: &Path) -> &Path {
+    if folder.is_dir() { folder } else { folder.parent().unwrap_or(folder) }
+}
+
+/// Why other users of this Mac can read the data in a place
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenBy {
+    /// It ignores the owners of files, as most disks from outside do
+    Disk,
+    /// Its permissions let them in
+    Folder,
+}
+
+/// `has_data`: it keeps its permissions. A new folder is for this user only, and gets no more than the access list of the
+/// folder around it.
+pub fn open_by(place: &Path, has_data: bool) -> Option<OpenBy> {
+    if script::ignores_owners(place) {
+        return Some(OpenBy::Disk);
+    }
+    let user = unsafe { libc::getuid() };
+    let is_listed = script::lets_others(place, user, &["read", "execute"]) || script::lets_others(place, user, &script::CHANGES);
+    (is_listed || has_data && is_open(place, user)).then_some(OpenBy::Folder)
+}
+
+/// One folder on the way that others cannot enter is enough, such as the Library in the home folder.
+fn is_open(folder: &Path, user: u32) -> bool {
+    let lets_in = |folder: &Path| std::fs::metadata(folder).map_or(true, |about| about.mode() & 0o011 != 0);
+    std::fs::metadata(folder).map_or(true, |about| about.uid() != user) || folder.ancestors().all(lets_in)
 }
 
 /// Whether a copy between these folders takes no room and no time
@@ -184,6 +220,30 @@ mod tests {
         // What macOS says about real ones
         assert!(check_disk(&std::env::temp_dir()).is_ok());
         assert!(check_disk(Path::new("/dev")).unwrap_err().to_string().contains("devfs"));
+    }
+
+    #[test]
+    fn a_place_that_others_can_read_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Meetily");
+        assert_eq!(place_of(&folder), dir.path());
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(place_of(&folder), folder);
+        // A disk of its own: what is around it would say nothing about it
+        assert!(!is_clone(place_of(Path::new("/dev")), Path::new("/")).unwrap());
+
+        // The permissions of the folder say yes, but the temporary folder around it lets nobody in
+        std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert_eq!([open_by(&folder, true), open_by(&folder, false)], [None, None]);
+        let user = unsafe { libc::getuid() };
+        // Everybody can enter this one
+        let shared = Path::new("/usr/share");
+        assert!(is_open(shared, 0) && is_open(shared, user) && !is_open(&folder, user));
+        assert_eq!([open_by(shared, true), open_by(shared, false)], [Some(OpenBy::Folder), None]);
+        // An access list goes over to what is new in the folder
+        let list = std::process::Command::new("/bin/chmod").args(["+a", "everyone allow list,search,file_inherit,directory_inherit"]).arg(&folder).status();
+        assert!(list.unwrap().success());
+        assert_eq!([open_by(&folder, true), open_by(&folder, false)], [Some(OpenBy::Folder); 2]);
     }
 
     #[test]
