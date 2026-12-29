@@ -3,10 +3,11 @@
 use crate::audio::decoder::decode_audio_file;
 use crate::audio::vad::get_speech_chunks_with_progress;
 use crate::database::repositories::speaker::SpeakersRepository;
-use crate::diarization::{assign, find_speakers, Progress, Turn};
+use crate::diarization::{assign, find_speakers, user::USER, Progress, Turn};
 use crate::tinyasr_engine::engine::join_words;
-use super::common::{BatchEngine, create_transcript_segments, split_segment_at_silence, write_transcripts_json};
+use super::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse, create_transcript_segments, split_segment_at_silence, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
+use super::tracks::{self, Tracks};
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
 use crate::parakeet_engine::ParakeetEngine;
 use crate::state::AppState;
@@ -89,6 +90,8 @@ pub struct RetranscriptionProgress {
 pub struct SpeakerRequest {
     /// The number of people, if the user knows it.
     pub count: Option<usize>,
+    /// In a call only the user was at the microphone, so that voice needs no comparison.
+    pub is_user_alone: bool,
 }
 
 /// A transcribed stretch of speech.
@@ -341,7 +344,10 @@ async fn run_retranscription<R: Runtime>(
     }
 
     let turns = match samples_for_speakers {
-        Some((request, samples)) => identify_speakers(&app, &meeting_id, samples, request).await?,
+        Some((request, samples)) => {
+            let tracks = if request.is_user_alone { read_tracks(folder_path.clone(), audio_path.clone()).await } else { None };
+            identify_speakers(&app, &meeting_id, samples, tracks, request).await?
+        }
         None => Vec::new(),
     };
     // TinyASR reports word times, so its text is split between speakers after transcription.
@@ -354,6 +360,9 @@ async fn run_retranscription<R: Runtime>(
     emit_progress(&app, &meeting_id, "transcribing", transcribing_from, "Loading transcription engine...");
 
     // Initialize the appropriate engine once (not per-segment)
+    // Not while a dictation loads its own model, and from now on none of them replaces this one
+    let lifecycle = acquire_engine_lifecycle_lock().await;
+    let _in_use = EngineInUse::mark(batch_engine);
     let whisper_engine = if batch_engine == BatchEngine::Whisper {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
@@ -376,6 +385,7 @@ async fn run_retranscription<R: Runtime>(
     } else {
         None
     };
+    drop(lifecycle);
 
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
@@ -509,11 +519,13 @@ async fn run_retranscription<R: Runtime>(
     let timed_texts: Vec<(String, f64, f64)> =
         all_transcripts.iter().map(|t| (t.text.clone(), t.start_ms, t.end_ms)).collect();
     let mut segments = create_transcript_segments(&timed_texts);
+    let user = all_transcripts.iter().position(|text| text.speaker.as_deref() == Some(USER));
     let speaker_keys =
         assign::number_by_appearance(all_transcripts.into_iter().map(|t| t.speaker).collect());
     for (segment, speaker) in segments.iter_mut().zip(speaker_keys) {
         segment.speaker = speaker;
     }
+    let user = user.and_then(|index| segments.get(index)?.speaker.clone());
 
     // Save to database
     let app_state = app
@@ -524,9 +536,12 @@ async fn run_retranscription<R: Runtime>(
     let pool = app_state.db_manager.pool();
     let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
     // Not in the transaction: one that begins with reading fails if someone else writes before it does
-    let spoken_before = SpeakersRepository::spoken(&mut conn, &meeting_id)
+    let mut spoken_before = SpeakersRepository::spoken(&mut conn, &meeting_id)
         .await
         .map_err(|e| anyhow!("Failed to read the speakers: {}", e))?;
+    if speakers.is_some_and(|request| !request.is_user_alone) {
+        SpeakersRepository::forget_user(&mut spoken_before);
+    }
     let mut tx = sqlx::Connection::begin(&mut *conn)
         .await
         .map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
@@ -557,6 +572,11 @@ async fn run_retranscription<R: Runtime>(
     SpeakersRepository::carry_names(&mut tx, &meeting_id, &spoken_before)
         .await
         .map_err(|e| anyhow!("Failed to keep the speaker names: {}", e))?;
+    if let Some(user) = user {
+        SpeakersRepository::name_user(&mut tx, &meeting_id, &user)
+            .await
+            .map_err(|e| anyhow!("Failed to name the user: {}", e))?;
+    }
 
     tx.commit().await
         .map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;
@@ -604,11 +624,28 @@ async fn run_retranscription<R: Runtime>(
 /// Overall progress when the speakers are known and transcription starts.
 const SPEAKERS_FOUND_PERCENT: u32 = 45;
 
+/// Then the microphone can be that of somebody else, who has sent the file.
+fn is_imported(folder: &Path) -> bool {
+    let about = std::fs::read(folder.join("metadata.json")).unwrap_or_default();
+    serde_json::from_slice::<serde_json::Value>(&about).is_ok_and(|about| about["source"] == "import")
+}
+
+/// The microphone of the user and the system apart, if the file has them. Without them all voices are compared.
+async fn read_tracks(folder: PathBuf, path: PathBuf) -> Option<Tracks> {
+    let read = move || if is_imported(&folder) { Ok(None) } else { Tracks::read(&path) };
+    let tracks = tokio::task::spawn_blocking(read).await;
+    tracks.map_err(anyhow::Error::from).and_then(|tracks| tracks).unwrap_or_else(|e| {
+        warn!("The second track of the recording cannot be read: {}", e);
+        None
+    })
+}
+
 /// Find who speaks when in the recording. Takes the 25-45% range of the progress.
 async fn identify_speakers<R: Runtime>(
     app: &AppHandle<R>,
     meeting_id: &str,
     samples: Arc<Vec<f32>>,
+    tracks: Option<Tracks>,
     request: SpeakerRequest,
 ) -> Result<Vec<Turn>> {
     let cancellation = tokio_util::sync::CancellationToken::new();
@@ -623,7 +660,7 @@ async fn identify_speakers<R: Runtime>(
     });
 
     let (progress_app, progress_meeting) = (app.clone(), meeting_id.to_string());
-    let result = find_speakers(samples, request.count, cancellation, move |progress| {
+    let result = find_speakers(samples, tracks, request.count, cancellation, move |progress| {
         let (percent, message) = match progress {
             Progress::Downloading(percent) => (25, format!("Downloading speaker models... {}%", percent)),
             Progress::Analyzing(percent) => (
@@ -956,10 +993,12 @@ pub async fn start_retranscription_command<R: Runtime>(
     provider: Option<String>,
     identify_speakers: Option<bool>,
     speaker_count: Option<usize>,
+    is_user_alone: Option<bool>,
 ) -> Result<RetranscriptionStarted, String> {
-    let speakers = identify_speakers
-        .unwrap_or(false)
-        .then(|| SpeakerRequest { count: speaker_count.filter(|count| (1..=20).contains(count)) });
+    let speakers = identify_speakers.unwrap_or(false).then(|| SpeakerRequest {
+        count: speaker_count.filter(|count| (1..=20).contains(count)),
+        is_user_alone: is_user_alone.unwrap_or(true),
+    });
 
     // Check if retranscription is already in progress (guard will be acquired in start_retranscription)
     if RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst) {
@@ -993,6 +1032,14 @@ pub async fn start_retranscription_command<R: Runtime>(
         meeting_id,
         message: "Retranscription started".to_string(),
     })
+}
+
+/// Whether the recording of a call has the user and the others apart
+#[tauri::command]
+pub async fn has_separate_tracks(meeting_folder_path: String) -> bool {
+    let folder = PathBuf::from(meeting_folder_path);
+    let has_tracks = move || !is_imported(&folder) && find_audio_file(&folder).is_ok_and(|file| tracks::are_in(&file));
+    tokio::task::spawn_blocking(has_tracks).await.unwrap_or(false)
 }
 
 #[tauri::command]
@@ -1189,6 +1236,23 @@ mod tests {
         // Non-audio formats
         assert!(!AUDIO_EXTENSIONS.contains(&"txt"));
         assert!(!AUDIO_EXTENSIONS.contains(&"pdf"));
+    }
+
+    #[tokio::test]
+    async fn only_the_own_microphone_is_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, audio) = (dir.path().to_path_buf(), dir.path().join("audio.mp4"));
+        let has_tracks = || has_separate_tracks(folder.to_string_lossy().into_owned());
+        let read = || read_tracks(folder.clone(), audio.clone());
+        assert!(!has_tracks().await && read().await.is_none());
+        let samples: Vec<f32> = (0..48_000 * 3).map(|i| (i as f32 * 0.02).sin() * 0.2).collect();
+        crate::audio::encode::encode_with_tracks(bytemuck::cast_slice(&samples), 48_000, &audio).unwrap();
+        assert!(has_tracks().await && read().await.is_some());
+        std::fs::write(folder.join("metadata.json"), r#"{"source": "retranscription"}"#).unwrap();
+        assert!(has_tracks().await);
+        // Somebody has sent the file of a meeting
+        std::fs::write(folder.join("metadata.json"), r#"{"source": "import"}"#).unwrap();
+        assert!(!has_tracks().await && read().await.is_none());
     }
 
     #[test]

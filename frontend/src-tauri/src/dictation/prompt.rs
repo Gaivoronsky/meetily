@@ -176,6 +176,20 @@ pub fn finished(mode: &Mode, answer: &str, said: &str, context: &Context, spelli
     if answer.is_empty() { Err("The language model returned nothing.".into()) } else { Ok(answer) }
 }
 
+/// What can be shown of an answer that is still being written. Nothing until it is clear that it is the text, and neither
+/// thoughts nor an introduction: these are known only at their end.
+pub fn unfinished(mode: &Mode, answer: &str, said: &str, context: &Context, spellings: &[&str]) -> Option<String> {
+    /// As long as an introduction can be. Shorter answers are there in a moment anyway.
+    const FIRST_LINE: usize = 140;
+    // The last word may still grow, and so may a mark such as "</dictation 1a2b>"
+    let words = &answer[..text::end_of_words(answer)];
+    let words = words.rfind('<').filter(|at| !words[*at..].contains('>') && words.len() - at < 40).map_or(words, |at| &words[..at]);
+    let text = finished(mode, words, said, context, spellings).ok()?;
+    let is_clear = text.contains('\n') || text.chars().count() > FIRST_LINE;
+    // A fence around the whole goes with its second half
+    (is_clear && !text.starts_with("```")).then_some(text)
+}
+
 /// A whole book can be selected or copied.
 fn shorten(text: &str) -> String {
     const MOST: usize = 8000;
@@ -291,6 +305,37 @@ mod tests {
             assert_eq!(finished(&own, "```\nls\n```", "list files"), Ok("```\nls\n```".into()), "{wanted}");
         }
         assert_eq!(finished(&message, "```\nls\n```", "code block ls end of code block"), Ok("```\nls\n```".into()));
+    }
+
+    #[test]
+    fn only_the_text_of_an_unfinished_answer_is_shown() {
+        let message = Mode { preset: Preset::Message, ..Default::default() };
+        let text = "Hi Anna,\n\nthe meeting is on Friday at three. I will bring the plan.\n\nBest, Tom";
+        // Everything that is ever shown, letter by letter
+        let shown = |answer: &str| -> Vec<String> {
+            let ends = answer.char_indices().map(|(end, _)| end).chain([answer.len()]);
+            ends.filter_map(|end| unfinished(&message, &answer[..end], "hello", &Context::default(), &[])).collect()
+        };
+        for answer in [
+            text.to_string(),
+            format!("<think>She wants a mail.\nTwo lines.</think>\n\n{text}"),
+            format!("Sure, here is the corrected version of your message:\n\n{text}"),
+            format!("<dictation 7f>\n{text}\n</dictation 7f>"),
+        ] {
+            let shown = shown(&answer);
+            assert!(shown.len() > 40, "{answer}");
+            assert!(shown.iter().all(|shown| text.starts_with(shown.as_str())), "{answer}: {shown:?}");
+        }
+        assert!(shown(&format!("```\n{text}\n```")).iter().all(|shown| shown == text));
+        assert!(shown(&format!("<think>{text}")).is_empty() && shown("Here is the text:\nHello.").is_empty() && shown("Hello.").is_empty());
+        // A long first line is no introduction. Whole words only, but Chinese has no spaces.
+        let long = "word ".repeat(40);
+        assert_eq!(shown(&long).last().map(String::as_str), Some(long.trim_end()));
+        assert!(shown(&long).iter().all(|shown| shown.ends_with("word")));
+        assert_eq!(shown(&"語".repeat(150)).len(), 150 - 140);
+        // A name or a number between them does not take back what is already there
+        let mixed = shown("王先生\n你好\n我用iPhone拍了3张照片。明天见。");
+        assert!(mixed.len() > 10 && mixed.windows(2).all(|two| two[1].starts_with(&two[0])), "{mixed:?}");
     }
 
     #[test]

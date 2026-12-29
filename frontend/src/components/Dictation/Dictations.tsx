@@ -7,8 +7,7 @@ import { EmptyState } from '@/components/Meetings/EmptyState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useDictation } from '@/contexts/DictationContext';
-import type { Dictation } from '@/lib/dictation';
-import { shortcutName } from '@/lib/shortcut';
+import { dictationKeys, howToDictate, type Dictation } from '@/lib/dictation';
 import { dayLabel, groupByDay } from '@/lib/time';
 import { DictationCard } from './DictationCard';
 import { useDictations } from './useDictations';
@@ -80,7 +79,7 @@ export function Dictations() {
 
   // The history can be read even if the settings cannot
   if (overview ? !overview.supported : !settingsError) return null;
-  const shortcut = overview?.settings.shortcut;
+  const keys = overview && dictationKeys(overview);
   let content: React.ReactNode;
   if (error !== null) {
     content = (
@@ -100,8 +99,8 @@ export function Dictations() {
       : (
         <EmptyState
           title="No dictations yet"
-          description={shortcut
-            ? `Put the cursor into any text field, press ${shortcutName(shortcut)} and speak. Press it again to insert the text.`
+          description={keys
+            ? `Put the cursor into any text field, ${howToDictate(keys)}`
             : 'Choose a shortcut in the settings, then dictate into any program.'}
         />
       );

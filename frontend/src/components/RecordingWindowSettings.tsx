@@ -53,8 +53,8 @@ function StylePicker({ value, onChange }: { value: Settings['style']; onChange: 
           />
           <span
             className={cn(
-              'mb-1.5 flex h-[46px] w-[95px] items-center justify-center rounded-md border border-line bg-control [outline-style:solid] outline-offset-1 peer-focus-visible:ring-[5px] peer-focus-visible:ring-ring/50',
-              value === id ? 'bg-brand-soft outline-2 outline-brand-bright' : 'outline-0',
+              'mb-1.5 flex h-[46px] w-[95px] items-center justify-center rounded-md border border-line bg-control outline-2 outline-offset-1 [outline-style:solid] transition-[outline-color,background-color] duration-150 ease-out peer-focus-visible:ring-[5px] peer-focus-visible:ring-ring/50',
+              value === id ? 'bg-brand-soft outline-brand-bright' : 'outline-transparent',
             )}
           >
             {picture}
@@ -107,7 +107,7 @@ export function RecordingWindowSettings() {
       <SettingsRow
         htmlFor="live-text"
         label="Live text"
-        description="Shows the last phrases instead of the wave. A click on either switches."
+        description="Shows the last phrases instead of the wave, and after a dictation what Claude writes. A click on the words or the wave switches."
       >
         <Switch id="live-text" checked={settings.live_text} onCheckedChange={(live_text) => change({ live_text })} />
       </SettingsRow>

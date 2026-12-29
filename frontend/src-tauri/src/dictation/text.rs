@@ -231,6 +231,12 @@ pub fn one_line(text: &str) -> String {
     text.split(['\n', '\t']).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// Up to here a text that grows has only whole words. It never goes back: "iPhone" can also stand between two characters.
+pub fn end_of_words(text: &str) -> usize {
+    let ends = |(at, c): (usize, char)| if is_cjk(c) { Some(at + c.len_utf8()) } else { c.is_whitespace().then_some(at) };
+    text.char_indices().rev().find_map(ends).unwrap_or(0)
+}
+
 pub fn count_words(text: &str) -> i64 {
     text.split_whitespace().filter(|word| word.chars().any(char::is_alphanumeric)).count() as i64
 }

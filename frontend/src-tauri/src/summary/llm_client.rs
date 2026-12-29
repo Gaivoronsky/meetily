@@ -7,6 +7,15 @@ use tokio_util::sync::CancellationToken;
 use log::{info, warn};
 
 const REQUEST_TIMEOUT_DURATION: Duration = Duration::from_secs(300);
+// How the errors begin, see `can_pass`
+const NOT_SENT: &str = "Failed to send request to LLM: ";
+const REFUSED: &str = "LLM API request failed with status ";
+
+/// Whether the same request can succeed a moment later: the connection broke, or the server has too much to do.
+pub(crate) fn can_pass(error: &str) -> bool {
+    let status = error.strip_prefix(REFUSED).and_then(|rest| rest.get(..3)?.parse::<u16>().ok());
+    error.starts_with(NOT_SENT) || status.is_some_and(|status| status == 429 || status >= 500)
+}
 
 async fn await_or_cancel<T>(
     operation: impl Future<Output = T>,
@@ -426,7 +435,7 @@ pub(crate) async fn generate_summary(
                             REQUEST_TIMEOUT_DURATION.as_secs()
                         )
                     } else {
-                        format!("Failed to send request to LLM: {}", e)
+                        format!("{NOT_SENT}{e}")
                     }
                 })?
             }
@@ -442,7 +451,7 @@ pub(crate) async fn generate_summary(
                     REQUEST_TIMEOUT_DURATION.as_secs()
                 )
             } else {
-                format!("Failed to send request to LLM: {}", e)
+                format!("{NOT_SENT}{e}")
             }
         })?
     };
@@ -456,10 +465,7 @@ pub(crate) async fn generate_summary(
             .unwrap_or_else(|error| format!("Failed to read LLM error response body: {error}"));
         if provider != &LLMProvider::Ollama || !ollama_rejects_reasoning_effort(status, &error_body) {
             warn!("{}", llm_http_failure_log_message(provider, status, error_body.len()));
-            return Err(format!(
-                "LLM API request failed with status {}: {}",
-                status, error_body
-            ));
+            return Err(format!("{REFUSED}{status}: {error_body}"));
         }
 
         warn!("Ollama rejected reasoning_effort; retrying once without it");
@@ -494,10 +500,7 @@ pub(crate) async fn generate_summary(
             .await?
             .unwrap_or_else(|error| format!("Failed to read LLM error response body: {error}"));
         warn!("{}", llm_http_failure_log_message(provider, status, error_body.len()));
-        return Err(format!(
-            "LLM API request failed with status {}: {}",
-            status, error_body
-        ));
+        return Err(format!("{REFUSED}{status}: {error_body}"));
     }
 
     // Parse response based on provider
@@ -542,7 +545,7 @@ fn llm_http_failure_log_message(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
     use std::{cell::Cell, task::Poll};
@@ -553,7 +556,7 @@ mod tests {
         time::{timeout, Duration},
     };
 
-    async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
+    pub(in crate::summary) async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
         let mut request = Vec::new();
         let mut buffer = [0_u8; 1024];
 
@@ -584,7 +587,7 @@ mod tests {
         }
     }
 
-    fn request_json(request: &[u8]) -> serde_json::Value {
+    pub(in crate::summary) fn request_json(request: &[u8]) -> serde_json::Value {
         let headers_end = request
             .windows(4)
             .position(|window| window == b"\r\n\r\n")

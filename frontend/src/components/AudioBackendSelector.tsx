@@ -57,7 +57,7 @@ export function AudioBackendSelector({ disabled = false }: { disabled?: boolean 
         <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
         Advanced
       </summary>
-      <SettingsGroup className="mt-2" footer="Applies to new recordings. The microphone is not affected.">
+      <SettingsGroup className="mt-2 duration-150 group-open:animate-in group-open:fade-in" footer="Applies to new recordings. The microphone is not affected.">
         <SettingsRow
           htmlFor="capture-backend"
           label="Capture of system audio"

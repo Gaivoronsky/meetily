@@ -15,6 +15,9 @@ export function cn(...inputs: ClassValue[]) {
 /** Tauri rejects with a string, everything else throws an Error */
 export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/** For what CSS does not move. globals.css has the rule for the rest. */
+export const isMotionReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 /**
  * Detects if an error message indicates that Ollama is not installed or not running
  * @param errorMessage - The error message to check

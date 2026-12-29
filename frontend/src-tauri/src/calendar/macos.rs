@@ -1,6 +1,6 @@
 //! Looks at the calendars from time to time. Swift part: recording-window/Calendar.swift
 
-use super::{needs_reminder, shown, Meeting, Settings, NEXT};
+use super::{choose, needs_reminder, shown, Meeting, Settings, KNOWN, NEXT};
 use std::collections::HashSet;
 use std::ffi::{c_char, CStr};
 use std::time::{Duration, Instant};
@@ -57,13 +57,15 @@ pub fn start(app: &AppHandle) {
             tokio::time::sleep(LOOK).await;
             let Ok(dir) = app.path().app_data_dir() else { continue };
             let settings = Settings::load(&dir);
-            if !(settings.reminds || settings.shows_next) || access(false).await != Access::Allowed {
+            if !settings.is_on() || access(false).await != Access::Allowed {
                 known = (None, Vec::new());
+                KNOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 show(&app, None, 0.0);
                 continue;
             }
             if known.0.is_none_or(|read| read.elapsed() >= READ) {
                 known = (Some(Instant::now()), meetings().await);
+                KNOWN.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&known.1);
             }
             let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
             show(&app, shown(&known.1, now).filter(|_| settings.shows_next), now);
@@ -71,7 +73,8 @@ pub fn start(app: &AppHandle) {
                 let is_new = reminded.insert((meeting.id.clone(), meeting.start as i64));
                 // Who records already is in a meeting
                 if is_new && !crate::audio::recording_commands::is_recording().await {
-                    crate::call_detection::remind(&app, meeting.title.clone(), meeting.link());
+                    let chosen = meeting.clone();
+                    crate::call_detection::remind(&app, meeting.title.clone(), meeting.link(), move || choose(&chosen));
                 }
             }
         }

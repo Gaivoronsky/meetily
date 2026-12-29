@@ -301,7 +301,9 @@ impl WhisperEngine {
         match model_info.status {
             ModelStatus::Available => {
                 // FIX 5: Check if this model is already loaded
-                if let Some(current_model) = self.current_model.read().await.as_ref() {
+                // A copy of the name: `unload_model` waits until nobody reads it
+                let current_model = self.current_model.read().await.clone();
+                if let Some(current_model) = current_model {
                     if current_model == model_name {
                         log::info!("Model {} is already loaded, skipping reload", model_name);
                         return Ok(());
@@ -1191,6 +1193,21 @@ mod tests {
         assert_eq!(whisper_language(Some("auto-translate")), (None, true));
         assert_eq!(whisper_language(Some("ru")), (Some("ru"), false));
         assert_eq!(whisper_language(Some("ru,en")), (None, false));
+    }
+
+    #[tokio::test]
+    async fn a_loaded_model_can_be_replaced_by_another_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = WhisperEngine::new_with_models_dir(Some(dir.path().to_path_buf())).unwrap();
+        let mut small = tiny_model(&engine.discover_models().await.unwrap()).clone();
+        small.status = ModelStatus::Available;
+        engine.available_models.write().await.insert("tiny".to_string(), small);
+        *engine.current_model.write().await = Some("large-v3".to_string());
+
+        // There is no file, so it fails. But it must not wait for ever for the model that is loaded.
+        let loading = timeout(Duration::from_secs(10), engine.load_model("tiny")).await;
+        assert!(loading.expect("the loaded model is never let go").is_err());
+        assert_eq!(engine.get_current_model().await, None);
     }
 
     #[tokio::test]

@@ -8,11 +8,14 @@ afterAll(() => { for (const [path, exports] of originals) mock.module(path, () =
 
 let stored: Record<string, string>;
 let failure: string | null;
+/** What the calendar says about a recording that begins */
+let event: { title: string; attendees: string[] } | null;
 let versions: Array<{ id: number; created_at: string; beginning: string }>;
 const invoke = mock(async (command: string, args: any): Promise<unknown> => {
   if (failure) throw failure;
   if (command === 'get_meeting_notes') return stored[args.meetingId] ?? '';
   if (command === 'save_meeting_notes') stored[args.meetingId] = args.notes;
+  if (command === 'calendar_event_for_recording') return event;
   if (command === 'get_summary_versions') return versions;
   if (command === 'restore_summary_version') { versions = versions.filter(({ id }) => id !== args.id); return { markdown: `Version ${args.id}` }; }
   return null;
@@ -26,6 +29,7 @@ mock.module('../../src/components/ui/dropdown-menu', () => ({
 const { NotesPanel } = await import('../../src/components/MeetingDetails/NotesPanel');
 const { SummaryVersionsMenu } = await import('../../src/components/MeetingDetails/SummaryVersionsMenu');
 const { readRecordingNotes, keepRecordingNotes, saveRecordingNotes } = await import('../../src/lib/recordingNotes');
+const { forgetRecordingEvent, rememberRecordingEvent, saveRecordingEvent } = await import('../../src/lib/calendarEvent');
 
 let view: ReactTestRenderer;
 const field = () => view.root.findByType('textarea').props;
@@ -33,7 +37,7 @@ const type = (text: string) => act(async () => { field().onChange({ target: { va
 const saves = () => invoke.mock.calls.filter(([command]) => command === 'save_meeting_notes').length;
 const kept = new Map<string, string>();
 beforeEach(() => {
-  [stored, failure, versions] = [{ a: 'Ask Anna' }, null, []];
+  [stored, failure, versions, event] = [{ a: 'Ask Anna' }, null, [], { title: 'Weekly sync', attendees: ['Anna'] }];
   kept.clear();
   (globalThis as any).localStorage = {
     getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key),
@@ -80,6 +84,42 @@ test('the notes of a recording go to its meeting, and stay if that fails', async
   expect([stored.m, readRecordingNotes()]).toEqual(['Budget', '']);
   await saveRecordingNotes('m');
   expect(saves()).toBe(2);
+});
+
+test('the event of a recording goes to its meeting once, and stays if that fails', async () => {
+  await rememberRecordingEvent();
+  failure = 'locked';
+  await expect(saveRecordingEvent('m')).rejects.toBe('locked');
+  failure = null;
+  expect(await saveRecordingEvent('m')).toBe('Weekly sync');
+  expect(invoke).toHaveBeenLastCalledWith('keep_calendar_event', { meetingId: 'm', event });
+  invoke.mockClear();
+  expect(await saveRecordingEvent('n')).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test('a recovered recording gets only its own event, not that of a later one', async () => {
+  await rememberRecordingEvent();
+  const startedAt = Date.now();
+  expect(await saveRecordingEvent('older', startedAt - 3_600_000)).toBeNull();
+  expect(invoke.mock.calls.map(([command]) => command)).not.toContain('keep_calendar_event');
+  expect(await saveRecordingEvent('last', startedAt + 500)).toBe('Weekly sync');
+});
+
+test('the event of an earlier or discarded recording does not come back', async () => {
+  await rememberRecordingEvent();
+  event = null;
+  await rememberRecordingEvent();
+  expect(await saveRecordingEvent('m')).toBeNull();
+  event = { title: '', attendees: ['Anna'] };
+  await rememberRecordingEvent();
+  forgetRecordingEvent();
+  expect(await saveRecordingEvent('m')).toBeNull();
+  await rememberRecordingEvent();
+  failure = 'no calendar';
+  await expect(rememberRecordingEvent()).rejects.toBe('no calendar');
+  failure = null;
+  expect(await saveRecordingEvent('m')).toBeNull();
 });
 
 test('an earlier summary comes back', async () => {

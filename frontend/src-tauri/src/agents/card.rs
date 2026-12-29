@@ -29,6 +29,8 @@ pub struct View {
     pub many: bool,
     /// What "Allow this session" allows besides. Without them there is no such button.
     pub grants: Vec<String>,
+    /// The rules that "Always in this project" writes into its settings. Without them there is no such button.
+    pub rules: Vec<String>,
     /// How many others wait behind it
     pub more: usize,
     pub is_answering: bool,
@@ -44,6 +46,7 @@ pub enum CardEvent {
     Close { id: u64 },
     Allow { id: u64 },
     AllowForSession { id: u64 },
+    AllowInProject { id: u64 },
     Deny { id: u64 },
     Text { id: u64, text: String },
     Speak { id: u64 },
@@ -115,6 +118,7 @@ mod tests {
         let read = |json: &str| serde_json::from_str::<CardEvent>(json).unwrap();
         assert_eq!(read(r#"{"type":"front","pid":5}"#), CardEvent::Front { pid: 5 });
         assert_eq!(read(r#"{"type":"allowForSession","id":2}"#), CardEvent::AllowForSession { id: 2 });
+        assert_eq!(read(r#"{"type":"allowInProject","id":2}"#), CardEvent::AllowInProject { id: 2 });
         assert_eq!(read(r#"{"type":"text","id":2,"text":"yes"}"#), CardEvent::Text { id: 2, text: "yes".into() });
         assert_eq!(read(r#"{"type":"speak","id":3}"#), CardEvent::Speak { id: 3 });
         assert_eq!(read(r#"{"type":"silenceSession","id":4}"#), CardEvent::SilenceSession { id: 4 });

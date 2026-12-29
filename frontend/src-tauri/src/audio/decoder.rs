@@ -406,7 +406,7 @@ pub fn decode_audio_file_with_progress(
     }
     // The name does not tell everything: the OGG files of voice messages have Opus inside, which Symphonia
     // does not know. If FFmpeg does not help either, the first reason is the better one.
-    decode_with_symphonia(path, progress).or_else(|error| {
+    decode_with_symphonia(path, 0, None, progress).or_else(|error| {
         warn!("Trying FFmpeg, because the file could not be decoded: {}", error);
         convert_and_decode(path, progress).map_err(|_| error)
     })
@@ -415,10 +415,16 @@ pub fn decode_audio_file_with_progress(
 /// The temporary WAV file is deleted at the end, even on error/panic.
 fn convert_and_decode(path: &Path, progress_callback: Option<&ProgressCallback>) -> Result<DecodedAudio> {
     let wav = convert_to_wav_with_ffmpeg(path, progress_callback)?;
-    decode_with_symphonia(&wav, progress_callback)
+    decode_with_symphonia(&wav, 0, None, progress_callback)
 }
 
-fn decode_with_symphonia(path: &Path, progress_callback: Option<&ProgressCallback>) -> Result<DecodedAudio> {
+/// One channel of one of several tracks with sound, both counted from 0
+pub(super) fn decode_channel(path: &Path, track: usize, channel: usize) -> Result<DecodedAudio> {
+    decode_with_symphonia(path, track, Some(channel), None)
+}
+
+/// All channels, if none is given
+fn decode_with_symphonia(path: &Path, track: usize, channel: Option<usize>, progress_callback: Option<&ProgressCallback>) -> Result<DecodedAudio> {
     // Open the file
     let file = std::fs::File::open(path)
         .map_err(|e| anyhow!("Failed to open audio file '{}': {}", path.display(), e))?;
@@ -443,11 +449,12 @@ fn decode_with_symphonia(path: &Path, progress_callback: Option<&ProgressCallbac
 
     let mut format = probed.format;
 
-    // Find the first audio track
+    // Find the audio track
     let track = format
         .tracks()
         .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .filter(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .nth(track)
         .ok_or_else(|| anyhow!("No audio track found in file"))?;
 
     let track_id = track.id;
@@ -542,7 +549,10 @@ fn decode_with_symphonia(path: &Path, progress_callback: Option<&ProgressCallbac
                 // Copy samples to buffer
                 if let Some(ref mut buf) = sample_buf {
                     buf.copy_interleaved_ref(decoded);
-                    all_samples.extend_from_slice(buf.samples());
+                    match channel {
+                        Some(channel) => all_samples.extend(buf.samples().iter().skip(channel).step_by(channels as usize)),
+                        None => all_samples.extend_from_slice(buf.samples()),
+                    }
                 }
 
                 // Emit progress updates (every 10%)
@@ -570,6 +580,9 @@ fn decode_with_symphonia(path: &Path, progress_callback: Option<&ProgressCallbac
         return Err(anyhow!("No audio samples decoded from file"));
     }
 
+    if channel.is_some() {
+        channels = 1;
+    }
     let total_frames = all_samples.len() / channels as usize;
     let duration_seconds = total_frames as f64 / sample_rate as f64;
 

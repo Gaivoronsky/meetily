@@ -3,7 +3,8 @@
 
 use super::ffmpeg::find_ffmpeg_path;
 use super::retranscription::{find_audio_file, MeetingInUse};
-use crate::database::repositories::meeting::MeetingsRepository;
+use super::tracks;
+use crate::database::repositories::{meeting::MeetingsRepository, summary::SummaryProcessesRepository};
 use crate::state::AppState;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
@@ -21,8 +22,6 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 pub struct Joined {
     title: String,
     folder_path: Option<String>,
-    /// It is about the old part only
-    has_summary: bool,
 }
 
 /// `added` becomes the end of `meeting` and does not exist after that.
@@ -88,9 +87,7 @@ async fn join(pool: &SqlitePool, meeting: &str, added: &str) -> Result<Joined> {
         }
         put_away(Path::new(new));
     }
-    let summaries: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM summary_processes WHERE meeting_id = ? AND result IS NOT NULL")
-        .bind(meeting).fetch_one(pool).await.unwrap_or(0);
-    Ok(Joined { title: old.title, folder_path: old.folder_path, has_summary: summaries > 0 })
+    Ok(Joined { title: old.title, folder_path: old.folder_path })
 }
 
 /// The sound of the old recording, and both together
@@ -113,14 +110,18 @@ impl Files {
         let ffmpeg = find_ffmpeg_path().context("FFmpeg was not found")?;
         let length = length(&ffmpeg, &first)?;
         let joined = folder.join(".joined.mp4");
+        let has_tracks = [&first, &second].map(|file| tracks::are_in(file));
         // Written anew, because an imported file can have another format
         let output = quiet(&ffmpeg)
             .args(["-hide_banner", "-nostdin", "-y", "-i"])
             .arg(&first)
             .arg("-i")
             .arg(&second)
-            .args(["-filter_complex", "[0:a:0]aresample=48000,aformat=channel_layouts=mono[a];[1:a:0]aresample=48000,aformat=channel_layouts=mono[b];[a][b]concat=n=2:v=0:a=1[out]"])
-            .args(["-map", "[out]", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"])
+            .args(["-filter_complex", &filter(has_tracks), "-map", "[mix]"])
+            .args(if has_tracks.contains(&true) { &["-map", "[apart]"][..] } else { &[] })
+            .args(["-c:a", "aac", "-b:a", "192k"])
+            .args(if has_tracks.contains(&true) { &tracks::OPTIONS[..] } else { &[] })
+            .args(["-movflags", "+faststart"])
             .arg(&joined)
             .output()?;
         if !output.status.success() {
@@ -163,6 +164,20 @@ impl Files {
     }
 }
 
+/// For FFmpeg: one file after the other. `has_tracks` tells which of them have the microphone and the system apart
+/// in a second track, see `tracks`. If only one has, that track is silent as long as the other one lasts.
+fn filter(has_tracks: [bool; 2]) -> String {
+    let mix = |file: usize| format!("[{file}:a:0]aresample=48000,aformat=channel_layouts=mono");
+    if has_tracks == [false; 2] {
+        return format!("{}[a];{}[b];[a][b]concat=n=2:v=0:a=1[mix]", mix(0), mix(1));
+    }
+    let part = |file: usize| match has_tracks[file] {
+        true => format!("{}[m{file}];[{file}:a:1]aresample=48000,aformat=channel_layouts=stereo[t{file}];", mix(file)),
+        false => format!("{},asplit[m{file}][n{file}];[n{file}]pan=stereo|c0=0*c0|c1=0*c0[t{file}];", mix(file)),
+    };
+    format!("{}{}[m0][t0][m1][t1]concat=n=2:v=0:a=2[mix][apart]", part(0), part(1))
+}
+
 /// Into the Trash. If that does not work, it stays where it is.
 fn put_away(path: &Path) {
     #[cfg(target_os = "macos")]
@@ -174,7 +189,7 @@ fn put_away(path: &Path) {
 }
 
 /// Without a window on Windows
-fn quiet(ffmpeg: &Path) -> Command {
+pub(super) fn quiet(ffmpeg: &Path) -> Command {
     #[allow(unused_mut)]
     let mut command = Command::new(ffmpeg);
     #[cfg(target_os = "windows")]
@@ -220,10 +235,14 @@ async fn move_text(pool: &SqlitePool, meeting: &str, added: &str, offset: f64) -
         sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name) SELECT ?, ?, display_name FROM meeting_speakers WHERE meeting_id = ? AND speaker_key = ?")
             .bind(meeting).bind(&new).bind(added).bind(key).execute(&mut *transaction).await?;
     }
-    sqlx::query("UPDATE transcripts SET meeting_id = ?, audio_start_time = audio_start_time + ?, audio_end_time = audio_end_time + ? WHERE meeting_id = ?")
+    let moved = sqlx::query("UPDATE transcripts SET meeting_id = ?, audio_start_time = audio_start_time + ?, audio_end_time = audio_end_time + ? WHERE meeting_id = ?")
         .bind(meeting).bind(offset).bind(offset).bind(added).execute(&mut *transaction).await?;
+    if moved.rows_affected() > 0 {
+        SummaryProcessesRepository::mark_first_part_only(&mut transaction, meeting).await?;
+    }
     sqlx::query("UPDATE meeting_chat SET meeting_id = ? WHERE meeting_id = ?").bind(meeting).bind(added).execute(&mut *transaction).await?;
     crate::meeting_notes::join(&mut transaction, meeting, added).await?;
+    crate::meeting_events::join(&mut transaction, meeting, added).await?;
     for table in ["transcript_chunks", "summary_processes", "meeting_speakers"] {
         sqlx::query(&format!("DELETE FROM {table} WHERE meeting_id = ?")).bind(added).execute(&mut *transaction).await?;
     }
@@ -301,7 +320,7 @@ mod tests {
         let pool = database().await;
         // Without sound the end of the text counts
         let joined = join(&pool, "old", "new").await.unwrap();
-        assert_eq!(joined, Joined { title: "Planning".into(), folder_path: None, has_summary: false });
+        assert_eq!(joined, Joined { title: "Planning".into(), folder_path: None });
         let line = |text: &str, start: f64, speaker: Option<&str>, name: Option<&str>| (text.to_string(), start, speaker.map(str::to_string), name.map(str::to_string));
         let expected = [
             line("One", 1.0, Some("spk_0"), Some("Anna")), line("Two", 5.0, Some("spk_1"), None), line("Three", 8.0, Some("spk_2"), None),
@@ -311,6 +330,26 @@ mod tests {
         let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meetings").fetch_one(&pool).await.unwrap();
         assert_eq!(left, 1);
         assert!(join(&pool, "old", "new").await.is_err() && join(&pool, "old", "old").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_old_summary_is_kept_and_marked_as_that_of_the_first_part() {
+        let pool = database().await;
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result, metadata) VALUES ('old', 'completed', '', '', '{\"markdown\":\"Plan\"}', '{\"template_id\":\"retro\"}')")
+            .execute(&pool).await.unwrap();
+        join(&pool, "old", "new").await.unwrap();
+        let (result, metadata): (String, String) = sqlx::query_as("SELECT result, metadata FROM summary_processes").fetch_one(&pool).await.unwrap();
+        assert!(result == r#"{"markdown":"Plan"}"# && metadata.starts_with(r#"{"template_id":"retro","first_part_only":""#), "{metadata}");
+    }
+
+    #[tokio::test]
+    async fn a_new_part_without_words_leaves_the_summary_complete() {
+        let pool = database().await;
+        sqlx::query("DELETE FROM transcripts WHERE meeting_id = 'new'").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES ('old', 'completed', '', '', '{}')").execute(&pool).await.unwrap();
+        join(&pool, "old", "new").await.unwrap();
+        let metadata: Option<String> = sqlx::query_scalar("SELECT metadata FROM summary_processes").fetch_one(&pool).await.unwrap();
+        assert_eq!(metadata, None);
     }
 
     fn tone(path: &Path, seconds: u32, rate: u32) {
@@ -339,6 +378,53 @@ mod tests {
         assert_eq!(std::fs::read(&first).unwrap(), before);
         assert_eq!(std::fs::read_dir(old.path()).unwrap().count(), 1);
         assert!(second.exists());
+    }
+
+    #[test]
+    fn a_call_keeps_both_sounds_when_it_goes_on() {
+        use super::super::encode::{encode_single_audio, encode_with_tracks};
+        use super::super::tracks::{are_in, made_up::*};
+        /// The user, and then the others. Without tracks only the mix is saved.
+        fn write(path: &Path, seconds: f64, has_tracks: bool) {
+            let (microphone, system) = ([speech(seconds, 1), silence(seconds)].concat(), [silence(seconds), speech(seconds, 2)].concat());
+            let mix = mix(&microphone, &system);
+            if has_tracks {
+                let all: Vec<f32> = (0..mix.len()).flat_map(|i| [mix[i], microphone[i], system[i]]).collect();
+                encode_with_tracks(bytemuck::cast_slice(&all), RATE as u32, &path.to_path_buf()).unwrap();
+            } else {
+                encode_single_audio(bytemuck::cast_slice(&mix), RATE as u32, 1, &path.to_path_buf()).unwrap();
+            }
+        }
+        for has_tracks in [[true, true], [false, true], [true, false], [false, false]] {
+            let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (first, second) = (old.path().join("audio.mp4"), new.path().join("audio.mp4"));
+            // Not whole frames of the format
+            write(&first, 3.0123, has_tracks[0]);
+            write(&second, 4.0, has_tracks[1]);
+            let files = Files::prepare(first, second).unwrap();
+            assert!((files.whole - 14.02).abs() < 0.1, "{}", files.whole);
+            assert_eq!(are_in(&files.joined), has_tracks != [false, false]);
+            if has_tracks == [false, false] {
+                continue;
+            }
+            let [mix, microphone, system] = decoded(&files.joined);
+            // One channel, so it is the mix and not the second track
+            assert!((played(&files.joined).len() / 4).abs_diff(mix.len()) < RATE / 10);
+            assert_eq!((microphone.len(), system.len()), (mix.len(), mix.len()));
+            let part = |samples: &[f32], from: f64| samples[(from * RATE as f64) as usize..][..RATE * 2].to_vec();
+            for (from, is_first, is_microphone) in [(0.6, true, true), (3.6, true, false), (7.5, false, true), (11.5, false, false)] {
+                let sides = if is_microphone { [&microphone, &system] } else { [&system, &microphone] };
+                assert!(loudness(&part(&mix, from)) > 0.05);
+                assert!(loudness(&part(sides[1], from)) < 0.0001, "{has_tracks:?} {from}");
+                if has_tracks[usize::from(!is_first)] {
+                    let (samples, likeness) = delay(&part(&mix, from), &part(sides[0], from));
+                    assert!(samples == 0 && likeness > 0.95, "{has_tracks:?} {from}: {samples} {likeness}");
+                } else {
+                    // What is not known is silent
+                    assert!(loudness(&part(sides[0], from)) < 0.0001, "{has_tracks:?} {from}");
+                }
+            }
+        }
     }
 
     #[test]

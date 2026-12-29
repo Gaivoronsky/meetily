@@ -10,6 +10,7 @@ const originalToast = { ...await import('sonner') };
 const originalRecordingState = { ...await import('../../src/contexts/RecordingStateContext') };
 const originalNavigation = { ...await import('next/navigation') };
 const originalConfig = { ...await import('../../src/contexts/ConfigContext') };
+const originalContent = { ...await import('../../src/app/meeting-details/page-content') };
 afterAll(() => {
   mock.module('@tauri-apps/api/core', () => originalCore);
   mock.module('../../src/lib/analytics', () => originalAnalytics);
@@ -18,6 +19,7 @@ afterAll(() => {
   mock.module('../../src/contexts/RecordingStateContext', () => originalRecordingState);
   mock.module('next/navigation', () => originalNavigation);
   mock.module('../../src/contexts/ConfigContext', () => originalConfig);
+  mock.module('../../src/app/meeting-details/page-content', () => originalContent);
 });
 
 let selectedMeeting = 'meeting-a';
@@ -48,6 +50,9 @@ let readTranscripts: (id: string) => Promise<unknown>;
 const transcriptPage = {
   transcripts: [{ id: 'transcript', text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1, has_more: false,
 };
+/** Enough for a summary that nobody has asked for */
+const LONG = 'word '.repeat(30);
+let notes = '';
 let savedSummary: SummaryProcessResponse;
 let saveSummary: () => Promise<void>;
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
@@ -60,6 +65,7 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   if (command === 'api_process_transcript') return { process_id: 'attempt-b' };
   if (command === 'api_cancel_summary') return { cancelled: true };
   if (command === 'api_save_meeting_summary') return saveSummary();
+  if (command === 'get_meeting_notes') return notes;
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
@@ -73,6 +79,9 @@ let data: ReturnType<typeof useMeetingData>;
 let refresh: () => Promise<void>;
 let mounts = 0;
 let page: { transcript: string; autoSummary: boolean };
+const showText = (text: string) => {
+  readTranscripts = async () => ({ ...transcriptPage, transcripts: [{ ...transcriptPage.transcripts[0], text }] });
+};
 let transcriptError: string | null;
 function SummaryView(props: any) {
   data = useMeetingData(props);
@@ -109,6 +118,7 @@ beforeEach(() => {
   selectedMeeting = 'meeting-a';
   source = null;
   isAutoSummary = false;
+  notes = '';
   queue = new SpeakerQueue({ start: async () => {}, cancel: async () => {}, isBusy: async () => false }, () => {}, 1);
   queue.setPaused(false);
   readMetadata = async id => metadata(id);
@@ -248,15 +258,12 @@ test('an edit made while the summary is being saved is still unsaved', async () 
 });
 
 describe('a new recording that waits for its speakers', () => {
-  const showText = (text: string) => {
-    readTranscripts = async () => ({ ...transcriptPage, transcripts: [{ ...transcriptPage.transcripts[0], text }] });
-  };
   const finish = (error: string | null) => act(async () => { queue.handleFinished('meeting-a', error); });
   beforeEach(() => {
     source = 'recording';
     isAutoSummary = true;
     savedSummary = { ...savedSummary, status: 'idle', start: null };
-    showText('live text');
+    showText(`live ${LONG}`);
     queue.add({
       meetingId: 'meeting-a', title: 'Meeting A', folderPath: '/a', provider: 'tinyasr', model: 'en-ru-uk', language: null,
     });
@@ -264,16 +271,16 @@ describe('a new recording that waits for its speakers', () => {
 
   test('shows them when they are ready, and only then starts the automatic summary', async () => {
     await show();
-    expect(page).toEqual({ transcript: 'live text', autoSummary: false });
-    showText('text with speakers');
+    expect(page).toEqual({ transcript: `live ${LONG}`, autoSummary: false });
+    showText(`speakers ${LONG}`);
     await finish(null);
-    expect(page).toEqual({ transcript: 'text with speakers', autoSummary: true });
+    expect(page).toEqual({ transcript: `speakers ${LONG}`, autoSummary: true });
   });
 
   test('gets its summary when the speakers cannot be identified', async () => {
     await show();
     await finish('No audio file found');
-    expect(page).toEqual({ transcript: 'live text', autoSummary: true });
+    expect(page).toEqual({ transcript: `live ${LONG}`, autoSummary: true });
   });
 
   test('gets the summary on the next visit if the page was left, but only once', async () => {
@@ -301,8 +308,64 @@ test('without speaker identification the automatic summary starts at once', asyn
   source = 'recording';
   isAutoSummary = true;
   savedSummary = { ...savedSummary, status: 'idle', start: null };
+  showText(LONG);
   await show();
   expect(page.autoSummary).toBe(true);
+});
+
+describe('a recording with only a few words', () => {
+  beforeEach(() => {
+    source = 'recording';
+    isAutoSummary = true;
+    savedSummary = { ...savedSummary, status: 'idle', start: null };
+  });
+
+  test('gets no summary by itself', async () => {
+    showText('Can you hear me?');
+    await show();
+    expect(page.autoSummary).toBe(false);
+  });
+
+  test('gets one if there are notes, also without any words', async () => {
+    notes = 'Budget: ask Anna';
+    readTranscripts = async () => ({ transcripts: [], total_count: 0, has_more: false });
+    await show();
+    expect(page.autoSummary).toBe(true);
+  });
+});
+
+describe('a meeting that was continued after its summary', () => {
+  const summary = (may_be_edited: boolean): SummaryProcessResponse => ({
+    ...savedSummary, status: 'completed', data: { markdown: 'First part' }, first_part_only: { template_id: 'retro', may_be_edited },
+  });
+  beforeEach(() => {
+    source = 'recording';
+    isAutoSummary = true;
+    savedSummary = summary(false);
+  });
+
+  test('gets a new one if nobody has changed the old one', async () => {
+    await show();
+    expect(page.autoSummary).toBe(true);
+    expect(text()).toContain('First part');
+  });
+
+  test.each(['changed by hand', 'automatic summaries off', 'opened later'])('keeps the old one: %s', async (reason) => {
+    if (reason === 'changed by hand') savedSummary = summary(true);
+    if (reason === 'automatic summaries off') isAutoSummary = false;
+    if (reason === 'opened later') source = null;
+    await show();
+    expect(page.autoSummary).toBe(false);
+  });
+
+  test('keeps the old one if it was changed while the speakers were identified', async () => {
+    queue.add({ meetingId: 'meeting-a', title: 'Meeting A', folderPath: '/a', provider: 'tinyasr', model: 'en-ru-uk', language: null });
+    await show();
+    expect(page.autoSummary).toBe(false);
+    savedSummary = summary(true);
+    await act(async () => { queue.handleFinished('meeting-a', null); });
+    expect(page.autoSummary).toBe(false);
+  });
 });
 
 test('a meeting that got a new part is loaded again while it is open', async () => {

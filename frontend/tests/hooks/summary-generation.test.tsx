@@ -25,16 +25,21 @@ mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: no
 const trackCompletion = mock(async (..._args: Parameters<typeof originalAnalytics.default.trackSummaryGenerationCompleted>) => {});
 mock.module('../../src/lib/analytics', () => ({ default: {
   trackBackendConnection() {}, trackSummaryGenerationStarted: async () => {},
-  trackSummaryGenerationCompleted: trackCompletion,
+  trackSummaryGenerationCompleted: trackCompletion, trackCustomPromptUsed: async () => {},
 } }));
 let startProcess: () => Promise<{ process_id: string }>;
 let getSummary: (meetingId: string) => Promise<SummaryProcessResponse>;
-let transcripts: Array<Record<string, unknown>>;
+let transcripts: Array<Record<string, unknown>> | null;
+let notes: string;
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
   if (command === 'api_get_meetings') return [];
   if (command === 'doodle_sync') return null;
   if (command === 'api_get_summary') return getSummary(args!.meetingId as string);
-  if (command === 'api_get_meeting_transcripts') return { transcripts, total_count: transcripts.length };
+  if (command === 'api_get_meeting_transcripts') {
+    if (!transcripts) throw new Error('Database is locked');
+    return { transcripts, total_count: transcripts.length };
+  }
+  if (command === 'get_meeting_notes') return notes;
   if (command === 'get_meeting_speakers') return [{ key: 'spk_0', name: 'Anna', seconds: 5 }];
   if (command === 'get_ollama_models') return [{ name: 'test' }];
   if (command === 'api_process_transcript') return startProcess();
@@ -89,6 +94,7 @@ beforeEach(() => {
   getSummary = async () => response();
   startProcess = async () => ({ process_id: 'attempt-a' });
   transcripts = [{ text: 'Meeting transcript', timestamp: '00:00' }];
+  notes = '';
   globalThis.setInterval = ((callback: () => Promise<void>) => {
     const id = ++nextTimer; timers.set(id, callback); return id;
   }) as typeof setInterval;
@@ -125,6 +131,63 @@ describe('speakers in the summary request', () => {
     expect(request?.[1]?.text).toBe(
       '[00:01] Anna: Shall we begin?\n[01:02] Speaker 2: Yes.\n[01:10] (noise)'
     );
+  });
+});
+
+describe('a meeting without a transcript', () => {
+  const requests = () => invoke.mock.calls.filter(([command]) => command === 'api_process_transcript');
+
+  test('gets a summary of the notes, which the backend adds', async () => {
+    transcripts = [];
+    notes = 'Budget: ask Anna';
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => { await state.handleGenerateSummary('A sales call'); });
+    expect(requests()[0][1]).toMatchObject({ text: '', customPrompt: 'A sales call' });
+    expect(state.summaryStatus).toBe('processing');
+  });
+
+  test.each([['has no notes either', [], 'no notes'], ['could not be read', null, 'could not be loaded']] as const)('gets none if it %s', async (_case, stored, message) => {
+    transcripts = stored && [...stored];
+    notes = stored ? ' ' : 'Budget: ask Anna';
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => { await state.handleGenerateSummary(''); });
+    expect(requests()).toEqual([]);
+    expect(state.summaryError).toContain(message);
+  });
+});
+
+describe('a meeting that was continued after its summary', () => {
+  test('keeps the old summary if somebody begins to change it while the model is checked', async () => {
+    await show(response({ status: 'completed', data: { markdown: 'First part' }, first_part_only: { template_id: null, may_be_edited: false } }));
+    let isChecked = false;
+    await act(async () => {
+      await state.handleGenerateSummary('', true, () => {
+        isChecked = invoke.mock.calls.some(([command]) => command === 'get_ollama_models');
+        return false;
+      });
+    });
+    expect(isChecked).toBe(true);
+    expect(invoke.mock.calls.map(([command]) => command)).not.toContain('api_process_transcript');
+    expect(state.summaryStatus).toBe('completed');
+  });
+
+  test('is marked until a new summary is there, and only a request for that keeps the title', async () => {
+    const old = response({ status: 'completed', data: { markdown: 'First part' }, first_part_only: { template_id: null, may_be_edited: true } });
+    await show(old);
+    expect(state.isFirstPartOnly).toBe(true);
+    await act(async () => { await state.handleGenerateSummary('', true); });
+    expect(invoke.mock.calls.find(([command]) => command === 'api_process_transcript')?.[1]?.keepTitle).toBe(true);
+    getSummary = async () => ({ ...old, status: 'failed', error: 'Model unavailable' });
+    await tick();
+    expect([state.isFirstPartOnly, state.summaryStatus]).toEqual([true, 'error']);
+
+    invoke.mockClear();
+    await act(async () => { await state.handleGenerateSummary(''); });
+    expect(invoke.mock.calls.find(([command]) => command === 'api_process_transcript')?.[1]?.keepTitle).toBe(false);
+    getSummary = async () => ({ ...old, data: { markdown: 'Both parts' }, first_part_only: null });
+    await tick();
+    expect(state.isFirstPartOnly).toBe(false);
+    expect(text()).toContain('Both parts');
   });
 });
 

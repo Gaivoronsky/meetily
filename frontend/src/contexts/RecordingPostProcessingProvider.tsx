@@ -4,6 +4,7 @@ import React, { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useRecordingStop } from '@/hooks/useRecordingStop';
+import { forgetRecordingEvent, rememberRecordingEvent } from '@/lib/calendarEvent';
 import { forgetContinued, recordingHasStarted } from '@/lib/continueMeeting';
 import { forgetRecordingNotes } from '@/lib/recordingNotes';
 
@@ -65,10 +66,11 @@ export function RecordingPostProcessingProvider({ children }: { children: React.
   useEffect(() => {
     const started = listen('recording-started', () => {
       forgetRecordingNotes();
+      rememberRecordingEvent().catch((error) => console.error('The recording has no title from the calendar:', error));
       const meeting = recordingHasStarted();
       if (meeting) toast.info(`This recording continues “${meeting.title}”`);
     });
-    const cancelled = listen('recording-cancelled', () => { forgetContinued(); forgetRecordingNotes(); });
+    const cancelled = listen('recording-cancelled', () => { forgetContinued(); forgetRecordingNotes(); forgetRecordingEvent(); });
     return () => { for (const listening of [started, cancelled]) void listening.then((stop) => stop()); };
   }, []);
 

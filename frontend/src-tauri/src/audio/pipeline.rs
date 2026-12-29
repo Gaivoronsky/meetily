@@ -872,6 +872,7 @@ impl AudioCapture {
             chunk_id,
             device_type: self.device_type.clone(),
             source: None,
+            apart: None,
         };
 
         // NOTE: Raw audio is NOT sent to recording saver to prevent echo
@@ -1161,6 +1162,7 @@ impl AudioPipeline {
                         self.log_stats.record_segment(duration_ms);
                         let transcription_chunk = AudioChunk {
                             source: self.sources.of(segment.start_timestamp_ms, segment.end_timestamp_ms),
+                            apart: None,
                             data: segment.samples,
                             sample_rate: 16000,
                             timestamp: segment.start_timestamp_ms / 1000.0,
@@ -1189,6 +1191,7 @@ impl AudioPipeline {
                 chunk_id: self.chunk_id_counter,
                 device_type: DeviceType::Microphone,  // Mixed audio
                 source: None,
+                apart: Some(mic_window.iter().zip(sys_window).flat_map(|(mic, system)| [*mic, *system]).collect()),
             };
             let _ = sender.send(recording_chunk);
         }
@@ -1205,6 +1208,7 @@ impl AudioPipeline {
                         self.log_stats.record_segment(duration_ms);
                         let transcription_chunk = AudioChunk {
                             source: self.sources.of(segment.start_timestamp_ms, segment.end_timestamp_ms),
+                            apart: None,
                             data: segment.samples,
                             sample_rate: 16000,
                             timestamp: segment.start_timestamp_ms / 1000.0,
@@ -1345,6 +1349,7 @@ impl AudioPipelineManager {
                 chunk_id: u64::MAX, // Special ID to indicate flush
                 device_type: super::recording_state::DeviceType::Microphone,
                 source: None,
+                apart: None,
             };
 
             if let Err(e) = sender.send(flush_chunk) {
@@ -1366,6 +1371,7 @@ impl AudioPipelineManager {
                         chunk_id: u64::MAX - (i as u64),
                         device_type: super::recording_state::DeviceType::Microphone,
                         source: None,
+                        apart: None,
                     };
                     let _ = sender.send(additional_flush);
                 }
@@ -1460,6 +1466,72 @@ mod source_tests {
         samples
     }
 
+    /// Everything that goes through the pipeline: the phrases for the transcription, and what is saved
+    async fn run(chunks: Vec<(DeviceType, f64, Vec<f32>)>, is_saved: bool) -> (Vec<AudioChunk>, Vec<AudioChunk>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let (phrase_sender, mut phrases) = mpsc::unbounded_channel();
+        let (recording_sender, mut recorded) = mpsc::unbounded_channel();
+        let unknown = InputDeviceKind::Unknown;
+        let mut pipeline = AudioPipeline::new(
+            receiver, phrase_sender, RecordingState::new(), 0, RATE as u32, String::new(), unknown, String::new(), unknown,
+        ).unwrap();
+        pipeline.recording_sender_for_mixed = is_saved.then_some(recording_sender);
+        for (index, (device_type, timestamp, data)) in chunks.into_iter().enumerate() {
+            sender.send(AudioChunk { data, sample_rate: RATE as u32, timestamp, chunk_id: index as u64, device_type, source: None, apart: None }).unwrap();
+        }
+        drop(sender);
+        pipeline.run().await.unwrap();
+        let mut all = (Vec::new(), Vec::new());
+        while let Some(phrase) = phrases.recv().await { all.0.push(phrase); }
+        while let Some(chunk) = recorded.recv().await { all.1.push(chunk); }
+        all
+    }
+
+    #[tokio::test]
+    async fn both_sounds_are_saved_as_they_were_mixed() {
+        let sounds = [(DeviceType::Microphone, voice(0, 14)), (DeviceType::System, voice(2, 13))];
+        let mut chunks = Vec::new();
+        for index in 0..162 {
+            for (device_type, sound) in &sounds {
+                // The headphones are changed, later the microphone, and then the recording is paused.
+                // Before the end one side is silent.
+                let is_missing = match device_type {
+                    DeviceType::System => (30..57).contains(&index) || index > 140,
+                    DeviceType::Microphone => (80..95).contains(&index),
+                };
+                if !is_missing && !(110..120).contains(&index) {
+                    // Loud enough to go beyond the limit together
+                    let data = sound[index * 4800..][..4800].iter().map(|sample| sample * 3.0).collect();
+                    chunks.push((device_type.clone(), index as f64 / 10.0, data));
+                }
+            }
+        }
+        let (phrases, recorded) = run(chunks.clone(), true).await;
+        let mut is_limited = false;
+        for chunk in &recorded {
+            let apart = chunk.apart.as_ref().unwrap();
+            assert_eq!(apart.len(), chunk.data.len() * 2);
+            for (mix, pair) in chunk.data.iter().zip(apart.chunks(2)) {
+                // As it was before the sounds were also saved apart
+                let sum = pair[0] + pair[1];
+                is_limited |= sum.abs() > 1.0;
+                assert_eq!(*mix, if sum.abs() > 1.0 { sum / sum.abs() } else { sum });
+            }
+        }
+        assert!(is_limited);
+        // Nothing of the two sounds is lost or in the wrong place: each has all that it got, in its order
+        for (side, (device_type, _)) in sounds.iter().enumerate() {
+            let sent = chunks.iter().filter(|chunk| chunk.0 == *device_type).flat_map(|chunk| &chunk.2).filter(|sample| **sample != 0.0);
+            let saved: Vec<f32> = recorded.iter().flat_map(|chunk| chunk.apart.iter().flatten().skip(side).step_by(2)).copied().filter(|sample| *sample != 0.0).collect();
+            assert!(saved.len() > RATE && sent.copied().take(saved.len()).eq(saved), "{device_type:?}");
+        }
+        // The transcription does not notice any of it
+        let (others, nothing) = run(chunks, false).await;
+        assert!(nothing.is_empty() && !phrases.is_empty());
+        let heard = |phrases: Vec<AudioChunk>| phrases.into_iter().map(|phrase| (phrase.timestamp, phrase.source, phrase.apart, phrase.data)).collect::<Vec<_>>();
+        assert!(heard(phrases) == heard(others));
+    }
+
     #[tokio::test]
     async fn phrases_know_where_they_were_heard() {
         let system = voice(8, 5);
@@ -1476,7 +1548,7 @@ mod source_tests {
         for (index, part) in microphone.chunks(4800).zip(system.chunks(4800)).enumerate() {
             for (device_type, data) in [(DeviceType::Microphone, part.0), (DeviceType::System, part.1)] {
                 let (data, timestamp) = (data.to_vec(), index as f64 / 10.0);
-                sender.send(AudioChunk { data, sample_rate: RATE as u32, timestamp, chunk_id: index as u64, device_type, source: None }).unwrap();
+                sender.send(AudioChunk { data, sample_rate: RATE as u32, timestamp, chunk_id: index as u64, device_type, source: None, apart: None }).unwrap();
             }
         }
         drop(sender);

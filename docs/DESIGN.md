@@ -44,7 +44,7 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [PageHeader](../frontend/src/components/ui/page-header.tsx) | Top 50 px of every page: title, back button, round buttons on the right. Moves the window |
 | [SettingsGroup, SettingsRow, SettingsBlock](../frontend/src/components/ui/settings-group.tsx) | A titled card with rows: label and description on the left, one control on the right. `footer` is small text below the card. The same file has `SettingsLoading` and `SettingsError` |
 | [Button](../frontend/src/components/ui/button.tsx) | `default` one main action, `secondary` next to it and in lists of models, `outline` inside a settings row, `ghost`, `destructive`, `clay` where Claude works, `glass` with `size="icon"` for round buttons in a header |
-| [Tabs](../frontend/src/components/ui/tabs.tsx) | A segmented control: two to four short choices |
+| [Tabs](../frontend/src/components/ui/tabs.tsx) | A segmented control: two to four short choices. The background of the chosen one slides to the next |
 | [Select](../frontend/src/components/ui/select.tsx), [Switch](../frontend/src/components/ui/switch.tsx), [Input](../frontend/src/components/ui/input.tsx), [Textarea](../frontend/src/components/ui/textarea.tsx) | Controls, 28 px high |
 | [Dialog](../frontend/src/components/ui/dialog.tsx), [ConfirmationModal](../frontend/src/components/ConfirmationModel/confirmation-modal.tsx) | Instead of `alert`, `confirm` and hand-made overlays |
 | [ModelList, ModelRow](../frontend/src/components/ModelList.tsx) | Models to download, choose and delete, with speed and accuracy |
@@ -73,4 +73,4 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 
 Every list and page needs its own empty, loading and error state: one short sentence about what is there or what went wrong, and the action that helps. Loading is a small spinner (`Loader2` with `animate-spin`) with text. Disabled controls are 40% opaque. Focus is a 2 px blue ring, only for the keyboard. Long titles are cut with `truncate` and shown whole in `title`. The operating system setting to reduce motion is respected. Messages (`toast`) appear below the header, and in a meeting below its toolbar. Do not repeat in a message what the page shows itself: a changed setting, a finished summary.
 
-Animations are short (150 ms) and only show what changed. Pages do not fade in.
+Animations are short (150 ms, 200 ms where a height changes) and only show what changed. Pages do not fade in. Only what opens from a list in its place, such as a mode, moves in a little from the right, and the list comes back from the left. What closes keeps its content until it is closed. With reduced motion [globals.css](../frontend/src/app/globals.css) stops everything in CSS; code that calls `element.animate` asks `isMotionReduced` first.

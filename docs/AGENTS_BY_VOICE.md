@@ -7,7 +7,7 @@ When Claude Code, Codex or Cursor finishes, asks a question, needs a permission 
 | The agent | The card | The answer |
 | --- | --- | --- |
 | has finished | shows the last message | is the next message of the user |
-| wants to use a tool | shows everything that the tool would do | Deny, Allow once, Allow this session. Words deny it and tell Claude why, they never allow |
+| wants to use a tool | shows everything that the tool would do | Deny, Allow once, Allow this session, and sometimes Always in this project. Words deny it and tell Claude why, they never allow |
 | asks with choices | shows the choices | one or more choices, or other words |
 | has stopped with an error | shows the error, such as a limit or a failed login | none: the agent takes no answer to it. A button opens the program with the session |
 
@@ -26,6 +26,7 @@ Codex runs new hooks only after you have trusted them there with `/hooks`. Codex
 - Closing the card decides nothing.
 - A click counts only for the request that was there when the mouse went down, and only after 0.8 seconds. Allowing needs the end of the text to have been on the screen. Characters that hide something are written out.
 - “Allow this session” names what else it allows. Other modes and rules that cannot be named are never allowed from here.
+- “Always in this project” is there only if Claude Code itself suggests a rule for the project, as it does in the terminal. The card shows the whole rule, and nothing else is added. Claude Code writes it into `.claude/settings.local.json` of the project, where you can delete it. Rules for all projects are never made from here, and there is no button that switches the questions off.
 - A language model may rewrite the spoken answer, but it gets nothing from the clipboard or the screen for it.
 - “Has finished” goes after five minutes. The session stands still while a card is open.
 - An error goes when it was on the screen for five minutes, or when the session goes on. Nothing waits for it, and cards that want an answer come before it.

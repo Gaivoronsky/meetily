@@ -47,6 +47,9 @@ pub use super::transcription::TranscriptUpdate;
 // Simple recording state tracking
 static IS_RECORDING: AtomicBool = AtomicBool::new(false);
 
+/// How many recordings there were since the start of the app
+static RECORDINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[cfg(target_os = "linux")]
 static START_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -143,6 +146,7 @@ fn take_for_stop<'a, T>(
 /// the mic-recovery budget already exhausted).
 fn finalize_recording_start() {
     info!("🔍 Setting IS_RECORDING to true and resetting SPEECH_DETECTED_EMITTED");
+    RECORDINGS.fetch_add(1, Ordering::SeqCst);
     IS_RECORDING.store(true, Ordering::SeqCst);
     MIC_FALLBACK_FAILED_ATTEMPTS.store(0, Ordering::SeqCst); // fresh mic-recovery budget per session
     reset_speech_detected_flag(); // reset speech-detected emit latch for the new session
@@ -1303,18 +1307,17 @@ fn remove_transcript_listener<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Free the memory of the speech recognition after a recording
-/// Give the memory back some time after the last dictation.
-pub(crate) async fn unload_model_after_dictation<R: Runtime>(app: &AppHandle<R>) {
+/// Give the memory back some time after the last dictation. Returns false if something else needs the models now.
+pub(crate) async fn unload_model_after_dictation<R: Runtime>(app: &AppHandle<R>) -> bool {
     let _lifecycle = super::common::acquire_engine_lifecycle_lock().await;
-    let is_needed = is_recording().await
-        || super::import::is_import_in_progress()
-        || super::retranscription::is_retranscription_in_progress();
+    let is_needed = transcription::engine::are_models_in_use().await;
     if !is_needed {
         unload_transcription_model(app).await;
     }
+    !is_needed
 }
 
+/// Free the memory of the speech recognition after a recording
 async fn unload_transcription_model<R: Runtime>(app: &AppHandle<R>) {
     if crate::dictation::is_busy() {
         info!("The transcription model stays: a dictation needs it");
@@ -1343,64 +1346,12 @@ async fn unload_transcription_model<R: Runtime>(app: &AppHandle<R>) {
         }
     };
 
-    match config.as_deref() {
-        Some("parakeet") => {
-            info!("🦜 Unloading Parakeet model...");
-            let engine_clone = {
-                let engine_guard = crate::parakeet_engine::commands::PARAKEET_ENGINE
-                    .lock()
-                    .unwrap();
-                engine_guard.as_ref().cloned()
-            };
-
-            if let Some(engine) = engine_clone {
-                let current_model = engine
-                    .get_current_model()
-                    .await
-                    .unwrap_or_else(|| "unknown".to_string());
-                info!("Current Parakeet model before unload: '{}'", current_model);
-
-                if engine.unload_model().await {
-                    info!("✅ Parakeet model '{}' unloaded successfully", current_model);
-                } else {
-                    warn!("⚠️ Failed to unload Parakeet model '{}'", current_model);
-                }
-            } else {
-                warn!("⚠️ No Parakeet engine found to unload model");
-            }
-        }
-        Some("tinyasr") => match crate::tinyasr_engine::commands::engine() {
-            Ok(engine) => {
-                let unloaded = engine.unload_model().await;
-                info!("TinyASR model unloaded: {}", unloaded);
-            }
-            Err(e) => warn!("⚠️ Failed to unload TinyASR model: {}", e),
-        },
-        _ => {
-            // Default to Whisper
-            info!("🎤 Unloading Whisper model...");
-            let engine_clone = {
-                let engine_guard = crate::whisper_engine::commands::WHISPER_ENGINE
-                    .lock()
-                    .unwrap();
-                engine_guard.as_ref().cloned()
-            };
-
-            if let Some(engine) = engine_clone {
-                let current_model = engine
-                    .get_current_model()
-                    .await
-                    .unwrap_or_else(|| "unknown".to_string());
-                info!("Current Whisper model before unload: '{}'", current_model);
-
-                if engine.unload_model().await {
-                    info!("✅ Whisper model '{}' unloaded successfully", current_model);
-                } else {
-                    warn!("⚠️ Failed to unload Whisper model '{}'", current_model);
-                }
-            } else {
-                warn!("⚠️ No Whisper engine found to unload model");
-            }
+    // Modes of dictation can have loaded models of the other engines too. An import may work with one of them.
+    use super::common::{unload_engine, BatchEngine, EngineInUse};
+    let own = BatchEngine::from_provider(config.as_deref());
+    for engine in BatchEngine::ALL {
+        if engine == own || !EngineInUse::is_marked(engine) {
+            unload_engine(engine).await;
         }
     }
 }
@@ -1490,6 +1441,11 @@ async fn ends_within(limit: std::time::Duration, work: impl std::future::Future<
 /// Check if recording is active
 pub async fn is_recording() -> bool {
     IS_RECORDING.load(Ordering::SeqCst)
+}
+
+/// How many recordings there were, and whether the last one still runs. So that a new one is not taken for the last.
+pub(crate) fn last_recording() -> (u64, bool) {
+    (RECORDINGS.load(Ordering::SeqCst), IS_RECORDING.load(Ordering::SeqCst))
 }
 
 /// Whether the running recording has a microphone, or only the sound of the computer

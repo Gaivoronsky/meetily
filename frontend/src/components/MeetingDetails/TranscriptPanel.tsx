@@ -3,6 +3,7 @@
 import { AlertCircle, AudioLines, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
+import { useMeetingAttendees } from '@/hooks/useMeetingAttendees';
 import type { MeetingSpeaker } from '@/lib/speakers';
 import type { TranscriptSegmentData } from '@/types';
 import { SpeakerBar } from './SpeakerBar';
@@ -43,10 +44,11 @@ export function TranscriptPanel({
   loadedCount,
   onLoadMore,
 }: TranscriptPanelProps) {
+  const attendees = useMeetingAttendees(meetingId);
   return (
     <div className="flex h-full min-w-0 flex-col">
       <SpeakerProgress meetingId={meetingId} />
-      <SpeakerBar speakers={speakers} onRename={onRenameSpeaker} onMerge={onMergeSpeakers} />
+      <SpeakerBar speakers={speakers} attendees={attendees} onRename={onRenameSpeaker} onMerge={onMergeSpeakers} />
       <div className="min-h-0 flex-1">
         <VirtualizedTranscriptView
           segments={segments}

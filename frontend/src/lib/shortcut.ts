@@ -28,6 +28,22 @@ const KEY_NAMES: Record<string, string> = {
   Backquote: '`', IntlBackslash: '§', Comma: ',', Period: '.', Slash: '/',
 };
 
+/** Keys and buttons that work alone, for dictation: the name, and what is printed on the key. HotKey.swift has them too */
+const LONE_KEYS: Record<string, readonly [name: string, cap: string]> = {
+  MetaRight: ['Right Command', 'right ⌘'], AltRight: ['Right Option', 'right ⌥'], ControlRight: ['Right Control', 'right ⌃'],
+  ShiftRight: ['Right Shift', 'right ⇧'], Fn: ['Fn', 'fn'],
+  MetaLeft: ['Left Command', 'left ⌘'], AltLeft: ['Left Option', 'left ⌥'], ControlLeft: ['Left Control', 'left ⌃'],
+  Mouse3: ['Middle mouse button', 'middle button'], Mouse4: ['Mouse button 4', 'button 4'], Mouse5: ['Mouse button 5', 'button 5'],
+};
+/** "MetaRight*2" is pressed twice */
+const TWICE = '*2';
+export const isTwice = (shortcut: string) => shortcut.endsWith(TWICE);
+const loneKey = (shortcut: string) => LONE_KEYS[shortcut.replace(TWICE, '')];
+/** For the choice of a key. A left one alone would start with every shortcut of the other programs, so only twice. */
+export const DOUBLE_KEYS = ['MetaRight', 'AltRight', 'ControlRight', 'ShiftRight', 'Fn', 'MetaLeft', 'AltLeft', 'ControlLeft'].map((key) => `${key}${TWICE}`);
+export const SINGLE_KEYS = ['MetaRight', 'AltRight', 'ControlRight', 'Fn'];
+export const MOUSE_BUTTONS = ['Mouse3', 'Mouse4', 'Mouse5'];
+
 /** What is printed on the key, or null for a key that cannot be a part of a shortcut */
 function keyName(code: string): string | null {
   const letterOrDigit = /^(?:Key([A-Z])|Digit(\d))$/.exec(code);
@@ -58,12 +74,16 @@ function parse(shortcut: string) {
 
 /** One text for each keycap: ⌥ ⇧ R */
 export function shortcutKeycaps(shortcut: string): string[] {
+  const lone = loneKey(shortcut);
+  if (lone) return [isTwice(shortcut) ? `${lone[1]} ×2` : lone[1]];
   const { modifiers, key } = parse(shortcut);
   return [...modifiers.map(({ symbol }) => symbol), key];
 }
 
-/** For sentences and screen readers: "Option+Shift+R" */
+/** For sentences and screen readers: "Option+Shift+R", "Right Command twice" */
 export function shortcutName(shortcut: string): string {
+  const lone = loneKey(shortcut);
+  if (lone) return isTwice(shortcut) ? `${lone[0]} twice` : lone[0];
   const { modifiers, key } = parse(shortcut);
   return [...modifiers.map(({ name }) => name), key].join('+');
 }

@@ -1,9 +1,9 @@
 //! When the parts of a dictation were said.
 
 use crate::diarization::Turn;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Segment {
     /// Seconds from the start of the sound
     pub start: f64,
@@ -11,6 +11,9 @@ pub struct Segment {
     pub text: String,
     /// "1", "2" and so on, if they were asked for
     pub speaker: Option<String>,
+    /// What the user calls this speaker. Older dictations do not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// A piece of the sound with its text, and where something is said in it
@@ -43,7 +46,7 @@ pub fn by_sentence(spoken: &Spoken) -> Vec<Segment> {
     let segment = |text: &str| {
         let from = before / letters;
         before += text.chars().count() as f64;
-        Segment { start: at(from, true), end: at(before / letters, false), text: text.to_string(), speaker: None }
+        Segment { start: at(from, true), end: at(before / letters, false), text: text.to_string(), ..Default::default() }
     };
     sentences.into_iter().map(segment).collect()
 }
@@ -91,7 +94,25 @@ pub fn stretches(turns: &[Turn], length: f64) -> Vec<Turn> {
     joined
 }
 
-/// "Speaker 1: ..." on its own line for each change
+/// Gives a speaker a name. An empty one brings the number back.
+pub fn rename(segments: &mut [Segment], speaker: &str, name: &str) {
+    /// As in the field of the page
+    const LONGEST: usize = 80;
+    let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST).collect();
+    let name = Some(name).filter(|name| !name.is_empty());
+    segments.iter_mut().filter(|segment| segment.speaker.as_deref() == Some(speaker)).for_each(|segment| segment.name = name.clone());
+}
+
+/// Gives everything that `from` has said to `into`, if one person was taken for two. A name that only one of them has stays.
+pub fn merge(segments: &mut [Segment], from: &str, into: &str) {
+    let name_of = |speaker: &str| segments.iter().find(|segment| segment.speaker.as_deref() == Some(speaker)).and_then(|segment| segment.name.clone());
+    let name = name_of(into).or_else(|| name_of(from));
+    for segment in segments.iter_mut().filter(|segment| segment.speaker.as_deref().is_some_and(|speaker| speaker == from || speaker == into)) {
+        (segment.speaker, segment.name) = (Some(into.to_string()), name.clone());
+    }
+}
+
+/// "Speaker 1: ..." or "Anna: ..." on its own line for each change
 pub fn transcript(segments: &[Segment]) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mut last = None;
@@ -101,9 +122,10 @@ pub fn transcript(segments: &[Segment]) -> String {
                 line.push(' ');
                 line.push_str(&segment.text);
             }
-            None => lines.push(match &segment.speaker {
-                Some(speaker) => format!("Speaker {speaker}: {}", segment.text),
-                None => segment.text.clone(),
+            None => lines.push(match (&segment.name, &segment.speaker) {
+                (Some(name), _) => format!("{name}: {}", segment.text),
+                (None, Some(speaker)) => format!("Speaker {speaker}: {}", segment.text),
+                (None, None) => segment.text.clone(),
             }),
         }
         last = Some(&segment.speaker);
@@ -134,8 +156,34 @@ mod tests {
         let turn = |start_s, end_s, key: &str| Turn { start_s, end_s, key: key.into() };
         let turns = [turn(0.5, 2.0, "a"), turn(2.2, 3.0, "a"), turn(4.0, 6.0, "b"), turn(6.0, 6.1, "a"), turn(6.2, 8.0, "b")];
         assert_eq!(stretches(&turns, 9.0), [turn(0.0, 3.5, "a"), turn(3.5, 9.0, "b")]);
-        let said = |speaker: &str, text: &str| Segment { start: 0.0, end: 1.0, text: text.into(), speaker: Some(speaker.into()) };
         let text = transcript(&[said("1", "Hello."), said("1", "Are you there?"), said("2", "Yes.")]);
         assert_eq!(text, "Speaker 1: Hello. Are you there?\nSpeaker 2: Yes.");
+    }
+
+    fn said(speaker: &str, text: &str) -> Segment {
+        Segment { end: 1.0, text: text.into(), speaker: Some(speaker.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn speakers_get_names_and_can_be_one_person() {
+        // As older versions have written it
+        let mut segments: Vec<Segment> = serde_json::from_str(
+            r#"[{"start":0,"end":1,"text":"Hello.","speaker":"1"},{"start":1,"end":2,"text":"Yes.","speaker":"2"},{"start":2,"end":3,"text":"Good.","speaker":"3"}]"#,
+        )
+        .unwrap();
+        rename(&mut segments, "2", "  Anna\nExample ");
+        assert_eq!(transcript(&segments), "Speaker 1: Hello.\nAnna Example: Yes.\nSpeaker 3: Good.");
+        merge(&mut segments, "2", "3");
+        assert_eq!(transcript(&segments), "Speaker 1: Hello.\nAnna Example: Yes. Good.");
+        assert!(segments[1..].iter().all(|segment| segment.speaker.as_deref() == Some("3")));
+        rename(&mut segments, "3", " ");
+        assert_eq!(transcript(&segments), "Speaker 1: Hello.\nSpeaker 3: Yes. Good.");
+        assert!(!serde_json::to_string(&segments).unwrap().contains("name"));
+        // Two people can have the same name
+        rename(&mut segments, "1", "Anna");
+        rename(&mut segments, "3", "Anna");
+        assert_eq!(transcript(&segments), "Anna: Hello.\nAnna: Yes. Good.");
+        rename(&mut segments, "1", &"a".repeat(200));
+        assert_eq!(segments[0].name.as_ref().unwrap().len(), 80);
     }
 }

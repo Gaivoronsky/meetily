@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
+import { SummaryTemplates } from '@/components/SummaryTemplates';
 import { SummaryTemplateSettings } from '@/components/SummaryTemplateSettings';
 import { SettingsGroup, SettingsRow } from './ui/settings-group';
 import { Switch } from './ui/switch';
@@ -139,6 +140,8 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
         onSave={handleSaveModelConfig}
         skipInitialFetch={true}
       />
+
+      <SummaryTemplates />
     </div>
   );
 }

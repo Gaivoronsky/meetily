@@ -15,8 +15,10 @@ import { ChatPanel } from '@/components/MeetingDetails/ChatPanel';
 import { NotesPanel } from '@/components/MeetingDetails/NotesPanel';
 import { CLAUDE_CODE_MODELS } from '@/components/ClaudeCodeStatus';
 import { MeetingDetailsSplitView, type MeetingDetailsTab } from '@/components/MeetingDetails/MeetingDetailsSplitView';
+import type { SummaryBasis } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { hasVisibleSummaryContent, parseSummaryContent } from '@/lib/summary-content';
+import { isTooShort } from '@/lib/summaryInput';
 
 // Custom hooks
 import { useMeetingData } from '@/hooks/meeting-details/useMeetingData';
@@ -70,6 +72,7 @@ export default function PageContent({
 }) {
   // State
   const [customPrompt, setCustomPrompt] = useState<string>('');
+  const [notes, setNotes] = useState('');
   const [activeTab, setActiveTab] = useState<MeetingDetailsTab>('transcript');
   const [isTranscriptOpen, setIsTranscriptOpen] = useState(() => localStorage.getItem(TRANSCRIPT_OPEN_KEY) !== 'false');
 
@@ -104,7 +107,8 @@ export default function PageContent({
 
   // Custom hooks
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
-  const templates = useTemplates();
+  // A summary that is written again for a continued meeting keeps its form
+  const templates = useTemplates(initialSummary?.first_part_only?.template_id);
   const { speakers, rename, merge } = useMeetingSpeakers(meeting.id, segments, onRefetchTranscripts);
 
   // Callback to register the modal open function
@@ -184,27 +188,35 @@ export default function PageContent({
     }
   }, [meeting.id, meetingData.aiSummary, summaryGeneration.summaryStatus]);
 
+  const { summaryStatus, summaryError, isFirstPartOnly } = summaryGeneration;
+  const isDirtyRef = useRef(false);
+  isDirtyRef.current = meetingData.isSummaryDirty;
+  const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
+
   // Auto-generate only after the model configuration has settled and the default template is known.
   useEffect(() => {
     if (
       !shouldAutoGenerate
-      || summaryGeneration.summaryStatus !== 'idle'
+      || (summaryGeneration.summaryStatus !== 'idle' && (!isFirstPartOnly || isGenerating))
       || isModelConfigLoading
       || templates.isLoading
-      || meetingData.transcripts.length === 0
       || autoGenerationStartedMeetingIdRef.current === meeting.id
     ) {
       return;
     }
 
     autoGenerationStartedMeetingIdRef.current = meeting.id;
-    console.log(`🤖 Auto-generating summary with ${modelConfig.provider}/${modelConfig.model}...`);
     onAutoGenerateComplete?.();
-    void summaryGeneration.handleGenerateSummary('');
+    // The user is changing the old summary: then the page only offers to write it again
+    const isWanted = () => !isFirstPartOnly || !isDirtyRef.current;
+    if (!isWanted()) return;
+    console.log(`🤖 Auto-generating summary with ${modelConfig.provider}/${modelConfig.model}...`);
+    void summaryGeneration.handleGenerateSummary('', isFirstPartOnly, isWanted);
   }, [
     shouldAutoGenerate,
     meeting.id,
-    meetingData.transcripts.length,
+    isFirstPartOnly,
+    isGenerating,
     isModelConfigLoading,
     templates.isLoading,
     modelConfig.provider,
@@ -214,15 +226,22 @@ export default function PageContent({
     onAutoGenerateComplete,
   ]);
 
-  const { summaryStatus, summaryError } = summaryGeneration;
-  const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
   const hasSummary = hasVisibleSummaryContent(meetingData.aiSummary);
-  const hasTranscript = meetingData.transcripts.length > 0;
+  const hasNotes = notes.trim() !== '';
+  const isShort = useMemo(() => !hasMore && isTooShort(segments.map(({ text }) => text)), [hasMore, segments]);
+  const basis: SummaryBasis = meetingData.transcripts.length === 0
+    ? hasNotes ? 'notes' : 'nothing'
+    : isShort && !hasNotes ? 'few words' : 'transcript';
   const isClaude = summaryModelConfig.provider === 'claude-code';
 
   const generateSummary = () => {
     Analytics.trackButtonClick('generate_summary', 'meeting_details');
     void summaryGeneration.handleGenerateSummary(customPrompt);
+  };
+
+  const rewriteSummary = () => {
+    Analytics.trackButtonClick('generate_summary', 'meeting_details');
+    void summaryGeneration.handleGenerateSummary(customPrompt, true);
   };
 
   const copyTranscript = () => {
@@ -279,7 +298,7 @@ export default function PageContent({
         summaryToolbar={
           <SummaryToolbar
             meetingId={meeting.id}
-            hasTranscript={hasTranscript}
+            canSummarize={basis !== 'nothing'}
             hasSummary={hasSummary}
             isGenerating={isGenerating}
             isClaude={isClaude}
@@ -311,7 +330,9 @@ export default function PageContent({
             summaryVersion={meetingData.summaryVersion}
             summaryRef={meetingData.blockNoteSummaryRef}
             hasSummary={hasSummary}
-            hasTranscript={hasTranscript}
+            isFirstPartOnly={isFirstPartOnly}
+            isDirty={meetingData.isSummaryDirty}
+            basis={basis}
             hasModel={modelConfig.provider !== null && modelConfig.model !== null}
             isModelLoading={isModelConfigLoading}
             isGenerating={isGenerating}
@@ -320,6 +341,7 @@ export default function PageContent({
             context={customPrompt}
             onContextChange={setCustomPrompt}
             onGenerate={generateSummary}
+            onRewrite={rewriteSummary}
             onSave={meetingData.handleSaveSummary}
             onChange={meetingData.handleSummaryChange}
             onDirtyChange={meetingData.setIsSummaryDirty}
@@ -332,7 +354,7 @@ export default function PageContent({
             isOpen={activeTab === 'chat'}
           />
         }
-        notes={<NotesPanel meetingId={meeting.id} />}
+        notes={<NotesPanel meetingId={meeting.id} onChange={setNotes} />}
         transcriptToolbar={
           <Button
             variant="ghost"

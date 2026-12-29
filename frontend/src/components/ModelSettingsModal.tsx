@@ -53,7 +53,7 @@ interface OpenRouterModel {
 }
 
 // Fallback models for when API fetch fails or no API key provided
-const OPENAI_FALLBACK_MODELS = [
+export const OPENAI_FALLBACK_MODELS = [
   'gpt-4o',
   'gpt-4o-mini',
   'gpt-4-turbo',
@@ -65,14 +65,14 @@ const OPENAI_FALLBACK_MODELS = [
   'o3-mini',
 ];
 
-const CLAUDE_FALLBACK_MODELS = [
+export const CLAUDE_FALLBACK_MODELS = [
   'claude-sonnet-4-5-20250929',
   'claude-haiku-4-5-20251001',
   'claude-opus-4-5-20251101',
   'claude-3-5-sonnet-latest',
 ];
 
-const GROQ_FALLBACK_MODELS = [
+export const GROQ_FALLBACK_MODELS = [
   'llama-3.3-70b-versatile',
   'llama-3.1-70b-versatile',
   'mixtral-8x7b-32768',
@@ -91,7 +91,7 @@ const PROVIDERS: Array<{ value: ModelConfig['provider']; name: string; about: st
 ];
 
 /** Providers that list the models a key gives access to */
-const MODEL_LIST_COMMANDS: Partial<Record<ModelConfig['provider'], string>> = {
+export const MODEL_LIST_COMMANDS: Partial<Record<ModelConfig['provider'], string>> = {
   openai: 'get_openai_models',
   claude: 'get_anthropic_models',
   groq: 'get_groq_models',

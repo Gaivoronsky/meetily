@@ -4,6 +4,7 @@ import { useOnboarding } from '@/contexts/OnboardingContext';
 import { usePlatform } from '@/hooks/usePlatform';
 import {
   WelcomeStep,
+  DictationStep,
   PermissionsStep,
   DownloadProgressStep,
   SetupOverviewStep,
@@ -31,7 +32,8 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   // Step 1: Welcome - Introduce Meetily features
   // Step 2: Setup Overview - What is downloaded, and the offer of Claude for summaries
   // Step 3: Download Progress - Download the transcription model
-  // Step 4: Permissions - Request mic + system audio (macOS only)
+  // Step 4: Permissions - Request mic + system audio (macOS only). The setup is completed after it
+  // Step 5: Dictation - A key to hold and a first try (macOS only). All of it is a choice
 
   return (
     <>
@@ -39,6 +41,7 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       {currentStep === 2 && <SetupOverviewStep hasClaudeCode={hasClaudeCode} />}
       {currentStep === 3 && <DownloadProgressStep />}
       {currentStep === 4 && isMac && <PermissionsStep />}
+      {currentStep === 5 && isMac && <DictationStep />}
     </>
   );
 }

@@ -1,24 +1,29 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Check, ChevronUp, Copy, Info, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { SpeakerBar } from '@/components/MeetingDetails/SpeakerBar';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDictation } from '@/contexts/DictationContext';
-import { dictationText, hasPictures, PENDING, segmentAt, segmentsOf, timeAgo, type Dictation } from '@/lib/dictation';
+import { dictationText, DictationSpeakersAPI, hasPictures, PENDING, segmentAt, segmentsOf, speakerKey, speakersIn, timeAgo, type Dictation } from '@/lib/dictation';
+import { speakerColor, speakerName } from '@/lib/speakers';
 import { formatDuration } from '@/lib/time';
-import { cn } from '@/lib/utils';
+import { cn, isMotionReduced } from '@/lib/utils';
 import { Pictures } from './Pictures';
 import { Player } from './Player';
 import { useLanguageModelName } from './languageModel';
 import { ModeIcon } from './PresetIcon';
 import { ProgramIcon } from './ProgramIcon';
 
+/** Opening and closing. The same as `duration-200` below */
+const SLIDE_MS = 200;
+
 const seconds = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 function Details({ dictation }: { dictation: Dictation }) {
-  const { created_at, mode_name, duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt } = dictation;
+  const { created_at, mode_name, duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, imported } = dictation;
   const modelName = useLanguageModelName();
   const [isCopied, setIsCopied] = useState(false);
   const copyPrompt = async () => {
@@ -35,9 +40,12 @@ function Details({ dictation }: { dictation: Dictation }) {
     ['Recorded', new Date(created_at).toLocaleString()],
     ['Mode', mode_name],
     ['Words', String(words)],
-    ['Transcription', [voice_model, seconds(voice_ms)].filter(Boolean).join(', ')],
-    ...(language_ms === null ? [] : [['Language model', [language_model && modelName(language_model), seconds(language_ms)].filter(Boolean).join(', ')]]),
-    ['Finished in', `${seconds(spent)} for ${seconds(duration_ms)} of sound`],
+    // Nothing of the rest is known of a text from another program
+    ...(imported ? [] : [
+      ['Transcription', [voice_model, seconds(voice_ms)].filter(Boolean).join(', ')],
+      ...(language_ms === null ? [] : [['Language model', [language_model && modelName(language_model), seconds(language_ms)].filter(Boolean).join(', ')]]),
+      ['Finished in', `${seconds(spent)} for ${seconds(duration_ms)} of sound`],
+    ]),
   ];
   return (
     <div className="mt-3 space-y-2 border-t pt-3 text-ctl">
@@ -101,21 +109,36 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
   // Each state has its own button. The focus goes from one to the other, or the keyboard would lose it.
   const button = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(isOpen);
+  /** What an open card shows stays until the card is closed, or there would be nothing left to slide */
+  const [isFilled, setIsFilled] = useState(isOpen);
+  const isShown = isOpen || isFilled;
+  const words = useRef<HTMLElement | null>(null);
+  // Closed, the text has two lines at most. Its height has to move too, or the cards below would jump.
+  const lastHeight = wasOpen.current === isOpen ? undefined : words.current?.offsetHeight;
+  useLayoutEffect(() => {
+    if (!lastHeight || !words.current || isMotionReduced()) return;
+    words.current.animate({ height: [`${lastHeight}px`, `${words.current.offsetHeight}px`] }, { duration: SLIDE_MS, easing: 'ease-out' });
+  }, [isOpen, lastHeight]);
   useEffect(() => {
     const isChanged = wasOpen.current !== isOpen;
-    // Otherwise the next opening would play it again
-    if (!isOpen) {
-      setFrom(null);
-      setCurrent(-1);
-    }
     wasOpen.current = isOpen;
     if (isChanged && (document.activeElement === document.body || !document.activeElement)) button.current?.focus({ preventScroll: true });
+    if (isOpen) return setIsFilled(true);
+    if (!isChanged) return;
+    const timer = setTimeout(() => {
+      setIsFilled(false);
+      // Otherwise the next opening would play it again
+      setFrom(null);
+      setCurrent(-1);
+    }, SLIDE_MS);
+    return () => clearTimeout(timer);
   }, [isOpen]);
-  const { id, result, raw_text, error, app_id, app_name, created_at, mode_name, duration_ms } = dictation;
+  const { id, result, raw_text, error, app_id, app_name, created_at, mode_name, duration_ms, imported } = dictation;
   const text = isOpen && view === 'raw' ? raw_text : dictationText(dictation);
 
   const isPending = error === PENDING;
-  const segments = isOpen ? segmentsOf(dictation) : [];
+  const segments = isShown ? segmentsOf(dictation) : [];
+  const speakers = speakersIn(segments);
   const shownText = text || (isPending ? `Writing...${progress === undefined ? '' : ` ${progress}%`}` : error ? 'Not transcribed' : 'No voice found');
 
   const copy = async () => {
@@ -139,6 +162,14 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
     }
   };
 
+  const changeSpeakers = async (changed: Promise<Dictation>) => {
+    try {
+      onChanged(await changed);
+    } catch (reason) {
+      toast.error('Could not change the speakers', { description: String(reason) });
+    }
+  };
+
   if (isSelected !== null) {
     return (
       <li className={cn('relative flex items-start gap-3 rounded-card border bg-card px-4 py-2.5 hover:bg-raised', isSelected ? 'border-brand-bright' : 'border-line')}>
@@ -157,13 +188,13 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
     <li className={cn('group relative rounded-card border border-line bg-card px-4 py-2.5', !isOpen && 'hover:bg-raised')}>
       {isOpen ? (
         // Not a button, so that the text can be selected
-        <p className={cn('pr-16 [overflow-wrap:anywhere]', text ? 'selectable whitespace-pre-wrap' : 'italic text-ink-muted')}>{shownText}</p>
+        <p ref={(element) => { words.current = element; }} className={cn('overflow-hidden pr-16 [overflow-wrap:anywhere]', text ? 'selectable whitespace-pre-wrap' : 'italic text-ink-muted')}>{shownText}</p>
       ) : (
         <button
           ref={button} type="button" aria-expanded={false} onClick={onToggle}
           className="block w-full pr-16 text-left after:absolute after:inset-0 after:rounded-card focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
         >
-          <span className={cn('line-clamp-2 [overflow-wrap:anywhere]', !text && 'italic text-ink-muted')}>{shownText}</span>
+          <span ref={(element) => { words.current = element; }} className={cn('line-clamp-2 [overflow-wrap:anywhere]', !text && 'italic text-ink-muted')}>{shownText}</span>
         </button>
       )}
       {isOpen && (
@@ -184,14 +215,23 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
       {/* Grows from no height, so that the cards below slide */}
       <div className={cn('grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none', isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
         <div className="min-h-0 overflow-hidden">
-          {isOpen && (
+          {isShown && (
             <div className="pt-3">
               {error && !isPending && <p className="selectable mb-2 text-ctl text-warn-ink">{result === null && raw_text ? `Written as spoken: ${error}` : error}</p>}
               {hasPictures(dictation) && <Pictures id={id} />}
-              <Player
-                id={id} seconds={duration_ms / 1000} from={from}
-                onPosition={(second) => setCurrent(second === null ? -1 : segmentAt(segments, second))}
-              />
+              {imported ? <p className="text-ctl text-ink-muted">Imported as text. There is no sound.</p> : (
+                <Player
+                  id={id} seconds={duration_ms / 1000} from={from} isOpen={isOpen}
+                  onPosition={(second) => setCurrent(second === null ? -1 : segmentAt(segments, second))}
+                />
+              )}
+              {view === 'segments' && !isPending && (
+                <SpeakerBar
+                  speakers={speakers} className="mt-2 px-0"
+                  onRename={(key, name) => changeSpeakers(DictationSpeakersAPI.rename(id, key, name))}
+                  onMerge={(from, into) => changeSpeakers(DictationSpeakersAPI.merge(id, from, into))}
+                />
+              )}
               {view === 'segments' && (
                 <ol ref={list} className="relative mt-2 max-h-72 overflow-y-auto">
                   {segments.map(({ start, text: said, speaker }, index) => (
@@ -201,7 +241,7 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
                         className={cn('flex w-full gap-3 rounded-sm px-1 py-1 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', index === current && 'bg-raised')}
                       >
                         <span className="shrink-0 text-ctl tabular-nums leading-[1.45rem] text-ink-muted">{formatDuration(start)}</span>
-                        {speaker && <span className="shrink-0 font-medium">Speaker {speaker}</span>}
+                        {speaker && <span className="max-w-[40%] shrink-0 truncate font-medium" style={{ color: speakerColor(speakerKey(speaker)) }}>{speakerName(speakerKey(speaker), speakers)}</span>}
                         <span className="[overflow-wrap:anywhere]">{said}</span>
                       </button>
                     </li>
@@ -221,7 +261,7 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
                 <span className="flex-1" />
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" disabled={isBusy || isPending} title="Process again">
+                    <Button variant="ghost" size="icon" disabled={isBusy || isPending || imported} title={imported ? 'Without its sound it cannot be processed again' : 'Process again'}>
                       {isBusy || isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
                     </Button>
                   </DropdownMenuTrigger>

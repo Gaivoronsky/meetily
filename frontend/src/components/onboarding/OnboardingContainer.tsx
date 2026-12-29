@@ -10,8 +10,8 @@ import { ProgressBar } from './shared';
 /** The panel with one step of the setup. Its title and the area around it move the window. */
 export function OnboardingContainer({ step, title, description, children, footer }: OnboardingContainerProps) {
   const { goPrevious } = useOnboarding();
-  // Only macOS asks for permissions, in the last step
-  const totalSteps = usePlatform() === 'macos' ? 4 : 3;
+  // Only macOS asks for permissions and has dictation, in the last two steps
+  const totalSteps = usePlatform() === 'macos' ? 5 : 3;
 
   // The button that led here is gone
   const titleRef = useRef<HTMLHeadingElement>(null);

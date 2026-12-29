@@ -1,18 +1,23 @@
 use std::path::PathBuf;
 use anyhow::{Result, anyhow};
 use log::{info, warn, error};
-use super::encode::encode_single_audio;
+use super::encode::{encode_single_audio, encode_with_tracks};
 use super::recording_state::AudioChunk;
 use serde::{Serialize, Deserialize};
 
 use super::ffmpeg::find_ffmpeg_path;
 
-/// Audio data without device type (we only store mixed audio)
+/// Audio data without device type
 #[derive(Clone)]
 struct AudioData {
     data: Vec<f32>,
+    /// See `AudioChunk`
+    apart: Option<Vec<f32>>,
     // sample_rate: u32,
 }
+
+/// Fainter sound is nobody
+const SILENCE: f32 = 0.002;
 
 /// Incremental audio saver that writes checkpoints every 30 seconds
 /// to minimize memory usage and enable crash recovery
@@ -25,6 +30,10 @@ pub struct IncrementalAudioSaver {
     checkpoints_dir: PathBuf,
     meeting_folder: PathBuf,
     sample_rate: u32,
+    /// The checkpoints have both sounds in a second track, see `tracks`. Then all of them must have it.
+    has_tracks: bool,
+    /// Whether the microphone and the system have been heard
+    heard: [bool; 2],
 }
 
 impl IncrementalAudioSaver {
@@ -49,14 +58,21 @@ impl IncrementalAudioSaver {
             checkpoints_dir,
             meeting_folder,
             sample_rate,
+            has_tracks: false,
+            heard: [false; 2],
         })
     }
 
     /// Add an audio chunk to the buffer
     /// Automatically saves a checkpoint when buffer reaches 30 seconds
     pub fn add_chunk(&mut self, chunk: AudioChunk) -> Result<()> {
+        for pair in chunk.apart.iter().flat_map(|apart| apart.chunks_exact(2)) {
+            self.heard = [self.heard[0] || pair[0].abs() > SILENCE, self.heard[1] || pair[1].abs() > SILENCE];
+        }
+        self.has_tracks |= chunk.apart.is_some();
         let audio_data = AudioData {
             data: chunk.data,
+            apart: chunk.apart,
             // sample_rate: chunk.sample_rate,
         };
 
@@ -72,7 +88,10 @@ impl IncrementalAudioSaver {
         if total_samples >= self.save_at_samples {
             // If it fails, for example on a full disk, the sound stays in the buffer for the next attempt
             self.save_at_samples = total_samples + self.checkpoint_interval_samples;
-            self.save_checkpoint()?;
+            self.save_checkpoint().inspect_err(|_| {
+                // The memory is for what cannot be done without: the mix
+                self.checkpoint_buffer.iter_mut().for_each(|part| part.apart = None);
+            })?;
             self.checkpoint_buffer.clear();
             self.save_at_samples = self.checkpoint_interval_samples;
         }
@@ -83,11 +102,11 @@ impl IncrementalAudioSaver {
     /// Save current buffer as a checkpoint file
     fn save_checkpoint(&mut self) -> Result<()> {
         // Concatenate all chunks in buffer
-        let audio_data: Vec<f32> = self.checkpoint_buffer
-            .iter()
-            .flat_map(|c| &c.data)
-            .cloned()
-            .collect();
+        let (channels, audio_data): (usize, Vec<f32>) = if self.has_tracks {
+            (3, self.with_tracks())
+        } else {
+            (1, self.checkpoint_buffer.iter().flat_map(|c| &c.data).cloned().collect())
+        };
 
         if audio_data.is_empty() {
             warn!("Attempted to save empty checkpoint, skipping");
@@ -99,25 +118,44 @@ impl IncrementalAudioSaver {
             .join(format!("audio_chunk_{:03}.mp4", self.checkpoint_count));
 
         // Encode and save checkpoint
-        encode_single_audio(
-            bytemuck::cast_slice(&audio_data),
-            self.sample_rate,
-            1,  // mono
-            &checkpoint_path
-        ).inspect_err(|_| {
+        let encoded = if self.has_tracks {
+            encode_with_tracks(bytemuck::cast_slice(&audio_data), self.sample_rate, &checkpoint_path)
+        } else {
+            encode_single_audio(
+                bytemuck::cast_slice(&audio_data),
+                self.sample_rate,
+                1,  // mono
+                &checkpoint_path
+            )
+        };
+        encoded.inspect_err(|_| {
             // FFmpeg does not write over a file, and a recovery would take a part of one for sound
             let _ = std::fs::remove_file(&checkpoint_path);
         })?;
 
-        let duration_seconds = audio_data.len() as f32 / self.sample_rate as f32;
+        let sample_count = audio_data.len() / channels;
+        let duration_seconds = sample_count as f32 / self.sample_rate as f32;
         self.checkpoint_count += 1;
 
         info!("Saved checkpoint {}: {:.2}s of audio ({} samples)",
               self.checkpoint_count,
               duration_seconds,
-              audio_data.len());
+              sample_count);
 
         Ok(())
+    }
+
+    /// The mix, the microphone and the system in turn. What is not known about the last two is silent.
+    fn with_tracks(&self) -> Vec<f32> {
+        let mut samples = Vec::with_capacity(self.checkpoint_buffer.iter().map(|part| part.data.len() * 3).sum());
+        for part in &self.checkpoint_buffer {
+            let mut apart = part.apart.iter().flat_map(|apart| apart.chunks_exact(2));
+            for mix in &part.data {
+                let pair = apart.next().unwrap_or(&[0.0; 2]);
+                samples.extend([*mix, pair[0], pair[1]]);
+            }
+        }
+        samples
     }
 
     /// Save final buffer if not empty
@@ -196,6 +234,8 @@ impl IncrementalAudioSaver {
             "-f", "concat",          // Use concat demuxer
             "-safe", "0",            // Allow absolute paths
             "-i", list_file.to_str().unwrap(),
+            // Without a call the second track would tell nothing
+            "-map", if self.heard == [true; 2] { "0:a" } else { "0:a:0" },
             "-c", "copy",            // Copy codec - no re-encoding!
             "-y",                    // Overwrite output file
             output.to_str().unwrap()
@@ -329,6 +369,7 @@ pub async fn recover_audio_from_checkpoints(
         "-f", "concat",
         "-safe", "0",
         "-i", concat_file_path.to_str().unwrap(),
+        "-map", "0:a", // Both tracks, if there are two
         "-c", "copy",
         "-y", // Overwrite if exists
         &output_path_str
@@ -454,6 +495,7 @@ mod tests {
                 chunk_id: i as u64,
                 device_type: DeviceType::Microphone,
                 source: None,
+                apart: None,
             };
             saver.add_chunk(chunk).unwrap();
         }
@@ -476,7 +518,7 @@ mod tests {
         std::fs::create_dir(&checkpoints).unwrap();
         let mut saver = IncrementalAudioSaver::new(dir.path().to_path_buf(), 48000).unwrap();
         let part = || AudioChunk {
-            data: vec![0.5; 48000 * 10], sample_rate: 48000, timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone, source: None,
+            data: vec![0.5; 48000 * 10], sample_rate: 48000, timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone, source: None, apart: None,
         };
         std::fs::remove_dir(&checkpoints).unwrap();
         let results: Vec<bool> = (0..4).map(|_| saver.add_chunk(part()).is_ok()).collect();
@@ -487,6 +529,132 @@ mod tests {
         assert_eq!(saver.checkpoint_count, 1);
         let sound = crate::audio::decoder::decode_audio_file(&saver.finalize().await.unwrap()).unwrap();
         assert!((sound.duration_seconds - 60.0).abs() < 0.5, "{}", sound.duration_seconds);
+    }
+
+    mod tracks {
+        use super::*;
+        use crate::audio::decoder::decode_audio_file;
+        use crate::audio::tracks::{are_in, made_up::*};
+        use std::path::Path;
+
+        const WINDOW: usize = RATE * 6 / 10;
+
+        /// A folder for the recording, and its saver
+        fn saver() -> (tempfile::TempDir, IncrementalAudioSaver) {
+            let dir = tempdir().unwrap();
+            std::fs::create_dir(dir.path().join(".checkpoints")).unwrap();
+            let saver = IncrementalAudioSaver::new(dir.path().to_path_buf(), RATE as u32).unwrap();
+            (dir, saver)
+        }
+
+        /// As the pipeline sends it, and for `None` as it was before there were tracks
+        fn chunks<'a>(microphone: &'a [f32], system: &'a [f32], is_apart: bool) -> impl Iterator<Item = AudioChunk> + 'a {
+            microphone.chunks(WINDOW).zip(system.chunks(WINDOW)).map(move |(microphone, system)| AudioChunk {
+                data: mix(microphone, system),
+                sample_rate: RATE as u32,
+                timestamp: 0.0,
+                chunk_id: 0,
+                device_type: DeviceType::Microphone,
+                source: None,
+                apart: is_apart.then(|| microphone.iter().zip(system).flat_map(|(a, b)| [*a, *b]).collect()),
+            })
+        }
+
+        async fn saved(microphone: &[f32], system: &[f32], is_apart: bool) -> (tempfile::TempDir, PathBuf) {
+            let (dir, mut saver) = saver();
+            chunks(microphone, system, is_apart).for_each(|chunk| saver.add_chunk(chunk).unwrap());
+            let path = saver.finalize().await.unwrap();
+            (dir, path)
+        }
+
+        /// 80 seconds and a bit: the user, the others for 30 seconds, and the user again until the end
+        fn call() -> (Vec<f32>, Vec<f32>) {
+            let end = 20.123;
+            ([speech(30.0, 1), silence(30.0), speech(end, 2)].concat(), [silence(30.0), speech(30.0, 3), silence(end)].concat())
+        }
+
+        /// At these seconds the mix is what the microphone has heard, or what the computer has played
+        fn check([mix, microphone, system]: &[Vec<f32>; 3], times: &[(f64, bool)]) {
+            assert_eq!((microphone.len(), system.len()), (mix.len(), mix.len()));
+            for (time, is_microphone) in times {
+                let from = (time * RATE as f64) as usize;
+                let part = |samples: &Vec<f32>| samples[from..(from + RATE * 2).min(samples.len())].to_vec();
+                let (heard, other) = if *is_microphone { (microphone, system) } else { (system, microphone) };
+                let (samples, likeness) = delay(&part(mix), &part(heard));
+                assert!(samples == 0 && likeness > 0.95, "{time}: {samples} {likeness}");
+                assert!(loudness(&part(other)) < 0.0001, "{time}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_call_has_both_sounds_and_the_same_mix_as_before() {
+            let (microphone, system) = call();
+            let (_dir, path) = saved(&microphone, &system, true).await;
+            let sounds = decoded(&path);
+            // On both sides of the borders between the checkpoints, and at the very end
+            check(&sounds, &[(5.0, true), (27.0, true), (31.0, false), (57.0, false), (62.0, true), (77.8, true)]);
+            let (_dir, old) = saved(&microphone, &system, false).await;
+            assert!(decode_audio_file(&old).unwrap().samples == sounds[0], "The mix sounds different");
+            assert!(played(&path) == played(&old), "A player takes something else");
+            let size = |path: &Path| std::fs::metadata(path).unwrap().len() as f64;
+            assert!(size(&path) < 1.6 * size(&old), "{} {}", size(&path), size(&old));
+        }
+
+        #[tokio::test]
+        async fn without_a_call_the_file_is_as_before() {
+            let (voice, nothing) = (speech(32.0, 4), silence(32.0));
+            for (microphone, system) in [(&voice, &nothing), (&nothing, &voice)] {
+                let (_dir, path) = saved(microphone, system, true).await;
+                assert!(!are_in(&path));
+                let (_dir, old) = saved(microphone, system, false).await;
+                assert!(decode_audio_file(&path).unwrap().samples == decode_audio_file(&old).unwrap().samples);
+            }
+        }
+
+        #[tokio::test]
+        async fn a_crash_keeps_both_sounds() {
+            let (microphone, system) = call();
+            for is_apart in [true, false] {
+                let (dir, mut saver) = saver();
+                chunks(&microphone, &system, is_apart).for_each(|chunk| saver.add_chunk(chunk).unwrap());
+                // The last 20 seconds were only in the memory
+                drop(saver);
+                let recovered = recover_audio_from_checkpoints(dir.path().to_string_lossy().into(), RATE as u32).await.unwrap();
+                assert_eq!((recovered.status.as_str(), recovered.chunk_count), ("success", 2));
+                let path = dir.path().join("audio.mp4");
+                // The checkpoints of an older version have one track
+                assert_eq!(are_in(&path), is_apart);
+                assert!((decode_audio_file(&path).unwrap().duration_seconds - 60.0).abs() < 0.3);
+                if is_apart {
+                    check(&decoded(&path), &[(5.0, true), (27.0, true), (31.0, false), (57.0, false)]);
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn what_waits_for_the_disk_is_only_the_mix() {
+            let (microphone, system) = call();
+            let (dir, mut saver) = saver();
+            let checkpoints = dir.path().join(".checkpoints");
+            let all: Vec<AudioChunk> = chunks(&microphone, &system, true).collect();
+            // The disk is full when the second checkpoint should be written, and has space again for the third one
+            for (index, chunk) in all.into_iter().enumerate() {
+                if index == 60 {
+                    std::fs::rename(&checkpoints, dir.path().join("away")).unwrap();
+                }
+                let result = saver.add_chunk(chunk);
+                assert_eq!(result.is_err(), index == 99, "{index}");
+                if index == 99 {
+                    assert!(saver.checkpoint_buffer.iter().all(|part| part.apart.is_none()));
+                    std::fs::rename(dir.path().join("away"), &checkpoints).unwrap();
+                }
+            }
+            let sounds = decoded(&saver.finalize().await.unwrap());
+            check(&sounds, &[(5.0, true), (27.0, true), (62.0, true), (77.0, true)]);
+            let second = 31 * RATE..58 * RATE;
+            assert!(loudness(&sounds[0][second.clone()]) > 0.05);
+            assert!(loudness(&sounds[2][second]) < 0.0001);
+        }
     }
 
     #[tokio::test]

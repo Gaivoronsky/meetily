@@ -15,6 +15,7 @@ import { useConfig } from "@/contexts/ConfigContext";
 import { useSpeakerJob, useSpeakerQueue } from "@/contexts/SpeakerQueueContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
 import { parseSummaryContent } from "@/lib/summary-content";
+import { isWorthASummary } from "@/lib/summaryInput";
 
 interface MeetingDetailsResponse {
   id: string;
@@ -58,6 +59,9 @@ function MeetingDetailsContent() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [shouldAutoGenerate, setShouldAutoGenerate] = useState<boolean>(false);
   const [hasCheckedAutoGen, setHasCheckedAutoGen] = useState<boolean>(false);
+  /** The meeting was continued. A summary that nobody has changed by hand is written again by itself */
+  const canRewrite = !!summaryResponse?.first_part_only && !summaryResponse.first_part_only.may_be_edited
+    && !['pending', 'processing'].includes(summaryResponse.status);
 
   // Use pagination hook for efficient transcript loading
   const {
@@ -89,7 +93,7 @@ function MeetingDetailsContent() {
   }, []);
 
   // Set up auto-generation - respects DB as source of truth
-  const setupAutoGeneration = useCallback(async () => {
+  const setupAutoGeneration = useCallback(async (texts: string[]) => {
     if (hasCheckedAutoGen) return; // Only check once
 
     // Only auto-generate if navigated from recording, or if the summary waited for the speakers
@@ -108,6 +112,19 @@ function MeetingDetailsContent() {
     }
 
     try {
+      if (canRewrite) {
+        // It may have been changed while the speakers were identified
+        const { first_part_only: now } = await invoke<SummaryProcessResponse>('api_get_summary', { meetingId });
+        if (!now || now.may_be_edited) {
+          setHasCheckedAutoGen(true);
+          return;
+        }
+      } else if (!await isWorthASummary(meetingId!, texts)) {
+        console.log('Too few words and no notes, skipping auto-generation');
+        setHasCheckedAutoGen(true);
+        return;
+      }
+
       // Check what's currently in database
       const currentConfig = await invoke('api_get_model_config') as any;
 
@@ -142,7 +159,7 @@ function MeetingDetailsContent() {
     }
 
     setHasCheckedAutoGen(true);
-  }, [hasCheckedAutoGen, checkForGemmaModel, source, isAutoSummary, meetingId, speakerQueue]);
+  }, [hasCheckedAutoGen, checkForGemmaModel, source, isAutoSummary, meetingId, speakerQueue, canRewrite]);
 
   // Show the transcript with speakers when it is ready
   const waitedMeetingRef = useRef<string | null>(null);
@@ -258,32 +275,28 @@ function MeetingDetailsContent() {
     return () => { cancelled = true; };
   }, [meetingId]);
 
-  // Auto-generation check: runs when meeting is loaded with no summary
+  // Auto-generation check: runs when meeting is loaded with no summary, or with one of its first part only
   useEffect(() => {
     const checkAutoGen = async () => {
       // Only auto-generate if:
       // 1. We have meeting details
-      // 2. No summary exists
-      // 3. Meeting has transcripts
-      // 4. Haven't checked yet
-      // 5. The speakers are known, if they are to be identified
+      // 2. No summary exists, or it is out of date
+      // 3. Haven't checked yet
+      // 4. The speakers are known, if they are to be identified
       if (
         !waitsForSpeakers &&
         meetingDetails &&
         !isLoading &&
-        summaryResponse?.status === 'idle' &&
-        meetingSummary === null &&
-        meetingDetails.transcripts &&
-        meetingDetails.transcripts.length > 0 &&
+        ((summaryResponse?.status === 'idle' && meetingSummary === null) || canRewrite) &&
         !hasCheckedAutoGen
       ) {
-        console.log('No summary found, checking for auto-generation...');
-        await setupAutoGeneration();
+        console.log('No summary of the whole meeting found, checking for auto-generation...');
+        await setupAutoGeneration(meetingDetails.transcripts.map(({ text }) => text));
       }
     };
 
     checkAutoGen();
-  }, [meetingDetails, meetingSummary, summaryResponse, isLoading, hasCheckedAutoGen, setupAutoGeneration, waitsForSpeakers]);
+  }, [meetingDetails, meetingSummary, summaryResponse, canRewrite, isLoading, hasCheckedAutoGen, setupAutoGeneration, waitsForSpeakers]);
 
   // An open meeting stays, because it can hold unsaved edits: the transcript shows the error itself
   if (error && !meetingDetails) {

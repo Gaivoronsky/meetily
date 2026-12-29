@@ -3,6 +3,7 @@
 // TranscriptionEngine enum and model initialization/validation logic.
 
 use super::provider::TranscriptionProvider;
+use crate::audio::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse};
 use log::{info, warn};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime};
@@ -37,6 +38,15 @@ impl TranscriptionEngine {
         }
     }
 
+    /// TinyASR is the only one behind the trait
+    pub(crate) fn kind(&self) -> BatchEngine {
+        match self {
+            Self::Whisper(_) => BatchEngine::Whisper,
+            Self::Parakeet(_) => BatchEngine::Parakeet,
+            Self::Provider(_) => BatchEngine::TinyAsr,
+        }
+    }
+
     /// Get the provider name for logging
     pub fn provider_name(&self) -> &str {
         match self {
@@ -51,40 +61,33 @@ impl TranscriptionEngine {
 // MODEL VALIDATION AND INITIALIZATION
 // ============================================================================
 
-/// Validate that transcription models (Whisper or Parakeet) are ready before starting recording
-pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    // Check transcript configuration to determine which engine to validate
-    let config = match crate::api::api::api_get_transcript_config(
-        app.clone(),
-        app.clone().state(),
-        None,
-    )
-    .await
-    {
+/// The provider and the model of the transcription settings
+async fn configured_model<R: Runtime>(app: &AppHandle<R>) -> crate::api::api::TranscriptConfig {
+    let default = || crate::api::api::TranscriptConfig {
+        provider: "parakeet".to_string(),
+        model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
+        api_key: None,
+    };
+    match crate::api::api::api_get_transcript_config(app.clone(), app.clone().state(), None).await {
         Ok(Some(config)) => {
-            info!(
-                "📝 Found transcript config - provider: {}, model: {}",
-                config.provider, config.model
-            );
+            info!("📝 Transcript config - provider: {}, model: {}", config.provider, config.model);
             config
         }
         Ok(None) => {
             info!("📝 No transcript config found, defaulting to parakeet");
-            crate::api::api::TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
-                api_key: None,
-            }
+            default()
         }
         Err(e) => {
             warn!("⚠️ Failed to get transcript config: {}, defaulting to parakeet", e);
-            crate::api::api::TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
-                api_key: None,
-            }
+            default()
         }
-    };
+    }
+}
+
+/// Validate that transcription models (Whisper or Parakeet) are ready before starting recording
+pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    // Check transcript configuration to determine which engine to validate
+    let config = configured_model(app).await;
 
     // Validate based on provider
     match config.provider.as_str() {
@@ -161,37 +164,7 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<TranscriptionEngine, String> {
     // Get provider configuration from API
-    let config = match crate::api::api::api_get_transcript_config(
-        app.clone(),
-        app.clone().state(),
-        None,
-    )
-    .await
-    {
-        Ok(Some(config)) => {
-            info!(
-                "📝 Transcript config - provider: {}, model: {}",
-                config.provider, config.model
-            );
-            config
-        }
-        Ok(None) => {
-            info!("📝 No transcript config found, defaulting to parakeet");
-            crate::api::api::TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
-                api_key: None,
-            }
-        }
-        Err(e) => {
-            warn!("⚠️ Failed to get transcript config: {}, defaulting to parakeet", e);
-            crate::api::api::TranscriptConfig {
-                provider: "parakeet".to_string(),
-                model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
-                api_key: None,
-            }
-        }
-    };
+    let config = configured_model(app).await;
 
     // Initialize the appropriate engine based on provider
     match config.provider.as_str() {
@@ -208,6 +181,12 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
 
             match engine {
                 Some(engine) => {
+                    // A mode of dictation may have loaded another one. If the configured one is gone, that stays.
+                    if engine.get_current_model().await.is_some_and(|model| model != config.model) && !EngineInUse::is_marked(BatchEngine::Parakeet) {
+                        if let Err(e) = engine.load_model(&config.model).await {
+                            warn!("The configured Parakeet model is not used: {}", e);
+                        }
+                    }
                     // Check if model is loaded
                     if engine.is_model_loaded().await {
                         let model_name = engine.get_current_model().await
@@ -240,6 +219,166 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
             Ok(TranscriptionEngine::Whisper(whisper_engine))
         }
     }
+}
+
+/// Whether a meeting is recorded, or a file is imported or transcribed again. Then no model is unloaded.
+pub async fn are_models_in_use() -> bool {
+    crate::audio::recording_commands::is_recording().await
+        || crate::audio::import::is_import_in_progress()
+        || crate::audio::retranscription::is_retranscription_in_progress()
+}
+
+/// A model on this computer: the provider as in the transcription settings, and its name
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalModel {
+    pub provider: String,
+    pub name: String,
+}
+
+impl LocalModel {
+    /// "localWhisper/small" for example. `None` if no engine here has this provider.
+    pub fn from_id(id: &str) -> Option<Self> {
+        let (provider, name) = id.split_once('/')?;
+        let is_known = matches!(provider, "localWhisper" | "parakeet" | "tinyasr") && !name.is_empty();
+        is_known.then(|| Self { provider: provider.to_string(), name: name.to_string() })
+    }
+}
+
+/// Why there is nothing to transcribe with
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    NotDownloaded,
+    Downloading,
+}
+
+/// Whether the engine of the settings has no model. Whisper and Parakeet take another one of theirs if the chosen one is
+/// gone, TinyASR does not.
+pub async fn missing_model<R: Runtime>(app: &AppHandle<R>) -> Option<Missing> {
+    app.try_state::<crate::state::AppState>()?;
+    let config = configured_model(app).await;
+    // Whether each of them is ready, and whether it is on its way
+    let models: Vec<(bool, bool)> = match config.provider.as_str() {
+        "localWhisper" => {
+            use crate::whisper_engine::ModelStatus::{Available, Downloading};
+            let models = crate::whisper_engine::commands::whisper_get_available_models().await.ok()?;
+            models.iter().map(|model| (matches!(model.status, Available), matches!(model.status, Downloading { .. }))).collect()
+        }
+        "parakeet" => {
+            use crate::parakeet_engine::ModelStatus::{Available, Downloading};
+            let models = crate::parakeet_engine::commands::parakeet_get_available_models().await.ok()?;
+            models.iter().map(|model| (matches!(model.status, Available), matches!(model.status, Downloading { .. }))).collect()
+        }
+        "tinyasr" => {
+            use crate::tinyasr_engine::ModelStatus::{Available, Downloading};
+            let models = crate::tinyasr_engine::commands::engine().ok()?.models();
+            let chosen = models.iter().filter(|model| model.name == config.model);
+            chosen.map(|model| (matches!(model.status, Available), matches!(model.status, Downloading { .. }))).collect()
+        }
+        _ => return None,
+    };
+    why_missing(&models)
+}
+
+fn why_missing(models: &[(bool, bool)]) -> Option<Missing> {
+    if models.iter().any(|(is_ready, _)| *is_ready) {
+        return None;
+    }
+    let is_on_its_way = models.iter().any(|(_, is_downloading)| *is_downloading);
+    Some(if is_on_its_way { Missing::Downloading } else { Missing::NotDownloaded })
+}
+
+/// Whether a dictation takes the loaded model as it is. It has the wanted one, or others work with it.
+fn stays(loaded: &str, wanted: &str, is_in_use: bool) -> bool {
+    loaded == wanted || is_in_use
+}
+
+/// The engine for a dictation, with a model of its own or with the one of the settings, and the name of the model that
+/// it has. What a meeting or an import uses is never replaced: then the engine still has their model.
+pub async fn get_engine_for_dictation<R: Runtime>(
+    app: &AppHandle<R>,
+    own: Option<&LocalModel>,
+    language: Option<&str>,
+) -> Result<(TranscriptionEngine, String), String> {
+    let wanted = match own {
+        Some(own) => own.clone(),
+        None => {
+            let config = configured_model(app).await;
+            LocalModel { provider: config.provider, name: config.model }
+        }
+    };
+    // A session of TinyASR keeps its model whatever is loaded after it
+    if wanted.provider == "tinyasr" {
+        let session = crate::tinyasr_engine::commands::start_session(&wanted.name, language).await?;
+        return Ok((TranscriptionEngine::Provider(Arc::new(super::tinyasr_provider::TinyAsrProvider::new(session))), wanted.name));
+    }
+    if let Some(loaded) = loaded_engine(&wanted.provider).await.filter(|(_, model)| stays(model, &wanted.name, false)) {
+        return Ok(loaded);
+    }
+    // Not while a recording starts or a model is unloaded
+    let _lifecycle = acquire_engine_lifecycle_lock().await;
+    let is_in_use = EngineInUse::is_marked(BatchEngine::from_provider(Some(&wanted.provider)));
+    if let Some(loaded) = loaded_engine(&wanted.provider).await.filter(|(_, model)| stays(model, &wanted.name, is_in_use)) {
+        return Ok(loaded);
+    }
+    let engine = match own {
+        Some(own) => load_own(own).await?,
+        None => {
+            validate_transcription_model_ready(app).await?;
+            get_or_init_transcription_engine(app).await?
+        }
+    };
+    let model = engine.get_current_model().await.unwrap_or_default();
+    Ok((engine, model))
+}
+
+fn engine_of(provider: &str) -> Option<TranscriptionEngine> {
+    match provider {
+        "localWhisper" => {
+            let engine = crate::whisper_engine::commands::WHISPER_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            engine.map(TranscriptionEngine::Whisper)
+        }
+        "parakeet" => {
+            let engine = crate::parakeet_engine::commands::PARAKEET_ENGINE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            engine.map(TranscriptionEngine::Parakeet)
+        }
+        _ => None,
+    }
+}
+
+/// The engine of Whisper or Parakeet and the model in it, if there is one
+async fn loaded_engine(provider: &str) -> Option<(TranscriptionEngine, String)> {
+    let engine = engine_of(provider)?;
+    let model = engine.get_current_model().await?;
+    engine.is_model_loaded().await.then_some((engine, model))
+}
+
+/// Another model is not taken instead: the settings have one for that.
+async fn load_own(model: &LocalModel) -> Result<TranscriptionEngine, String> {
+    match model.provider.as_str() {
+        "parakeet" => crate::parakeet_engine::commands::parakeet_init().await?,
+        _ => crate::whisper_engine::commands::whisper_init().await?,
+    }
+    let engine = engine_of(&model.provider).ok_or("The speech recognition is not ready.")?;
+    let loading = async {
+        match &engine {
+            TranscriptionEngine::Whisper(engine) => {
+                engine.discover_models().await?;
+                engine.load_model(&model.name).await
+            }
+            TranscriptionEngine::Parakeet(engine) => {
+                engine.discover_models().await?;
+                engine.load_model(&model.name).await
+            }
+            TranscriptionEngine::Provider(_) => Ok(()),
+        }
+    };
+    loading.await.map_err(|e| e.to_string())?;
+    Ok(engine)
+}
+
+async fn is_downloaded(engine: &crate::whisper_engine::WhisperEngine, name: &str) -> bool {
+    let models = engine.discover_models().await.unwrap_or_default();
+    models.iter().any(|model| model.name == name && matches!(model.status, crate::whisper_engine::ModelStatus::Available))
 }
 
 /// Get or initialize transcription engine using API configuration
@@ -299,6 +438,9 @@ pub async fn get_or_init_whisper<R: Runtime>(
                         "✅ Loaded model '{}' matches saved config, reusing",
                         current_model
                     );
+                    return Ok(engine);
+                } else if !is_downloaded(&engine, expected_model).await {
+                    warn!("Whisper model '{}' is not downloaded, using '{}'", expected_model, current_model);
                     return Ok(engine);
                 } else {
                     info!(
@@ -462,4 +604,34 @@ pub async fn get_or_init_whisper<R: Runtime>(
     }
 
     Ok(engine)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_of_a_mode_has_an_engine_on_this_computer() {
+        let model = LocalModel::from_id("localWhisper/large-v3-turbo-q5_0").unwrap();
+        assert_eq!((model.provider.as_str(), model.name.as_str()), ("localWhisper", "large-v3-turbo-q5_0"));
+        assert!(LocalModel::from_id("parakeet/parakeet-tdt-0.6b-v3-int8").is_some() && LocalModel::from_id("tinyasr/en-ru-uk").is_some());
+        for other in ["deepgram/nova-3", "groq/whisper-large-v3", "localWhisper/", "localWhisper", ""] {
+            assert_eq!(LocalModel::from_id(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_running_download_is_told_apart_from_no_model() {
+        assert_eq!(why_missing(&[]), Some(Missing::NotDownloaded));
+        assert_eq!(why_missing(&[(false, false), (false, false)]), Some(Missing::NotDownloaded));
+        assert_eq!(why_missing(&[(false, false), (false, true)]), Some(Missing::Downloading));
+        assert_eq!(why_missing(&[(true, false), (false, true)]), None);
+    }
+
+    #[test]
+    fn a_dictation_never_replaces_a_model_that_is_in_use() {
+        assert!(stays("large-v3", "large-v3", false) && stays("large-v3", "large-v3", true));
+        assert!(stays("large-v3", "small", true));
+        assert!(!stays("large-v3", "small", false));
+    }
 }

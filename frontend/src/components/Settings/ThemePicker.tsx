@@ -29,7 +29,7 @@ export function ThemePicker() {
         <label key={id} className={cn('relative text-center text-ctl', value === id ? 'font-medium text-ink' : 'text-ink-muted hover:text-ink')}>
           <input type="radio" name="theme" value={id} checked={value === id} onChange={() => chooseTheme(id)} className="peer sr-only" />
           <span className={cn(
-            'mb-1.5 flex h-[46px] w-[72px] overflow-hidden rounded-lg peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-ring',
+            'mb-1.5 flex h-[46px] w-[72px] overflow-hidden rounded-lg transition-shadow duration-150 ease-out peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-ring',
             value === id ? 'ring-2 ring-brand-bright' : 'ring-1 ring-line-strong',
           )}
           >

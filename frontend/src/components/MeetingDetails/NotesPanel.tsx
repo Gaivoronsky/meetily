@@ -3,8 +3,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 
+interface NotesPanelProps {
+  meetingId: string;
+  /** Also when they are loaded */
+  onChange?: (notes: string) => void;
+}
+
 /** The notes of the user about a meeting. They are saved while they are written. */
-export function NotesPanel({ meetingId }: { meetingId: string }) {
+export function NotesPanel({ meetingId, onChange }: NotesPanelProps) {
   /** null until they are loaded, so that nothing is written over them */
   const [notes, setNotes] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
@@ -44,6 +50,10 @@ export function NotesPanel({ meetingId }: { meetingId: string }) {
       void save();
     };
   }, [load, save]);
+
+  useEffect(() => {
+    if (notes !== null) onChange?.(notes);
+  }, [notes, onChange]);
 
   useEffect(() => {
     const later = setTimeout(save, 600);

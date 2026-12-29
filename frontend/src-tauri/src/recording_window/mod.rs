@@ -31,12 +31,16 @@ enum Message {
     AudioError(String),
     Transcript { sequence_id: u64, text: String },
     Settings(settings::Settings),
+    /// The user has written, changed or deleted one
+    TemplatesChanged,
     PauseShortcut(bool),
     Request(protocol::Asked),
     /// `None` when the window is free again
     Dictation(Option<DictationView>),
     /// What was said in the running dictation until now
     DictationText(String),
+    /// What the language model has written until now
+    DictationAnswer(String),
     /// The menu bar has shown long enough that something is done
     DoneShown,
 }
@@ -51,6 +55,8 @@ pub struct DictationView {
     pub is_text: bool,
     /// The message says that a text is there
     pub is_done: bool,
+    /// See `protocol::View`
+    pub offers_models: bool,
     pub started: std::time::Instant,
     /// Ends the dictation, and its text is written
     pub shortcut: Option<String>,
@@ -78,6 +84,11 @@ pub fn show_dictation_text(text: String) {
     send(Message::DictationText(text));
 }
 
+/// Not for words of the voice: it is shown as the text that comes.
+pub fn show_dictation_answer(text: String) {
+    send(Message::DictationAnswer(text));
+}
+
 pub fn show_dictation(view: Option<DictationView>) {
     send(Message::Dictation(view));
 }
@@ -89,6 +100,11 @@ fn send(message: Message) {
     if let Some(controller) = CONTROLLER.get() {
         let _ = controller.send(message);
     }
+}
+
+/// The window offers the templates of summaries.
+pub fn templates_changed() {
+    send(Message::TemplatesChanged);
 }
 
 /// Call it before the interface is asked for a recording. The window and its shortcut do not need it.

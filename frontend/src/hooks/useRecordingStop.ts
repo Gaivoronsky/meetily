@@ -12,6 +12,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 import { speakerJobFor } from '@/lib/speakerQueue';
 import Analytics from '@/lib/analytics';
+import { saveRecordingEvent } from '@/lib/calendarEvent';
 import { takeContinued } from '@/lib/continueMeeting';
 import { saveRecordingNotes } from '@/lib/recordingNotes';
 import { errorText } from '@/lib/utils';
@@ -321,6 +322,11 @@ export function useRecordingStop(
           }
 
           let title = savedMeetingName || meetingTitle || 'New Meeting';
+          try {
+            title = await saveRecordingEvent(meetingId) ?? title;
+          } catch (error) {
+            console.error('The meeting has no title from the calendar:', error);
+          }
           let folder = folderPath;
           let note = `${freshTranscripts.length} transcript ${freshTranscripts.length === 1 ? 'segment' : 'segments'}`;
           let isJoined = false;
@@ -328,7 +334,7 @@ export function useRecordingStop(
           if (continued) {
             setStatus(RecordingStatus.SAVING, 'Joining the recordings...');
             try {
-              const joined = await invoke<{ title: string; folder_path: string | null; has_summary: boolean }>(
+              const joined = await invoke<{ title: string; folder_path: string | null }>(
                 'join_meetings', { meeting: continued.id, added: meetingId }
               );
               meetingId = continued.id;
@@ -336,10 +342,6 @@ export function useRecordingStop(
               title = joined.title;
               folder = joined.folder_path;
               note = `Added to “${title}”`;
-              // It can have changes by hand, so it is not written anew without being asked
-              if (joined.has_summary) {
-                toast.info('The summary is about the first part only', { description: 'Generate it again to include the new part.', duration: 15000 });
-              }
             } catch (error) {
               toast.warning('The new part is a meeting of its own', { description: errorText(error) });
             }

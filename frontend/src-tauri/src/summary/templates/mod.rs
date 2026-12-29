@@ -30,7 +30,7 @@
 //!
 //! # Custom Templates
 //!
-//! Users can add custom templates to:
+//! Users write custom templates in Settings > Summary, or add files to:
 //! - macOS: `~/Library/Application Support/Meetily/templates/`
 //! - Windows: `%APPDATA%\Meetily\templates\`
 //! - Linux: `~/.config/Meetily/templates/`
@@ -43,8 +43,8 @@ mod types;
 
 // Re-export public API
 pub use loader::{
-    get_template, list_template_ids, list_templates, set_bundled_templates_dir,
-    validate_and_parse_template,
+    delete_template, get_template, list_template_ids, list_templates, save_template,
+    set_bundled_templates_dir, validate_and_parse_template, TemplateInfo,
 };
 pub use types::{Template, TemplateSection};
 
@@ -74,10 +74,10 @@ mod tests {
         let templates = list_templates();
         assert!(!templates.is_empty());
 
-        for (id, name, description) in templates {
-            assert!(!id.is_empty());
-            assert!(!name.is_empty());
-            assert!(!description.is_empty());
+        for template in templates {
+            assert!(!template.id.is_empty());
+            assert!(!template.name.is_empty());
+            assert!(!template.description.is_empty());
         }
     }
 }

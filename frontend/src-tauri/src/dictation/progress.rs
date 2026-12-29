@@ -60,9 +60,9 @@ impl Progress {
         self.change(|count| count.cost = cost.filter(|cost| *cost > 0.0));
     }
 
-    /// A model gets this much sound at once. The piece before it is written down.
-    pub fn begin_piece(&self, seconds: f64) {
-        self.change(|count| count.begin_piece(seconds, Instant::now()));
+    /// A model gets this much sound at once. What is before this second of the part is written down, or it was a pause.
+    pub fn begin_piece(&self, second: f64, seconds: f64) {
+        self.change(|count| count.begin_piece(second, seconds, Instant::now()));
     }
 
     pub fn end_piece(&self) {
@@ -103,8 +103,9 @@ impl Count {
         (self.done, self.piece, self.cost) = (self.part_start, None, None);
     }
 
-    fn begin_piece(&mut self, seconds: f64, now: Instant) {
+    fn begin_piece(&mut self, second: f64, seconds: f64, now: Instant) {
         self.end_piece(now);
+        self.done = self.done.max(self.part_start + second);
         self.piece = Some((seconds, now));
     }
 
@@ -165,14 +166,17 @@ mod tests {
         let start = Instant::now();
         let mut count = Count::new(100.0, start);
         // 5 seconds for each piece of 25
-        count.begin_piece(25.0, start);
+        count.begin_piece(0.0, 25.0, start);
         assert_eq!(count.look(start + seconds(3.0)), None, "nothing is known about the model");
-        count.begin_piece(25.0, start + seconds(5.0));
+        count.begin_piece(25.0, 25.0, start + seconds(5.0));
         assert_eq!(count.look(start + seconds(5.0)), Some(25));
         assert_eq!(count.look(start + seconds(7.0)), Some(35));
         assert_eq!(count.look(start + seconds(7.0)), None, "only what is new is told");
-        count.begin_piece(25.0, start + seconds(10.0));
+        count.begin_piece(50.0, 25.0, start + seconds(10.0));
         assert_eq!(count.look(start + seconds(10.0)), Some(50));
+        // Nobody spoke for a while
+        count.begin_piece(90.0, 10.0, start + seconds(15.0));
+        assert_eq!(count.look(start + seconds(15.0)), Some(90));
     }
 
     #[test]
@@ -180,7 +184,7 @@ mod tests {
         let start = Instant::now();
         let mut count = Count::new(100.0, start);
         count.cost = Some(0.1);
-        count.begin_piece(100.0, start);
+        count.begin_piece(0.0, 100.0, start);
         let shown: Vec<u8> = (2..60).filter_map(|second| count.look(start + seconds(second as f64))).collect();
         assert_eq!(shown[..6], [20, 30, 40, 50, 60, 70]);
         assert!(shown.windows(2).all(|pair| pair[0] < pair[1]) && shown.last() == Some(&99), "{shown:?}");
@@ -192,13 +196,13 @@ mod tests {
         let mut count = Count::new(100.0, start);
         count.cost = Some(0.1);
         count.begin_part(20.0);
-        count.begin_piece(80.0, start);
+        count.begin_piece(0.0, 80.0, start);
         assert_eq!(count.look(start + seconds(4.0)), Some(60));
         // The company does not answer, and a slower model on this Mac begins
         count.start_over();
-        count.begin_piece(25.0, start + seconds(5.0));
+        count.begin_piece(0.0, 25.0, start + seconds(5.0));
         assert_eq!(count.look(start + seconds(9.0)), None);
-        count.begin_piece(25.0, start + seconds(15.0));
+        count.begin_piece(25.0, 25.0, start + seconds(15.0));
         assert_eq!(count.look(start + seconds(15.0)), None);
         assert_eq!(count.look(start + seconds(22.0)), Some(63));
     }
@@ -208,7 +212,7 @@ mod tests {
         let start = Instant::now();
         let mut count = Count::new(100.0, start);
         count.cost = Some(0.025);
-        count.begin_piece(100.0, start);
+        count.begin_piece(0.0, 100.0, start);
         assert_eq!(count.look(start + seconds(1.0)), None);
         assert_eq!(count.look(start + seconds(2.1)), None);
         assert_eq!(count.look(start + seconds(5.0)), None);

@@ -1,12 +1,32 @@
 use super::defaults;
 use super::types::Template;
-use std::path::PathBuf;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
 use log::{debug, info, warn};
 use once_cell::sync::Lazy;
 use std::sync::RwLock;
 
 // Global storage for the bundled templates directory path
 static BUNDLED_TEMPLATES_DIR: Lazy<RwLock<Option<PathBuf>>> = Lazy::new(|| RwLock::new(None));
+
+/// Template metadata for UI display
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TemplateInfo {
+    /// Template identifier (e.g., "daily_standup", "standard_meeting")
+    pub id: String,
+
+    /// Display name for the template
+    pub name: String,
+
+    /// Brief description of the template's purpose
+    pub description: String,
+
+    /// There is a file in the folder of the user
+    pub is_own: bool,
+
+    /// Meetily brings it. If it is an own one too, the file of the user counts
+    pub is_built_in: bool,
+}
 
 /// Set the bundled templates directory path (called once at app startup)
 pub fn set_bundled_templates_dir(path: PathBuf) {
@@ -23,10 +43,22 @@ pub fn set_bundled_templates_dir(path: PathBuf) {
 /// - Windows: %APPDATA%\Meetily\templates\
 /// - Linux: ~/.config/Meetily/templates/
 fn get_custom_templates_dir() -> Option<PathBuf> {
+    // Tests must not depend on the templates of whoever runs them
+    if cfg!(test) {
+        return None;
+    }
     let mut path = dirs::data_dir()?;
     path.push("Meetily");
     path.push("templates");
     Some(path)
+}
+
+/// The file of a template in a folder. Not every ID is one: it must not lead out of the folder.
+fn file_of(dir: &Path, template_id: &str) -> Option<PathBuf> {
+    // Elsewhere a file that somebody has written can be called "1:1"
+    let forbidden: &[char] = if cfg!(windows) { &['/', '\\', ':', '\0'] } else { &['/', '\0'] };
+    let is_name = !template_id.is_empty() && !template_id.starts_with('.') && !template_id.contains(forbidden);
+    is_name.then(|| dir.join(format!("{}.json", template_id)))
 }
 
 /// Load a template from the bundled resources directory
@@ -38,7 +70,7 @@ fn get_custom_templates_dir() -> Option<PathBuf> {
 /// The template JSON content if found, None otherwise
 fn load_bundled_template(template_id: &str) -> Option<String> {
     let bundled_dir = BUNDLED_TEMPLATES_DIR.read().ok()?.clone()?;
-    let template_path = bundled_dir.join(format!("{}.json", template_id));
+    let template_path = file_of(&bundled_dir, template_id)?;
 
     debug!("Checking for bundled template at: {:?}", template_path);
 
@@ -57,13 +89,13 @@ fn load_bundled_template(template_id: &str) -> Option<String> {
 /// Load a template from the user's custom templates directory
 ///
 /// # Arguments
+/// * `custom_dir` - Folder with the templates of the user
 /// * `template_id` - Template identifier (without .json extension)
 ///
 /// # Returns
 /// The template JSON content if found, None otherwise
-fn load_custom_template(template_id: &str) -> Option<String> {
-    let custom_dir = get_custom_templates_dir()?;
-    let template_path = custom_dir.join(format!("{}.json", template_id));
+fn load_custom_template(custom_dir: &Path, template_id: &str) -> Option<String> {
+    let template_path = file_of(custom_dir, template_id)?;
 
     debug!("Checking for custom template at: {:?}", template_path);
 
@@ -93,10 +125,14 @@ fn load_custom_template(template_id: &str) -> Option<String> {
 /// # Returns
 /// Parsed and validated Template struct
 pub fn get_template(template_id: &str) -> Result<Template, String> {
+    find_template(get_custom_templates_dir().as_deref(), template_id)
+}
+
+fn find_template(custom_dir: Option<&Path>, template_id: &str) -> Result<Template, String> {
     info!("Loading template: {}", template_id);
 
     // Try custom template first, then bundled, then built-in
-    let json_content = if let Some(custom_content) = load_custom_template(template_id) {
+    let json_content = if let Some(custom_content) = custom_dir.and_then(|dir| load_custom_template(dir, template_id)) {
         debug!("Using custom template for '{}'", template_id);
         custom_content
     } else if let Some(bundled_content) = load_bundled_template(template_id) {
@@ -109,7 +145,7 @@ pub fn get_template(template_id: &str) -> Result<Template, String> {
         return Err(format!(
             "Template '{}' not found. Available templates: {}",
             template_id,
-            list_template_ids().join(", ")
+            find_template_ids(custom_dir).join(", ")
         ));
     };
 
@@ -133,6 +169,35 @@ pub fn validate_and_parse_template(json_content: &str) -> Result<Template, Strin
     Ok(template)
 }
 
+/// Names of the template files in a folder, without .json
+fn ids_in(dir: &Path) -> Vec<String> {
+    if !dir.exists() {
+        return Vec::new();
+    }
+    match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .flatten()
+            .filter_map(|entry| Some(entry.file_name().to_str()?.strip_suffix(".json")?.to_string()))
+            // A file that is being written begins with a point
+            .filter(|id| file_of(dir, id).is_some())
+            .collect(),
+        Err(e) => {
+            warn!("Failed to read a templates directory: {}", e);
+            Vec::new()
+        }
+    }
+}
+
+/// IDs of the templates that Meetily brings
+fn built_in_ids() -> Vec<String> {
+    let mut ids: Vec<String> = defaults::list_builtin_template_ids().into_iter().map(str::to_string).collect();
+    let bundled_dir = BUNDLED_TEMPLATES_DIR.read().ok().and_then(|dir| dir.clone());
+    ids.extend(bundled_dir.map(|dir| ids_in(&dir)).unwrap_or_default());
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 /// List all available template identifiers
 ///
 /// Returns a combined list of:
@@ -140,74 +205,35 @@ pub fn validate_and_parse_template(json_content: &str) -> Result<Template, Strin
 /// - Bundled template IDs (from app resources)
 /// - Custom template IDs (from user's data directory)
 pub fn list_template_ids() -> Vec<String> {
-    let mut ids: Vec<String> = defaults::list_builtin_template_ids()
-        .into_iter()
-        .map(|s| s.to_string())
-        .collect();
+    find_template_ids(get_custom_templates_dir().as_deref())
+}
 
-    // Add bundled templates if directory is set
-    if let Ok(bundled_dir_lock) = BUNDLED_TEMPLATES_DIR.read() {
-        if let Some(bundled_dir) = bundled_dir_lock.as_ref() {
-            if bundled_dir.exists() {
-                match std::fs::read_dir(bundled_dir) {
-                    Ok(entries) => {
-                        for entry in entries.flatten() {
-                            if let Some(filename) = entry.file_name().to_str() {
-                                if filename.ends_with(".json") {
-                                    let id = filename.trim_end_matches(".json").to_string();
-                                    if !ids.contains(&id) {
-                                        ids.push(id);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        warn!("Failed to read bundled templates directory: {}", e);
-                    }
-                }
-            }
-        }
-    }
-
-    // Add custom templates if directory exists
-    if let Some(custom_dir) = get_custom_templates_dir() {
-        if custom_dir.exists() {
-            match std::fs::read_dir(&custom_dir) {
-                Ok(entries) => {
-                    for entry in entries.flatten() {
-                        if let Some(filename) = entry.file_name().to_str() {
-                            if filename.ends_with(".json") {
-                                let id = filename.trim_end_matches(".json").to_string();
-                                if !ids.contains(&id) {
-                                    ids.push(id);
-                                }
-                            }
-                        }
-                    }
-                }
-                Err(e) => {
-                    warn!("Failed to read custom templates directory: {}", e);
-                }
-            }
-        }
-    }
-
+fn find_template_ids(custom_dir: Option<&Path>) -> Vec<String> {
+    let mut ids = built_in_ids();
+    ids.extend(custom_dir.map(ids_in).unwrap_or_default());
     ids.sort();
+    ids.dedup();
     ids
 }
 
 /// List all available templates with their metadata
-///
-/// Returns a list of (id, name, description) tuples
-pub fn list_templates() -> Vec<(String, String, String)> {
-    let mut templates = Vec::new();
+pub fn list_templates() -> Vec<TemplateInfo> {
+    find_templates(get_custom_templates_dir().as_deref())
+}
 
-    for id in list_template_ids() {
-        match get_template(&id) {
-            Ok(template) => {
-                templates.push((id, template.name, template.description));
-            }
+fn find_templates(custom_dir: Option<&Path>) -> Vec<TemplateInfo> {
+    let mut templates = Vec::new();
+    let (own, built_in) = (custom_dir.map(ids_in).unwrap_or_default(), built_in_ids());
+
+    for id in find_template_ids(custom_dir) {
+        match find_template(custom_dir, &id) {
+            Ok(template) => templates.push(TemplateInfo {
+                is_own: own.contains(&id),
+                is_built_in: built_in.contains(&id),
+                id,
+                name: template.name,
+                description: template.description,
+            }),
             Err(e) => {
                 warn!("Failed to load template '{}': {}", id, e);
             }
@@ -215,6 +241,53 @@ pub fn list_templates() -> Vec<(String, String, String)> {
     }
 
     templates
+}
+
+/// Writes a template of the user. Without an ID it is a new one, and its file gets a name like the template.
+/// With the ID of a built-in one it is used instead of that. Returns the ID.
+pub fn save_template(template_id: Option<&str>, template: &Template) -> Result<String, String> {
+    save_in(&get_custom_templates_dir().ok_or(NO_FOLDER)?, template_id, template)
+}
+
+/// Deletes the file of the user. A built-in template with the same ID counts again.
+pub fn delete_template(template_id: &str) -> Result<(), String> {
+    delete_in(&get_custom_templates_dir().ok_or(NO_FOLDER)?, template_id)
+}
+
+const NO_FOLDER: &str = "There is no folder for own templates";
+
+fn save_in(dir: &Path, template_id: Option<&str>, template: &Template) -> Result<String, String> {
+    template.validate()?;
+    let id = template_id.map_or_else(|| free_id(dir, &template.name), str::to_string);
+    let file = file_of(dir, &id).ok_or("This is not the name of a template")?;
+    let json = serde_json::to_string_pretty(template).map_err(|e| e.to_string())?;
+    // A file that is written only in part would hide the template
+    let unfinished = dir.join(format!(".{}.tmp", id));
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&unfinished, json))
+        .and_then(|()| std::fs::rename(&unfinished, file))
+        .map_err(|e| format!("The template was not saved: {}", e))?;
+    Ok(id)
+}
+
+fn delete_in(dir: &Path, template_id: &str) -> Result<(), String> {
+    let file = file_of(dir, template_id).ok_or("This is not the name of a template")?;
+    std::fs::remove_file(file).map_err(|e| format!("The template was not deleted: {}", e))
+}
+
+/// A name that one can recognize: the filter of the meetings still shows it after the template is deleted.
+fn free_id(dir: &Path, name: &str) -> String {
+    const LONGEST: usize = 40;
+    let letters: String = name.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    let words = letters.split_whitespace().collect::<Vec<_>>().join("_");
+    let short: String = words.chars().take(LONGEST).collect();
+    let wanted = if short.is_empty() { "template".to_string() } else { short };
+    // Many file systems do not tell capital letters
+    let taken: Vec<String> = find_template_ids(Some(dir)).iter().map(|id| id.to_lowercase()).collect();
+    (1..)
+        .map(|number| if number == 1 { wanted.clone() } else { format!("{}_{}", wanted, number) })
+        .find(|id| !taken.contains(id))
+        .unwrap_or(wanted)
 }
 
 #[cfg(test)]
@@ -248,5 +321,89 @@ mod tests {
     fn test_validate_invalid_json() {
         let result = validate_and_parse_template("invalid json");
         assert!(result.is_err());
+    }
+
+    fn template(name: &str, instruction: &str) -> Template {
+        Template { name: name.into(), description: String::new(), instruction: Some(instruction.into()), sections: Vec::new(), keep_empty_sections: false }
+    }
+
+    #[test]
+    fn own_templates_are_saved_changed_and_deleted() {
+        let data = tempfile::tempdir().unwrap();
+        // The folder does not exist until something is in it
+        let dir = data.path().join("Meetily/templates");
+        let own = || -> Vec<(String, String)> {
+            find_templates(Some(&dir)).into_iter().filter(|template| template.is_own).map(|template| (template.id, template.name)).collect()
+        };
+        assert!(own().is_empty());
+        let id = save_in(&dir, None, &template("Письмо клиенту!", "Write an e-mail")).unwrap();
+        assert_eq!(id, "письмо_клиенту");
+        assert_eq!(save_in(&dir, None, &template("Письмо: клиенту", "Another")).unwrap(), "письмо_клиенту_2");
+        assert_eq!(save_in(&dir, None, &template("???", "x")).unwrap(), "template");
+        assert_eq!(save_in(&dir, Some(&id), &template("Mail", "Write a letter")).unwrap(), id);
+        assert_eq!(find_template(Some(&dir), &id).unwrap().instruction.as_deref(), Some("Write a letter"));
+        assert_eq!(own().len(), 3);
+        delete_in(&dir, &id).unwrap();
+        assert!(delete_in(&dir, &id).is_err());
+        assert_eq!(own().len(), 2);
+        assert!(save_in(&dir, None, &template("Empty", " ")).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing unfinished stays");
+    }
+
+    #[test]
+    fn a_built_in_template_can_be_changed_and_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let standup = || find_templates(Some(dir.path())).into_iter().find(|template| template.id == "daily_standup").unwrap();
+        assert!(standup().is_built_in && !standup().is_own);
+        // A new one does not take its place by accident
+        assert_eq!(save_in(dir.path(), None, &template("Daily standup", "x")).unwrap(), "daily_standup_2");
+        save_in(dir.path(), Some("daily_standup"), &template("Our standup", "x")).unwrap();
+        assert!(standup().is_built_in && standup().is_own && standup().name == "Our standup");
+        delete_in(dir.path(), "daily_standup").unwrap();
+        assert_eq!(standup().name, "Daily Standup");
+    }
+
+    #[test]
+    fn files_written_by_hand_are_used_and_broken_ones_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write("Our Sales.json", r#"{"name": "Sales", "description": "By hand", "sections": [{"title": "Budget", "instruction": "How much", "format": "string"}]}"#);
+        write("broken.json", "{");
+        write(".unfinished.json", "{}");
+        write("notes.txt", "");
+        let own: Vec<_> = find_templates(Some(dir.path())).into_iter().filter(|template| template.is_own).map(|template| template.id).collect();
+        assert_eq!(own, ["Our Sales"]);
+        assert_eq!(find_template(Some(dir.path()), "Our Sales").unwrap().sections[0].title, "Budget");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_file_written_by_hand_can_be_called_one_to_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("1:1.json"), r#"{"name": "1:1", "instruction": "What we agreed"}"#).unwrap();
+        assert!(find_templates(Some(dir.path())).iter().any(|template| template.id == "1:1" && template.is_own));
+        assert_eq!(find_template(Some(dir.path()), "1:1").unwrap().name, "1:1");
+    }
+
+    #[test]
+    fn an_id_does_not_lead_out_of_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let only_on_windows: &[&str] = if cfg!(windows) { &["a\\b", "C:x"] } else { &[] };
+        for id in ["", ".", "..", "../x", "a/b", ".hidden"].iter().chain(only_on_windows) {
+            assert!(save_in(dir.path(), Some(id), &template("x", "x")).is_err(), "{id}");
+            assert!(delete_in(dir.path(), id).is_err(), "{id}");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn every_template_that_meetily_brings_is_valid() {
+        let ids = ids_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("templates"));
+        assert!(ids.contains(&"follow_up_email".to_string()) && ids.contains(&"action_items".to_string()));
+        for id in ids {
+            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates").join(format!("{id}.json"));
+            let template = validate_and_parse_template(&std::fs::read_to_string(file).unwrap()).unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert!(!template.description.is_empty(), "{id}");
+        }
     }
 }

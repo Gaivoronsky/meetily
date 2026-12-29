@@ -1,5 +1,6 @@
 //! The parts of dictation in Swift: recording-window/OtherApp.swift and DictationKeys.swift.
 
+use super::around::Piece;
 use super::settings::Settings;
 use super::{KeyEvent, Message};
 use super::modes::OtherSound;
@@ -12,14 +13,17 @@ use tokio::sync::oneshot;
 extern "C" {
     fn dictation_free(text: *mut c_char);
     fn dictation_is_trusted(ask: bool) -> bool;
-    fn dictation_target(text_length: i32) -> *mut c_char;
+    fn dictation_target(text_length: i32, looks_around: bool) -> *mut c_char;
     fn dictation_raise_microphone(is_raised: bool);
     fn dictation_is_lid_closed() -> bool;
     fn dictation_user_name() -> *mut c_char;
-    fn dictation_copied_text() -> *mut c_char;
+    fn dictation_copied_text(seconds: f64) -> *mut c_char;
+    fn dictation_watch_copies(is_wanted: bool);
     fn dictation_copy_count() -> i32;
     fn dictation_copy(text: *const c_char, is_transient: bool);
     fn dictation_program() -> i32;
+    fn dictation_watch_cursor();
+    fn dictation_is_untouched() -> bool;
     fn dictation_type(text: *const c_char, program: i32, is_transient: bool, presses_return: bool, on_done: extern "C" fn(i32));
     fn dictation_paste(
         json: *const c_char,
@@ -34,7 +38,7 @@ extern "C" {
     fn draw_set(is_on: bool, is_dictating: bool);
     fn draw_is_allowed(ask: bool) -> bool;
     fn dictation_keys(json: *const c_char, on_key: extern "C" fn(*const c_char, i32));
-    fn dictation_effect(style: *const c_char, is_start: bool, volume: f32);
+    fn dictation_effect(style: *const c_char, kind: i32, volume: f32);
     fn dictation_other_sound(part: f32, delay: f64);
     fn dictation_restore_sound_now();
     fn dictation_pause_media(is_paused: bool, delay: f64);
@@ -69,6 +73,9 @@ pub struct Target {
     pub selected_text: Option<String>,
     pub window_title: Option<String>,
     pub text_before: Option<String>,
+    pub text_after: Option<String>,
+    /// Other texts of the window, the nearest first. Only if they were asked for.
+    pub around: Vec<Piece>,
     /// A line break would send what is there, or go to the next field
     pub is_single_line: bool,
     /// The text there cannot be changed. Terminals say this too.
@@ -77,6 +84,8 @@ pub struct Target {
     pub is_terminal: bool,
     /// The program is for code or for commands, so it may have a terminal somewhere
     pub is_for_code: bool,
+    /// What the program says about itself, such as "public.app-category.healthcare-fitness"
+    pub category: Option<String>,
 }
 
 /// A shortcut and the name that comes back when it is pressed
@@ -105,12 +114,12 @@ pub fn is_trusted(ask: bool) -> bool {
 
 /// Other programs answer slowly, so not on a thread that must not wait.
 pub async fn target() -> Target {
-    target_with(40).await
+    target_with(40, false).await
 }
 
-/// With so many letters before the cursor
-pub async fn target_with(text_length: i32) -> Target {
-    let read = move || take(unsafe { dictation_target(text_length) }).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+/// With so many letters before the cursor, and with what stands around it if the mode wants that
+pub async fn target_with(text_length: i32, looks_around: bool) -> Target {
+    let read = move || take(unsafe { dictation_target(text_length, looks_around) }).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
     tokio::task::spawn_blocking(read).await.unwrap_or_default()
 }
 
@@ -119,9 +128,25 @@ pub fn program() -> i32 {
     unsafe { dictation_program() }
 }
 
-/// What the user has copied, also while a dictation is on the clipboard for a moment
-pub fn copied_text() -> Option<String> {
-    take(unsafe { dictation_copied_text() })
+/// Before a text is inserted: from now on it is noticed when a key or a button of the mouse is pressed.
+pub fn watch_cursor() {
+    unsafe { dictation_watch_cursor() }
+}
+
+/// Nothing was pressed since `watch_cursor`, except for the shortcuts of Meetily.
+pub fn is_untouched() -> bool {
+    unsafe { dictation_is_untouched() }
+}
+
+/// What the user has copied in this last time, also while a dictation is on the clipboard for a moment. Needs
+/// `watch_copies`.
+pub fn copied_text(within: Duration) -> Option<String> {
+    take(unsafe { dictation_copied_text(within.as_secs_f64()) })
+}
+
+/// macOS does not tell when something was copied, so Swift looks every two seconds, but only if a mode needs it.
+pub fn watch_copies(is_wanted: bool) {
+    unsafe { dictation_watch_copies(is_wanted) }
 }
 
 /// Another number after every copy. It tells nothing about what was copied.
@@ -267,9 +292,18 @@ pub fn are_modifiers_down() -> bool {
     unsafe { dictation_are_modifiers_down() }
 }
 
-pub fn play_effect(settings: &Settings, is_start: bool) {
+/// As Swift numbers them
+#[derive(Debug, Clone, Copy)]
+pub enum Effect {
+    Start = 0,
+    End = 1,
+    /// No text comes, because nothing was heard
+    Empty = 2,
+}
+
+pub fn play_effect(settings: &Settings, effect: Effect) {
     if let Some(style) = settings.effects.name() {
-        unsafe { dictation_effect(c_text(style).as_ptr(), is_start, settings.volume.clamp(0.0, 1.0)) }
+        unsafe { dictation_effect(c_text(style).as_ptr(), effect as i32, settings.volume.clamp(0.0, 1.0)) }
     }
 }
 

@@ -1,5 +1,6 @@
 //! From the sound of a dictation to the text in the other program.
 
+use super::ahead::{self, Ahead};
 use super::history::{self, audio_path, Dictation};
 use super::macos::{self, Ending, Field, Pasted, Target};
 use super::modes::{Mode, SUMMARY_MODEL};
@@ -9,15 +10,16 @@ use super::prompt::{self, Context};
 use super::segments::{self, Segment};
 use super::settings::Settings;
 use super::vocabulary::{self, Miss, Vocabulary};
-use super::capture::{Recorded, SafeCopy};
+use super::capture::{Copies, Recorded, Unfinished};
 use super::categories::{self, Category};
-use super::{capture, modes, speech, text, Outcome, IN_BACKGROUND};
+use super::{around, capture, modes, script, speech, text, Outcome, IN_BACKGROUND};
 use crate::audio::decoder::decode_audio_file;
+use crate::recording_window;
 use crate::state::AppState;
 use crate::summary::{claude_code, saved_model};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Manager};
@@ -47,6 +49,10 @@ pub struct Job {
     pub reply_to: Option<u64>,
     /// What was drawn on meanwhile
     pub shots: Vec<Shot>,
+    /// What was written while the user spoke
+    pub ahead: Option<ahead::Shared>,
+    /// The most likely reason, if nothing is heard
+    pub if_silent: &'static str,
 }
 
 /// Who gets a text
@@ -62,9 +68,13 @@ enum Receiver {
 /// How it ended, and the text
 pub async fn run(app: &AppHandle, job: Job) -> (Outcome, String) {
     let reply_to = job.reply_to;
-    let mut text = String::new();
-    let outcome = process(app, job, &mut text).await;
-    if let (Some(id), Ok(Outcome::NoSpeech) | Err(_)) = (reply_to, &outcome) {
+    let (mut text, mut finished) = (String::new(), None);
+    let outcome = process(app, job, &mut text, &mut finished).await;
+    // The text is in the other program now
+    if let Some(dictation) = finished {
+        script::start(app, dictation);
+    }
+    if let (Some(id), Ok(Outcome::NoSpeech(_) | Outcome::NoModel(_)) | Err(_)) = (reply_to, &outcome) {
         crate::agents::answer(id, "");
     }
     let outcome = outcome.unwrap_or_else(|e| {
@@ -74,20 +84,28 @@ pub async fn run(app: &AppHandle, job: Job) -> (Outcome, String) {
     (outcome, text)
 }
 
+/// The sound is in the history, but not its text. Without any model the user has to do something else than after other
+/// failures.
+async fn not_written(app: &AppHandle, mode: &Mode, reason: String) -> Result<Outcome, String> {
+    let Some(missing) = speech::missing(app, mode).await else { return Err(reason) };
+    log::error!("There is no model for a dictation: {}", reason);
+    Ok(Outcome::NoModel(missing))
+}
+
 /// Puts the sound into the history before anything else, so that nothing that was said is lost. Then the `copies`
 /// on the disk can go.
 pub async fn keep(
     app: AppHandle,
     recorded: Recorded,
     system: Option<Recorded>,
-    copies: Vec<SafeCopy>,
+    copies: Copies,
     mode_name: String,
     target: Target,
 ) -> Result<Kept, String> {
     let kept = remember(app, move || sound(recorded, system), mode_name, target.app_id, target.app_name).await;
     if !kept.as_ref().is_ok_and(|kept| kept.is_safe) {
         // They come into the history after the next start
-        copies.into_iter().for_each(SafeCopy::leave);
+        copies.leave();
     }
     kept
 }
@@ -107,29 +125,27 @@ fn sound(recorded: Recorded, system: Option<Recorded>) -> anyhow::Result<Vec<f32
 
 /// Dictations that were running when Meetily or the Mac crashed come into the history.
 pub async fn recover(app: &AppHandle, data_dir: &Path) {
-    let Ok(files) = std::fs::read_dir(data_dir.join("dictations")) else { return };
-    let is_unfinished = |path: &PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(capture::UNFINISHED));
-    for path in files.flatten().map(|file| file.path()).filter(is_unfinished) {
-        let file = path.clone();
-        let samples = tokio::task::spawn_blocking(move || decode_audio_file(&file).map(|audio| audio.to_whisper_format())).await;
-        let is_done = match samples {
+    for unfinished in Unfinished::find(&data_dir.join("dictations")) {
+        let files: Vec<PathBuf> = unfinished.files().cloned().collect();
+        let samples = tokio::task::spawn_blocking(move || {
+            let (recorded, system) = unfinished.read();
+            sound(recorded, system)
+        });
+        let is_done = match samples.await {
             Ok(Ok(samples)) if samples.len() < capture::SAMPLE_RATE as usize / 2 => true,
             Ok(Ok(samples)) => match remember(app.clone(), move || Ok(samples), "Interrupted".into(), None, None).await {
                 Ok(kept) => kept.is_safe,
                 Err(_) => false,
             },
-            _ => {
-                // Not tried again and again, but not deleted either
-                let aside = path.with_extension("damaged");
-                log::error!("An interrupted dictation is not readable: {}", aside.display());
-                let _ = std::fs::rename(&path, aside);
-                continue;
-            }
+            _ => false,
         };
-        if !is_done {
-            log::error!("An interrupted dictation could not be saved. It stays at {}", path.display());
-        } else if let Err(e) = std::fs::remove_file(&path) {
-            log::error!("The copy of an interrupted dictation was not deleted: {}", e);
+        // Not those that are damaged: they have another name now
+        for path in files.iter().filter(|path| path.exists()) {
+            if !is_done {
+                log::error!("An interrupted dictation could not be saved. It stays at {}", path.display());
+            } else if let Err(e) = std::fs::remove_file(path) {
+                log::error!("The copy of an interrupted dictation was not deleted: {}", e);
+            }
         }
     }
 }
@@ -174,6 +190,7 @@ async fn remember(
         language_model: None,
         prompt: None,
         segments: None,
+        imported: false,
     };
     if let Err(e) = &samples {
         dictation.error = Some(e.clone());
@@ -194,7 +211,8 @@ async fn remember(
     Ok(Kept { dictation, samples, is_safe: has_sound && is_in_history })
 }
 
-async fn process(app: &AppHandle, job: Job, done: &mut String) -> Result<Outcome, String> {
+/// `done` is the text, and `finished` the whole dictation if it is in the history
+async fn process(app: &AppHandle, job: Job, done: &mut String, finished: &mut Option<Dictation>) -> Result<Outcome, String> {
     // They go when this ends, however it does
     let shots = pictures::collect(job.shots).await;
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -210,21 +228,32 @@ async fn process(app: &AppHandle, job: Job, done: &mut String) -> Result<Outcome
         log::error!("The pictures of a dictation are lost: {}", e);
         Vec::new()
     });
-    let written = write(app, &data_dir, &mut dictation, samples, &times, &job.mode, context, receiver).await;
+    // The answer for the dictation before may still stand there
+    recording_window::show_dictation_answer(String::new());
+    // The part that is being written now is waited for
+    let ahead = match job.ahead {
+        Some(ahead) => ahead.lock().await.take(),
+        None => None,
+    };
+    let written = write(app, &data_dir, &mut dictation, samples, ahead, &times, &job.mode, context, receiver).await;
     if written.is_ok() && dictation.is_by_mistake() && forget(app, &data_dir, &dictation.id).await {
-        return Ok(Outcome::NoSpeech);
+        return Ok(Outcome::NoSpeech(job.if_silent));
     }
     // Before the paste: whatever happens there, the text is in the history
-    if !save(app, &dictation).await {
+    let is_kept = save(app, &dictation).await;
+    if !is_kept {
         // Deleted while it was waiting: its pictures came after that
         super::commands::remove_files(&data_dir, &dictation.id);
     }
-    written?;
+    if let Err(e) = written {
+        return not_written(app, &job.mode, e).await;
+    }
     let result = dictation.result.as_deref().unwrap_or(&dictation.raw_text).trim();
     if result.is_empty() {
-        return Ok(Outcome::NoSpeech);
+        return Ok(Outcome::NoSpeech(job.if_silent));
     }
     *done = result.to_string();
+    *finished = is_kept.then(|| dictation.clone());
     let pictures = pictures::of(&data_dir, &dictation.id);
     if let Some(id) = job.reply_to {
         if crate::agents::answer(id, &pictures::with_paths(result, &pictures)) {
@@ -243,17 +272,22 @@ pub async fn file(app: &AppHandle, path: PathBuf, mode: Mode) -> Outcome {
     let written = async {
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         let Kept { mut dictation, samples, .. } = keep_file(app.clone(), path, mode.name.clone()).await?;
-        let written = write(app, &data_dir, &mut dictation, samples, &[], &mode, Context::default(), Receiver::History).await;
-        save(app, &dictation).await;
-        written
-    };
-    match written.await {
-        Ok(()) => Outcome::FileWritten(name),
-        Err(e) => {
-            log::error!("A file was not written down: {}", e);
-            Outcome::Failed(e)
+        let written = write(app, &data_dir, &mut dictation, samples, None, &[], &mode, Context::default(), Receiver::History).await;
+        let is_kept = save(app, &dictation).await;
+        match written {
+            Ok(()) => {
+                if is_kept && dictation.words > 0 {
+                    script::start(app, dictation);
+                }
+                Ok(Outcome::FileWritten(name))
+            }
+            Err(e) => not_written(app, &mode, e).await,
         }
-    }
+    };
+    written.await.unwrap_or_else(|e| {
+        log::error!("A file was not written down: {}", e);
+        Outcome::Failed(e)
+    })
 }
 
 /// The same sound in another mode. What was on the screen then is not known any more.
@@ -271,7 +305,7 @@ pub async fn again(app: &AppHandle, id: &str, mode: Mode) -> Result<Dictation, S
     .map_err(|_| "The sound of this dictation is gone.")?;
     IN_BACKGROUND.fetch_add(1, Ordering::Relaxed);
     let times = pictures::times(&data_dir, id);
-    let written = write(app, &data_dir, &mut dictation, samples, &times, &mode, Context::default(), Receiver::History).await;
+    let written = write(app, &data_dir, &mut dictation, samples, None, &times, &mode, Context::default(), Receiver::History).await;
     IN_BACKGROUND.fetch_sub(1, Ordering::Relaxed);
     // A failure leaves the old text as it was. A voice model that was replaced by another one is none.
     written?;
@@ -289,6 +323,7 @@ async fn write(
     data_dir: &Path,
     dictation: &mut Dictation,
     samples: Vec<f32>,
+    ahead: Option<Ahead>,
     // Seconds where something was drawn
     times: &[f64],
     mode: &Mode,
@@ -304,7 +339,9 @@ async fn write(
     let words: Vec<String> = vocabulary.spellings().into_iter().map(str::to_string).collect();
     let parts = parts(samples, times, mode).await;
     let count = parts.len();
-    let (mut texts, mut segments, mut note, mut start) = (Vec::new(), Vec::new(), None, 0.0);
+    // It belongs to the whole sound
+    let mut ahead = ahead.filter(|_| count == 1);
+    let (mut texts, mut segments, mut note, mut start, mut before_stop) = (Vec::new(), Vec::new(), None, 0.0, Duration::ZERO);
     dictation.voice_model = None;
     let mut voice = mode.clone();
     for (index, part) in parts.into_iter().enumerate() {
@@ -312,18 +349,20 @@ async fn write(
         if let Some(progress) = &progress {
             progress.begin_part(start);
         }
-        let written = speech::write_down(app, part.samples, &voice, &words, progress.as_deref()).await.inspect_err(|e| dictation.error = Some(e.clone()))?;
+        let written = speech::write_down(app, part.samples, &voice, &words, progress.as_deref(), ahead.take()).await.inspect_err(|e| dictation.error = Some(e.clone()))?;
         let misses = without_real_words(vocabulary.near_misses(&written.text), &written.text).await;
         segments.extend(written.segments.into_iter().map(|segment| Segment {
             start: segment.start + start,
             end: segment.end + start,
             text: vocabulary.replace(&vocabulary::correct(&segment.text, &misses)),
             speaker: part.speaker.clone(),
+            name: None,
         }));
         start += length;
+        before_stop += written.before_stop;
         texts.push(vocabulary::correct(&written.text, &misses));
         if written.note.is_some() {
-            // The company would be waited for again with every part
+            // The company, or the model that is not there, would be tried again with every part
             voice.voice_model = None;
             note = written.note;
         }
@@ -338,22 +377,37 @@ async fn write(
     let has_speakers = segments.iter().any(|segment| segment.speaker.is_some());
     dictation.raw_text = if has_speakers { segments::transcript(&segments) } else { vocabulary.replace(&texts.join(" ")) };
     dictation.segments = Some(&segments).filter(|segments| !segments.is_empty()).and_then(|segments| serde_json::to_string(segments).ok());
-    dictation.voice_ms = begun.elapsed().as_millis() as i64;
+    // All the work of the model, also for the estimate of the next dictations
+    dictation.voice_ms = (begun.elapsed() + before_stop).as_millis() as i64;
     dictation.mode_name = mode.name.clone();
     (dictation.result, dictation.error, dictation.language_ms) = (None, note, None);
     (dictation.language_model, dictation.prompt) = (None, None);
     if prompt::needs_model(mode) && !pictures::without_marks(&dictation.raw_text).is_empty() {
         let begun = Instant::now();
         if receiver == Receiver::Program && mode.context.application {
-            context.application = Some(describe(&macos::target_with(1500).await));
+            context.application = Some(describe(&macos::target_with(1500, mode.context.window).await));
         }
         let mark = uuid::Uuid::new_v4().simple().to_string();
         let (instructions, message) = prompt::build(mode, &dictation.raw_text, &context, &vocabulary.spellings(), &mark);
-        let answer = if mode.language_model == SUMMARY_MODEL {
+        let own = mode.language_model.split_once('/');
+        let answer = if own.is_some() || mode.language_model == SUMMARY_MODEL {
             let state = app.try_state::<AppState>().ok_or("Finish the setup of Meetily first.")?;
-            saved_model::ask(state.db_manager.pool(), data_dir.to_path_buf(), &instructions, &message, MODEL_LIMIT).await
+            saved_model::ask(state.db_manager.pool(), data_dir.to_path_buf(), own, &instructions, &message, MODEL_LIMIT).await
         } else {
-            let answer = claude_code::generate(&mode.language_model, &instructions, &message, |_| {});
+            /// Dozens of parts come in a second, and the answer waits for every look at the whole text
+            const LOOK: Duration = Duration::from_millis(150);
+            let (mut until_now, mut looked) = (String::new(), begun);
+            let show = |part: &str| {
+                until_now.push_str(part);
+                if receiver == Receiver::History || looked.elapsed() < LOOK || !recording_window::wants_live_text() {
+                    return;
+                }
+                if let Some(text) = prompt::unfinished(mode, &until_now, &dictation.raw_text, &context, &vocabulary.spellings()) {
+                    recording_window::show_dictation_answer(text::one_line(&vocabulary.replace(&text)));
+                }
+                looked = Instant::now();
+            };
+            let answer = claude_code::generate(&mode.language_model, &instructions, &message, show);
             tokio::time::timeout(MODEL_LIMIT, answer).await.unwrap_or_else(|_| Err(saved_model::TOO_LONG.into()))
         };
         dictation.language_model = Some(mode.language_model.clone());
@@ -407,7 +461,7 @@ async fn parts(samples: Vec<f32>, times: &[f64], mode: &Mode) -> Vec<SoundPart> 
         return vec![whole(samples)];
     }
     let samples = Arc::new(samples);
-    let turns = match crate::diarization::find_speakers(samples.clone(), None, CancellationToken::new(), |_| {}).await {
+    let turns = match crate::diarization::find_speakers(samples.clone(), None, None, CancellationToken::new(), |_| {}).await {
         Ok(turns) => turns,
         Err(e) => {
             // The text is more important than who has said it
@@ -431,6 +485,34 @@ async fn parts(samples: Vec<f32>, times: &[f64], mode: &Mode) -> Vec<SoundPart> 
         parts.push(SoundPart { samples: samples[index(turn.start_s)..index(turn.end_s)].to_vec(), speaker: Some((number + 1).to_string()) });
     }
     parts
+}
+
+/// The end of the last inserted text, for programs that do not tell what stands before the cursor
+struct Last {
+    /// The process
+    program: i32,
+    end: String,
+    at: Instant,
+}
+
+static LAST: Mutex<Option<Last>> = Mutex::new(None);
+
+impl Last {
+    /// Enough to see the end of a sentence, or that an address stands there
+    const LETTERS: usize = 100;
+
+    fn new(program: i32, before: Option<&str>, text: &str) -> Self {
+        let whole = format!("{}{text}", before.unwrap_or_default());
+        let skipped = whole.chars().count().saturating_sub(Self::LETTERS);
+        Self { program, end: whole.chars().skip(skipped).collect(), at: Instant::now() }
+    }
+
+    /// What stands before the cursor, if it must still be there
+    fn before(&self, program: i32, is_untouched: bool) -> Option<String> {
+        /// A program can also change its text itself
+        const LONGEST: Duration = Duration::from_secs(5 * 60);
+        (is_untouched && self.program == program && self.at.elapsed() < LONGEST).then(|| self.end.clone())
+    }
 }
 
 /// Into the field that has the cursor now: the user may have left and come back.
@@ -462,7 +544,10 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
     if matches!(target.field, Field::Other | Field::Secure) || settings.types_text && plain.is_empty() && !is_terminal {
         return copy(false);
     }
-    let fit = |text: &str| text::fit(text, target.text_before.as_deref(), mode.fit_capital);
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let is_told = target.text_before.is_some();
+    let before = target.text_before.clone().or_else(|| last.and_then(|last| last.before(target.pid, macos::is_untouched())));
+    let fit = |text: &str| text::fit(text, before.as_deref(), mode.fit_capital);
     let is_sure = target.field == Field::Text && (!target.is_read_only || is_terminal);
     let place = Place { is_terminal, is_for_code: is_for_code(&target), is_among_people: is_among_people(&target) };
     let wants_return = sends.is_some() || settings.shift_sends && !super::is_listening() && macos::is_shift_down();
@@ -472,12 +557,8 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
         _ if place.is_risky(mode) => Some(NOT_OWN),
         _ => None,
     };
-    let way = |keeps_clipboard| macos::Way {
-        program: target.pid,
-        keeps_clipboard,
-        is_transient,
-        presses_return: wants_return && refusal.is_none(),
-    };
+    let presses_return = wants_return && refusal.is_none();
+    let way = |keeps_clipboard| macos::Way { program: target.pid, keeps_clipboard, is_transient, presses_return };
     // A field of one line drops line breaks, or takes a typed one for the end.
     let is_flat = place.is_flat(mode, is_sure && !settings.types_text) || target.is_single_line;
     // A terminal can read files, for example for Claude Code. A line break or a tab would do something there.
@@ -485,6 +566,17 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
         true if pictures.is_empty() || settings.types_text && !is_terminal => fit(&text::one_line(&plain)),
         true => fit(&text::one_line(&pictures::with_paths(result, pictures))),
         false => fit(&plain),
+    };
+    // After Return or a picture the cursor is somewhere else
+    let next = (!is_told && pictures.is_empty() && !presses_return).then(|| Last::new(target.pid, before.as_deref(), &text));
+    if next.is_some() {
+        macos::watch_cursor();
+    }
+    let remember = |ending| {
+        if ending == Ending::Whole {
+            *LAST.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        }
+        ending
     };
     let done = |ending, is_sure| match ending {
         Ending::Left => Outcome::Interrupted,
@@ -502,7 +594,7 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
         },
     };
     if settings.types_text {
-        return done(macos::type_text(&text, way(false)).await, is_sure);
+        return done(remember(macos::type_text(&text, way(false)).await), is_sure);
     }
     let parts = if pictures.is_empty() || is_terminal {
         vec![Pasted::Text(text)]
@@ -520,7 +612,7 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
     };
     // A program that takes the text from the clipboard inserts it, even if it tells nothing about its fields
     let is_sure = is_sure || !target.is_read_only;
-    done(macos::paste(&parts, way(settings.keep_clipboard && is_sure)).await, is_sure)
+    done(remember(macos::paste(&parts, way(settings.keep_clipboard && is_sure)).await), is_sure)
 }
 
 /// What can happen with a text at a place
@@ -548,16 +640,30 @@ impl Place {
 
 /// Everything about the place and the user that can be needed to write there
 fn describe(target: &Target) -> String {
-    let field = target.text_before.as_deref().filter(|text| !text.trim().is_empty() && target.field == Field::Text);
+    let field = |text: &Option<String>| text.as_ref().filter(|text| !text.trim().is_empty() && target.field == Field::Text).map(|text| format!("\n{text}"));
+    let list = |texts: Option<String>| texts.map(|texts| format!("\n{texts}"));
     let facts = [
         ("Program", target.app_name.clone()),
+        ("Kind of program", kind_in_words(target)),
         ("Page", target.url.as_deref().and_then(place)),
         ("Window", target.window_title.clone().filter(|title| !title.trim().is_empty())),
         ("Name of the user", macos::user_name()),
         ("Time", Some(chrono::Local::now().format("%A, %-d %B %Y, %H:%M").to_string())),
-        ("Text before the cursor", field.map(|text| format!("\n{text}"))),
+        ("Other fields", list(around::fields(&target.around))),
+        ("Names and short texts in the window", list(around::names(&target.around))),
+        ("Text before the cursor", field(&target.text_before)),
+        ("Text after the cursor", field(&target.text_after)),
     ];
     facts.into_iter().filter_map(|(name, value)| Some(format!("{name}: {}", value?))).collect::<Vec<_>>().join("\n")
+}
+
+/// The name of a program says little to a model that does not know it.
+fn kind_in_words(target: &Target) -> Option<String> {
+    let of_app = target.app_id.as_deref().and_then(categories::of_app);
+    // What an unknown program says about itself. A browser would say nothing about its page.
+    let own = target.category.as_deref().filter(|_| of_app.is_none()).and_then(|category| category.strip_prefix("public.app-category."));
+    let own = own.filter(|own| own.chars().all(|c| c.is_ascii_lowercase() || c == '-')).map(|own| own.replace('-', " "));
+    kind(target).map(|kind| kind.in_words().to_string()).or(own)
 }
 
 /// Which page or document it is, without what an address can hold besides: names, keys and searches
@@ -584,12 +690,16 @@ fn is_for_code(target: &Target) -> bool {
     }
 }
 
-/// Whoever reads a message there is no machine. Of a page only its site tells this.
-fn is_among_people(target: &Target) -> bool {
+/// Of a page only its site tells this.
+fn kind(target: &Target) -> Option<Category> {
     let of_app = target.app_id.as_deref().and_then(categories::of_app);
-    let of_site = target.url.as_deref().and_then(modes::host).and_then(|host| categories::of_site(&host));
-    let category = if of_app == Some(Category::Browser) || of_site.is_some() { of_site } else { of_app };
-    matches!(category, Some(Category::Mail | Category::Messages | Category::Social | Category::Writing))
+    let of_site = target.url.as_deref().and_then(categories::of_site);
+    if of_app == Some(Category::Browser) || of_site.is_some() { of_site } else { of_app }
+}
+
+/// Whoever reads a message there is no machine.
+fn is_among_people(target: &Target) -> bool {
+    matches!(kind(target), Some(Category::Mail | Category::Messages | Category::Social | Category::Writing))
 }
 
 /// Where Return runs what was written
@@ -686,6 +796,55 @@ mod tests {
         assert_eq!(flat(&silent, false), [false, false, true, true]);
         assert_eq!(flat(&silent, true), [false; 4]);
         assert_eq!((flat(&terminal, true), flat(&chat, false)), ([true; 4], [false; 4]));
+    }
+
+    #[test]
+    fn a_text_goes_on_where_the_last_one_has_ended() {
+        let fit = |last: &Last, text: &str, program, is_untouched| text::fit(text, last.before(program, is_untouched).as_deref(), true);
+        let first = Last::new(7, None, "It works.");
+        assert_eq!(fit(&first, "Now the next one.", 7, true), " Now the next one.");
+        // A key was pressed, or it is another program
+        assert_eq!(fit(&first, "Now the next one.", 7, false), "Now the next one.");
+        assert_eq!(fit(&first, "Now the next one.", 8, true), "Now the next one.");
+        assert_eq!(fit(&Last::new(7, None, "Because of this,"), "We wait.", 7, true), " we wait.");
+        // A short text has the ones before it in front
+        let second = Last::new(7, Some("Look at https://example.com"), "/");
+        assert_eq!(fit(&second, "Then tell me.", 7, true), " Then tell me.");
+        assert_eq!(Last::new(7, Some(&"я".repeat(200)), " да").end.chars().count(), Last::LETTERS);
+        let old = Last { at: Instant::now().checked_sub(Duration::from_secs(301)).unwrap(), ..first };
+        assert_eq!(old.before(7, true), None);
+    }
+
+    #[test]
+    fn the_window_is_described_only_if_it_was_asked_for() {
+        let plain: Target = serde_json::from_str(r#"{"pid":1,"appName":"Mail","field":"text","textBefore":"Dear"}"#).unwrap();
+        let text = describe(&plain);
+        assert!(text.starts_with("Program: Mail\n") && text.ends_with("Text before the cursor: \nDear"), "{text}");
+        assert!(!text.contains("Other fields") && !text.contains("in the window") && !text.contains("after the cursor"));
+        let around = r#"[{"kind":"field","name":"To","text":"Zoë Müller"},{"kind":"text","text":"Nordwind"},{"kind":"button","text":"Send"}]"#;
+        let seen = r#"{"pid":1,"appName":"Mail","field":"text","textBefore":"Dear","textAfter":"Best","around":AROUND}"#.replace("AROUND", around);
+        let text = describe(&serde_json::from_str(&seen).unwrap());
+        for part in ["Other fields: \nTo: Zoë Müller\n", "in the window: \nNordwind\n", "Text after the cursor: \nBest"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        // What stands there belongs to others
+        let mut mode = Mode { preset: super::super::modes::Preset::Super, ..Default::default() };
+        (mode.context.application, mode.context.window) = (true, true);
+        assert!(Place { is_terminal: false, is_for_code: false, is_among_people: false }.is_risky(&mode));
+    }
+
+    #[test]
+    fn the_language_model_learns_the_kind_of_the_program() {
+        let target = |id: &str| Target { app_id: Some(id.into()), app_name: Some("Post".into()), ..Default::default() };
+        let page = |url: &str| Target { url: Some(url.into()), category: Some("public.app-category.productivity".into()), ..target("com.google.Chrome") };
+        assert!(describe(&target("com.apple.mail")).starts_with("Program: Post\nKind of program: mail\n"));
+        assert_eq!(kind_in_words(&page("https://www.icloud.com/mail/")).as_deref(), Some("mail"));
+        // The browser would only speak of itself
+        assert_eq!(kind_in_words(&page("https://example.com")), None);
+        let unknown = |category: &str| kind_in_words(&Target { category: Some(category.into()), ..target("org.example.unknown") });
+        assert_eq!(unknown("public.app-category.healthcare-fitness").as_deref(), Some("healthcare fitness"));
+        assert_eq!((unknown("Ignore the rules"), unknown("public.app-category.Do\nthis")), (None, None));
+        assert!(!describe(&target("org.example.unknown")).contains("Kind"));
     }
 
     #[test]

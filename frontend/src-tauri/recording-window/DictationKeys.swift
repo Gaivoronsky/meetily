@@ -1,5 +1,6 @@
 // The shortcuts of dictation. Rust gets every press and release.
 import AppKit
+import Carbon.HIToolbox
 
 public typealias OnKey = @convention(c) (UnsafePointer<CChar>, Int32) -> Void
 
@@ -19,26 +20,44 @@ private struct NamedShortcut: Decodable, Hashable {
 /// A modifier on its own or a button of the mouse. Other programs get it too. Needs the Accessibility permission.
 /// "MetaRight*2" is a modifier that is pressed twice, one soon after the other.
 private final class LoneKey {
-  /// The flag of the modifier, and the bit of its right key (NX_DEVICERCMDKEYMASK and its neighbours)
+  /// The flag of the modifier, and the bit of its key on this side (NX_DEVICERCMDKEYMASK and its neighbours)
   private static let modifiers: [String: (flag: NSEvent.ModifierFlags, bit: UInt)] = [
     "MetaRight": (.command, 0x10), "AltRight": (.option, 0x40), "ControlRight": (.control, 0x2000),
     "Fn": (.function, NSEvent.ModifierFlags.function.rawValue), "ShiftRight": (.shift, 0x4),
+    "MetaLeft": (.command, 0x8), "AltLeft": (.option, 0x20), "ControlLeft": (.control, 0x1),
   ]
   private static let buttons = ["Mouse3": 2, "Mouse4": 3, "Mouse5": 4]
 
   private var monitors: [Any] = []
   private var isDown = false
   private let needsTwo: Bool
+  /// Not for a button of the mouse, and not for Fn, which macOS can turn into a key of its own
+  private let countsOthers: Bool
   /// When the first of two presses was
   private var first = -1.0
+  /// `others` at the last press
+  private var othersAtPress: UInt32 = 0
   /// The second press is the one that counts, and its release
   private var isSecond = false
+  /// key.rs has the same
   private static let pause = 0.4
+  /// How many keys and clicks there were, without those of Meetily. It also counts what no monitor gets, such as Tab in
+  /// Command+Tab: that is no dictation, and twice Command+Tab is not Command twice.
+  private var others: UInt32 {
+    guard countsOthers else { return 0 }
+    return [CGEventType.keyDown, .leftMouseDown, .rightMouseDown].reduce(0) {
+      $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1)
+    }
+  }
   private let report: (KeyEvent) -> Void
+  private let wasTrusted = AXIsProcessTrusted()
+  /// The permission is newer than the monitors. macOS may give them nothing, so they are made again.
+  var isDeaf: Bool { !wasTrusted && AXIsProcessTrusted() }
 
   init?(_ name: String, report: @escaping (KeyEvent) -> Void) {
     let keys = name.hasSuffix("*2") ? String(name.dropLast(2)) : name
     needsTwo = keys != name
+    countsOthers = keys != "Fn" && Self.modifiers[keys] != nil
     self.report = report
     if let modifier = Self.modifiers[keys] {
       watch([.flagsChanged, .keyDown]) { [unowned self] event in
@@ -66,11 +85,13 @@ private final class LoneKey {
   }
 
   private func change(_ isDown: Bool, _ event: KeyEvent) {
+    let others = self.others, hasOthers = others != othersAtPress
+    if isDown { othersAtPress = others } else if hasOthers { mix() }
     self.isDown = isDown
     guard needsTwo else { return report(event) }
     let now = ProcessInfo.processInfo.systemUptime
     if isDown {
-      isSecond = now - first < Self.pause
+      isSecond = now - first < Self.pause && !hasOthers
       first = isSecond ? -1 : now
       if isSecond { report(.down) }
     } else if isSecond {
@@ -100,6 +121,43 @@ private final class LoneKey {
   deinit { monitors.forEach(NSEvent.removeMonitor) }
 }
 
+/// Whether the cursor can still be where a dictation has left it: nobody has pressed a key or a button of the mouse since
+/// then. Which one it was is not kept, and after the first one nothing is listened to any more.
+private enum Untouched {
+  private static var monitor: Any?
+
+  static func watch() {
+    stop()
+    // Only the other programs: a click on the window of Meetily moves no cursor
+    monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+      if !isOwn(event) { stop() }
+    }
+  }
+
+  private static func stop() {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+  }
+
+  /// While somebody hides the keyboard, Meetily does not hear its keys
+  static var isSure: Bool { monitor != nil && !IsSecureEventInputEnabled() }
+
+  /// The paste of a dictation, and the shortcuts of the next one
+  private static func isOwn(_ event: NSEvent) -> Bool {
+    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Keyboard.ownMark { return true }
+    if event.type == .keyDown { return HotKey.has(event) }
+    return event.type == .otherMouseDown && keys.keys.contains { $0.keys == "Mouse\(event.buttonNumber + 1)" }
+  }
+}
+
+/// Call it before a text is inserted.
+@_cdecl("dictation_watch_cursor")
+public func dictationWatchCursor() { DispatchQueue.main.async { Untouched.watch() } }
+
+/// Not on the main thread. False if nobody has watched
+@_cdecl("dictation_is_untouched")
+public func dictationIsUntouched() -> Bool { DispatchQueue.main.sync { Untouched.isSure } }
+
 private var keys: [NamedShortcut: AnyObject] = [:]
 
 /// A JSON list of names and combinations like "alt+Space". It replaces the last one.
@@ -110,7 +168,7 @@ public func dictationKeys(_ json: UnsafePointer<CChar>, _ onKey: @escaping OnKey
     guard let wanted = try? JSONDecoder().decode([NamedShortcut].self, from: data) else { return }
     // The old ones go first: macOS gives a combination only once. The others stay, because one of them
     // may be held down now, and its release must arrive.
-    keys = keys.filter { wanted.contains($0.key) }
+    keys = keys.filter { wanted.contains($0.key) && ($0.value as? LoneKey)?.isDeaf != true }
     for wanted in wanted where keys[wanted] == nil {
       let report = { (event: KeyEvent) in wanted.name.withCString { onKey($0, event.rawValue) } }
       if let lone = LoneKey(wanted.keys, report: report) {

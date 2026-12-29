@@ -36,13 +36,17 @@ pub async fn join(connection: &mut SqliteConnection, meeting_id: &str, added: &s
     Ok(())
 }
 
-/// What the summary model is told besides the transcript
-pub async fn add_to_context(pool: &SqlitePool, meeting_id: &str, context: String) -> String {
+/// The transcript, and what the summary model is told besides it. Without a transcript the notes take its place.
+pub async fn add_to_request(pool: &SqlitePool, meeting_id: &str, transcript: String, context: String) -> (String, String) {
     let notes = read(pool, meeting_id).await.unwrap_or_else(|e| {
         log::warn!("The summary is written without the notes: {}", e);
         String::new()
     });
-    with_notes(&context, &notes)
+    if transcript.trim().is_empty() && !notes.trim().is_empty() {
+        let about = "There is no transcript of this meeting. The source text is what the user of this app wrote down during it.";
+        return (notes, format!("{context}\n\n{about}").trim_start().to_string());
+    }
+    (transcript, with_notes(&context, &notes))
 }
 
 fn with_notes(context: &str, notes: &str) -> String {
@@ -87,7 +91,14 @@ mod tests {
         assert_eq!(read(&pool, "a").await.unwrap(), "Budget: ask Anna\n\nLaunch in May");
         join(&mut *pool.acquire().await.unwrap(), "a", "b").await.unwrap();
         assert_eq!(read(&pool, "a").await.unwrap(), "Budget: ask Anna\n\nLaunch in May");
+        // The model gets them with the transcript, or as the text if nothing was said
+        let request = |text: &str| add_to_request(&pool, "a", text.to_string(), "A sales call".to_string());
+        let (text, context) = request("Hello").await;
+        assert!(text == "Hello" && context.starts_with("A sales call") && context.ends_with("Launch in May"));
+        let (text, context) = request(" ").await;
+        assert!(text.starts_with("Budget: ask Anna") && context.contains("no transcript") && !context.contains("Launch"));
         write(&pool, "a", " ").await.unwrap();
+        assert_eq!(request("").await, (String::new(), "A sales call".to_string()));
         assert_eq!(read(&pool, "a").await.unwrap(), "");
         assert!(write(&pool, "none", "x").await.is_err());
     }

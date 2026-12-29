@@ -78,7 +78,7 @@ struct MiniView: View {
   }
 
   private var status: String {
-    if state.kind == .dictation { return state.phase == .processing ? "The dictation is being written" : "Dictating" }
+    if state.kind == .dictation { return state.phase == .processing ? "The dictation is being written" : warning ?? "Dictating" }
     return switch state.phase {
     case .idle, .failed: "Meetily does not record"
     case .starting: "The recording starts"
@@ -87,6 +87,9 @@ struct MiniView: View {
     case .processing: "The recording is being saved"
     }
   }
+
+  /// Nothing can write what is said
+  private var warning: String? { state.kind == .dictation && state.phase == .recording ? state.message : nil }
 
   private func setOpen(_ open: Bool) {
     Controller.shared.followShadow()
@@ -109,6 +112,8 @@ struct MiniView: View {
       Percent(value: progress).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.9))
     } else if state.phase == .paused {
       Image(systemName: "pause.fill").font(.system(size: 11)).foregroundStyle(.orange)
+    } else if warning != nil {
+      Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
     } else if state.micSilent {
       Image(systemName: "mic.slash.fill").font(.system(size: 12)).foregroundStyle(.orange)
     } else {

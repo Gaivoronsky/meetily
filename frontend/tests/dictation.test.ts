@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { addEntries, newMode, readVocabularyCsv, replaceEntry, replaceMode, segmentAt, siteHost, timeAgo, withPreset } from '../src/lib/dictation';
+import { addEntries, dictationKeys, howToDictate, newMode, readVocabularyCsv, replaceEntry, replaceMode, segmentAt, siteHost, speakersIn, timeAgo, withPreset, localModel, localModelName, voiceCompany } from '../src/lib/dictation';
 import { LANGUAGES, withSpellings } from '../src/lib/languages';
 
 test('addresses become hosts', () => {
@@ -9,10 +9,34 @@ test('addresses become hosts', () => {
   for (const text of ['', 'Mail', 'visual studio code', 'https://']) expect(siteHost(text)).toBeNull();
 });
 
+test('a model on this Mac is no company', () => {
+  const of = (voice_model: string | null) => [voiceCompany({ voice_model }), localModelName({ voice_model })];
+  expect(of(null)).toEqual([null, null]);
+  expect(of('deepgram/nova-3')).toEqual(['Deepgram', null]);
+  expect(of('localWhisper/large-v3-q5_0')).toEqual([null, 'Whisper large-v3-q5_0']);
+  expect(of('parakeet/parakeet-tdt-0.6b-v2-int8')).toEqual([null, 'Parakeet Compact']);
+  expect(localModel({ voice_model: 'tinyasr/en-ru-uk' })).toEqual({ provider: 'tinyasr', model: 'en-ru-uk' });
+});
+
+test('a sentence tells how to dictate with the keys that work', () => {
+  const how = (settings: object, trusted = true) => {
+    const keys = dictationKeys({ settings: { shortcut: null, push_to_talk: null, mouse_button: null, ...settings }, trusted });
+    return keys && howToDictate(keys);
+  };
+  expect(how({ shortcut: 'alt+Space' })).toBe('press Option+Space and speak. Press it again to insert the text.');
+  expect(how({ shortcut: 'alt+Space', push_to_talk: 'MetaRight' })).toBe('hold Right Command and speak. Let go to insert the text.');
+  expect(how({ shortcut: 'alt+Space', push_to_talk: 'MetaRight' }, false)).toContain('press Option+Space');
+  expect(how({ push_to_talk: 'AltLeft*2' })).toBe('press Left Option twice and speak. Press it twice again to insert the text.');
+  expect(how({ mouse_button: 'Mouse3' })).toContain('press the middle mouse button and speak');
+  expect(how({})).toBeNull();
+});
+
 test('only Super and Custom see more than the dictated words', () => {
-  const custom = { ...newMode('custom', 'id'), context: { application: true, copied_text: true, selected_text: false } };
-  expect(newMode('super', 'id').context).toEqual({ application: true, copied_text: true, selected_text: true });
-  expect(withPreset(custom, 'message').context).toEqual({ application: false, copied_text: false, selected_text: false });
+  const custom = { ...newMode('custom', 'id'), context: { application: true, window: true, copied_text: true, selected_text: false } };
+  // The window is a choice of its own
+  expect(newMode('super', 'id').context).toEqual({ application: true, window: false, copied_text: true, selected_text: true });
+  expect(withPreset(custom, 'super').context.window).toBe(true);
+  expect(withPreset(custom, 'message').context).toEqual({ application: false, window: false, copied_text: false, selected_text: false });
   expect(withPreset(custom, 'voice_to_text').context.copied_text).toBe(false);
 });
 
@@ -38,6 +62,17 @@ test('a CSV file is read', () => {
   expect(readVocabularyCsv('"a;b",c\nd,e')).toEqual([{ word: 'a;b', replacement: 'c' }, { word: 'd', replacement: 'e' }]);
   expect(readVocabularyCsv('раз;два\nтри')).toEqual([{ word: 'раз', replacement: 'два' }, { word: 'три', replacement: null }]);
   expect(readVocabularyCsv('"Smith\nAnna,"Anna K."')).toEqual([{ word: '"Smith', replacement: null }, { word: 'Anna', replacement: 'Anna K.' }]);
+});
+
+test('the columns of a CSV file are found by their names', () => {
+  const expected = [{ word: 'Meetily', replacement: null }, { word: 'my address', replacement: 'Main Street 1' }];
+  expect(readVocabularyCsv('id,To,created,From\n1,,2026-01-01,Meetily\n2,Main Street 1,2026-01-02,my address\n3,x,2026-01-03,\n')).toEqual(expected);
+  expect(readVocabularyCsv('replacement;word\n;Meetily\nMain Street 1;my address')).toEqual(expected);
+  expect(readVocabularyCsv('word,replacement,notes\nMeetily,,"a, b"\nmy address,Main Street 1')).toEqual(expected);
+  // Only two columns, which a table has filled up
+  expect(readVocabularyCsv('word,replacement,,\nmy address,Main Street 1, Berlin')).toEqual([{ word: 'my address', replacement: 'Main Street 1, Berlin' }]);
+  // Without both names the first line is an entry
+  expect(readVocabularyCsv('hello,word\na,b')).toHaveLength(2);
 });
 
 test('words are added once and first', () => {
@@ -72,6 +107,14 @@ test('a program belongs to one mode', () => {
   const mail = { ...newMode('mail', 'mail'), apps: ['com.apple.mail', 'x'], sites: ['mail.google.com'] };
   const note = { ...newMode('note', 'note'), apps: ['com.apple.mail'], sites: ['mail.google.com'] };
   expect(replaceMode([mail, newMode('note', 'note')], note)).toEqual([{ ...mail, apps: ['x'], sites: [] }, note]);
+});
+
+test('the speakers of a dictation look like those of a meeting', () => {
+  const said = (start: number, end: number, speaker: string | null, name?: string) => ({ start, end, text: 'Yes.', speaker, name });
+  expect(speakersIn([said(0, 2, '2', 'Anna'), said(2, 3, '1'), said(4, 5, '2', 'Anna')])).toEqual([
+    { key: 'spk_1', name: 'Anna', seconds: 3 }, { key: 'spk_0', name: null, seconds: 1 },
+  ]);
+  expect(speakersIn([said(0, 2, null)])).toEqual([]);
 });
 
 test('the sentence at a second', () => {

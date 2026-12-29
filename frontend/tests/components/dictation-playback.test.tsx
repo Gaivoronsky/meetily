@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { newMode, PENDING, type Dictation } from '../../src/lib/dictation';
 
-const modules = ['@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/contexts/DictationContext'];
+const modules = ['@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/contexts/DictationContext', '../../src/components/Dictation/languageModel'];
 const originals = await Promise.all(modules.map(async (name) => ({ ...await import(name) })));
 const globals = ['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame'] as const;
 const originalGlobals = globals.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
@@ -15,9 +15,14 @@ afterAll(() => {
 
 const handlers = new Map<string, (event: { payload: unknown }) => void>();
 let stored: Dictation[];
+const asked: Array<[string, unknown]> = [];
 mock.module('@tauri-apps/api/core', () => ({
   ...originals[0],
-  invoke: async (command: string) => {
+  invoke: async (command: string, args?: unknown) => {
+    if (command.endsWith('_speaker') || command.endsWith('_speakers')) {
+      asked.push([command, args]);
+      return talk('Anna');
+    }
     if (command === 'get_dictation_peaks') return [0.5, 1];
     if (command === 'get_dictation_audio') return new ArrayBuffer(44);
     if (command === 'list_dictations') return stored;
@@ -34,8 +39,10 @@ mock.module('@tauri-apps/api/event', () => ({
 mock.module('../../src/contexts/DictationContext', () => ({
   ...originals[2], useDictation: () => ({ overview: { modes: { active: 'a', modes: [newMode('voice_to_text', 'a')] } } }),
 }));
+mock.module('../../src/components/Dictation/languageModel', () => ({ ...originals[3], useLanguageModelName: () => (name: string) => name }));
 const { DictationCard } = await import('../../src/components/Dictation/DictationCard');
 const { useDictations } = await import('../../src/components/Dictation/useDictations');
+const { SpeakerBar } = await import('../../src/components/MeetingDetails/SpeakerBar');
 
 const dictation: Dictation = {
   id: 'one', created_at: '2026-12-29T10:00:00Z', raw_text: 'First. Second. Third.', result: null, error: null, mode_name: 'Voice to text',
@@ -43,7 +50,14 @@ const dictation: Dictation = {
   segments: JSON.stringify([
     { start: 0, end: 2, text: 'First.', speaker: null }, { start: 3, end: 5, text: 'Second.', speaker: null }, { start: 6, end: 9, text: 'Third.', speaker: null },
   ]),
+  imported: false,
 };
+
+const talk = (name?: string): Dictation => ({
+  ...dictation,
+  raw_text: `${name ?? 'Speaker 1'}: First.\nSpeaker 2: Second.`,
+  segments: JSON.stringify([{ start: 0, end: 2, text: 'First.', speaker: '1', name }, { start: 3, end: 5, text: 'Second.', speaker: '2' }]),
+});
 
 /** What the browser would do */
 const audio = { currentTime: 0, src: '', onloadedmetadata: () => {}, onerror: () => {}, play: async () => { sound().props.onPlay(); }, pause: () => { sound().props.onPause(); } };
@@ -106,6 +120,64 @@ test('the sentence that is playing is marked, and the list follows it', async ()
   expect(current()).toEqual([]);
 });
 
+test('a speaker of a dictation gets a name, and two can be one person', async () => {
+  asked.length = 0;
+  let shown = talk();
+  const other = Object.assign(new EventTarget(), { focus() {} });
+  const createNodeMock = ({ type }: React.ReactElement) => (type === 'ol' ? list : type === 'audio' ? element : other);
+  const draw = () => <DictationCard dictation={shown} isOpen onToggle={() => {}} onDelete={() => {}} onChanged={(next) => { shown = next; }} isSelected={null} onSelect={() => {}} />;
+  await act(async () => { view = create(draw(), { createNodeMock }); });
+  expect(view.root.findAllByType(SpeakerBar)).toHaveLength(0);
+  await act(async () => { view.root.findAll((node) => typeof node.props.onValueChange === 'function')[0].props.onValueChange('segments'); });
+  const names = () => view.root.findAll((node) => node.type === 'button' && node.props.title === 'Play from here').map((row) => row.findAllByType('span')[1].props.children);
+  expect(names()).toEqual(['Speaker 1', 'Speaker 2']);
+  const bar = () => view.root.findByType(SpeakerBar).props;
+  expect(bar().speakers).toEqual([{ key: 'spk_0', name: null, seconds: 2 }, { key: 'spk_1', name: null, seconds: 2 }]);
+  await act(async () => { await bar().onRename('spk_0', 'Anna'); });
+  await act(async () => { view.update(draw()); });
+  expect(names()).toEqual(['Anna', 'Speaker 2']);
+  await act(async () => { await bar().onMerge('spk_1', 'spk_0'); });
+  expect(asked).toEqual([
+    ['rename_dictation_speaker', { id: 'one', speaker: '1', name: 'Anna' }], ['merge_dictation_speakers', { id: 'one', from: '2', into: '1' }],
+  ]);
+});
+
+test('a card that closes keeps its content until it has slid away, but is quiet at once', async () => {
+  const moves: string[][] = [];
+  let height = 120, isReduced = false;
+  const text = { get offsetHeight() { return height; }, animate: ({ height: way }: { height: string[] }) => { moves.push(way); } };
+  const other = Object.assign(new EventTarget(), { focus() {} });
+  const createNodeMock = ({ type }: React.ReactElement) => (type === 'p' || type === 'span' ? text : type === 'audio' ? element : other);
+  const card = (isOpen: boolean) => (
+    <DictationCard dictation={dictation} isOpen={isOpen} onToggle={() => {}} onDelete={() => {}} onChanged={() => {}} isSelected={null} onSelect={() => {}} />
+  );
+  const turn = (isOpen: boolean, next: number) => act(async () => { view.update(card(isOpen)); height = next; });
+  const wait = (ms: number) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
+  const button = (title: string) => view.root.findAll((node) => node.type === 'button' && node.props.title === title)[0];
+  Object.defineProperty(globalThis, 'matchMedia', { configurable: true, value: () => ({ matches: isReduced }) });
+
+  await act(async () => { view = create(card(true), { createNodeMock }); });
+  await act(async () => { button('Play').props.onClick(); });
+  expect(button('Pause')).toBeDefined();
+  await turn(false, 40);
+  expect(button('Play')).toBeDefined();
+  // Opened again in time, it goes on with the same content
+  await wait(100);
+  await turn(true, 120);
+  await wait(250);
+  expect(view.root.findAllByType('audio')).toHaveLength(1);
+  await turn(false, 40);
+  await wait(100);
+  expect(view.root.findAllByType('audio')).toHaveLength(1);
+  await wait(200);
+  expect(view.root.findAllByType('audio')).toHaveLength(0);
+  expect(moves).toHaveLength(3);
+  isReduced = true;
+  await turn(true, 120);
+  expect(moves).toHaveLength(3);
+  Reflect.deleteProperty(globalThis, 'matchMedia');
+});
+
 test('a long file tells how far it is', async () => {
   stored = [{ ...dictation, raw_text: '', segments: null, error: PENDING }];
   function History() {
@@ -121,4 +193,26 @@ test('a long file tells how far it is', async () => {
   expect(text()).toBe('Writing... 45%');
   await act(async () => { handlers.get('dictation-progress')!({ payload: { id: 'one', percent: null } }); });
   expect(text()).toBe('Writing...');
+});
+
+test('a text from another program has no player', async () => {
+  const other = Object.assign(new EventTarget(), { focus() {} });
+  const show = (imported: boolean) => act(async () => {
+    view = create(<DictationCard dictation={{ ...dictation, segments: null, imported }} isOpen onToggle={() => {}} onDelete={() => {}} onChanged={() => {}} isSelected={null} onSelect={() => {}} />, { createNodeMock: () => other });
+  });
+  const again = () => view.root.findAll(({ type, props }) => type === 'button' && /process(ed)? again/i.test(props.title ?? ''))[0].props.disabled;
+  const details = async () => {
+    await act(async () => { view.root.findAll(({ type, props }) => type === 'button' && props.title === 'Details')[0].props.onClick(); });
+    return view.root.findAllByType('dt').map(({ props }) => props.children);
+  };
+  await show(true);
+  expect(view.root.findAllByType('audio')).toHaveLength(0);
+  expect(JSON.stringify(view.toJSON())).toContain('There is no sound.');
+  expect(again()).toBe(true);
+  expect(await details()).toEqual(['Recorded', 'Mode', 'Words']);
+  await act(async () => { view.unmount(); });
+  await show(false);
+  expect(view.root.findAllByType('audio')).toHaveLength(1);
+  expect(again()).toBe(false);
+  expect(await details()).toContain('Transcription');
 });

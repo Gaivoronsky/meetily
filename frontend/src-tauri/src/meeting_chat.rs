@@ -20,7 +20,7 @@ its transcript, its summary if there is one, the conversation so far, and the qu
 answer, say so instead of guessing.
 - Name who said it, and give the time like [12:34], where the user may want to check.
 - The transcript is made by a speech recognizer, so words and names can be wrong. \"Speaker 1\" is a \
-person without a name yet.
+person without a name yet, and \"You\" is the user who asks.
 - Answer in the language of the question. Start with the answer and keep it short. Use Markdown only \
 where it helps, without headings in short answers.";
 

@@ -75,7 +75,7 @@ describe('editing speakers', () => {
     let view!: ReactTestRenderer;
     act(() => {
       view = create(
-        <SpeakerEditor speaker={second} speakers={[anna, second]} onRename={onRename} onMerge={onMerge} />
+        <SpeakerEditor speaker={second} speakers={[anna, second]} attendees={[]} onRename={onRename} onMerge={onMerge} />
       );
     });
     act(() => view.root.findByType('input').props.onChange({ target: { value: 'Boris' } }));
@@ -86,6 +86,25 @@ describe('editing speakers', () => {
     expect(mergeButtons.map(({ props }) => props.children)).toEqual(['Anna']);
     await act(async () => mergeButtons[0].props.onClick());
     expect(onMerge).toHaveBeenCalledWith('spk_0');
+  });
+
+  test('offers the invited people, but sets no name by itself', async () => {
+    const onRename = mock(async (_name: string) => {});
+    let view!: ReactTestRenderer;
+    act(() => {
+      view = create(
+        <SpeakerEditor speaker={second} speakers={[anna, second]} attendees={['Anna', 'Boris', 'Vera']} onRename={onRename} onMerge={async () => {}} />
+      );
+    });
+    const offered = () => view.root.findAllByType('button').map(({ props }) => props.title).filter(Boolean);
+    // Anna has spoken as somebody else
+    expect(offered()).toEqual(['Boris', 'Vera']);
+    expect(view.root.findByType('input').props.value).toBe('');
+    expect(onRename).not.toHaveBeenCalled();
+    act(() => view.root.findByType('input').props.onChange({ target: { value: 've' } }));
+    expect(offered()).toEqual(['Vera']);
+    await act(async () => view.root.findAllByProps({ title: 'Vera' })[0].props.onClick());
+    expect(onRename.mock.calls).toEqual([['Vera']]);
   });
 
   test('reloads the transcript after a merge, not after a rename', async () => {

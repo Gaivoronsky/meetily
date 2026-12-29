@@ -57,6 +57,8 @@ pub enum Polish {
 #[serde(default)]
 pub struct ContextChoice {
     pub application: bool,
+    /// With the application also what stands around the cursor in its window: other fields, names and the text after it
+    pub window: bool,
     pub copied_text: bool,
     pub selected_text: bool,
 }
@@ -97,9 +99,10 @@ pub struct Mode {
     pub context: ContextChoice,
     /// `None`: the language of the transcription settings
     pub language: Option<String>,
-    /// One of `cloud::MODELS`. `None`: the model of the transcription settings, on this computer
+    /// One of `cloud::MODELS`, or a model on this computer: "localWhisper/small". `None`: the one of the transcription
+    /// settings
     pub voice_model: Option<String>,
-    /// Model of Claude Code, or `SUMMARY_MODEL`
+    /// A model of Claude Code, `SUMMARY_MODEL`, or a provider of the summary settings and its model: "ollama/gemma3:4b"
     pub language_model: String,
     /// Bundle identifiers
     pub apps: Vec<String>,
@@ -201,7 +204,7 @@ impl Modes {
         });
         by_site
             .or_else(|| self.modes.iter().find(|mode| app.is_some_and(|app| mode.apps.iter().any(|own| own == app))))
-            .or_else(|| self.of_kind(host.as_deref().and_then(categories::of_site)))
+            .or_else(|| self.of_kind(url.and_then(categories::of_site)))
             .or_else(|| self.of_kind(app.and_then(categories::of_app)))
             .unwrap_or_else(|| self.active())
     }
@@ -267,6 +270,9 @@ mod tests {
         assert_eq!(chosen(Some("com.tinyspeck.slackmacgap"), None), "kinds");
         assert_eq!(chosen(Some("com.apple.Safari"), Some("https://web.telegram.org/a/")), "kinds");
         assert_eq!(chosen(Some("com.apple.Safari"), Some("https://example.com")), "kinds");
+        // Not everything at iCloud is mail
+        assert_eq!(chosen(None, Some("https://www.icloud.com/mail/")), "kinds");
+        assert_eq!(chosen(None, Some("https://www.icloud.com/notes/")), "default");
         assert_eq!(chosen(Some("com.figma.Desktop"), None), "default");
     }
 

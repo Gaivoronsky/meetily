@@ -1,0 +1,17 @@
+{
+  "name": "Action Items",
+  "description": "Only the tasks: who does what until when, and what is still open.",
+  "sections": [
+    {
+      "title": "Action Items",
+      "instruction": "Every task that somebody took on or was given, one in a row. Leave out what was only an idea. If the owner or the date was not said, leave the cell empty.",
+      "format": "list",
+      "item_format": "| **Owner** | **Task** | **Due** |\n| --- | --- | --- |"
+    },
+    {
+      "title": "Open Questions",
+      "instruction": "What has to be decided or found out before the tasks can be done.",
+      "format": "list"
+    }
+  ]
+}

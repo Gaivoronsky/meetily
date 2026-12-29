@@ -128,7 +128,7 @@ impl Sources {
 }
 
 /// Root mean square
-fn level(samples: &[f32]) -> f32 {
+pub fn level(samples: &[f32]) -> f32 {
     (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32).sqrt()
 }
 

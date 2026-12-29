@@ -1,3 +1,8 @@
+import { invoke } from '@tauri-apps/api/core';
+import { getModelDisplayName } from './parakeet';
+import { isTwice, MOUSE_BUTTONS, shortcutName, SINGLE_KEYS } from './shortcut';
+import type { MeetingSpeaker } from './speakers';
+
 /** The same shapes as in src-tauri/src/dictation */
 export type Preset = 'voice_to_text' | 'message' | 'mail' | 'note' | 'super' | 'custom';
 export type OtherSound = 'keep' | 'pause' | 'muffle' | 'lower' | 'mute';
@@ -17,11 +22,13 @@ export interface DictationMode {
   always_greets: boolean;
   /** Stands below such a closing */
   closing_name: string;
-  context: { application: boolean; copied_text: boolean; selected_text: boolean };
+  /** `window` counts only together with `application` */
+  context: { application: boolean; window: boolean; copied_text: boolean; selected_text: boolean };
   /** Null: as in the transcription settings */
   language: string | null;
-  /** "deepgram/nova-3" for example. Null: the model of the transcription settings, on this Mac */
+  /** "deepgram/nova-3" or "localWhisper/small" for example. Null: the model of the transcription settings, on this Mac */
   voice_model: string | null;
+  /** A model of Claude Code, SUMMARY_MODEL, or a provider of the summary settings and its model: "ollama/gemma3:4b" */
   language_model: string;
   /** Bundle identifiers */
   apps: string[];
@@ -54,7 +61,10 @@ export interface DictationModes { active: string; modes: DictationMode[] }
 
 export interface DictationSettings {
   shortcut: string | null;
+  /** One more key for the same, that works alone. See lib/shortcut.ts */
   push_to_talk: string | null;
+  /** And a button of the mouse */
+  mouse_button: string | null;
   change_mode: string | null;
   /** Answers Claude Code by voice, while its card is on the screen */
   answer: string | null;
@@ -62,7 +72,7 @@ export interface DictationSettings {
   cancel: string | null;
   /** Ends a dictation, inserts the text and presses Return */
   send: string | null;
-  /** One more key for the same, as push_to_talk */
+  /** One more key for the same, as push_to_talk. If it is the same key, one press ends the dictation and two also send it */
   send_key: string | null;
   /** The same if Shift is held when the text is inserted */
   shift_sends: boolean;
@@ -92,6 +102,26 @@ export interface DictationSettings {
   shows_in_dock: boolean;
 }
 
+export interface DictationKeys {
+  shortcut: string;
+  /** Speak while it is held. Otherwise it is pressed at the start and at the end */
+  isHeld: boolean;
+}
+
+/** What the user presses to dictate, or null if there is nothing. An own choice goes first, if macOS lets Meetily hear it. */
+export function dictationKeys({ settings, trusted }: { settings: Pick<DictationSettings, 'shortcut' | 'push_to_talk' | 'mouse_button'>; trusted: boolean }): DictationKeys | null {
+  const shortcut = (trusted && settings.push_to_talk) || settings.shortcut || settings.push_to_talk || settings.mouse_button;
+  return shortcut ? { shortcut, isHeld: SINGLE_KEYS.includes(shortcut) } : null;
+}
+
+/** "hold Right Command and speak. Let go to insert the text." */
+export function howToDictate({ shortcut, isHeld }: DictationKeys): string {
+  const name = MOUSE_BUTTONS.includes(shortcut) ? `the ${shortcutName(shortcut).toLowerCase()}` : shortcutName(shortcut);
+  return isHeld
+    ? `hold ${name} and speak. Let go to insert the text.`
+    : `press ${name} and speak. Press it ${isTwice(shortcut) ? 'twice ' : ''}again to insert the text.`;
+}
+
 export interface VocabularyEntry { word: string; replacement: string | null }
 
 export interface Dictation {
@@ -114,6 +144,29 @@ export interface Dictation {
   prompt: string | null;
   /** JSON, see segmentsOf */
   segments: string | null;
+  /** The text of another program. It has no sound */
+  imported: boolean;
+}
+
+/** How many of them there were. As in src-tauri/src/dictation/import.rs */
+export interface ImportedDictations {
+  added: number;
+  /** Were there already */
+  known: number;
+  /** Older than dictations are kept */
+  too_old: number;
+  /** Not readable, or without a text or a time */
+  unusable: number;
+}
+
+/** The title of a message, and what did not come and why */
+export function importedInWords({ added, known, too_old, unusable }: ImportedDictations): [string, { description?: string }] {
+  const rest = [
+    known > 0 && `${known} ${known === 1 ? 'was' : 'were'} there already.`,
+    too_old > 0 && `${too_old} ${too_old === 1 ? 'is' : 'are'} older than you keep dictations.`,
+    unusable > 0 && `${unusable} had no text or no time, or could not be read.`,
+  ];
+  return [`${added} ${added === 1 ? 'dictation' : 'dictations'} imported`, { description: rest.filter(Boolean).join(' ') || undefined }];
 }
 
 export interface DictationSegment {
@@ -123,6 +176,8 @@ export interface DictationSegment {
   text: string;
   /** "1", "2" and so on, if the mode tells speakers apart */
   speaker: string | null;
+  /** Given by the user */
+  name?: string;
 }
 
 /** The sentences with their times. Older dictations have none. */
@@ -133,6 +188,28 @@ export function segmentsOf(dictation: Pick<Dictation, 'segments'>): DictationSeg
     return [];
   }
 }
+
+/** The key that a speaker would have in a meeting, so that both look the same */
+export const speakerKey = (speaker: string) => `spk_${Number(speaker) - 1}`;
+const speakerNumber = (key: string) => String(Number(key.slice('spk_'.length)) + 1);
+
+/** Everybody who speaks in a dictation, in the order in which they begin */
+export function speakersIn(segments: DictationSegment[]): MeetingSpeaker[] {
+  const speakers = new Map<string, MeetingSpeaker>();
+  for (const { speaker, name, start, end } of segments) {
+    if (!speaker) continue;
+    const key = speakerKey(speaker);
+    const known = speakers.get(key) ?? { key, name: name ?? null, seconds: 0 };
+    speakers.set(key, { ...known, seconds: known.seconds + end - start });
+  }
+  return [...speakers.values()];
+}
+
+/** Both change the text too. Written again, a dictation has other speakers, without names. */
+export const DictationSpeakersAPI = {
+  rename: (id: string, key: string, name: string) => invoke<Dictation>('rename_dictation_speaker', { id, speaker: speakerNumber(key), name }),
+  merge: (id: string, from: string, into: string) => invoke<Dictation>('merge_dictation_speakers', { id, from: speakerNumber(from), into: speakerNumber(into) }),
+};
 
 /** Which sentence is said at this second, or -1 before the first one. In a pause it is still the last one. */
 export const segmentAt = (segments: Array<Pick<DictationSegment, 'start'>>, second: number): number =>
@@ -147,21 +224,34 @@ export const PRESETS: Array<{ id: Preset; name: string; description: string }> =
   { id: 'custom', name: 'Custom', description: 'Follows your own instructions. They can also translate, shorten or answer what you say.' },
 ];
 
+/** As in the transcription settings */
+const LOCAL_ENGINES: Record<string, string> = { localWhisper: 'Whisper', parakeet: 'Parakeet', tinyasr: 'TinyASR' };
+/** The model on this Mac that a mode has of its own, or null */
+export function localModel({ voice_model }: Pick<DictationMode, 'voice_model'>): { provider: string; model: string } | null {
+  const [provider, ...model] = (voice_model ?? '').split('/');
+  return provider in LOCAL_ENGINES ? { provider, model: model.join('/') } : null;
+}
+/** "Whisper small" for example */
+export function localModelName(mode: Pick<DictationMode, 'voice_model'>): string | null {
+  const own = localModel(mode);
+  return own && `${LOCAL_ENGINES[own.provider]} ${getModelDisplayName(own.model)}`;
+}
+
 const VOICE_COMPANIES: Record<string, string> = { deepgram: 'Deepgram', elevenLabs: 'ElevenLabs', openai: 'OpenAI', groq: 'Groq' };
 /** The company that gets the sound, or null if it stays on this Mac */
 export const voiceCompany = (mode: Pick<DictationMode, 'voice_model'>): string | null => {
   const provider = mode.voice_model?.split('/')[0];
-  return provider ? VOICE_COMPANIES[provider] ?? provider : null;
+  return provider && !localModel(mode) ? VOICE_COMPANIES[provider] ?? provider : null;
 };
 
 export const hasTone = (preset: Preset) => preset === 'message' || preset === 'mail' || preset === 'note';
 export const presetName = (preset: Preset) => PRESETS.find(({ id }) => id === preset)?.name ?? preset;
 /** Instead of a model of Claude Code: the one that writes the summaries */
 export const SUMMARY_MODEL = 'summary';
-/** Whether a language model writes the text. It is Claude, or the one for summaries. */
+/** Whether a language model writes the text */
 export const usesModel = (mode: Pick<DictationMode, 'preset' | 'speakers'>) => mode.preset !== 'voice_to_text' && !mode.speakers;
 
-const NO_CONTEXT = { application: false, copied_text: false, selected_text: false };
+const NO_CONTEXT = { application: false, window: false, copied_text: false, selected_text: false };
 const ALL_CONTEXT = { application: true, copied_text: true, selected_text: true };
 
 /** Another preset. The name follows it until the user has chosen an own one. */
@@ -171,7 +261,8 @@ export function withPreset(mode: DictationMode, preset: Preset): DictationMode {
     ...mode,
     preset,
     name: hasPresetName ? presetName(preset) : mode.name,
-    context: preset === 'super' ? ALL_CONTEXT : preset === 'custom' ? mode.context : NO_CONTEXT,
+    // The window has more to tell than most people expect, so it is a choice of its own
+    context: preset === 'super' ? { ...ALL_CONTEXT, window: mode.context.window } : preset === 'custom' ? mode.context : NO_CONTEXT,
     instructions: preset === 'custom' && !mode.instructions
       ? 'Correct spelling, punctuation and grammar. Keep my words and my tone.'
       : mode.instructions,
@@ -258,13 +349,23 @@ function readRows(source: string, separator: string): string[][] {
   return rows;
 }
 
-/** A file with a word, or a word and its replacement, on each line. A replacement with a comma may stand without quotes. */
+/**
+ * A file with a word, or a word and its replacement, on each line. A replacement with a comma may stand without quotes.
+ * If the first line names both columns, they can stand anywhere between others, as in the tables of other programs.
+ */
 export function readVocabularyCsv(text: string): VocabularyEntry[] {
   const source = text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
   // The first line tells the separator, but not inside of quotes
   const firstLine = source.split('\n', 1)[0].replace(/"[^"]*"/g, '');
   const separator = firstLine.includes(';') && !firstLine.includes(',') ? ';' : ',';
-  return readRows(source, separator).flatMap((fields, index) => {
+  const rows = readRows(source, separator);
+  const names = rows[0].map((name) => name.trim());
+  const [from, to] = [/^(word|from)$/i, /^(replacement|to)$/i].map((column) => names.findIndex((name) => column.test(name)));
+  const isUsual = from === 0 && to === 1 && !names.slice(2).some(Boolean);
+  if (from >= 0 && to >= 0 && !isUsual) {
+    return rows.slice(1).flatMap((fields) => (fields[from]?.trim() ? [{ word: fields[from].trim(), replacement: fields[to]?.trim() || null }] : []));
+  }
+  return rows.flatMap((fields, index) => {
     // Tables fill short rows with empty fields
     while (fields.length > 1 && !fields[fields.length - 1].trim()) fields.pop();
     const [word, ...rest] = fields;

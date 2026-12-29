@@ -1,5 +1,6 @@
-//! Turns the sound of a dictation into text with the model that also transcribes meetings.
+//! Turns the sound of a dictation into text with the model that also transcribes meetings, or with the one of its mode.
 
+use super::ahead::Ahead;
 use super::capture::SAMPLE_RATE;
 use super::history;
 use super::modes::{Mode, BRITISH, TRADITIONAL};
@@ -7,22 +8,31 @@ use super::progress::Progress;
 use super::segments::{self, Segment, Spoken};
 use super::{cloud, text};
 use crate::audio::common::split_segment_at_silence;
-use crate::audio::transcription::engine::{
-    get_or_init_transcription_engine, validate_transcription_model_ready, TranscriptionEngine,
-};
+use crate::audio::transcription::engine::{get_engine_for_dictation, missing_model, LocalModel, Missing, TranscriptionEngine};
 use crate::audio::vad::{get_speech_chunks, SpeechSegment};
-use std::sync::Mutex;
+use std::future::Future;
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Runtime};
 
 /// The models lose words in longer pieces
-const LONGEST_PIECE: usize = 25 * SAMPLE_RATE as usize;
-/// Kept around the speech
-const MARGIN_MS: f64 = 200.0;
+pub const LONGEST_PIECE: usize = 25 * SAMPLE_RATE as usize;
+/// Pieces can be so much longer anyway, see `split_segment_at_silence`
+const MOMENT: usize = 3 * SAMPLE_RATE as usize;
+/// Seconds that are kept around the speech
+const MARGIN: f64 = 0.2;
+/// Before the first sound. The VAD misses the first word of somebody who speaks at once.
+pub const LEAD: [f32; SAMPLE_RATE as usize * 3 / 10] = [0.0; SAMPLE_RATE as usize * 3 / 10];
+pub const LEAD_SECONDS: f64 = LEAD.len() as f64 / SAMPLE_RATE as f64;
+/// Shorter pauses help the models
+pub const LONG_PAUSE_MS: u32 = 2000;
+/// The loudness of silence, when the speech is as loud as `louder` makes it. The same as in `split_segment_at_silence`
+pub const SILENCE: f32 = 0.02;
 
 static LAST_USE: Mutex<Option<Instant>> = Mutex::new(None);
 
-fn note_use() {
+pub fn note_use() {
     *LAST_USE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
 }
 
@@ -32,14 +42,134 @@ pub fn is_unused_for(time: Duration) -> bool {
     last.take_if(|last| last.elapsed() >= time).is_some()
 }
 
-/// Load the model while the user still speaks.
-pub async fn prepare<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    // Before the setup is finished there are no settings to ask for a model
-    if app.try_state::<crate::state::AppState>().is_none() {
-        return Err("Finish the setup of Meetily first.".to_string());
+/// A text and where it was said, in seconds from the start of the sound
+pub type Heard = (String, Vec<(f64, f64)>);
+
+/// What a text depends on besides the sound
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Told {
+    model: String,
+    language: Option<String>,
+    /// Spellings that may occur, see `cloud::whisper_prompt`
+    before: Option<String>,
+}
+
+#[cfg(test)]
+impl Told {
+    pub fn new(model: &str, language: Option<&str>, before: Option<&str>) -> Self {
+        Self { model: model.into(), language: language.map(str::to_string), before: before.map(str::to_string) }
     }
-    note_use();
-    validate_transcription_model_ready(app).await
+}
+
+/// What a dictation wants from the models on this Mac
+struct Wanted {
+    /// `None`: the model of the transcription settings
+    own: Option<LocalModel>,
+    language: Option<String>,
+    before: Option<String>,
+}
+
+impl Wanted {
+    fn new(own: Option<LocalModel>, mode: &Mode, words: &[String]) -> Self {
+        let language = mode.language.clone().or_else(crate::get_language_preference_internal);
+        Self { own, before: cloud::whisper_prompt(words, language.as_deref()), language }
+    }
+
+    /// Of a mode whose sound stays here, or for what is written here besides the text of a company
+    fn of_mode(mode: &Mode, words: &[String]) -> Self {
+        Self::new(mode.voice_model.as_deref().and_then(LocalModel::from_id), mode, words)
+    }
+
+    async fn voice<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Voice, String> {
+        // Before the setup is finished there are no settings to ask for a model
+        if app.try_state::<crate::state::AppState>().is_none() {
+            return Err("Finish the setup of Meetily first.".to_string());
+        }
+        note_use();
+        let language = self.language.as_deref().map(of_tinyasr);
+        let ((engine, loaded), note) = match &self.own {
+            None => (get_engine_for_dictation(app, None, language).await?, None),
+            Some(own) => match get_engine_for_dictation(app, Some(own), language).await {
+                Ok((engine, loaded)) if loaded == own.name => ((engine, loaded), None),
+                Ok(engine) => (engine, Some("A meeting or an import needs its own model now, so that one has written the text.".to_string())),
+                Err(e) => {
+                    log::warn!("The voice model of a mode is not there: {}", e);
+                    let reason = e.trim_end_matches('.').to_string();
+                    let engine = get_engine_for_dictation(app, None, language).await.inspect_err(|e| log::error!("Nor is the one of the settings: {}", e));
+                    (engine.map_err(|_| e)?, Some(format!("{reason}. The model of the settings has written the text.")))
+                }
+            },
+        };
+        let name = match &engine {
+            TranscriptionEngine::Whisper(_) => "Whisper",
+            TranscriptionEngine::Parakeet(_) => "Parakeet",
+            TranscriptionEngine::Provider(provider) => provider.provider_name(),
+        };
+        let model = format!("{name} {loaded}").trim().to_string();
+        // Parakeet is not told a language
+        let language = self.language.clone().filter(|_| !matches!(engine, TranscriptionEngine::Parakeet(_)));
+        Ok(Voice { engine, loaded, told: Told { model, language, before: self.before.clone() }, note })
+    }
+}
+
+/// A model on this Mac that is ready to listen
+struct Voice {
+    engine: TranscriptionEngine,
+    /// The model that the engine had then
+    loaded: String,
+    told: Told,
+    /// Why it is not the wanted model
+    note: Option<String>,
+}
+
+impl Voice {
+    async fn hear(&self, samples: Vec<f32>) -> Result<String, String> {
+        let language = self.told.language.as_deref();
+        match &self.engine {
+            TranscriptionEngine::Whisper(engine) => {
+                let text = engine.transcribe_audio_after(samples, language.map(|language| spoken(language).to_string()), self.told.before.as_deref()).await;
+                text.map(|text| text::without_inventions(&text)).map_err(|e| e.to_string())
+            }
+            TranscriptionEngine::Parakeet(engine) => engine.transcribe_audio(samples).await.map_err(|e| e.to_string()),
+            TranscriptionEngine::Provider(provider) => {
+                provider.transcribe(samples, language.map(|language| of_tinyasr(language).to_string())).await.map(|heard| heard.text).map_err(|e| e.to_string())
+            }
+        }
+    }
+
+    /// One after another. A recording that begins, or the next dictation in another mode, can load its own model into
+    /// the engine meanwhile. That one may not know the language, so the model is looked for again with `again`.
+    async fn hear_all<F>(&mut self, again: impl Fn() -> F, pieces: Vec<Piece>, progress: Option<&Progress>) -> Result<Vec<Heard>, String>
+    where
+        F: Future<Output = Result<Self, String>>,
+    {
+        const TRIES: usize = 3;
+        let mut texts = Vec::new();
+        for piece in pieces {
+            piece.begin(progress);
+            let mut tries = 1;
+            let text = loop {
+                if self.engine.get_current_model().await.as_ref() != Some(&self.loaded) {
+                    *self = again().await?;
+                }
+                match self.hear(piece.samples.clone()).await {
+                    Ok(text) => break text,
+                    Err(e) if tries == TRIES => return Err(e),
+                    Err(e) => log::warn!("A piece of a dictation is written once more: {}", e),
+                }
+                tries += 1;
+            };
+            texts.push((text, piece.speech));
+        }
+        // A long file takes a while
+        note_use();
+        Ok(texts)
+    }
+}
+
+/// Load the model while the user still speaks. Returns why it is not the one of the mode, if it is another one.
+pub async fn prepare<R: Runtime>(app: &AppHandle<R>, mode: &Mode) -> Result<Option<String>, String> {
+    Wanted::of_mode(mode, &[]).voice(app).await.map(|voice| voice.note)
 }
 
 /// What a voice model has written
@@ -51,18 +181,43 @@ pub struct Written {
     /// Why it was not the wanted model
     pub note: Option<String>,
     pub segments: Vec<Segment>,
+    /// What the model has needed while the user still spoke
+    pub before_stop: Duration,
+}
+
+/// The company that gets the sound of a mode
+fn company(mode: &Mode) -> Option<cloud::Model> {
+    mode.voice_model.as_deref().and_then(cloud::Model::find)
+}
+
+/// Whether the sound of a mode stays on this Mac
+pub fn is_local(mode: &Mode) -> bool {
+    company(mode).is_none()
+}
+
+/// Whether nothing can write a dictation in this mode: there is no model on this Mac, and no key for a company either.
+pub async fn missing<R: Runtime>(app: &AppHandle<R>, mode: &Mode) -> Option<Missing> {
+    if let Some(model) = company(mode) {
+        let state = app.try_state::<crate::state::AppState>()?;
+        if cloud::has_key(state.db_manager.pool(), model).await {
+            return None;
+        }
+    }
+    missing_model(app).await
 }
 
 /// With the voice model of the mode. If its company does not answer, a model on this computer writes it.
+/// `ahead`: what was written while the user spoke. It is used only if the rest is written in the same way.
 pub async fn write_down<R: Runtime>(
     app: &AppHandle<R>,
     samples: Vec<f32>,
     mode: &Mode,
     words: &[String],
     progress: Option<&Progress>,
+    ahead: Option<Ahead>,
 ) -> Result<Written, String> {
-    let Some(model) = mode.voice_model.as_deref().and_then(cloud::Model::find) else {
-        return transcribe(app, samples, mode.language.clone(), words, progress).await;
+    let Some(model) = company(mode) else {
+        return transcribe(app, samples, Wanted::of_mode(mode, words), progress, ahead).await;
     };
     estimate(app, progress, &format!("{} {}", model.company, model.name)).await;
     let failure = match in_cloud(app, model, samples.clone(), mode, words, progress).await {
@@ -73,7 +228,7 @@ pub async fn write_down<R: Runtime>(
     if let Some(progress) = progress {
         progress.start_over();
     }
-    match transcribe(app, samples, mode.language.clone(), words, progress).await {
+    match transcribe(app, samples, Wanted::new(None, mode, words), progress, None).await {
         Ok(written) => Ok(Written { note: Some(format!("{failure} A model on this Mac has written it.")), ..written }),
         Err(e) => {
             log::error!("There is no model on this computer either: {}", e);
@@ -116,12 +271,7 @@ async fn in_cloud<R: Runtime>(
         progress.end_piece();
     }
     let (text, segments) = join(texts, language.as_deref());
-    Ok(Written { text, model: format!("{} {}", model.company, model.name), note: None, segments })
-}
-
-async fn pieces_of(samples: Vec<f32>, longest: usize) -> Result<Vec<Piece>, String> {
-    let pieces = tokio::task::spawn_blocking(move || pieces(&louder(samples), longest));
-    pieces.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    Ok(Written { text, model: format!("{} {}", model.company, model.name), segments, ..Default::default() })
 }
 
 /// The language that a voice model knows
@@ -133,8 +283,13 @@ pub fn spoken(language: &str) -> &str {
     }
 }
 
+/// TinyASR has Traditional characters of its own
+fn of_tinyasr(language: &str) -> &str {
+    if language == BRITISH { spoken(language) } else { language }
+}
+
 /// The whole text, and when its sentences were said
-fn join(texts: Vec<(String, Vec<(f64, f64)>)>, language: Option<&str>) -> (String, Vec<Segment>) {
+fn join(texts: Vec<Heard>, language: Option<&str>) -> (String, Vec<Segment>) {
     let language = language.map(spoken);
     let texts: Vec<_> = texts.into_iter().map(|(text, speech)| (text::without_fillers(&text::printable(&text), language), speech)).filter(|(text, _)| !text.is_empty()).collect();
     let segments = texts.iter().flat_map(|(text, speech)| segments::by_sentence(&Spoken { text, speech: speech.clone() })).collect();
@@ -142,124 +297,229 @@ fn join(texts: Vec<(String, Vec<(f64, f64)>)>, language: Option<&str>) -> (Strin
 }
 
 /// Only the text, for the live view
-pub async fn preview<R: Runtime>(app: &AppHandle<R>, samples: Vec<f32>, language: Option<String>) -> Result<String, String> {
-    transcribe(app, samples, language, &[], None).await.map(|written| written.text)
+pub async fn preview<R: Runtime>(app: &AppHandle<R>, samples: Vec<f32>, mode: &Mode) -> Result<String, String> {
+    transcribe(app, samples, Wanted::of_mode(mode, &[]), None, None).await.map(|written| written.text)
+}
+
+/// Writes a finished part of a running dictation. Returns false if this ends here: the model has failed, or it is another
+/// one now. Then everything is written after the stop, as if this had not been.
+pub async fn write_part<R: Runtime>(app: &AppHandle<R>, pieces: Vec<Piece>, mode: &Mode, words: &[String], ahead: &mut Ahead) -> bool {
+    let begun = Instant::now();
+    let wanted = Wanted::of_mode(mode, words);
+    let heard = async {
+        let mut voice = wanted.voice(app).await?;
+        let texts = voice.hear_all(|| wanted.voice(app), pieces, None).await?;
+        Ok::<_, String>((texts, voice.told))
+    };
+    match heard.await {
+        Ok((texts, told)) => ahead.add(texts, told, begun.elapsed()),
+        Err(e) => {
+            log::warn!("Nothing more is written while the user speaks: {}", e);
+            false
+        }
+    }
 }
 
 /// The text is empty if nothing was said.
 async fn transcribe<R: Runtime>(
     app: &AppHandle<R>,
     samples: Vec<f32>,
-    language: Option<String>,
-    words: &[String],
+    wanted: Wanted,
     progress: Option<&Progress>,
+    ahead: Option<Ahead>,
 ) -> Result<Written, String> {
-    let pieces = pieces_of(samples, LONGEST_PIECE).await?;
-    if pieces.is_empty() {
+    let samples = Arc::new(samples);
+    let (mut ahead, mut pieces) = pieces_after(ahead.filter(Ahead::is_begun), samples.clone()).await?;
+    if pieces.is_empty() && !ahead.as_ref().is_some_and(Ahead::has_texts) {
         return Ok(Default::default());
     }
-    prepare(app).await?;
-    let engine = get_or_init_transcription_engine(app).await?;
-    let language = language.or_else(crate::get_language_preference_internal);
-    let before = cloud::whisper_prompt(words, language.as_deref());
-    let model = match &engine {
-        TranscriptionEngine::Whisper(engine) => format!("Whisper {}", engine.get_current_model().await.unwrap_or_default()),
-        TranscriptionEngine::Parakeet(engine) => format!("Parakeet {}", engine.get_current_model().await.unwrap_or_default()),
-        TranscriptionEngine::Provider(provider) => provider.provider_name().to_string(),
-    };
-    let model = model.trim().to_string();
-    estimate(app, progress, &model).await;
-    let mut texts = Vec::new();
-    for piece in pieces {
-        piece.begin(progress);
-        let Piece { samples: piece, speech } = piece;
-        let text = match &engine {
-            TranscriptionEngine::Whisper(engine) => {
-                let language = language.as_deref().map(spoken).map(str::to_string);
-                let text = engine.transcribe_audio_after(piece, language, before.as_deref()).await.map_err(|e| e.to_string())?;
-                text::without_inventions(&text)
-            }
-            TranscriptionEngine::Parakeet(engine) => engine.transcribe_audio(piece).await.map_err(|e| e.to_string())?,
-            TranscriptionEngine::Provider(provider) => {
-                // TinyASR has Traditional characters of its own
-                let language = language.clone().map(|language| if language == BRITISH { spoken(&language).to_string() } else { language });
-                provider.transcribe(piece, language).await.map_err(|e| e.to_string())?.text
-            }
-        };
-        texts.push((text, speech));
+    let mut voice = wanted.voice(app).await?;
+    if ahead.as_ref().is_some_and(|ahead| !ahead.fits(&voice.told)) {
+        log::info!("The start of a dictation is written again: the model, the language or the vocabulary has changed");
+        (ahead, pieces) = pieces_after(None, samples).await?;
     }
+    estimate(app, progress, &voice.told.model).await;
+    let rest = voice.hear_all(|| wanted.voice(app), pieces, progress).await?;
     if let Some(progress) = progress {
         progress.end_piece();
     }
-    // A long file takes a while
-    note_use();
-    // Parakeet is not told a language
-    let language = language.filter(|_| !matches!(engine, TranscriptionEngine::Parakeet(_)));
+    let before_stop = ahead.as_ref().map(Ahead::work).unwrap_or_default();
+    let texts = ahead.map(Ahead::into_texts).unwrap_or_default().into_iter().chain(rest).collect();
+    let Voice { told: Told { model, language, .. }, note, .. } = voice;
     let (text, segments) = join(texts, language.as_deref());
-    Ok(Written { text, model, note: None, segments })
+    Ok(Written { text, model, note, segments, before_stop })
+}
+
+/// What is left to write: everything, or only the end
+async fn pieces_after(ahead: Option<Ahead>, samples: Arc<Vec<f32>>) -> Result<(Option<Ahead>, Vec<Piece>), String> {
+    let pieces = tokio::task::spawn_blocking(move || {
+        if let Some(mut ahead) = ahead {
+            match ahead.rest(&samples) {
+                Ok(rest) => return Ok((Some(ahead), rest)),
+                Err(e) => log::warn!("The start of a dictation is written again: {}", e),
+            }
+        }
+        pieces(&louder(samples.to_vec()), LONGEST_PIECE).map(|pieces| (None, pieces))
+    });
+    pieces.await.map_err(|e| e.to_string())?.map_err(|e: anyhow::Error| e.to_string())
+}
+
+/// The loudest moment of each 20 ms
+pub fn peaks(samples: &[f32], rate: u32) -> Vec<f32> {
+    samples.chunks(rate as usize / 50).map(|part| part.iter().fold(0.0, |peak: f32, s| peak.max(s.abs()))).collect()
 }
 
 /// Quiet speech is as loud as in a meeting, whose sound is evened out too. Otherwise nothing is recognized in it.
-pub fn louder(mut samples: Vec<f32>) -> Vec<f32> {
+pub fn gain(mut peaks: Vec<f32>) -> f32 {
     const WANTED: f32 = 0.5;
     const MOST: f32 = 30.0;
     /// Below this it is only the noise of the microphone
     const NOISE: f32 = 0.003;
-    // The loudest moments without single clicks: the peaks of 20 ms each, and of them the 95th percentile
-    let mut peaks: Vec<f32> =
-        samples.chunks(SAMPLE_RATE as usize / 50).map(|part| part.iter().fold(0.0, |peak: f32, s| peak.max(s.abs()))).collect();
+    // The loudest moments without single clicks: the 95th percentile
     peaks.sort_by(f32::total_cmp);
-    let Some(&loud) = peaks.get((peaks.len() * 95 / 100).min(peaks.len().saturating_sub(1))) else { return samples };
-    if loud > NOISE && loud < WANTED {
-        let gain = (WANTED / loud).min(MOST);
+    let loud = peaks.get((peaks.len() * 95 / 100).min(peaks.len().saturating_sub(1))).copied().unwrap_or_default();
+    if loud > NOISE && loud < WANTED { (WANTED / loud).min(MOST) } else { 1.0 }
+}
+
+pub fn amplify(mut samples: Vec<f32>, gain: f32) -> Vec<f32> {
+    if gain != 1.0 {
         samples.iter_mut().for_each(|sample| *sample = (*sample * gain).clamp(-1.0, 1.0));
     }
     samples
 }
 
+pub fn louder(samples: Vec<f32>) -> Vec<f32> {
+    let gain = gain(peaks(&samples, SAMPLE_RATE));
+    amplify(samples, gain)
+}
+
 /// A part of the sound that a model takes at once
-struct Piece {
-    samples: Vec<f32>,
-    /// Where something is said, in seconds from the start of the whole sound
-    speech: Vec<(f64, f64)>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub samples: Vec<f32>,
+    /// Where something is said, in seconds from the start of the whole sound. Never empty.
+    pub speech: Vec<(f64, f64)>,
 }
 
 impl Piece {
     fn begin(&self, progress: Option<&Progress>) {
         if let Some(progress) = progress {
-            progress.begin_piece(self.samples.len() as f64 / SAMPLE_RATE as f64);
+            progress.begin_piece(self.speech[0].0, self.samples.len() as f64 / SAMPLE_RATE as f64);
         }
+    }
+
+    /// The same piece in a sound that has so many seconds before
+    pub fn later(self, seconds: f64) -> Self {
+        Self { speech: self.speech.into_iter().map(|(start, end)| (start + seconds, end + seconds)).collect(), ..self }
     }
 }
 
-/// Everything from the first to the last word: pauses in between help the models.
-fn pieces(samples: &[f32], longest: usize) -> anyhow::Result<Vec<Piece>> {
-    /// Who speaks at once would lose the first word: it is only found, and understood, after a moment of silence
-    const LEAD_MS: f64 = 300.0;
-    let lead = (LEAD_MS / 1000.0 * SAMPLE_RATE as f64) as usize;
-    let samples = [vec![0.0; lead].as_slice(), samples].concat();
-    let speech = get_speech_chunks(&samples, 2000)?;
-    let (Some(first), Some(last)) = (speech.first(), speech.last()) else { return Ok(Vec::new()) };
-    let (start_ms, end_ms) = ((first.start_timestamp_ms - MARGIN_MS).max(0.0), last.end_timestamp_ms + MARGIN_MS);
-    let index = |ms: f64| ((ms / 1000.0 * SAMPLE_RATE as f64) as usize).min(samples.len());
-    let whole = SpeechSegment {
-        samples: samples[index(start_ms)..index(end_ms)].to_vec(),
-        start_timestamp_ms: start_ms,
-        end_timestamp_ms: end_ms,
-        confidence: 1.0,
-    };
+async fn pieces_of(samples: Vec<f32>, longest: usize) -> Result<Vec<Piece>, String> {
+    let pieces = tokio::task::spawn_blocking(move || pieces(&louder(samples), longest));
+    pieces.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+fn index(second: f64, length: usize) -> usize {
+    ((second.max(0.0) * SAMPLE_RATE as f64) as usize).min(length)
+}
+
+/// What a model gets of a sound
+pub fn pieces(samples: &[f32], longest: usize) -> anyhow::Result<Vec<Piece>> {
+    let speech = get_speech_chunks(&[&LEAD[..], samples].concat(), LONG_PAUSE_MS)?;
+    let speech = speech.iter().map(|part| (part.start_timestamp_ms / 1000.0 - LEAD_SECONDS, part.end_timestamp_ms / 1000.0 - LEAD_SECONDS)).collect();
+    Ok(cut(samples, &with_short_words(samples, speech, false, false), longest))
+}
+
+/// The VAD often misses a short word like "it" or "yes" that stands alone in a long pause. But it is louder than the rest
+/// of the pause, and must not be left out with it. `before` and `after`: whether somebody speaks there too, so that the
+/// sound begins or ends with a pause.
+pub fn with_short_words(samples: &[f32], speech: Vec<(f64, f64)>, before: bool, after: bool) -> Vec<(f64, f64)> {
+    let end = samples.len() as f64 / SAMPLE_RATE as f64;
+    let mut last = before.then_some(0.0);
+    let mut all = Vec::new();
+    for part in speech {
+        if let Some(last) = last {
+            all.extend(loud_parts(samples, last, part.0));
+        }
+        last = Some(part.1);
+        all.push(part);
+    }
+    if let Some(last) = last.filter(|_| after) {
+        all.extend(loud_parts(samples, last, end));
+    }
+    all
+}
+
+/// What stands out between these seconds
+fn loud_parts(samples: &[f32], from: f64, to: f64) -> Vec<(f64, f64)> {
+    const WINDOW: usize = SAMPLE_RATE as usize / 10;
+    const STEP: usize = WINDOW / 2;
+    let (first, end) = (index(from, samples.len()), index(to, samples.len()));
+    let pause = samples.get(first..end).unwrap_or_default();
+    let loudness: Vec<f32> = pause.windows(WINDOW).step_by(STEP).map(|part| (part.iter().map(|s| s * s).sum::<f32>() / WINDOW as f32).sqrt()).collect();
+    let mut sorted = loudness.clone();
+    sorted.sort_by(f32::total_cmp);
+    // No room is silent. Most of a pause is only its noise.
+    let Some(noise) = sorted.get(sorted.len() / 4) else { return Vec::new() };
+    let limit = (3.0 * noise).max(SILENCE);
+    let second = |window: usize| (first + window * STEP) as f64 / SAMPLE_RATE as f64;
+    let mut parts: Vec<(f64, f64)> = Vec::new();
+    for window in (0..loudness.len()).filter(|window| loudness[*window] > limit) {
+        let part = (second(window), second(window + 2));
+        match parts.last_mut() {
+            Some(last) if last.1 >= part.0 => last.1 = part.1,
+            _ => parts.push(part),
+        }
+    }
+    parts
+}
+
+/// Everything from the first to the last word. Of a long pause only the edges stay: models write into silence what nobody
+/// has said, and it takes their time. But the first word needs a moment of silence before it. `speech` in seconds, with a
+/// long pause after each part.
+pub fn cut(samples: &[f32], speech: &[(f64, f64)], longest: usize) -> Vec<Piece> {
+    let seconds = |samples: usize| samples as f64 / SAMPLE_RATE as f64;
+    let mut kept: Vec<Range<usize>> = Vec::new();
+    let speech: Vec<(f64, f64)> = speech.iter().map(|(start, end)| (start.max(0.0), end.min(seconds(samples.len())))).filter(|(start, end)| end > start).collect();
+    let silence = speech.first().map_or(0, |(start, _)| index(MARGIN - start, usize::MAX));
+    // Where something is said, and how much was left out before it
+    let mut said: Vec<(f64, f64, f64)> = Vec::new();
+    let mut left_out = 0;
+    for (start, end) in speech {
+        let part = index(start - MARGIN, samples.len())..index(end + MARGIN, samples.len());
+        match kept.last_mut() {
+            Some(last) if last.end >= part.start => last.end = part.end,
+            last => {
+                left_out += part.start - last.map_or(0, |last| last.end);
+                kept.push(part);
+            }
+        }
+        said.push((start, end, (left_out as f64 - silence as f64) / SAMPLE_RATE as f64));
+    }
+    let samples: Vec<f32> = std::iter::repeat_n(0.0, silence).chain(kept.into_iter().flat_map(|part| &samples[part]).copied()).collect();
+    let end_timestamp_ms = seconds(samples.len()) * 1000.0;
+    let whole = SpeechSegment { samples, start_timestamp_ms: 0.0, end_timestamp_ms, confidence: 1.0 };
     let inside = |from: f64, to: f64| {
-        let place = |ms: f64| (ms - LEAD_MS).max(0.0) / 1000.0;
-        let parts = speech.iter().map(|part| (place(part.start_timestamp_ms.max(from)), place(part.end_timestamp_ms.min(to))));
-        parts.filter(|(start, end)| end > start).collect()
+        let parts = said.iter().map(|(start, end, left_out)| (start.max(from + left_out), end.min(to + left_out)));
+        parts.filter(|(start, end)| end > start).collect::<Vec<_>>()
     };
-    let pieces = split_segment_at_silence(&whole, longest).into_iter();
-    Ok(pieces.map(|piece| Piece { speech: inside(piece.start_timestamp_ms, piece.end_timestamp_ms), samples: piece.samples }).collect())
+    let mut pieces = split_segment_at_silence(&whole, longest);
+    // A moment at the end is often only silence, and otherwise it is understood better with what is before it
+    if let [.., before, last] = &mut pieces[..] {
+        if last.samples.len() < MOMENT && before.samples.len() + last.samples.len() <= longest + MOMENT {
+            before.samples.append(&mut last.samples);
+            before.end_timestamp_ms = last.end_timestamp_ms;
+            pieces.pop();
+        }
+    }
+    let pieces = pieces.into_iter().map(|piece| Piece { speech: inside(piece.start_timestamp_ms / 1000.0, piece.end_timestamp_ms / 1000.0), samples: piece.samples });
+    pieces.filter(|piece| !piece.speech.is_empty()).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::transcription::{TranscriptResult, TranscriptionError, TranscriptionProvider};
 
     #[test]
     fn only_quiet_speech_gets_louder() {
@@ -279,6 +539,133 @@ mod tests {
     fn a_spelling_is_no_language_of_a_voice_model() {
         let languages = ["en-GB", "zh-Hant", "ru", "auto-translate", "ru,en"].map(spoken);
         assert_eq!(languages, ["en", "zh", "ru", "auto-translate", "ru,en"]);
+    }
+
+    /// Two modes share an engine: the name of the model that it has now. Each text tells who has written it.
+    struct Shared(Arc<Mutex<Option<&'static str>>>);
+
+    #[async_trait::async_trait]
+    impl TranscriptionProvider for Shared {
+        async fn transcribe(&self, audio: Vec<f32>, _: Option<String>) -> Result<TranscriptResult, TranscriptionError> {
+            let mut loaded = self.0.lock().unwrap();
+            let text = loaded.ok_or(TranscriptionError::ModelNotLoaded)?.to_string();
+            // What the next dictation does after this piece
+            match audio[0] as usize {
+                1 => *loaded = Some("other"),
+                2 => *loaded = None,
+                _ => {}
+            }
+            Ok(TranscriptResult { text, confidence: None, is_partial: false })
+        }
+
+        async fn is_model_loaded(&self) -> bool {
+            self.0.lock().unwrap().is_some()
+        }
+
+        async fn get_current_model(&self) -> Option<String> {
+            self.0.lock().unwrap().map(str::to_string)
+        }
+
+        fn provider_name(&self) -> &'static str {
+            "Shared"
+        }
+    }
+
+    #[tokio::test]
+    async fn the_next_dictation_does_not_change_the_model_of_the_last_one() {
+        let engine = Arc::new(Mutex::new(None));
+        let loads = std::cell::Cell::new(0);
+        let load = || {
+            loads.set(loads.get() + 1);
+            *engine.lock().unwrap() = Some("own");
+            let voice = Voice { engine: TranscriptionEngine::Provider(Arc::new(Shared(engine.clone()))), loaded: "own".into(), told: Told::default(), note: None };
+            std::future::ready(Ok(voice))
+        };
+        let mut voice = load().await.unwrap();
+        let pieces = [0.0, 1.0, 0.0, 2.0, 0.0].map(|event| Piece { samples: vec![event], speech: vec![(0.0, 1.0)] }).to_vec();
+        let texts = voice.hear_all(load, pieces, None).await.unwrap();
+        assert!(texts.len() == 5 && texts.iter().all(|(text, _)| text == "own"), "{texts:?}");
+        assert_eq!(loads.get(), 3);
+    }
+
+    #[test]
+    fn a_word_that_is_alone_in_a_pause_stays() {
+        let rate = SAMPLE_RATE as usize;
+        let mut seed = 1u32;
+        let mut noise = |volume: f32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 16) as f32 / 32_768.0 - 1.0) * volume
+        };
+        for volume in [0.0, 0.001, 0.08] {
+            let mut sound: Vec<f32> = (0..30 * rate).map(|_| noise(volume)).collect();
+            assert_eq!(with_short_words(&sound, vec![(2.0, 5.0), (25.0, 28.0)], true, true), [(2.0, 5.0), (25.0, 28.0)], "{volume}");
+            // Of 0.2 seconds
+            for start in [1.0, 10.0, 29.0] {
+                let at = (start * rate as f64) as usize;
+                sound[at..at + rate / 5].iter_mut().enumerate().for_each(|(at, sample)| *sample += (at as f32 * 0.1).sin() * 0.4);
+            }
+            let found = |before, after| {
+                let all = with_short_words(&sound, vec![(2.0, 5.0), (25.0, 28.0)], before, after);
+                let (short, long): (Vec<_>, Vec<_>) = all.into_iter().partition(|(start, end)| end - start < 1.0);
+                assert_eq!(long, [(2.0, 5.0), (25.0, 28.0)]);
+                assert!(short.iter().all(|(start, end)| (start - start.round()).abs() < 0.11 && end - start >= 0.2), "{short:?}");
+                short.iter().map(|(start, _)| start.round() as usize).collect::<Vec<_>>()
+            };
+            assert_eq!(found(true, true), [1, 10, 29], "{volume}");
+            // What is before the first word of a dictation or after its last one is never sent
+            assert_eq!(found(false, false), [10], "{volume}");
+        }
+        assert!(with_short_words(&vec![0.5; rate], Vec::new(), false, true).is_empty());
+    }
+
+    #[test]
+    fn a_long_pause_is_left_out_and_the_times_stay() {
+        let rate = SAMPLE_RATE as usize;
+        // The last two parts are so near that nothing is left out between them
+        let sound: Vec<f32> = (0..80 * rate).map(|at| at as f32).collect();
+        let pieces = cut(&sound, &[(1.0, 4.0), (64.0, 66.0), (66.3, 70.0)], LONGEST_PIECE);
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].speech, [(1.0, 4.0), (64.0, 66.0), (66.3, 70.0)]);
+        let kept = &pieces[0].samples;
+        assert_eq!(kept.len(), (3.4 * rate as f64) as usize + (6.4 * rate as f64) as usize);
+        assert_eq!((kept[0], kept[kept.len() - 1]), (0.8 * rate as f32, 70.2 * rate as f32 - 1.0));
+        // Straight from one edge to the other
+        let border = (3.4 * rate as f64) as usize;
+        assert_eq!((kept[border - 1], kept[border]), (4.2 * rate as f32 - 1.0, 63.8 * rate as f32));
+        assert!(cut(&sound, &[], LONGEST_PIECE).is_empty());
+        // What lies outside, or has no end yet
+        let last = cut(&sound, &[(-5.0, -1.0), (-1.0, 2.0), (78.0, f64::INFINITY)], LONGEST_PIECE);
+        assert_eq!(last[0].speech, [(0.0, 2.0), (78.0, 80.0)]);
+    }
+
+    #[test]
+    fn a_piece_never_has_only_silence() {
+        let rate = SAMPLE_RATE as usize;
+        let mut sound = vec![0.3; 50 * rate];
+        // The quietest place for a cut is at the very end
+        sound[(26.0 * rate as f64) as usize..].fill(0.0);
+        let pieces = cut(&sound, &[(1.0, 26.0)], LONGEST_PIECE);
+        assert_eq!((pieces.len(), pieces[0].samples.len(), &pieces[0].speech[..]), (1, (25.4 * rate as f64) as usize, &[(1.0, 26.0)][..]));
+        // A longer end is a piece of its own
+        assert_eq!(cut(&sound, &[(1.0, 32.0)], LONGEST_PIECE).len(), 2);
+        let many: Vec<_> = (0..5).map(|part| (part as f64 * 10.0, part as f64 * 10.0 + 6.0)).collect();
+        let pieces = cut(&sound, &many, LONGEST_PIECE);
+        assert_eq!(pieces.len(), 2);
+        let said: f64 = pieces.iter().flat_map(|piece| &piece.speech).map(|(start, end)| end - start).sum();
+        assert!((said - 30.0).abs() < 0.01, "{said}");
+    }
+
+    #[test]
+    fn the_first_word_has_silence_before_it() {
+        let quiet = SAMPLE_RATE as usize / 5;
+        let sound = vec![0.4; 3 * SAMPLE_RATE as usize];
+        let piece = &cut(&sound, &[(0.0, 1.0)], LONGEST_PIECE)[0];
+        assert!(piece.samples[..quiet].iter().all(|sample| *sample == 0.0) && piece.samples[quiet] == 0.4);
+        // The times are still those of the sound
+        assert_eq!(piece.speech, [(0.0, 1.0)]);
+        // Here the sound itself has enough before the word
+        let piece = &cut(&sound, &[(1.0, 2.0)], LONGEST_PIECE)[0];
+        assert!(piece.samples[0] == 0.4 && piece.speech.len() == 1 && (piece.speech[0].0 - 1.0).abs() < 0.001);
     }
 
     #[test]

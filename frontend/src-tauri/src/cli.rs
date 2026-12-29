@@ -41,6 +41,7 @@ Usage: meetily <command>
   export dictations <folder>   A Markdown file for each day, into a new folder
   export meetings <folder>     A Markdown file for each meeting
   export dictations --json     A line of JSON for each. The same with meetings
+  settings                     Open the settings of the app
   doctor                       Where the data is, and what is switched on
   mcp                          The server for Claude and other agents. It obeys Settings > Claude
 
@@ -81,6 +82,7 @@ pub fn run(args: &[String]) -> Result<()> {
         ["export", "meetings", folder] if !is_json => println!("{}", many(runtime.block_on(write_meetings(&app.data_dir, folder.as_ref()))? as i64, "file")),
         ["doctor"] => print!("{}", runtime.block_on(doctor(&app.data_dir, crate::agents::commands::states(&app.data_dir)))),
         ["mcp"] => crate::claude::serve(&app.data_dir)?,
+        ["settings"] => app.open("meetily://settings".as_ref())?,
         ["record"] => app.open("meetily://record".as_ref())?,
         ["start"] => app.open("meetily://record/start".as_ref())?,
         ["stop"] => app.open("meetily://record/stop".as_ref())?,
@@ -250,6 +252,7 @@ async fn doctor(data_dir: &Path, agents: Vec<(&'static str, String)>) -> String 
         ("Mode", or_error(dictation::modes(data_dir).map(|modes| modes.into_iter().find(|(.., is_active)| *is_active).map_or(String::new(), |(_, name, _)| name)))),
         ("Vocabulary", or_error(dictation::words(data_dir).map(|words| many(words.len() as i64, "word")))),
         ("Links", or_error(dictation::allows_links(data_dir).map(|is_allowed| if is_allowed { "may control dictation" } else { "may not control dictation" }.into()))),
+        ("Script", dictation::script(data_dir)),
         ("Claude", if allowed.is_empty() { "may use nothing".into() } else { format!("may use {}", allowed.join(", ")) }),
     ];
     facts.extend(agents);
@@ -426,6 +429,7 @@ mod tests {
         dictation::tests::add_samples(dir.path()).await;
         dictation::add_word(dir.path(), "my address", Some("Example Street 1".into())).unwrap();
         let report = doctor(dir.path(), vec![("Codex", "is not connected".into())]).await;
+        assert!(report.contains("Script       none\n"), "{report}");
         assert!(report.contains("2 meetings, 3 dictations") && report.contains("1 word\n") && report.contains("may use nothing") && report.contains("Codex        is not connected\n"), "{report}");
         assert!(!report.contains("Example Street") && !report.contains("Monday"), "{report}");
         std::fs::write(dir.path().join("dictation-vocabulary.json"), "{").unwrap();

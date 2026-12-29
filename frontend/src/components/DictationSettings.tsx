@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { MicrophoneSettings } from '@/components/Dictation/MicrophoneSettings';
+import { OtherPrograms } from '@/components/Dictation/OtherPrograms';
 import { PermissionCard } from '@/components/Dictation/PermissionCard';
 import { ShortcutRow } from '@/components/Settings/ShortcutRow';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -11,17 +12,13 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDictation } from '@/contexts/DictationContext';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
 import type { DictationSettings as Settings } from '@/lib/dictation';
+import { DOUBLE_KEYS, MOUSE_BUTTONS, shortcutName, SINGLE_KEYS } from '@/lib/shortcut';
 
-const TWICE = [['MetaRight*2', 'Right Command twice'], ['AltRight*2', 'Right Option twice'], ['ControlRight*2', 'Right Control twice'], ['ShiftRight*2', 'Right Shift twice'], ['Fn*2', 'Fn twice']];
-const LONE_KEYS = [
-  ['off', 'Off'], ['MetaRight', 'Right Command'], ['AltRight', 'Right Option'], ['ControlRight', 'Right Control'], ['Fn', 'Fn'], ...TWICE,
-  ['Mouse3', 'Middle mouse button'], ['Mouse4', 'Mouse button 4'], ['Mouse5', 'Mouse button 5'],
-];
 const OTHER_SOUND_ABOUT: Record<Settings['other_sound'], string> = {
   pause: 'Music and videos stop while you speak, except during a recording. Calls go on.',
   muffle: 'As from behind a door, except during a recording. Needs the permission for system audio, as recordings do. Without it the Mac is only quieter.',
-  mute: 'The Mac is silent while you speak, except during a recording.',
-  lower: 'The Mac is quieter while you speak, except during a recording.',
+  mute: 'The Mac is silent while you speak, except during a recording. A display without a volume stays loud.',
+  lower: 'The Mac is quieter while you speak, except during a recording. A display without a volume stays loud.',
   keep: 'Nothing changes while you speak.',
 };
 /** Seconds */
@@ -31,12 +28,39 @@ const KEEP = [['0', 'Forever'], ['1', '1 day'], ['7', '1 week'], ['14', '2 weeks
 /** Superwhisper dictates with it, unless the user has changed it there */
 const SUPERWHISPER_SHORTCUT = 'alt+Space';
 
+interface LoneKeySelectProps {
+  id: string;
+  value: string | null;
+  keys: string[];
+  onChange: (key: string | null) => void;
+  /** Keys that something else needs are named, but cannot be chosen */
+  ownerOf?: (key: string) => string | null;
+}
+
+/** A list of keys that work alone */
+function LoneKeySelect({ id, value, keys, onChange, ownerOf }: LoneKeySelectProps) {
+  return (
+    <Select value={value ?? 'off'} onValueChange={(key) => onChange(key === 'off' ? null : key)}>
+      <SelectTrigger id={id} className="w-48"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value="off">Off</SelectItem>
+        {keys.map((key) => {
+          const owner = ownerOf?.(key);
+          return <SelectItem key={key} value={key} disabled={Boolean(owner)}>{shortcutName(key)}{owner && ` (already used by ${owner})`}</SelectItem>;
+        })}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function DictationSettings() {
   const { overview, error, reload, changeSettings } = useDictation();
   const dictationOwner = useShortcutOwner('dictation');
   const nextModeOwner = useShortcutOwner('next-mode');
   const sendOwner = useShortcutOwner('send');
   const cancelOwner = useShortcutOwner('cancel');
+  const extraKeyOwner = useShortcutOwner('push-to-talk');
+  const sendKeyOwner = useShortcutOwner('send-key');
   /** While the slider moves */
   const [volume, setVolume] = useState<number | null>(null);
   /** Waits for a yes, because it deletes dictations */
@@ -65,6 +89,8 @@ export function DictationSettings() {
     chooseSound({ volume });
     setVolume(null);
   };
+  const needsTrust = 'Works after you allow Meetily in Accessibility.';
+  const sharesKey = settings.push_to_talk !== null && settings.send_key === `${settings.push_to_talk}*2`;
   const keepDays = String(settings.keep_days ?? 0);
   const chooseKeepDays = (days: number) => {
     if (days > 0 && days < (settings.keep_days ?? Infinity)) setShorterDays(days);
@@ -81,18 +107,18 @@ export function DictationSettings() {
         />
         <SettingsRow
           htmlFor="push-to-talk" label="Extra key"
-          description={trusted ? 'A single key or a mouse button that does the same.' : 'Works after you allow Meetily in Accessibility.'}
+          description={trusted ? 'A single key that does the same.' : needsTrust}
         >
-          <Select value={settings.push_to_talk ?? 'off'} onValueChange={(key) => changeSettings({
-              push_to_talk: key === 'off' ? null : key,
-              ...(settings.send_key?.replace('*2', '') === key.replace('*2', '') && { send_key: null }),
-            })}>
-            <SelectTrigger id="push-to-talk" className="w-48"><SelectValue /></SelectTrigger>
-            <SelectContent>{LONE_KEYS.map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent>
-          </Select>
+          <LoneKeySelect id="push-to-talk" value={settings.push_to_talk} keys={[...SINGLE_KEYS, ...DOUBLE_KEYS]} ownerOf={extraKeyOwner} onChange={(push_to_talk) => changeSettings({ push_to_talk })} />
+        </SettingsRow>
+        <SettingsRow
+          htmlFor="mouse-button" label="Mouse button"
+          description={trusted ? 'Does the same. Other programs still get the click.' : needsTrust}
+        >
+          <LoneKeySelect id="mouse-button" value={settings.mouse_button} keys={MOUSE_BUTTONS} onChange={(mouse_button) => changeSettings({ mouse_button })} />
         </SettingsRow>
         <ShortcutRow
-          id="change-mode" label="Next mode" description="Before a dictation or while you speak."
+          id="change-mode" label="Next mode" description={`Before a dictation or while you speak.${settings.change_mode?.includes('+') ? ' While the keys are held, arrows and numbers choose too.' : ''}`}
           value={settings.change_mode} defaultValue="alt+shift+KeyK" onChange={(change_mode) => changeSettings({ change_mode })} ownerOf={nextModeOwner} onListening={pauseAllShortcuts}
         />
         <ShortcutRow
@@ -101,16 +127,11 @@ export function DictationSettings() {
         />
         <SettingsRow
           htmlFor="send-key" label="Extra key to insert and send"
-          description={trusted ? 'Two presses of a single key while you speak.' : 'Works after you allow Meetily in Accessibility.'}
+          description={!trusted ? needsTrust : sharesKey
+            ? 'One press ends the dictation a moment later now, because a second one may follow.'
+            : 'Two presses of a single key while you speak.'}
         >
-          <Select value={settings.send_key ?? 'off'} onValueChange={(key) => changeSettings({ send_key: key === 'off' ? null : key })}>
-            <SelectTrigger id="send-key" className="w-48"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="off">Off</SelectItem>
-              {/* The first press would already end the dictation if it is the other extra key */}
-              {TWICE.filter(([id]) => id.replace('*2', '') !== settings.push_to_talk?.replace('*2', '')).map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <LoneKeySelect id="send-key" value={settings.send_key} keys={DOUBLE_KEYS} ownerOf={sendKeyOwner} onChange={(send_key) => changeSettings({ send_key })} />
         </SettingsRow>
         <ShortcutRow
           id="cancel" label="Cancel" description="Ends a dictation without a text. After 30 seconds you are asked first."
@@ -131,7 +152,7 @@ export function DictationSettings() {
       </SettingsGroup>
 
       <SettingsGroup title="Sound">
-        <SettingsRow label="Sound effects" description="At the start and at the end">
+        <SettingsRow label="Sound effects" description="At the start, at the end, and if nothing was heard">
           <Tabs value={settings.effects} onValueChange={(effects) => chooseSound({ effects: effects as Settings['effects'] })}>
             <TabsList aria-label="Sound effects">
               <TabsTrigger value="soft">Soft</TabsTrigger>
@@ -195,6 +216,8 @@ export function DictationSettings() {
           </Select>
         </SettingsRow>
       </SettingsGroup>
+
+      <OtherPrograms />
       <ConfirmationModal
         isOpen={shorterDays !== null} onCancel={() => setShorterDays(null)}
         onConfirm={() => { changeSettings({ keep_days: shorterDays }); setShorterDays(null); }}

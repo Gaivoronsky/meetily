@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 
-export type OnboardingStep = 1 | 2 | 3 | 4;
+export type OnboardingStep = 1 | 2 | 3 | 4 | 5;
 
 export type PermissionStatus = 'checking' | 'not_determined' | 'authorized' | 'denied';
 

@@ -1,20 +1,7 @@
-use crate::summary::templates;
+use crate::summary::templates::{self, Template, TemplateInfo};
 use serde::{Deserialize, Serialize};
 use tauri::Runtime;
 use log::{info, warn};
-
-/// Template metadata for UI display
-#[derive(Debug, Serialize, Deserialize)]
-pub struct TemplateInfo {
-    /// Template identifier (e.g., "daily_standup", "standard_meeting")
-    pub id: String,
-
-    /// Display name for the template
-    pub name: String,
-
-    /// Brief description of the template's purpose
-    pub description: String,
-}
 
 /// Detailed template structure for preview/debugging
 #[derive(Debug, Serialize, Deserialize)]
@@ -38,7 +25,7 @@ pub struct TemplateDetails {
 /// Templates are automatically discovered - no code changes needed to add new templates.
 ///
 /// # Returns
-/// Vector of TemplateInfo with id, name, and description for each template
+/// TemplateInfo with id, name, description and origin for each template
 #[tauri::command]
 pub async fn api_list_templates<R: Runtime>(
     _app: tauri::AppHandle<R>,
@@ -47,18 +34,31 @@ pub async fn api_list_templates<R: Runtime>(
 
     let templates = templates::list_templates();
 
-    let template_infos: Vec<TemplateInfo> = templates
-        .into_iter()
-        .map(|(id, name, description)| TemplateInfo {
-            id,
-            name,
-            description,
-        })
-        .collect();
+    info!("Found {} available templates", templates.len());
 
-    info!("Found {} available templates", template_infos.len());
+    Ok(templates)
+}
 
-    Ok(template_infos)
+/// A whole template, for the editor
+#[tauri::command]
+pub async fn get_summary_template(id: String) -> Result<Template, String> {
+    templates::get_template(&id)
+}
+
+/// Writes a template of the user, see `templates::save_template`. Returns its ID.
+#[tauri::command]
+pub async fn save_summary_template(id: Option<String>, template: Template) -> Result<String, String> {
+    let id = templates::save_template(id.as_deref(), &template)?;
+    crate::recording_window::templates_changed();
+    Ok(id)
+}
+
+/// Deletes a template of the user. If it was a changed built-in one, that comes back.
+#[tauri::command]
+pub async fn delete_summary_template(id: String) -> Result<(), String> {
+    templates::delete_template(&id)?;
+    crate::recording_window::templates_changed();
+    Ok(())
 }
 
 /// Gets detailed information about a specific template

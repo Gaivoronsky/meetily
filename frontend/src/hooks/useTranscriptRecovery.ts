@@ -5,6 +5,7 @@
  * Provides functionality to detect, preview, and recover meetings from IndexedDB.
  */
 
+import { saveRecordingEvent } from '@/lib/calendarEvent';
 import { saveRecordingNotes } from '@/lib/recordingNotes';
 import { useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -198,6 +199,11 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         await saveRecordingNotes(savedMeetingId);
       } catch (error) {
         console.warn('The notes were not added to the recovered meeting:', error);
+      }
+      try {
+        await saveRecordingEvent(savedMeetingId, metadata.startTime);
+      } catch (error) {
+        console.warn('The recovered meeting has no title from the calendar:', error);
       }
 
       // 7. Mark as saved in IndexedDB

@@ -3,9 +3,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SettingsError, SettingsRow } from '@/components/ui/settings-group';
-import { voiceCompany } from '@/lib/dictation';
+import { useTranscriptionModels } from '@/hooks/useTranscriptionModels';
+import { localModelName, voiceCompany } from '@/lib/dictation';
 
 interface VoiceModels {
   models: Array<{ id: string; company: string; name: string }>;
@@ -18,9 +19,11 @@ interface VoiceModelRowsProps {
   onChange: (model: string | null) => void;
 }
 
-/** Which model writes down the sound: the one on this Mac, or one of a company with the user's own key. */
+/** Which model writes down the sound: the one of the settings, another one on this Mac, or one of a company with the user's own key. */
 export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
   const [known, setKnown] = useState<VoiceModels | null>(null);
+  const { availableModels, fetchModels } = useTranscriptionModels(undefined);
+  const [isLocalKnown, setIsLocalKnown] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [key, setKey] = useState('');
   const [isChanging, setIsChanging] = useState(false);
@@ -37,6 +40,7 @@ export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void fetchModels().then(() => setIsLocalKnown(true)); }, [fetchModels]);
   useEffect(() => {
     const next = focusNext.current === 'field' ? field.current : focusNext.current === 'change' ? change.current : null;
     if (!next) return;
@@ -46,6 +50,9 @@ export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
 
   // Also while the models are not known: the sound goes there anyway
   const company = voiceCompany({ voice_model: value });
+  const ownName = localModelName({ voice_model: value });
+  const own = availableModels.map(({ provider, name }) => `${provider === 'whisper' ? 'localWhisper' : provider}/${name}`);
+  const isGone = ownName !== null && isLocalKnown && !own.includes(value!);
   const provider = value?.split('/')[0] ?? '';
   const hasKey = known === null || known.with_key.includes(provider);
   const store = async (next: string) => {
@@ -69,14 +76,26 @@ export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
     <>
       <SettingsRow
         label="Voice model" htmlFor="mode-voice"
-        description={company ? `The sound is sent to ${company}. If it does not answer, this Mac writes the text.` : 'The one of Settings > Transcription. The sound stays on this Mac.'}
+        description={company ? `The sound is sent to ${company}. If it does not answer, this Mac writes the text.`
+          : isGone ? 'It is not downloaded, so the model of Settings > Transcription writes the text.'
+            : `${ownName ? 'Only for this mode.' : 'The one of Settings > Transcription.'} The sound stays on this Mac.`}
       >
         <Select value={value ?? 'local'} onValueChange={(id) => { setIsChanging(false); setKey(''); focusNext.current = 'field'; onChange(id === 'local' ? null : id); }}>
           <SelectTrigger id="mode-voice" className="w-56"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="local">On this Mac</SelectItem>
-            {value && !known?.models.some(({ id }) => id === value) && <SelectItem value={value}>{company} {value.split('/')[1]}</SelectItem>}
-            {known?.models.map((model) => <SelectItem key={model.id} value={model.id}>{model.company} {model.name}</SelectItem>)}
+            <SelectItem value="local">As in the settings</SelectItem>
+            {(own.length > 0 || ownName) && (
+              <SelectGroup>
+                <SelectLabel>On this Mac</SelectLabel>
+                {ownName && !own.includes(value!) && <SelectItem value={value!}>{ownName}</SelectItem>}
+                {own.map((id) => <SelectItem key={id} value={id}>{localModelName({ voice_model: id })}</SelectItem>)}
+              </SelectGroup>
+            )}
+            <SelectGroup>
+              <SelectLabel>With your own key</SelectLabel>
+              {company && !known?.models.some(({ id }) => id === value) && <SelectItem value={value!}>{company} {value!.split('/')[1]}</SelectItem>}
+              {known?.models.map((model) => <SelectItem key={model.id} value={model.id}>{model.company} {model.name}</SelectItem>)}
+            </SelectGroup>
           </SelectContent>
         </Select>
       </SettingsRow>

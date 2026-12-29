@@ -143,6 +143,7 @@ pub fn trigger_audio_permission() -> Result<bool> {
 /// input device and treats the first callback as "granted" (no sample-content
 /// inspection, no per-selected-device check).
 pub async fn verify_microphone_access() -> anyhow::Result<()> {
+    use crate::audio::permissions::{microphone_access, MicrophoneAccess, MICROPHONE_REFUSED};
     use log::{info, warn};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -154,6 +155,10 @@ pub async fn verify_microphone_access() -> anyhow::Result<()> {
             info!("[verify_microphone_access] No microphone device found; skipping access check");
             return Ok(());
         };
+        // No need to wait for a stream that will stay silent
+        if microphone_access() == MicrophoneAccess::Refused {
+            return Err(anyhow::anyhow!("Microphone permission not granted. {MICROPHONE_REFUSED}"));
+        }
 
         let config = device
             .default_input_config()

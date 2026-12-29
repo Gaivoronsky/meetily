@@ -1,12 +1,29 @@
-import { claudeModelName } from '@/components/ClaudeCodeStatus';
+import { useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { CLAUDE_CODE_MODELS, claudeModelName } from '@/components/ClaudeCodeStatus';
+import { CLAUDE_FALLBACK_MODELS, GROQ_FALLBACK_MODELS, MODEL_LIST_COMMANDS, OPENAI_FALLBACK_MODELS } from '@/components/ModelSettingsModal';
 import { useConfig } from '@/contexts/ConfigContext';
+import { BuiltInAIAPI, isModelAvailable } from '@/lib/builtin-ai';
 import { SUMMARY_MODEL, type DictationMode } from '@/lib/dictation';
+import { configService } from '@/services/configService';
 
 const PROVIDERS: Record<string, string> = {
   ollama: 'Ollama', 'builtin-ai': 'Built-in AI', openai: 'OpenAI', claude: 'Claude API', groq: 'Groq', openrouter: 'OpenRouter',
   'custom-openai': 'Custom', 'claude-code': 'Claude',
 };
 const COMPANIES: Record<string, string> = { claude: 'Anthropic', 'claude-code': 'Anthropic through your Claude account' };
+/** Providers with an API key, and what they offer until their own list is there */
+const WITH_KEY = { claude: CLAUDE_FALLBACK_MODELS, groq: GROQ_FALLBACK_MODELS, openai: OPENAI_FALLBACK_MODELS, openrouter: [] as string[] };
+type KeyProvider = keyof typeof WITH_KEY;
+const KEY_PROVIDERS = Object.keys(WITH_KEY) as KeyProvider[];
+
+/** The provider and its model, or null for Claude Code and for the model of the summaries */
+function ownModel(languageModel: string): { provider: string; model: string } | null {
+  const [provider, ...model] = languageModel.split('/');
+  return model.length > 0 ? { provider, model: model.join('/') } : null;
+}
+
+export const isClaudeCode = (languageModel: string) => languageModel !== SUMMARY_MODEL && ownModel(languageModel) === null;
 
 /** The server at this address, or null if it is this computer */
 function serverOf(address: string | null | undefined): string | null {
@@ -19,29 +36,78 @@ function serverOf(address: string | null | undefined): string | null {
   }
 }
 
-/** "Claude Haiku", or "Ollama: llama3.2" for the model of the summaries */
-export function useLanguageModelName(): (model: string) => string {
+const nameOf = (provider: string, model: string) => (provider === 'claude-code' ? claudeModelName(model) : `${PROVIDERS[provider] ?? provider}: ${model}`);
+
+/** "Claude Haiku", or "Ollama: llama3.2" for another provider and for the model of the summaries */
+export function useLanguageModelName(): (languageModel: string) => string {
   const { modelConfig, isModelConfigSaved } = useConfig();
-  return (model) => {
-    if (model !== SUMMARY_MODEL) return claudeModelName(model);
-    if (!isModelConfigSaved) return 'No summary model';
-    if (modelConfig.provider === 'claude-code') return claudeModelName(modelConfig.model);
-    return `${PROVIDERS[modelConfig.provider] ?? modelConfig.provider}: ${modelConfig.model}`;
+  return (languageModel) => {
+    const own = ownModel(languageModel);
+    if (own) return nameOf(own.provider, own.model);
+    if (languageModel !== SUMMARY_MODEL) return claudeModelName(languageModel);
+    return isModelConfigSaved ? nameOf(modelConfig.provider, modelConfig.model) : 'No summary model';
   };
 }
 
-/** Which model writes the summaries, and where the words go with it */
-export function useSummaryModelAbout(): (mode: DictationMode) => string {
-  const { modelConfig, isModelConfigSaved } = useConfig();
+/** Where the words go, for every model but those of Claude Code */
+export function useLanguageModelAbout(): (mode: DictationMode) => string {
+  const { modelConfig, isModelConfigSaved, providerApiKeys } = useConfig();
   const name = useLanguageModelName()(SUMMARY_MODEL);
-  return ({ context }) => {
-    if (!isModelConfigSaved) return 'Choose a model in Settings > Summary first.';
-    const { provider } = modelConfig;
+  return ({ context, language_model }) => {
+    const own = ownModel(language_model);
+    if (!own && !isModelConfigSaved) return 'Choose a model in Settings > Summary first.';
+    const provider = own?.provider ?? modelConfig.provider;
+    if (own && KEY_PROVIDERS.includes(provider as KeyProvider) && !providerApiKeys[provider as KeyProvider]?.trim()) {
+      return `There is no key for ${PROVIDERS[provider]}, so the text stays as it was said. Keys are in Settings > Summary.`;
+    }
     const server = provider === 'builtin-ai' ? null
       : provider === 'ollama' ? serverOf(modelConfig.ollamaEndpoint)
-        : provider === 'custom-openai' ? serverOf(modelConfig.customOpenAIEndpoint)
+        // Its address is only known here while it writes the summaries
+        : provider === 'custom-openai' ? (modelConfig.customOpenAIEndpoint ? serverOf(modelConfig.customOpenAIEndpoint) : 'your custom server')
           : COMPANIES[provider] ?? PROVIDERS[provider] ?? provider;
     const what = Object.values(context).some(Boolean) ? 'Your words and the context are' : 'Your words are';
-    return `${name}. ${server ? `${what} sent to ${server}.` : 'Runs on this computer.'} Change it in Settings > Summary.`;
+    const where = server ? `${what} sent to ${server}.` : 'Runs on this computer.';
+    return own ? where : `${name}. ${where} Change it in Settings > Summary.`;
   };
+}
+
+/** What can write the texts of a mode: the models that are downloaded, and those of the providers with a key. */
+export function useLanguageModels(current: string) {
+  const { modelOptions, isModelConfigSaved, providerApiKeys } = useConfig();
+  const nameOfModel = useLanguageModelName();
+  const [lists, setLists] = useState<Record<string, string[]>>({});
+  const keyProviders = KEY_PROVIDERS.filter((provider) => providerApiKeys[provider]?.trim());
+
+  /** Only when the list is opened: the companies are asked for their models */
+  const load = async () => {
+    const list = async (provider: string, models: Promise<string[]>) => {
+      try {
+        const found = await models;
+        if (found.length > 0) setLists((known) => ({ ...known, [provider]: found }));
+      } catch (error) {
+        console.error(`Failed to list the models of ${provider}:`, error);
+      }
+    };
+    await Promise.all([
+      list('builtin-ai', BuiltInAIAPI.listModels().then((models) => models.filter(({ status }) => isModelAvailable(status)).map(({ name }) => name))),
+      list('custom-openai', configService.getCustomOpenAIConfig().then((config) => (config?.model ? [config.model] : []))),
+      ...keyProviders.filter((provider) => !lists[provider]).map((provider) => list(provider, invoke<Array<{ id: string }>>(
+        MODEL_LIST_COMMANDS[provider] ?? 'get_openrouter_models', { apiKey: providerApiKeys[provider] },
+      ).then((models) => models.map(({ id }) => id)))),
+    ]);
+  };
+
+  const own = (provider: string, models: string[]) => models.map((model) => `${provider}/${model}`);
+  const values = [
+    ...CLAUDE_CODE_MODELS,
+    ...(isModelConfigSaved || current === SUMMARY_MODEL ? [SUMMARY_MODEL] : []),
+    ...own('builtin-ai', lists['builtin-ai'] ?? []),
+    ...own('ollama', modelOptions.ollama),
+    ...own('custom-openai', lists['custom-openai'] ?? []),
+    ...keyProviders.flatMap((provider) => own(provider, lists[provider] ?? WITH_KEY[provider])),
+  ];
+  // It may be gone, or not loaded yet
+  if (!values.includes(current)) values.push(current);
+  const options = values.map((value) => ({ value, label: value === SUMMARY_MODEL ? 'As for summaries' : nameOfModel(value) }));
+  return { options, load };
 }

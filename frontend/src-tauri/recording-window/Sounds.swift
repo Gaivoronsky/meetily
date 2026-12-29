@@ -4,11 +4,18 @@ import AudioToolbox
 import CoreAudio
 
 enum Effects {
+  /// As Rust numbers them
+  enum Kind: Int32 {
+    case start = 0, end = 1
+    /// No text comes, because nothing was heard
+    case empty = 2
+  }
+
   private static var playing: NSSound?
 
   /// `style` is "soft", "classic" or "mechanical".
-  static func play(style: String, isStart: Bool, volume: Float) {
-    let sound = NSSound(data: wav(samples(style, isStart)))
+  static func play(style: String, kind: Kind, volume: Float) {
+    let sound = NSSound(data: wav(samples(style, kind)))
     sound?.volume = volume
     sound?.play()
     playing = sound
@@ -16,28 +23,30 @@ enum Effects {
 
   private static let rate = 44_100.0
 
-  private static func samples(_ style: String, _ isStart: Bool) -> [Float] {
+  private static func samples(_ style: String, _ kind: Kind) -> [Float] {
     switch style {
     case "classic":
-      // A small bell: the overtones die sooner
-      let pitch = isStart ? 880.0 : 587.3
+      // A small bell: the overtones die sooner. For nothing it is low, and somebody holds it.
+      let pitch = kind == .start ? 880.0 : kind == .end ? 587.3 : 392.0
+      let held = kind == .empty ? 2.5 : 1
       return render(0.32) { t in
-        0.5 * sin(2 * .pi * pitch * t) * exp(-t * 14) + 0.22 * sin(2 * .pi * pitch * 2.76 * t) * exp(-t * 26)
-          + 0.1 * sin(2 * .pi * pitch * 5.4 * t) * exp(-t * 45)
+        0.5 * sin(2 * .pi * pitch * t) * exp(-t * 14 * held) + 0.22 * sin(2 * .pi * pitch * 2.76 * t) * exp(-t * 26 * held)
+          + 0.1 * sin(2 * .pi * pitch * 5.4 * t) * exp(-t * 45 * held)
       }
     case "mechanical":
-      // A key goes down and up. The same noise every time.
+      // A key goes down and up. The same noise every time. For nothing it is dull and stays down.
       var seed: UInt32 = 7
-      let gap = isStart ? 0.045 : 0.03
+      let gap = kind == .start ? 0.045 : kind == .end ? 0.03 : .infinity
+      let pitch = kind == .start ? 210.0 : kind == .end ? 160 : 95
       return render(0.12) { t in
         seed = seed &* 1_664_525 &+ 1_013_904_223
         let noise = Double(seed) / Double(UInt32.max) * 2 - 1
         let down = exp(-t * 240), up = t > gap ? 0.55 * exp(-(t - gap) * 320) : 0
-        return (noise * 0.5 + 0.5 * sin(2 * .pi * (isStart ? 210 : 160) * t)) * (down + up)
+        return (noise * 0.5 + 0.5 * sin(2 * .pi * pitch * t)) * (down + up)
       }
     default:
-      // Two notes, up or down
-      let notes = isStart ? [523.3, 784.0] : [784.0, 523.3]
+      // Two notes, up or down. For nothing the same low one twice.
+      let notes = kind == .start ? [523.3, 784.0] : kind == .end ? [784.0, 523.3] : [320.0, 320.0]
       return render(0.26) { t in
         notes.enumerated().reduce(0.0) { sum, note in
           let own = t - Double(note.offset) * 0.075
@@ -83,8 +92,12 @@ final class OtherSound {
   }
   private static let key = "dictationVolumes"
 
+  private static let fadeSeconds = 0.25
+
   private var next: DispatchWorkItem?
   private var fade: Fade?
+  /// Seconds until the volume is back
+  var rest: Double { fade?.isUp == true ? Self.fadeSeconds : 0 }
 
   /// By device, until its volume is back. Also on disk, for a crash and for headphones that were taken off.
   private var levels: [String: Level] {
@@ -142,7 +155,7 @@ final class OtherSound {
     stopFade()
     let begun = Date()
     let timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] _ in
-      let progress = Float(min(1, Date().timeIntervalSince(begun) / 0.25))
+      let progress = Float(min(1, Date().timeIntervalSince(begun) / Self.fadeSeconds))
       Self.set(device, start + (end - start) * progress)
       if progress == 1 {
         self?.stopFade()
@@ -283,9 +296,15 @@ final class Media {
 }
 
 @_cdecl("dictation_effect")
-public func dictationEffect(_ style: UnsafePointer<CChar>, _ isStart: Bool, _ volume: Float) {
+public func dictationEffect(_ style: UnsafePointer<CChar>, _ kind: Int32, _ volume: Float) {
+  guard let kind = Effects.Kind(rawValue: kind) else { return }
   let style = String(cString: style)
-  DispatchQueue.main.async { Effects.play(style: style, isStart: isStart, volume: volume) }
+  DispatchQueue.main.async {
+    // The end would be faint while the volume is still on its way up
+    DispatchQueue.main.asyncAfter(deadline: .now() + (kind == .start ? 0 : OtherSound.shared.rest)) {
+      Effects.play(style: style, kind: kind, volume: volume)
+    }
+  }
 }
 
 /// The volume of everything else as a part of the current one after `delay` seconds, or below 0 to put it back

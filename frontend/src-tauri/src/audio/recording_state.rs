@@ -25,6 +25,8 @@ pub struct AudioChunk {
     pub device_type: DeviceType,
     /// Who is heard in a phrase for the transcription, if that is clear
     pub source: Option<Source>,
+    /// The microphone and the system in turn, before they were mixed. Only for the file of the recording.
+    pub apart: Option<Vec<f32>>,
 }
 
 /// Processed audio chunk (post-VAD) for recording
@@ -456,6 +458,7 @@ mod linux_capture_error_tests {
             chunk_id: 1,
             device_type: DeviceType::Microphone,
             source: None,
+            apart: None,
         }
     }
 

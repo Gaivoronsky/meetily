@@ -22,6 +22,8 @@ pub struct MeetingCard {
     excerpt: Option<String>,
     /// ID of the template of the summary
     template: Option<String>,
+    /// Who was invited, as the calendar says
+    attendees: Vec<String>,
 }
 
 /// The first sentence or two of a summary, without headings and Markdown marks.
@@ -54,6 +56,7 @@ async fn cards(connection: &mut SqliteConnection) -> anyhow::Result<Vec<MeetingC
         .into_iter()
         .filter_map(|(id, markdown, _)| Some((id, excerpt(&markdown?)?)))
         .collect();
+    let mut attendees = crate::meeting_events::all_attendees(&mut *connection).await?;
     let meetings = meetings::list(connection, Period::default()).await?;
     Ok(meetings
         .into_iter()
@@ -61,6 +64,7 @@ async fn cards(connection: &mut SqliteConnection) -> anyhow::Result<Vec<MeetingC
             started: meeting.started.map(|time| time.to_rfc3339()),
             excerpt: excerpts.remove(&meeting.id),
             template: templates.remove(&meeting.id),
+            attendees: attendees.remove(&meeting.id).unwrap_or_default(),
             seconds: meeting.seconds,
             speakers: meeting.speakers,
             title: meeting.title,
@@ -100,7 +104,9 @@ mod tests {
             .unwrap();
         sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES ('old', 'completed', '', '', ?), ('new', 'failed', '', '', 'broken')")
             .bind(r##"{"markdown":"**Итоги**\n\nРелиз в понедельник.","english_cache":{"source":{"template_id":"retrospective"}}}"##).execute(&mut db).await.unwrap();
+        sqlx::query("INSERT INTO meeting_events VALUES ('old', 'Release', '[\"Anna\"]')").execute(&mut db).await.unwrap();
         let cards = cards(&mut db).await.unwrap();
+        assert_eq!((cards[0].attendees.len(), cards[1].attendees.join(",").as_str()), (0, "Anna"));
         assert_eq!(cards.iter().map(|card| card.id.as_str()).collect::<Vec<_>>(), ["new", "old"]);
         assert_eq!(cards[0].excerpt, None);
         assert_eq!(cards[1].excerpt.as_deref(), Some("Релиз в понедельник."));

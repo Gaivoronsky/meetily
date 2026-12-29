@@ -40,6 +40,7 @@ pub mod agents;
 pub mod calendar;
 pub mod cli;
 pub mod export;
+pub mod meeting_events;
 pub mod meeting_notes;
 pub mod text_import;
 pub mod analytics;
@@ -74,7 +75,7 @@ pub mod tray;
 pub mod utils;
 pub mod whisper_engine;
 
-use audio::{list_audio_devices, AudioDevice, trigger_audio_permission};
+use audio::{list_audio_devices, AudioDevice};
 use log::{error as log_error, info as log_info};
 use notifications::commands::NotificationManagerState;
 use std::sync::Arc;
@@ -420,26 +421,6 @@ fn read_audio_file(file_path: String) -> Result<Vec<u8>, String> {
     }
 }
 
-#[tauri::command]
-async fn save_transcript(file_path: String, content: String) -> Result<(), String> {
-    log_info!("Saving transcript");
-
-    // Ensure parent directory exists
-    if let Some(parent) = std::path::Path::new(&file_path).parent() {
-        if !parent.exists() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create directory: {}", e))?;
-        }
-    }
-
-    // Write content to file
-    std::fs::write(&file_path, content)
-        .map_err(|e| format!("Failed to write transcript: {}", e))?;
-
-    log_info!("Transcript saved successfully");
-    Ok(())
-}
-
 // Audio level monitoring commands
 #[tauri::command]
 async fn start_audio_level_monitoring<R: Runtime>(
@@ -485,7 +466,11 @@ async fn get_audio_devices() -> Result<Vec<AudioDevice>, String> {
 
 #[tauri::command]
 async fn trigger_microphone_permission() -> Result<bool, String> {
-    trigger_audio_permission()
+    // macOS tells what the user has answered. That a stream opens says nothing there.
+    #[cfg(target_os = "macos")]
+    return Ok(audio::permissions::ask_for_microphone().await);
+    #[cfg(not(target_os = "macos"))]
+    audio::trigger_audio_permission()
         .map_err(|e| format!("Failed to trigger microphone permission: {}", e))
 }
 
@@ -811,7 +796,6 @@ pub fn run() {
             is_recording,
             get_transcription_status,
             read_audio_file,
-            save_transcript,
             doodle::doodle_sync,
             tray::stop_recording_from_any_page,
             analytics::commands::init_analytics,
@@ -905,6 +889,7 @@ pub fn run() {
             dictation::commands::get_dictation_stats,
             calendar::commands::get_calendar_settings,
             calendar::commands::set_calendar_settings,
+            calendar::commands::calendar_event_for_recording,
             cli::get_command_line_tool,
             cli::set_command_line_tool,
             dictation::commands::get_dictation_report,
@@ -919,9 +904,15 @@ pub fn run() {
             dictation::commands::show_dictation_picture,
             dictation::commands::ask_for_drawing_permission,
             dictation::commands::process_dictation_again,
+            dictation::commands::rename_dictation_speaker,
+            dictation::commands::merge_dictation_speakers,
             dictation::commands::list_programs,
             dictation::commands::get_program_icon,
             dictation::commands::play_dictation_sound,
+            dictation::import::import_dictations,
+            dictation::script::get_dictation_script,
+            dictation::script::choose_dictation_script,
+            dictation::script::forget_dictation_script,
             agents::commands::get_agent_status,
             agents::commands::set_agent_connected,
             agents::commands::get_silent_projects,
@@ -1017,10 +1008,15 @@ pub fn run() {
             text_import::import_text_meeting,
             meeting_notes::get_meeting_notes,
             meeting_notes::save_meeting_notes,
+            meeting_events::keep_calendar_event,
+            meeting_events::get_meeting_attendees,
             // Template commands
             summary::template_commands::api_list_templates,
             summary::template_commands::api_get_template_details,
             summary::template_commands::api_validate_template,
+            summary::template_commands::get_summary_template,
+            summary::template_commands::save_summary_template,
+            summary::template_commands::delete_summary_template,
             // Built-in AI commands
             summary::summary_engine::commands::builtin_ai_list_models,
             summary::summary_engine::commands::builtin_ai_get_model_info,
@@ -1090,6 +1086,7 @@ pub fn run() {
             utils::open_system_settings,
             // Retranscription commands
             audio::retranscription::start_retranscription_command,
+            audio::retranscription::has_separate_tracks,
             audio::retranscription::cancel_retranscription_command,
             audio::retranscription::is_retranscription_in_progress_command,
             // Import audio commands

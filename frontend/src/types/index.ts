@@ -121,6 +121,8 @@ export interface SummaryProcessResponse {
   end: string | null;
   data: unknown | null;
   error: string | null;
+  /** The meeting was continued after this summary was written */
+  first_part_only?: { template_id: string | null; may_be_edited: boolean } | null;
 }
 
 // Pagination types for optimized transcript loading

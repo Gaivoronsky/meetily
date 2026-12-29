@@ -1,7 +1,7 @@
 //! The requests of agents that wait for the user, and the card that shows the first of them.
 
 use super::card::{self, CardEvent, View};
-use super::request::{output, visible, visible_name, Decision, Matter, Request};
+use super::request::{lasting_rules, output, visible, visible_name, Decision, Matter, Request};
 use super::silence;
 use crate::dictation::{self, Message};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -159,6 +159,7 @@ fn on_card(event: CardEvent) {
         CardEvent::Close { id } => change(|desk| desk.leave(id)),
         CardEvent::Allow { id } => change(|desk| desk.decide(id, Decision::Allow)),
         CardEvent::AllowForSession { id } => change(|desk| desk.decide(id, Decision::AllowForSession)),
+        CardEvent::AllowInProject { id } => change(|desk| desk.decide(id, Decision::AllowInProject)),
         CardEvent::Deny { id } => change(|desk| desk.decide(id, Decision::Deny)),
         CardEvent::Text { id, text } => {
             change(|desk| desk.reply(id, &text));
@@ -363,11 +364,12 @@ impl Desk {
                 view.title = format!("{agent} has stopped with an error");
                 view.text = visible(text);
             }
-            Matter::Permission { tool, details, grants, .. } => {
+            Matter::Permission { tool, details, grants, updates } => {
                 view.kind = "permission";
                 view.title = format!("{agent} wants to use {}", visible_name(tool));
                 view.text = details.clone();
                 view.grants = grants.clone();
+                view.rules = lasting_rules(waiting.request.agent, updates);
             }
             Matter::Questions { questions, .. } => {
                 let index = waiting.answers.len().min(questions.len().saturating_sub(1));
@@ -473,6 +475,22 @@ mod tests {
         desk.leave(1);
         desk.waiting[0].shown = Some(Instant::now());
         assert_eq!(desk.begin(None), None);
+    }
+
+    #[test]
+    fn a_rule_for_the_project_is_on_the_card_as_a_whole() {
+        let rule = |destination: &str| json!({ "type": "addRules", "behavior": "allow", "rules": [{ "toolName": "Bash", "ruleContent": "npm test:*" }], "destination": destination });
+        let permission = |updates| Matter::Permission { tool: "Bash".into(), details: "npm test".into(), grants: vec!["Bash: npm test:*".into()], updates };
+        let mut desk = Desk::new();
+        let hook = open(&mut desk, 1, permission(vec![rule("localSettings")]));
+        assert_eq!(desk.view().unwrap().rules, ["Bash(npm test:*)"]);
+        desk.decide(1, Decision::AllowInProject);
+        assert!(read(&mut desk, hook).contains(r#""destination":"localSettings""#));
+        // Without such a suggestion there is no button, and an event for it decides nothing
+        let hook = open(&mut desk, 2, permission(vec![rule("session")]));
+        assert!(desk.view().unwrap().rules.is_empty());
+        desk.decide(2, Decision::AllowInProject);
+        assert_eq!(read(&mut desk, hook), "");
     }
 
     #[test]

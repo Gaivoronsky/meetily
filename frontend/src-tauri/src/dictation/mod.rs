@@ -2,6 +2,8 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+mod ahead;
+mod around;
 pub(crate) mod capture;
 mod categories;
 pub mod cli;
@@ -10,15 +12,18 @@ pub mod commands;
 #[cfg(target_os = "macos")]
 mod controller;
 mod history;
+pub mod import;
 mod key;
 #[cfg(target_os = "macos")]
 mod macos;
+mod microphones;
 mod modes;
 mod pictures;
 #[cfg(target_os = "macos")]
 mod process;
 mod progress;
 mod prompt;
+pub mod script;
 mod segments;
 pub(crate) mod settings;
 mod speech;
@@ -26,6 +31,7 @@ pub(crate) mod store;
 pub(crate) mod text;
 mod vocabulary;
 
+use crate::audio::transcription::engine::Missing;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use tokio::sync::mpsc::UnboundedSender;
@@ -47,6 +53,8 @@ pub enum Message {
     MicrophoneLost(u64),
     /// The user has chosen another one
     MicrophoneChosen,
+    /// One that needed its time hears something now, and can take over, unless it is `unwanted` meanwhile
+    MicrophoneReady { capture: capture::Capture, is_default: bool, unwanted: tokio_util::sync::CancellationToken },
     Cancel,
     Dismiss,
     /// The text that the window shows
@@ -78,6 +86,8 @@ pub enum Message {
     Slow,
     /// How much of the dictation that is being written is done, in percent
     Progress(Option<u8>),
+    /// Nothing can write a dictation with this voice model of a mode, or something can again
+    NoModel { voice_model: Option<String>, missing: Option<Missing> },
     /// How it ended, and the text
     Done(Outcome, String),
 }
@@ -104,8 +114,11 @@ pub enum Outcome {
     Incomplete(&'static str),
     /// Something was drawn and nothing said, and the picture could not be inserted
     OnlyPictures,
-    NoSpeech,
+    /// With the reason that is most likely
+    NoSpeech(&'static str),
     Failed(String),
+    /// There is nothing to transcribe with. The sound is in the history.
+    NoModel(Missing),
     /// The text of a file is in the history
     FileWritten(String),
 }
@@ -178,21 +191,26 @@ pub fn hidden_microphones<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Vec<S
     stored_settings(app).map(|settings| settings.hidden_microphones).unwrap_or_default()
 }
 
-/// The microphone for a meeting if the user has chosen none: by the same stars as for a dictation. `None`: the one of
-/// the system. `gone` is a device that was just disconnected and may still be listed.
+/// The microphone for a meeting if the user has chosen none: by the same stars as for a dictation, and not the one of a
+/// closed Mac. `None`: the one of the system. `gone` is a device that was just disconnected and may still be listed.
 pub fn preferred_microphone<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     of_system: Option<&str>,
     gone: Option<&str>,
 ) -> Option<String> {
     let settings = stored_settings(app).filter(|_| cfg!(target_os = "macos"))?;
+    #[cfg(target_os = "macos")]
+    let is_closed = macos::is_lid_closed();
+    #[cfg(not(target_os = "macos"))]
+    let is_closed = false;
     // Listing the devices takes time, and most people have no stars
-    if settings.starred_microphones.is_empty() && settings.hidden_microphones.is_empty() {
+    if !is_closed && settings.starred_microphones.is_empty() && settings.hidden_microphones.is_empty() {
         return None;
     }
-    let mut there = crate::audio::devices::microphone_names();
-    there.retain(|name| Some(name.as_str()) != gone);
-    settings.microphone(&there, of_system).cloned()
+    let mut there = crate::audio::devices::microphones();
+    there.retain(|microphone| Some(microphone.name.as_str()) != gone);
+    let choice = microphones::choose(&there, None, of_system, &settings, is_closed)?;
+    (!choice.is_default).then_some(choice.name)
 }
 
 /// ID, name and whether it is the active one. `None` where there is no dictation.

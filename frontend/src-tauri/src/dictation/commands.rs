@@ -3,6 +3,7 @@
 use super::history::{self, Dictation, Stats};
 use super::modes::Modes;
 use super::pictures;
+use super::segments::{self, Segment};
 use super::settings::Settings;
 use super::vocabulary::Vocabulary;
 use super::{cloud, send, Message};
@@ -10,10 +11,13 @@ use crate::database::repositories::setting::SettingsRepository;
 use crate::state::AppState;
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{command, AppHandle, Emitter, Manager, Runtime, State};
 
 /// Tells every open page to load the dictation state again
 const CHANGED: &str = "dictation-changed";
+/// Whether macOS let Meetily hear keys and insert text when the interface asked last
+static WAS_TRUSTED: AtomicBool = AtomicBool::new(false);
 
 fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|e| format!("Application data is unavailable: {}", e))
@@ -42,6 +46,10 @@ pub async fn get_dictation_overview<R: Runtime>(app: AppHandle<R>) -> Result<Ove
     let (trusted, sees_screen) = (super::macos::is_trusted(false), super::macos::may_take_pictures(false));
     #[cfg(not(target_os = "macos"))]
     let (trusted, sees_screen) = (false, false);
+    // The user comes back from the system settings: the keys that work alone are heard from now on
+    if !WAS_TRUSTED.swap(trusted, Ordering::Relaxed) && trusted {
+        send(Message::Reload);
+    }
     Ok(Overview {
         supported: cfg!(target_os = "macos"),
         trusted,
@@ -217,7 +225,7 @@ pub async fn get_program_icon(id: String) -> Option<String> {
 #[command]
 pub async fn play_dictation_sound(settings: Settings) {
     #[cfg(target_os = "macos")]
-    super::macos::play_effect(&settings, true);
+    super::macos::play_effect(&settings, super::macos::Effect::Start);
     #[cfg(not(target_os = "macos"))]
     let _ = settings;
 }
@@ -327,6 +335,25 @@ pub async fn process_dictation_again(app: AppHandle, id: String, mode_id: String
     }
 }
 
+async fn change_speakers<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String, change: impl FnOnce(&mut [Segment])) -> Result<Dictation, String> {
+    check_id(&id)?;
+    let changed = history::change_speakers(state.db_manager.pool(), &id, change).await.map_err(message)?;
+    let _ = app.emit("dictations-changed", ());
+    changed.ok_or_else(|| "The speakers of this dictation have changed meanwhile.".to_string())
+}
+
+/// An empty name brings the number of the speaker back.
+#[command]
+pub async fn rename_dictation_speaker<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String, speaker: String, name: String) -> Result<Dictation, String> {
+    change_speakers(app, state, id, |segments| segments::rename(segments, &speaker, &name)).await
+}
+
+/// One person was taken for two.
+#[command]
+pub async fn merge_dictation_speakers<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String, from: String, into: String) -> Result<Dictation, String> {
+    change_speakers(app, state, id, |segments| segments::merge(segments, &from, &into)).await
+}
+
 /// The sound and the pictures
 pub fn remove_files(data_dir: &std::path::Path, id: &str) {
     let files = pictures::all_files(data_dir, id);
@@ -339,10 +366,14 @@ pub fn remove_files(data_dir: &std::path::Path, id: &str) {
     }
 }
 
+/// What was dictated before this is deleted.
+pub fn oldest_kept(keep_days: Option<u32>) -> Option<String> {
+    keep_days.filter(|days| *days > 0).map(|days| (chrono::Utc::now() - chrono::Duration::days(days as i64)).to_rfc3339())
+}
+
 /// Delete what is older than the user wants to keep.
 pub async fn remove_old<R: Runtime>(app: &AppHandle<R>, pool: &sqlx::SqlitePool, data_dir: &std::path::Path, keep_days: Option<u32>) {
-    let Some(days) = keep_days.filter(|days| *days > 0) else { return };
-    let limit = (chrono::Utc::now() - chrono::Duration::days(days as i64)).to_rfc3339();
+    let Some(limit) = oldest_kept(keep_days) else { return };
     match history::delete_before(pool, &limit).await {
         Ok(ids) if ids.is_empty() => {}
         Ok(ids) => {

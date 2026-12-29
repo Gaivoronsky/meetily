@@ -29,11 +29,13 @@ export interface MeetingFilter {
   length: string;
   /** Name that the user has given */
   speaker: string;
+  /** Name from the calendar */
+  attendee: string;
   /** ID of the template of the summary */
   template: string;
 }
 
-export const NO_FILTER: MeetingFilter = { days: '', length: '', speaker: '', template: '' };
+export const NO_FILTER: MeetingFilter = { days: '', length: '', speaker: '', attendee: '', template: '' };
 export const isFiltering = (filter: MeetingFilter) => Object.values(filter).some(Boolean);
 
 const LENGTHS: Record<string, (minutes: number) => boolean> = {
@@ -42,21 +44,24 @@ const LENGTHS: Record<string, (minutes: number) => boolean> = {
   long: (minutes) => minutes > 60,
 };
 
-export function filterMeetings(cards: MeetingCard[], { days, length, speaker, template }: MeetingFilter, now = Date.now()): MeetingCard[] {
+export function filterMeetings(cards: MeetingCard[], { days, length, speaker, attendee, template }: MeetingFilter, now = Date.now()): MeetingCard[] {
   const oldest = now - Number(days) * 24 * 60 * 60 * 1000;
   return cards.filter((card) => (
     (!days || (card.started !== null && Date.parse(card.started) >= oldest))
     && (!length || LENGTHS[length](card.seconds / 60))
     && (!speaker || card.speakers.some(({ name }) => name === speaker))
+    && (!attendee || card.attendees.includes(attendee))
     && (!template || card.template === template)
   ));
 }
 
+const inOrder = (names: string[]) => [...new Set(names)].sort((a, b) => a.localeCompare(b));
+
 /** Everybody with a name, in alphabetical order. "Speaker 1" is someone else in every meeting. */
-export function speakerNames(cards: MeetingCard[]): string[] {
-  const names = new Set(cards.flatMap(({ speakers }) => speakers.flatMap(({ name }) => name ?? [])));
-  return [...names].sort((a, b) => a.localeCompare(b));
-}
+export const speakerNames = (cards: MeetingCard[]) => inOrder(cards.flatMap(({ speakers }) => speakers.flatMap(({ name }) => name ?? [])));
+
+/** Everybody who was invited, also if they did not speak */
+export const attendeeNames = (cards: MeetingCard[]) => inOrder(cards.flatMap(({ attendees }) => attendees));
 
 /** Pieces of the text. Every second one is the query, as it is written in the text. */
 export function splitByQuery(text: string, query: string): string[] {

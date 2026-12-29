@@ -1,5 +1,5 @@
+import AppKit
 import Carbon.HIToolbox
-import Foundation
 
 /// A combination like "alt+shift+KeyR": modifiers, then the `code` of a KeyboardEvent, which names the
 /// place of a key and not its letter.
@@ -34,6 +34,7 @@ struct Shortcut: Equatable {
 
   private static let lone = [
     "MetaRight": "right ⌘", "AltRight": "right ⌥", "ControlRight": "right ⌃", "ShiftRight": "right ⇧", "Fn": "fn",
+    "MetaLeft": "left ⌘", "AltLeft": "left ⌥", "ControlLeft": "left ⌃",
     "Mouse3": "middle button", "Mouse4": "button 4", "Mouse5": "button 5",
   ]
 
@@ -120,6 +121,13 @@ final class HotKey {
     if same.isEmpty { return }
     let weak = same.map { hotKey in { [weak hotKey] in _ = hotKey?.resume() } }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { weak.forEach { $0() } }
+  }
+
+  /// Whether this press is one of the shortcuts, so that the program in front does not get it
+  static func has(_ event: NSEvent) -> Bool {
+    let flags: [(NSEvent.ModifierFlags, Int)] = [(.command, cmdKey), (.option, optionKey), (.control, controlKey), (.shift, shiftKey)]
+    let modifiers = flags.reduce(0) { event.modifierFlags.contains($1.0) ? $0 | $1.1 : $0 }
+    return living.allObjects.contains { $0.key == UInt32(event.keyCode) && $0.modifiers == UInt32(modifiers) }
   }
 
   private let id: UInt32

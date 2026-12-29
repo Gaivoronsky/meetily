@@ -41,7 +41,7 @@ beforeEach(() => {
   showError.mockClear();
   stored = {
     supported: true, trusted: false, sees_screen: false, vocabulary: [], modes: { active: 'a', modes: [newMode('voice_to_text', 'a')] },
-    settings: { shortcut: 'alt+Space', push_to_talk: null, change_mode: null, answer: null, cancel: 'Escape', send: null, send_key: null, shift_sends: false, effects: 'soft', volume: 0.7, other_sound: 'mute', auto_paste: true, window_stays: false, types_text: false, keep_clipboard: true, clipboard_history: false, draws: false, allow_links: false, keep_days: null, keep_model_seconds: 300, raises_microphone: false, starred_microphones: [], hidden_microphones: [], menu_bar_dictates: false, shows_in_dock: true },
+    settings: { shortcut: 'alt+Space', push_to_talk: null, mouse_button: null, change_mode: null, answer: null, cancel: 'Escape', send: null, send_key: null, shift_sends: false, effects: 'soft', volume: 0.7, other_sound: 'mute', auto_paste: true, window_stays: false, types_text: false, keep_clipboard: true, clipboard_history: false, draws: false, allow_links: false, keep_days: null, keep_model_seconds: 300, raises_microphone: false, starred_microphones: [], hidden_microphones: [], menu_bar_dictates: false, shows_in_dock: true },
   };
 });
 afterEach(async () => {

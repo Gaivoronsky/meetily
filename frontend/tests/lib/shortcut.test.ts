@@ -45,3 +45,10 @@ test('a stored shortcut is shown as on a Mac keyboard, with Command last', () =>
   expect(shortcutName(DEFAULT_SHORTCUT)).toBe('Option+Shift+R');
   expect(shortcutName('alt+Space')).toBe('Option+Space');
 });
+
+test('a key that works alone has a name too', () => {
+  expect(shortcutName('MetaRight')).toBe('Right Command');
+  expect(shortcutName('ShiftRight*2')).toBe('Right Shift twice');
+  expect(shortcutKeycaps('AltLeft*2')).toEqual(['left ⌥ ×2']);
+  expect(shortcutKeycaps('Mouse4')).toEqual(['button 4']);
+});

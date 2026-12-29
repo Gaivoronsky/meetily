@@ -41,6 +41,8 @@ pub struct View<'a> {
     pub message: Option<&'a str>,
     /// `message` is the text of a dictation, and nothing has failed
     pub is_text: bool,
+    /// A button opens the choice of a transcription model
+    pub offers_models: bool,
     /// The failure is not about the start
     pub saving_failed: bool,
     /// Seconds without pauses. The window counts on.
@@ -87,6 +89,8 @@ pub enum Request {
     Resume,
     Cancel,
     OpenSettings,
+    /// The settings of the transcription models
+    OpenModels,
     OpenMeetings,
     OpenDictations,
     Dismiss,
@@ -124,6 +128,7 @@ mod tests {
             phase: Phase::Recording,
             message: None,
             is_text: false,
+            offers_models: false,
             saving_failed: false,
             elapsed: 12.5,
             mic_silent: false,
@@ -143,7 +148,7 @@ mod tests {
         };
         let agreed = json!({
             "kind": "meeting", "title": null, "style": "classic", "keepOnScreen": false, "liveText": false,
-            "phase": "recording", "message": null, "isText": false, "savingFailed": false, "elapsed": 12.5,
+            "phase": "recording", "message": null, "isText": false, "offersModels": false, "savingFailed": false, "elapsed": 12.5,
             "micSilent": false, "shortcut": "alt+shift+KeyR", "cancelShortcut": null,
             "meetingShortcut": "alt+shift+KeyR", "meeting": 2,
             "templates": [{ "id": "standard_meeting", "name": "Standard Meeting" }], "template": "standard_meeting", "choosing": null,
@@ -166,6 +171,7 @@ mod tests {
             ("resume", Request::Resume),
             ("cancel", Request::Cancel),
             ("openSettings", Request::OpenSettings),
+            ("openModels", Request::OpenModels),
             ("openMeetings", Request::OpenMeetings),
             ("openDictations", Request::OpenDictations),
             ("dismiss", Request::Dismiss),

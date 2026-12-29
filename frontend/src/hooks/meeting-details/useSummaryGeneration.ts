@@ -104,6 +104,8 @@ export function useSummaryGeneration({
       ? restored?.error || 'Summary generation failed. Please retry.'
       : null,
   );
+  /** The meeting was continued after the summary was written */
+  const [isFirstPartOnly, setIsFirstPartOnly] = useState(!!restored?.first_part_only);
   // A ref, because the polling keeps the callbacks from when it started
   const isSummaryShownRef = useRef(isSummaryShown);
   isSummaryShownRef.current = isSummaryShown;
@@ -240,6 +242,8 @@ export function useSummaryGeneration({
       }
       setAiSummary(summary);
       setSummaryStatus('completed');
+      // Still, if the meeting was continued while it was written
+      setIsFirstPartOnly(!!pollingResult.first_part_only);
       activeProcessIdRef.current = null;
       setSummaryError(null);
       if (metadata.normalizationFallback) {
@@ -278,6 +282,7 @@ export function useSummaryGeneration({
   useEffect(() => {
     if (!initialSummary || initialSummary.meeting_id !== meeting.id) return;
     const status = restoredSummaryStatus(initialSummary);
+    setIsFirstPartOnly(!!initialSummary.first_part_only);
     setSummaryStatus(status);
     setSummaryError(status === 'error'
       ? initialSummary.error || 'Summary generation failed. Please retry.'
@@ -296,11 +301,15 @@ export function useSummaryGeneration({
     transcriptTexts,
     customPrompt = '',
     isRegeneration = false,
+    keepsTitle = false,
   }: {
+    /** Empty if there are only notes, which the backend knows */
     transcriptText: string;
+    /** For the language */
     transcriptTexts?: string[];
     customPrompt?: string;
     isRegeneration?: boolean;
+    keepsTitle?: boolean;
   }) => {
     const previousAttempt = trackedAttemptRef.current;
     if (previousAttempt && !previousAttempt.finished) {
@@ -313,7 +322,7 @@ export function useSummaryGeneration({
     setSummaryError(null);
 
     try {
-      if (!transcriptText.trim()) {
+      if (![transcriptText, ...transcriptTexts ?? []].some((text) => text.trim())) {
         await failGeneration(generationId, isRegeneration, 'No transcript text available. Please add some text first.', 'empty_result');
         return;
       }
@@ -354,6 +363,7 @@ export function useSummaryGeneration({
         customPrompt,
         templateId: selectedTemplate,
         summaryLanguage,
+        keepTitle: keepsTitle,
       });
       const processId = result.process_id;
       if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id) return;
@@ -381,8 +391,8 @@ export function useSummaryGeneration({
     updateMeetingTitle,
   ]);
 
-  // Helper function to fetch ALL transcripts for summary generation
-  const fetchAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
+  // Helper function to fetch ALL transcripts for summary generation. Null if that fails: it is not a meeting without one
+  const fetchAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[] | null> => {
     try {
       console.log('📊 Fetching all transcripts for meeting:', meetingId);
 
@@ -411,8 +421,7 @@ export function useSummaryGeneration({
       return allData.transcripts;
     } catch (error) {
       console.error('❌ Error fetching all transcripts:', error);
-      toast.error('Failed to fetch transcripts for summary generation');
-      return [];
+      return null;
     }
   }, []);
 
@@ -432,15 +441,27 @@ export function useSummaryGeneration({
     toast.error(message);
   }, []);
 
-  const handleGenerateSummary = useCallback(async (customPrompt: string = '') => {
+  /**
+   * With `keepsTitle` the summary does not rename the meeting. `isWanted` is asked again when the model was checked,
+   * which can take a while. From then on the old summary cannot be edited.
+   */
+  const handleGenerateSummary = useCallback(async (customPrompt: string = '', keepsTitle = false, isWanted: () => boolean = () => true) => {
     if (isModelConfigLoading) {
       toast.info('Loading model configuration, please wait...');
       return;
     }
     const allTranscripts = await fetchAllTranscripts(meeting.id);
-    if (!allTranscripts.length) {
-      showPreflightError('No transcripts available for summary');
+    if (!allTranscripts) {
+      showPreflightError('The transcript could not be loaded');
       return;
+    }
+    let notes = '';
+    if (!allTranscripts.length) {
+      notes = await invokeTauri<string>('get_meeting_notes', { meetingId: meeting.id }).catch(() => '');
+      if (!notes.trim()) {
+        showPreflightError('There is no transcript and there are no notes to summarize');
+        return;
+      }
     }
 
     try {
@@ -475,9 +496,12 @@ export function useSummaryGeneration({
       return;
     }
 
+    const source = notes ? { transcriptText: '', transcriptTexts: [notes] } : await buildSummaryTranscriptPayload(allTranscripts);
+    if (!isWanted()) return;
     await processSummary({
-      ...await buildSummaryTranscriptPayload(allTranscripts),
+      ...source,
       customPrompt,
+      keepsTitle,
     });
   }, [
     buildSummaryTranscriptPayload,
@@ -494,7 +518,7 @@ export function useSummaryGeneration({
   const handleRegenerateSummary = useCallback(async () => {
     const allTranscripts = await fetchAllTranscripts(meeting.id);
 
-    if (!allTranscripts.length) {
+    if (!allTranscripts?.length) {
       console.error('No transcripts available for regeneration');
       toast.error('No transcripts available for summary regeneration');
       return;
@@ -555,6 +579,7 @@ export function useSummaryGeneration({
   return {
     summaryStatus,
     summaryError,
+    isFirstPartOnly,
     handleGenerateSummary,
     handleRegenerateSummary,
     handleStopGeneration,

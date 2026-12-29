@@ -4,6 +4,8 @@ import SwiftUI
 struct LiveText: View {
   let text: String
   let sound: Sound
+  /// By a language model. Then there is no sound, but the cursor must show that more comes.
+  var isWritten = false
   @State private var words = Words()
 
   var body: some View {
@@ -14,13 +16,13 @@ struct LiveText: View {
           .layoutValue(key: Glued.self, value: word.isGlued)
           .layoutValue(key: Against.self, value: against.contains(word.id))
       }
-      Wave(look: WaveLook(count: 3, tallest: 10, dim: 0.9, bright: 1, isRound: true), sound: sound).fixedSize()
+      Wave(look: WaveLook(count: 3, tallest: 10, dim: 0.9, bright: 1, isRound: true), sound: sound, mode: isWritten ? .processing : .sound).fixedSize()
         .padding(.leading, 2)
         // It jumps to the next line instead of flying through the words
         .transaction { $0.animation = nil }
     }
     .onChange(of: text, initial: true) { _, next in
-      withAnimation(.easeOut(duration: 0.2)) { words.become(next) }
+      withAnimation(isMotionReduced ? nil : .easeOut(duration: 0.2)) { words.become(next) }
     }
   }
 }

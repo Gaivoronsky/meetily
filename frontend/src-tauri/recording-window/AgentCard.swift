@@ -28,6 +28,8 @@ struct AgentState: Decodable, Equatable {
   var many = false
   /// What "Allow this session" allows besides. Without them there is no such button.
   var grants: [String] = []
+  /// The rules that "Always in this project" writes into its settings. Without them there is no such button.
+  var rules: [String] = []
   var more = 0
   var isAnswering = false
   /// Starts an answer by voice
@@ -178,7 +180,7 @@ final class AgentCard {
 
   private func make() -> AgentPanel {
     // Higher than any card. Clicks go through where nothing is drawn.
-    let size = CGSize(width: Self.width + 2 * Self.margin, height: 640)
+    let size = CGSize(width: Self.width + 2 * Self.margin, height: 780)
     let panel = AgentPanel(
       contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.title = "Coding agent"
@@ -343,8 +345,15 @@ struct AgentView: View {
           WideButton(title: "Allow once") { model.click("allow") }
           if !state.grants.isEmpty { WideButton(title: "Allow this session") { model.click("allowForSession") } }
         }
-        // Nobody allows what is hidden below
-        .disabled(!model.hasSeenEnd).opacity(model.hasSeenEnd ? 1 : 0.4)
+        .modifier(AfterReading(hasSeenEnd: model.hasSeenEnd))
+      }
+      if !state.rules.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("“Always in this project” adds to its .claude/settings.local.json:").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
+          Text(state.rules.joined(separator: "\n")).font(.system(size: 11, design: .monospaced)).foregroundStyle(.white.opacity(0.85))
+        }
+        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 2)
+        WideButton(title: "Always in this project") { model.click("allowInProject") }.modifier(AfterReading(hasSeenEnd: model.hasSeenEnd))
       }
       if !model.hasSeenEnd {
         Text("Scroll to the end to allow it").font(.system(size: 11)).foregroundStyle(.orange).padding(.horizontal, 4)
@@ -384,6 +393,13 @@ struct AgentView: View {
     .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     .animation(.easeOut(duration: 0.15), value: state.isAnswering)
   }
+}
+
+/// Nobody allows what is hidden below.
+private struct AfterReading: ViewModifier {
+  let hasSeenEnd: Bool
+
+  func body(content: Content) -> some View { content.disabled(!hasSeenEnd).opacity(hasSeenEnd ? 1 : 0.4) }
 }
 
 /// How high the text is, and where it ends in the part that is seen

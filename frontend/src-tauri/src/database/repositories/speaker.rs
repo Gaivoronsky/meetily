@@ -133,7 +133,29 @@ impl SpeakersRepository {
         }
         Ok(())
     }
+
+    /// As in the live transcript, if this speaker has no name yet.
+    pub async fn name_user(connection: &mut SqliteConnection, meeting_id: &str, key: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name) VALUES (?, ?, ?)
+             ON CONFLICT(meeting_id, speaker_key) DO NOTHING",
+        )
+        .bind(meeting_id)
+        .bind(key)
+        .bind(USER_NAME)
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+
+    /// Before `carry_names`, if several people were at the microphone: that name meant all of them.
+    pub fn forget_user(before: &mut [Spoken]) {
+        before.iter_mut().filter(|spoken| spoken.name.as_deref() == Some(USER_NAME)).for_each(|spoken| spoken.name = None);
+    }
 }
+
+/// Of the user, until there is a real one
+const USER_NAME: &str = "You";
 
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct Spoken {
@@ -272,6 +294,36 @@ mod tests {
         drop(connection);
         let names: Vec<String> = labels(&pool).await.into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["Anna", "Speaker 1", "Boris", "Speaker 4"]);
+    }
+
+    #[tokio::test]
+    async fn the_user_is_called_you_until_there_is_a_name() {
+        let pool = meeting().await;
+        SpeakersRepository::rename(&pool, "m", "spk_1", "Anna").await.unwrap();
+        let mut connection = pool.acquire().await.unwrap();
+        for key in ["spk_0", "spk_1"] {
+            SpeakersRepository::name_user(&mut connection, "m", key).await.unwrap();
+        }
+        drop(connection);
+        assert_eq!(labels(&pool).await, named(&[("You", 7.0), ("Anna", 3.0), ("Speaker 3", 4.0)]));
+    }
+
+    #[tokio::test]
+    async fn several_people_at_one_microphone_are_not_the_user() {
+        let pool = meeting().await;
+        sqlx::query("UPDATE transcripts SET audio_end_time = audio_start_time + duration").execute(&pool).await.unwrap();
+        SpeakersRepository::rename(&pool, "m", "spk_1", "Anna").await.unwrap();
+        let mut connection = pool.acquire().await.unwrap();
+        SpeakersRepository::name_user(&mut connection, "m", "spk_0").await.unwrap();
+        let mut before = SpeakersRepository::spoken(&mut connection, "m").await.unwrap();
+        // The next time all voices are compared
+        SpeakersRepository::carry_names(&mut connection, "m", &before).await.unwrap();
+        let names = |connection: sqlx::pool::PoolConnection<sqlx::Sqlite>| { drop(connection); labels(&pool) };
+        assert_eq!(names(connection).await, named(&[("You", 7.0), ("Anna", 3.0), ("Speaker 3", 4.0)]));
+        SpeakersRepository::forget_user(&mut before);
+        let mut connection = pool.acquire().await.unwrap();
+        SpeakersRepository::carry_names(&mut connection, "m", &before).await.unwrap();
+        assert_eq!(names(connection).await, named(&[("Speaker 1", 7.0), ("Anna", 3.0), ("Speaker 3", 4.0)]));
     }
 
     #[test]

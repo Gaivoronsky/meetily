@@ -1,0 +1,5 @@
+{
+  "name": "Follow-up E-mail",
+  "description": "A message to the other participants with the results and the next steps.",
+  "instruction": "Write the e-mail that the user of this app sends to the other participants after the meeting. The first line is `**Subject:**` with a short subject. Then come a greeting, one sentence about what the meeting was for, what was decided, and a bullet list of who does what until when. Mention open questions only if there are any. End with a short closing. Write as one of the participants, friendly and to the point, and as short as possible. If a name or a date is not known, write the sentence without it. Do not sign with a name."
+}

@@ -11,10 +11,12 @@ export function useShortcutOwner(own: string): (shortcut: string) => string | nu
     const owners: Array<[string, string, string | null | undefined]> = [
       ['recording', 'the recording of meetings', recording?.shortcut],
       ['dictation', 'dictation', dictation?.settings.shortcut],
+      ['push-to-talk', 'dictation', dictation?.settings.push_to_talk],
       ['next-mode', 'the next mode of dictation', dictation?.settings.change_mode],
       ['answer', 'answers to coding agents', dictation?.settings.answer],
       ['cancel', 'cancelling a dictation', dictation?.settings.cancel],
       ['send', 'sending a dictation', dictation?.settings.send],
+      ['send-key', 'sending a dictation', dictation?.settings.send_key],
       ...(dictation?.modes.modes ?? []).map(({ id, name, shortcut: keys }): [string, string, string | null] => [id, `the mode “${name}”`, keys]),
     ];
     return owners.find(([id, , keys]) => id !== own && keys === shortcut)?.[1] ?? null;

@@ -184,9 +184,34 @@ impl SummaryProcessesRepository {
         Ok(update.rows_affected() == 1)
     }
 
-    /// For the filter in the list of meetings. The result itself loses it when the user changes the text.
-    pub async fn remember_template(pool: &SqlitePool, meeting_id: &str, template_id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE summary_processes SET metadata = json_object('template_id', ?) WHERE meeting_id = ?").bind(template_id).bind(meeting_id).execute(pool).await?;
+    /// The meeting has got a new part now. Without a summary there is nothing to mark, but the first one may just be
+    /// written. The next summary is about both again, see `remember_template`.
+    pub async fn mark_first_part_only(connection: &mut SqliteConnection, meeting_id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE summary_processes SET metadata = json_set(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.first_part_only', ?)
+             WHERE meeting_id = ? AND (result IS NOT NULL OR LOWER(status) = 'pending')",
+        )
+        .bind(Utc::now())
+        .bind(meeting_id)
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+
+    /// For the filter in the list of meetings. The result itself loses it when the user changes the text. To be called
+    /// just before the summary is completed. A part that was added while it was written is not in it: that mark stays.
+    pub async fn remember_template(pool: &SqlitePool, meeting_id: &str, started_at: DateTime<Utc>, template_id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE summary_processes SET metadata = CASE
+                 WHEN json_valid(metadata) AND json_extract(metadata, '$.first_part_only') > start_time THEN json_set(metadata, '$.template_id', ?1)
+                 ELSE json_object('template_id', ?1) END
+             WHERE meeting_id = ?2 AND start_time = ?3 AND LOWER(status) = 'pending'",
+        )
+        .bind(template_id)
+        .bind(meeting_id)
+        .bind(started_at)
+        .execute(pool)
+        .await?;
         Ok(())
     }
 
@@ -391,6 +416,43 @@ mod tests {
         assert_eq!(beginnings().await.len(), KEPT_VERSIONS as usize);
         sqlx::query("DELETE FROM meetings").execute(&pool).await.unwrap();
         assert!(beginnings().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_new_part_is_marked_until_a_summary_was_written_after_it() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('m', '', '', '')").execute(&pool).await.unwrap();
+        type Summaries = SummaryProcessesRepository;
+        let add_part = || async { Summaries::mark_first_part_only(&mut *pool.acquire().await.unwrap(), "m").await.unwrap() };
+        let metadata = || async { serde_json::from_str::<Value>(&Summaries::get_summary_data(&pool, "m").await.unwrap().unwrap().metadata.unwrap_or("{}".into())).unwrap() };
+        let write = |template: &'static str, is_continued_meanwhile: bool| {
+            let (pool, at) = (pool.clone(), Utc::now());
+            async move {
+                Summaries::create_or_reset_process(&pool, "m", at).await.unwrap();
+                if is_continued_meanwhile {
+                    Summaries::mark_first_part_only(&mut *pool.acquire().await.unwrap(), "m").await.unwrap();
+                }
+                Summaries::remember_template(&pool, "m", at, template).await.unwrap();
+                assert!(Summaries::update_process_completed(&pool, "m", at, json!({ "markdown": template }), 1, 1.0).await.unwrap());
+                at
+            }
+        };
+        // Continued while the first summary is written, which does not know the new part
+        write("first", true).await;
+        assert!(metadata().await["first_part_only"].is_string());
+        let old = write("one", false).await;
+        assert_eq!(metadata().await, json!({"template_id": "one"}));
+        add_part().await;
+        assert!(metadata().await["first_part_only"].is_string());
+        // One that is finished already does not change anything
+        Summaries::remember_template(&pool, "m", old, "late").await.unwrap();
+        assert_eq!(metadata().await["template_id"], "one");
+        write("two", false).await;
+        assert_eq!(metadata().await, json!({"template_id": "two"}));
+        write("three", true).await;
+        let last = metadata().await;
+        assert!(last["template_id"] == "three" && last["first_part_only"].is_string());
     }
 
     #[tokio::test]

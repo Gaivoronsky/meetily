@@ -152,6 +152,32 @@ impl Detector {
     }
 }
 
+/// Knows the recording that began with an offer or a reminder, or by itself with a call. Only this one may stop
+/// without an answer: a recording that the user started by hand can be about something else.
+pub struct OwnRecording(Option<u64>);
+
+impl OwnRecording {
+    pub const fn none() -> Self {
+        Self(None)
+    }
+
+    /// Asked for now, after so many recordings. If one runs already, there will be no new one.
+    pub fn requested(&mut self, (recordings, is_running): (u64, bool)) {
+        if !is_running {
+            self.0 = Some(recordings + 1);
+        }
+    }
+
+    /// The next recording is one of the user.
+    pub fn did_not_start(&mut self) {
+        self.0 = None;
+    }
+
+    pub fn is(&self, (recordings, is_running): (u64, bool)) -> bool {
+        is_running && self.0 == Some(recordings)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,5 +283,31 @@ mod tests {
         let (zoom, mut clock) = (app("Zoom", false), Clock::new());
         clock.run(30, &uses(&zoom, true), true);
         assert_eq!(clock.run(600, &uses(&zoom, true), false), []);
+    }
+
+    #[test]
+    fn only_a_recording_that_began_with_a_call_is_an_own_one() {
+        let mut own = OwnRecording::none();
+        assert!(!own.is((1, true)));
+        own.requested((1, false));
+        assert!(!own.is((1, false)) && own.is((2, true)));
+        // Stopped, and started again by hand
+        assert!(!own.is((2, false)) && !own.is((3, true)));
+    }
+
+    #[test]
+    fn a_recording_by_hand_does_not_become_an_own_one() {
+        let mut own = OwnRecording::none();
+        // An old reminder is answered while something is recorded
+        own.requested((4, true));
+        assert!(!own.is((4, true)) && !own.is((5, true)));
+        // There was no model, and the user starts it later
+        own.requested((4, false));
+        own.did_not_start();
+        assert!(!own.is((5, true)));
+        // The answer to a second card does not change what the recording is
+        own.requested((5, false));
+        own.requested((6, true));
+        assert!(own.is((6, true)));
     }
 }

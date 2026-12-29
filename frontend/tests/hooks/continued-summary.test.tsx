@@ -1,0 +1,108 @@
+import React from 'react';
+import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+
+// Only the page itself is real: when it writes a summary by itself, and what it tells about the old one
+const Nothing = () => null;
+let panel: any;
+let noteText: (notes: string) => void;
+let templateOfSummary: string | null | undefined;
+const generate = mock(async (_context: string, _keepsTitle?: boolean, _isWanted?: () => boolean) => {});
+let summary: { summaryStatus: string; isFirstPartOnly: boolean };
+let data: { aiSummary: unknown; isSummaryDirty: boolean };
+const details = '../../src/components/MeetingDetails';
+const hooks = '../../src/hooks/meeting-details';
+const fakes: Record<string, () => Record<string, unknown>> = {
+  '@tauri-apps/api/core': () => ({ invoke: async () => null }),
+  '../../src/lib/analytics': () => ({ default: { trackPageView() {}, trackButtonClick() {} } }),
+  [`${details}/MeetingActions`]: () => ({ MeetingActions: Nothing }),
+  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: Nothing }),
+  [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: Nothing }),
+  [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: Nothing }),
+  [`${details}/SummaryPanel`]: () => ({ SummaryPanel: (props: any) => { panel = props; return null; } }),
+  [`${details}/ChatPanel`]: () => ({ ChatPanel: Nothing }),
+  [`${details}/NotesPanel`]: () => ({ NotesPanel: ({ onChange }: any) => { noteText = onChange; return null; } }),
+  [`${details}/MeetingDetailsSplitView`]: () => ({ MeetingDetailsSplitView: (props: any) => <>{props.summary}{props.notes}</> }),
+  [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting }: any) => ({ ...data, transcripts: meeting.transcripts }) }),
+  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ ...summary, handleGenerateSummary: generate }) }),
+  [`${hooks}/useTemplates`]: () => ({ useTemplates: (template: any) => { templateOfSummary = template; return { isLoading: false }; } }),
+  [`${hooks}/useCopyOperations`]: () => ({ useCopyOperations: () => ({}) }),
+  [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),
+  '../../src/hooks/useMeetingSpeakers': () => ({ useMeetingSpeakers: () => ({ speakers: [] }) }),
+  '../../src/contexts/ConfigContext': () => ({ useConfig: () => ({ modelConfig: { provider: 'ollama', model: 'test' }, isModelConfigLoading: false }) }),
+};
+const originals = await Promise.all(Object.keys(fakes).map(async (path) => [path, { ...await import(path) }] as const));
+for (const [path, exports] of originals) mock.module(path, () => ({ ...exports, ...fakes[path]() }));
+afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
+const { default: PageContent } = await import('../../src/app/meeting-details/page-content');
+
+const originalObserver = globalThis.ResizeObserver;
+let view: ReactTestRenderer;
+const line = (text: string) => ({ id: '1', text, timestamp: '' });
+const show = (text: string | null, shouldAutoGenerate: boolean) => act(async () => {
+  const lines = text === null ? [] : [line(text)];
+  view = create(
+    <PageContent
+      {...{ transcriptError: null, isLoadingTranscripts: false, hasMore: false, isLoadingMore: false, loadMoreFailed: false, totalCount: 1, loadedCount: 1 }}
+      meeting={{ id: 'm', transcripts: lines }} segments={lines as any} summaryData={null} shouldAutoGenerate={shouldAutoGenerate}
+      initialSummary={{ first_part_only: summary.isFirstPartOnly ? { template_id: 'retro', may_be_edited: false } : null } as any}
+      onRefetchTranscripts={async () => {}} onLoadMore={() => {}}
+    />,
+  );
+});
+beforeEach(() => {
+  summary = { summaryStatus: 'completed', isFirstPartOnly: true };
+  data = { aiSummary: { markdown: 'First part' }, isSummaryDirty: false };
+  generate.mockClear();
+  (globalThis as any).localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
+});
+afterEach(async () => {
+  await act(async () => view.unmount());
+  globalThis.ResizeObserver = originalObserver;
+});
+
+test('a continued meeting gets a new summary with the old template, and keeps its title', async () => {
+  await show('word '.repeat(30), true);
+  expect(templateOfSummary).toBe('retro');
+  expect(generate.mock.calls).toEqual([['', true, expect.any(Function)]]);
+});
+
+test('changes that begin while the model is checked are not replaced either', async () => {
+  await show('word '.repeat(30), true);
+  const isWanted = generate.mock.calls[0][2]!;
+  expect(isWanted()).toBe(true);
+  data.isSummaryDirty = true;
+  // The page is drawn again, as it is when the editor tells that
+  await act(async () => { noteText('x'); });
+  expect(isWanted()).toBe(false);
+});
+
+test('changes that are not saved are never replaced by themselves', async () => {
+  data.isSummaryDirty = true;
+  await show('word '.repeat(30), true);
+  expect(generate).not.toHaveBeenCalled();
+  expect(panel).toMatchObject({ isFirstPartOnly: true, isDirty: true });
+  await act(async () => { panel.onRewrite(); });
+  expect(generate.mock.calls).toEqual([['', true]]);
+});
+
+test('a finished summary of the whole meeting is not written again', async () => {
+  summary.isFirstPartOnly = false;
+  await show('word '.repeat(30), true);
+  expect(generate).not.toHaveBeenCalled();
+});
+
+test('the page knows what a summary would be written from', async () => {
+  summary = { summaryStatus: 'idle', isFirstPartOnly: false };
+  data.aiSummary = null;
+  await show('Can you hear me?', false);
+  expect(panel.basis).toBe('few words');
+  await act(async () => { noteText('Ask Anna'); });
+  expect(panel.basis).toBe('transcript');
+  await act(async () => view.unmount());
+  await show(null, false);
+  expect(panel.basis).toBe('nothing');
+  await act(async () => { noteText('Ask Anna'); });
+  expect(panel.basis).toBe('notes');
+});

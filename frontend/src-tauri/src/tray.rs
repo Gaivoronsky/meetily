@@ -1,6 +1,7 @@
 use crate::audio::recording_commands::StopOutcome;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use tauri::{
     Emitter,
     menu::{CheckMenuItemBuilder, MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
@@ -9,6 +10,7 @@ use tauri::{
 };
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, HELP_SUBMENU_ID};
+use tokio::sync::watch;
 
 /// Before the ID of a microphone in the ID of its menu item. Nothing after it is the default of the system.
 const MICROPHONE: &str = "microphone:";
@@ -281,38 +283,145 @@ fn choose_microphone<R: Runtime>(app: &AppHandle<R>, name: Option<String>) {
     });
 }
 
-/// Draws a dot at the icon, or takes it away.
-pub fn show_status<R: Runtime>(app: &AppHandle<R>, status: Option<Status>) {
-    let (Some(tray), Some(icon)) = (app.tray_by_id("main-tray"), app.default_window_icon()) else { return };
-    let (width, height) = (icon.width(), icon.height());
-    let mut pixels = icon.rgba().to_vec();
-    if let Some(status) = status {
+/// Moves the dot at the icon to a status, or takes it away. `is_still`: "Reduce motion" is on.
+pub fn show_status<R: Runtime>(app: &AppHandle<R>, status: Option<Status>, is_still: bool) {
+    static WANTED: OnceLock<watch::Sender<(Option<Status>, bool)>> = OnceLock::new();
+    // One task draws all of it, so that an old picture never comes after a new one
+    let wanted = WANTED.get_or_init(|| {
+        let (wanted, changes) = watch::channel((None, is_still));
+        let app = app.clone();
+        let icon = app.default_window_icon().map(|icon| shrink(icon.rgba(), icon.width(), icon.height()));
+        tauri::async_runtime::spawn(follow(changes, move |dot| {
+            let (Some(tray), Some((icon, width, height))) = (app.tray_by_id("main-tray"), &icon) else { return };
+            let mut pixels = icon.clone();
+            draw_dot(&mut pixels, *width, *height, dot);
+            if let Err(e) = tray.set_icon(Some(tauri::image::Image::new_owned(pixels, *width, *height))) {
+                log::error!("Tray: Failed to change the icon: {}", e);
+            }
+        }));
+        wanted
+    });
+    wanted.send_replace((status, is_still));
+}
+
+/// The dot on its way from one status to the next
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Dot {
+    color: [f32; 3],
+    /// A part of the full size. 0 is no dot.
+    size: f32,
+    opacity: f32,
+}
+
+/// The way to another status takes 200 ms.
+const STEPS: u16 = 5;
+const STEP: Duration = Duration::from_millis(40);
+/// While something is written down, the dot gets paler and back in 1.8 seconds.
+const BREATH_STEPS: u16 = 12;
+const BREATH_STEP: Duration = Duration::from_millis(150);
+
+impl Dot {
+    /// Without a status the dot shrinks and keeps its color.
+    fn of(status: Option<Status>, last: Dot) -> Self {
         let color = match status {
-            Status::Waiting => [255, 204, 0],
-            Status::Recording => [255, 69, 58],
-            Status::Processing => [10, 132, 255],
-            Status::Done => [48, 209, 88],
+            None => return Self { size: 0.0, ..last },
+            Some(Status::Waiting) => [255.0, 204.0, 0.0],
+            Some(Status::Recording) => [255.0, 69.0, 58.0],
+            Some(Status::Processing) => [10.0, 132.0, 255.0],
+            Some(Status::Done) => [48.0, 209.0, 88.0],
         };
-        draw_dot(&mut pixels, width, height, color);
+        Self { color, size: 1.0, opacity: 1.0 }
     }
-    if let Err(e) = tray.set_icon(Some(tauri::image::Image::new_owned(pixels, width, height))) {
-        log::error!("Tray: Failed to change the icon: {}", e);
+
+    /// `part` of the way to `end`, slower at its end. A dot that appears has its color from the start.
+    fn towards(self, end: Dot, part: f32) -> Self {
+        let from = if self.size == 0.0 { Self { size: 0.0, ..end } } else { self };
+        let part = 1.0 - (1.0 - part).powi(2);
+        let between = |a: f32, b: f32| a + (b - a) * part;
+        Self {
+            color: std::array::from_fn(|index| between(from.color[index], end.color[index])),
+            size: between(from.size, end.size),
+            opacity: between(from.opacity, end.opacity),
+        }
+    }
+
+    fn breathing(self, step: u16) -> Self {
+        let turn = f32::from(step % BREATH_STEPS) / f32::from(BREATH_STEPS) * std::f32::consts::TAU;
+        Self { opacity: self.opacity * (0.7 + 0.3 * turn.cos()), ..self }
     }
 }
 
+/// The dots on the way to a status, each with its time. After them the icon stands still, so that a recording of hours
+/// costs nothing. Only the dot for writing goes on, which takes seconds.
+fn dots(from: Dot, (status, is_still): (Option<Status>, bool)) -> impl Iterator<Item = (Dot, Duration)> {
+    let end = Dot::of(status, from);
+    let steps = if is_still { 1 } else { STEPS };
+    let way = (1..=steps).map(move |step| (from.towards(end, f32::from(step) / f32::from(steps)), STEP));
+    let breathes = status == Some(Status::Processing) && !is_still;
+    way.chain((1..=BREATH_STEPS).cycle().take_while(move |_| breathes).map(move |step| (end.breathing(step), BREATH_STEP)))
+}
+
+async fn follow(mut wanted: watch::Receiver<(Option<Status>, bool)>, draw: impl Fn(Dot)) {
+    let mut dot = Dot::default();
+    while wanted.changed().await.is_ok() {
+        let mut coming = dots(dot, *wanted.borrow_and_update());
+        while let Some((next, time)) = coming.next() {
+            dot = next;
+            draw(dot);
+            // Another status does not wait for the end of the way
+            if let Ok(changed) = tokio::time::timeout(time, wanted.changed()).await {
+                if changed.is_err() {
+                    return;
+                }
+                coming = dots(dot, *wanted.borrow_and_update());
+            }
+        }
+    }
+}
+
+/// The icon of the app has 1024 pixels on macOS, and every picture is packed on the main thread. The menu bar shows 36.
+fn shrink(pixels: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
+    let factor = (height / 72).max(1);
+    let (small_width, small_height) = (width / factor, height / factor);
+    let mut small = Vec::with_capacity((small_width * small_height * 4) as usize);
+    for index in 0..small_width * small_height {
+        let (left, top) = (index % small_width * factor, index / small_width * factor);
+        // Transparent pixels have no part in the color
+        let mut sum = [0u32; 4];
+        for pixel in (0..factor * factor).map(|index| ((top + index / factor) * width + left + index % factor) as usize * 4) {
+            let alpha = u32::from(pixels[pixel + 3]);
+            (0..3).for_each(|channel| sum[channel] += u32::from(pixels[pixel + channel]) * alpha);
+            sum[3] += alpha;
+        }
+        small.extend((0..3).map(|channel| (sum[channel] / sum[3].max(1)) as u8));
+        small.push((sum[3] / (factor * factor)) as u8);
+    }
+    (small, small_width, small_height)
+}
+
 /// In the lower right corner, with a gap around it, so that it stands out from the icon
-fn draw_dot(pixels: &mut [u8], width: u32, height: u32, [red, green, blue]: [u8; 3]) {
-    let radius = width.min(height) as f32 * 0.23;
-    let gap = radius * 1.3;
-    let (x0, y0) = (width as f32 - gap, height as f32 - gap);
+fn draw_dot(pixels: &mut [u8], width: u32, height: u32, dot: Dot) {
+    if dot.size == 0.0 {
+        return;
+    }
+    let full = width.min(height) as f32 * 0.23;
+    let (radius, gap) = (full * dot.size, full * dot.size * 1.3);
+    let (x0, y0) = (width as f32 - full * 1.3, height as f32 - full * 1.3);
     for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
         let (x, y) = ((index as u32 % width) as f32 + 0.5, (index as u32 / width) as f32 + 0.5);
         let distance = ((x - x0).powi(2) + (y - y0).powi(2)).sqrt();
-        if distance <= radius {
-            pixel.copy_from_slice(&[red, green, blue, 255]);
-        } else if distance <= gap {
-            pixel[3] = 0;
+        // How much of the pixel is inside
+        let inside = |radius: f32| (radius - distance + 0.5).clamp(0.0, 1.0);
+        let (of_dot, of_icon) = (inside(radius) * dot.opacity, f32::from(pixel[3]) / 255.0 * (1.0 - inside(gap)));
+        if inside(gap) == 0.0 {
+            continue;
         }
+        let alpha = of_dot + of_icon * (1.0 - of_dot);
+        for (channel, color) in dot.color.iter().enumerate() {
+            let mixed = color * of_dot + f32::from(pixel[channel]) * of_icon * (1.0 - of_dot);
+            pixel[channel] = (mixed / alpha.max(f32::EPSILON)).round() as u8;
+        }
+        pixel[3] = (alpha * 255.0).round() as u8;
     }
 }
 
@@ -713,13 +822,95 @@ mod tests {
 
     #[test]
     fn the_dot_covers_only_its_corner() {
-        let mut pixels = [9u8, 9, 9, 255].repeat(32 * 32);
-        draw_dot(&mut pixels, 32, 32, [1, 2, 3]);
-        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&pixels[(y * 32 + x) * 4..][..4]).unwrap();
-        assert_eq!(at(0, 0), [9, 9, 9, 255]);
-        assert_eq!(at(16, 8), [9, 9, 9, 255]);
-        assert_eq!(at(22, 22), [1, 2, 3, 255]);
+        let draw = |size, opacity| {
+            let mut pixels = [9u8, 9, 9, 255].repeat(32 * 32);
+            draw_dot(&mut pixels, 32, 32, Dot { color: [1.0, 2.0, 3.0], size, opacity });
+            move |x: usize, y: usize| <[u8; 4]>::try_from(&pixels[(y * 32 + x) * 4..][..4]).unwrap()
+        };
+        let whole = draw(1.0, 1.0);
+        assert_eq!(whole(0, 0), [9, 9, 9, 255]);
+        assert_eq!(whole(16, 8), [9, 9, 9, 255]);
+        assert_eq!(whole(22, 22), [1, 2, 3, 255]);
         // The gap
-        assert_eq!(at(22, 14)[3], 0);
+        assert_eq!(whole(22, 14)[3], 0);
+        // Paler, the gap stays as it is
+        let pale = draw(1.0, 0.4);
+        assert_eq!((pale(22, 22), pale(22, 14)[3]), ([1, 2, 3, 102], 0));
+        // It grows from its middle
+        let half = draw(0.5, 1.0);
+        assert_eq!((half(22, 22), half(22, 14)), ([1, 2, 3, 255], [9, 9, 9, 255]));
+        let none = draw(0.0, 1.0);
+        assert!((0..32 * 32).all(|index| none(index % 32, index / 32) == [9, 9, 9, 255]));
+    }
+
+    #[test]
+    fn only_writing_moves_the_dot_for_long() {
+        let recording = Dot::of(Some(Status::Recording), Dot::default());
+        for status in [None, Some(Status::Waiting), Some(Status::Recording), Some(Status::Done)] {
+            let way: Vec<_> = dots(recording, (status, false)).take(100).collect();
+            assert_eq!(way.len(), 5, "{status:?}");
+            assert_eq!(way[4].0, Dot::of(status, recording));
+            assert_eq!(way.iter().map(|(_, time)| time.as_millis()).sum::<u128>(), 200);
+        }
+        let written: Vec<_> = dots(recording, (Some(Status::Processing), false)).take(100).collect();
+        let end = Dot::of(Some(Status::Processing), recording);
+        assert_eq!((written.len(), written[4].0, written[4 + 12].0), (100, end, end));
+        let palest = written.iter().map(|(dot, _)| dot.opacity).fold(1.0, f32::min);
+        assert!((0.39..0.41).contains(&palest), "{palest}");
+        assert!(written[5..].iter().all(|(dot, time)| dot.size == 1.0 && *time >= Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn nothing_moves_with_reduced_motion() {
+        for status in [None, Some(Status::Recording), Some(Status::Processing)] {
+            let shown: Vec<_> = dots(Dot::default(), (status, true)).take(100).map(|(dot, _)| dot).collect();
+            assert_eq!(shown, [Dot::of(status, Dot::default())], "{status:?}");
+        }
+    }
+
+    #[test]
+    fn a_dot_appears_in_its_own_color() {
+        let green = Dot::of(Some(Status::Done), Dot::default());
+        let gone = Dot { size: 0.0, ..Dot::of(Some(Status::Recording), Dot::default()) };
+        assert!(dots(gone, (Some(Status::Done), false)).all(|(dot, _)| dot.color == green.color));
+        // And goes in the same
+        assert!(dots(green, (None, false)).all(|(dot, _)| dot.color == green.color && dot.opacity == 1.0));
+    }
+
+    #[tokio::test]
+    async fn the_dot_follows_the_last_status_and_then_rests() {
+        let (wanted, changes) = watch::channel((None, false));
+        let (seen, mut drawn) = tokio::sync::mpsc::unbounded_channel();
+        let task = tokio::spawn(follow(changes, move |dot| seen.send(dot).unwrap()));
+        let mut rested = || {
+            let mut last = None;
+            let mut count = 0;
+            while let Ok(dot) = drawn.try_recv() {
+                (last, count) = (Some(dot), count + 1);
+            }
+            (last, count)
+        };
+        wanted.send_replace((Some(Status::Processing), false));
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert!(rested().1 > 5, "it breathes");
+        wanted.send_replace((Some(Status::Done), false));
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert_eq!(rested().0, Some(Dot::of(Some(Status::Done), Dot::default())));
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(rested(), (None, 0));
+        drop(wanted);
+        task.await.unwrap();
+    }
+
+    #[test]
+    fn a_big_icon_gets_small() {
+        // Red to the left, nothing to the right
+        let big: Vec<u8> = (0..144 * 144).flat_map(|index| if index % 144 < 73 { [200, 0, 0, 255] } else { [0, 0, 0, 0] }).collect();
+        let (small, width, height) = shrink(&big, 144, 144);
+        let at = |x: usize| <[u8; 4]>::try_from(&small[(10 * 72 + x) * 4..][..4]).unwrap();
+        assert_eq!((width, height, small.len()), (72, 72, 72 * 72 * 4));
+        // The edge is half as strong, and not darker
+        assert_eq!([at(35), at(36), at(37)], [[200, 0, 0, 255], [200, 0, 0, 127], [0, 0, 0, 0]]);
+        assert_eq!(shrink(&small, 72, 72).0, small);
     }
 }

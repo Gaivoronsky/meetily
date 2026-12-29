@@ -114,6 +114,11 @@ impl ContinuousVadProcessor {
         Ok(completed_segments)
     }
 
+    /// When the speech has begun that is not over yet, in milliseconds
+    pub fn speaking_since_ms(&self) -> Option<f64> {
+        self.in_speech.then(|| self.speech_start_sample as f64 * 1000.0 / VAD_SAMPLE_RATE as f64)
+    }
+
     /// Improved resampling from input sample rate to 16kHz with anti-aliasing
     /// Uses linear interpolation and basic low-pass filtering for better quality
     fn resample_to_16k(&self, samples: &[f32]) -> Result<Vec<f32>> {

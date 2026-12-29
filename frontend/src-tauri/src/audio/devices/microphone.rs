@@ -53,6 +53,67 @@ pub fn microphone_names() -> Vec<String> {
     devices.map(|devices| devices.filter_map(|device| device.name().ok()).collect()).unwrap_or_default()
 }
 
+/// How a microphone is connected, as far as it matters for its start
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connection {
+    /// Inside of the Mac. It is off while the Mac is closed.
+    BuiltIn,
+    /// Its start takes seconds, and the headset plays everything in the quality of calls while it listens
+    Bluetooth,
+    /// An iPhone nearby. It needs seconds too, and cannot be used for anything else meanwhile.
+    Phone,
+    /// A program that pretends to be a microphone
+    Virtual,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Microphone {
+    pub name: String,
+    pub connection: Connection,
+    /// Somebody uses it now, so it is ready at once
+    pub is_running: bool,
+}
+
+/// All microphones that are there. How they are connected is only known on macOS.
+pub fn microphones() -> Vec<Microphone> {
+    #[cfg(target_os = "macos")]
+    let known = known_inputs();
+    #[cfg(not(target_os = "macos"))]
+    let known: Vec<Microphone> = Vec::new();
+    let find = |name: String| {
+        let found = known.iter().find(|microphone| microphone.name == name).cloned();
+        found.unwrap_or(Microphone { name, connection: Connection::Other, is_running: false })
+    };
+    microphone_names().into_iter().map(find).collect()
+}
+
+/// Only reads what the devices tell about themselves, and opens none.
+#[cfg(target_os = "macos")]
+fn known_inputs() -> Vec<Microphone> {
+    use cidre::core_audio::{Device, DeviceTransportType, PropElement, PropScope, PropSelector, System};
+    /// `kIOAudioInputPortSubTypeInternalMicrophone`. The socket for headphones counts as built in too.
+    const INTERNAL: u32 = u32::from_be_bytes(*b"imic");
+    let input = |selector: PropSelector| selector.addr(PropScope::INPUT, PropElement::MAIN);
+    let connection = |device: &Device| match device.transport_type() {
+        Ok(DeviceTransportType::BUILT_IN) if device.prop(&input(PropSelector::DEVICE_DATA_SRC)).map_or(true, |source: u32| source == INTERNAL) => {
+            Connection::BuiltIn
+        }
+        Ok(DeviceTransportType::BLUETOOTH | DeviceTransportType::BLUETOOTH_LE) => Connection::Bluetooth,
+        Ok(DeviceTransportType::CONTINUITY_CAPTURE_WIRED | DeviceTransportType::CONTINUITY_CAPTURE_WIRELESS) => Connection::Phone,
+        Ok(DeviceTransportType::VIRTUAL | DeviceTransportType::AGGREGATE) => Connection::Virtual,
+        _ => Connection::Other,
+    };
+    // A headset is there twice under one name: as a microphone and as headphones
+    let is_input = |device: &Device| device.prop_size(&input(PropSelector::DEVICE_STREAMS)).is_ok_and(|size| size > 0);
+    let devices = System::devices().unwrap_or_default();
+    let inputs = devices.iter().filter(|device| is_input(device)).filter_map(|device| {
+        let is_running = device.bool_prop(&PropSelector::DEVICE_IS_RUNNING_SOMEWHERE.global_addr()).unwrap_or(false);
+        Some(Microphone { name: device.name().ok()?.to_string(), connection: connection(device), is_running })
+    });
+    inputs.collect()
+}
+
 /// The server's default source is only a usable microphone if capture can
 /// resolve it, i.e. it is in the microphone source list (sink monitors are
 /// excluded there). An excluded default is an error, never another microphone

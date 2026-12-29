@@ -5,6 +5,64 @@ use log::{info, warn, error};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
+/// Whether macOS lets Meetily use the microphone. A refused microphone still opens, and then sends nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicrophoneAccess {
+    Allowed,
+    Refused,
+    /// macOS asks the user as soon as somebody wants it
+    NotAsked,
+}
+
+/// What a refused permission tells the user
+pub const MICROPHONE_REFUSED: &str = "Allow Meetily in System Settings, Privacy & Security, Microphone.";
+
+impl MicrophoneAccess {
+    /// `AVAuthorizationStatus`. What is not known yet must not stop anybody.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn from_status(status: i32) -> Self {
+        match status {
+            0 => Self::NotAsked,
+            1 | 2 => Self::Refused,
+            _ => Self::Allowed,
+        }
+    }
+}
+
+// In recording-window/Microphone.swift
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn microphone_status() -> i32;
+    fn microphone_ask(on_answer: extern "C" fn(bool));
+}
+
+/// Asks nobody and opens nothing.
+pub fn microphone_access() -> MicrophoneAccess {
+    #[cfg(target_os = "macos")]
+    return MicrophoneAccess::from_status(unsafe { microphone_status() });
+    #[cfg(not(target_os = "macos"))]
+    MicrophoneAccess::Allowed
+}
+
+/// macOS asks the user, but only once. Later the last answer comes at once. Returns whether it is allowed.
+#[cfg(target_os = "macos")]
+pub async fn ask_for_microphone() -> bool {
+    use std::sync::Mutex;
+    use tokio::sync::oneshot::{channel, Sender};
+    /// More than one can wait for the same answer
+    static WAITING: Mutex<Vec<Sender<bool>>> = Mutex::new(Vec::new());
+    extern "C" fn on_answer(is_allowed: bool) {
+        let waiting = std::mem::take(&mut *WAITING.lock().unwrap_or_else(|e| e.into_inner()));
+        for waiting in waiting {
+            let _ = waiting.send(is_allowed);
+        }
+    }
+    let (sender, answer) = channel();
+    WAITING.lock().unwrap_or_else(|e| e.into_inner()).push(sender);
+    unsafe { microphone_ask(on_answer) };
+    answer.await.unwrap_or(false)
+}
+
 /// Check if the app has Audio Capture permission (required for Core Audio taps on macOS 14.4+)
 ///
 /// Note: Core Audio taps require NSAudioCaptureUsageDescription in Info.plist.
@@ -147,6 +205,14 @@ pub async fn trigger_system_audio_permission_command() -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_refused_microphone_stops_a_recording() {
+        // Not determined, restricted, denied, authorized, and what macOS may add
+        let access = [0, 1, 2, 3, 4].map(MicrophoneAccess::from_status);
+        use MicrophoneAccess::{Allowed, NotAsked, Refused};
+        assert_eq!(access, [NotAsked, Refused, Refused, Allowed, Allowed]);
+    }
 
     #[test]
     fn test_check_permission() {

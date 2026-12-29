@@ -13,6 +13,9 @@ use tokio::process::Command;
 /// A long meeting takes minutes.
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
+/// After its answer. Then it is stopped.
+const TIME_TO_END: Duration = Duration::from_secs(30);
+
 const NOT_INSTALLED: &str = "Claude Code is not installed. Install it from claude.com/claude-code, sign in, and try again.";
 const NOT_SIGNED_IN: &str = "Claude Code is not signed in. Run \"claude\" in a terminal, sign in, and try again.";
 const OUTDATED: &str = "This version of Claude Code is too old. Run \"claude update\" in a terminal and try again.";
@@ -80,25 +83,36 @@ async fn run(
     };
     let mut lines = BufReader::new(child.stdout.take().ok_or("Claude Code has no output")?).lines();
     let read = async {
-        let mut answer = None;
         while let Ok(Some(line)) = lines.next_line().await {
             match serde_json::from_str(&line) {
                 Ok(Message::StreamEvent { event: Event { delta: Some(Delta { text: Some(text) }) } }) => {
                     on_text(&text.replace(AT_GUARD, ""))
                 }
-                Ok(Message::Result { is_error, result }) => answer = Some((is_error, result)),
+                Ok(Message::Result { is_error, result }) => return Some((is_error, result)),
                 _ => {}
             }
         }
-        answer
+        None
     };
     let mut stderr = child.stderr.take().ok_or("Claude Code has no output")?;
-    let mut errors = Vec::new();
-    let ((), answer, _) =
-        tokio::time::timeout(TIMEOUT, async { tokio::join!(write, read, stderr.read_to_end(&mut errors)) })
-            .await
-            .map_err(|_| format!("Claude Code did not answer in {} minutes", TIMEOUT.as_secs() / 60))?;
-    finish(answer, &String::from_utf8_lossy(&errors))
+    let errors = tokio::spawn(async move {
+        let mut errors = Vec::new();
+        let _ = stderr.read_to_end(&mut errors).await;
+        errors
+    });
+    let ((), answer) = tokio::time::timeout(TIMEOUT, async { tokio::join!(write, read) })
+        .await
+        .map_err(|_| format!("Claude Code did not answer in {} minutes", TIMEOUT.as_secs() / 60))?;
+    if answer.is_none() {
+        // It has ended, so nothing more comes there
+        return finish(None, &String::from_utf8_lossy(&errors.await.unwrap_or_default()));
+    }
+    // It needs up to some seconds to end after its answer, and nobody has to wait for that
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(TIME_TO_END, child.wait()).await;
+        drop((lines, directory));
+    });
+    finish(answer, "")
 }
 
 /// A line of the output. Everything else in it is about the session.
@@ -247,6 +261,21 @@ mod tests {
         assert_eq!(files, "0");
         assert!(!input.contains("@/") && input.contains("@\u{2060}/etc/passwd"));
         assert_eq!(input.matches("слово").count(), 100_000);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nobody_waits_for_the_end_of_the_program() {
+        let directory = tempfile::tempdir().unwrap();
+        let mark = directory.path().join("finished");
+        let answer = r#"{"type":"result","is_error":false,"result":"done"}"#;
+        let program = echo(directory.path(), &format!("cat > /dev/null\necho '{answer}'\nsleep 1\necho more\ntouch '{}'", mark.display()));
+        let begun = std::time::Instant::now();
+        assert_eq!(run(&program, "opus", "", "text", |_| {}).await.unwrap(), "done");
+        assert!(begun.elapsed() < Duration::from_millis(900) && !mark.exists());
+        // It ends by itself
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(mark.exists());
     }
 
     #[cfg(unix)]

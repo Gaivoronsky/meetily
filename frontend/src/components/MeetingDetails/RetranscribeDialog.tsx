@@ -74,6 +74,9 @@ export function RetranscribeDialog({
   const [selectedLang, setSelectedLang] = useState(selectedLanguage || 'auto');
   const [identifySpeakers, setIdentifySpeakers] = useState(withSpeakers);
   const [speakerCount, setSpeakerCount] = useState('auto');
+  /** The recording of a call has the microphone and the others apart, see src-tauri/src/audio/tracks.rs */
+  const [isCall, setIsCall] = useState(false);
+  const [isUserAlone, setIsUserAlone] = useState(true);
 
   // Use centralized model fetching hook
   const {
@@ -124,11 +127,22 @@ export function RetranscribeDialog({
       setSelectedLang(selectedLanguage || 'auto');
       setIdentifySpeakers(withSpeakers);
       setSpeakerCount('auto');
+      setIsUserAlone(true);
 
       // Fetch available models using centralized hook
       fetchModels();
     }
   }, [open, withSpeakers, selectedLanguage, transcriptModelConfig, fetchModels]);
+
+  useEffect(() => {
+    setIsCall(false);
+    if (!open || !meetingFolderPath) return;
+    let isCurrent = true;
+    invoke<boolean>('has_separate_tracks', { meetingFolderPath })
+      .then((has) => { if (isCurrent) setIsCall(has); })
+      .catch((err) => console.error('Failed to look at the recording:', err));
+    return () => { isCurrent = false; };
+  }, [open, meetingFolderPath]);
 
   // Listen for retranscription events
   useEffect(() => {
@@ -232,6 +246,7 @@ export function RetranscribeDialog({
         provider: selectedModelDetails?.provider || null,
         identifySpeakers,
         speakerCount: identifySpeakers && speakerCount !== 'auto' ? Number(speakerCount) : null,
+        isUserAlone,
       });
     } catch (err: any) {
       setIsProcessing(false);
@@ -325,6 +340,15 @@ export function RetranscribeDialog({
                       ))}
                     </SelectContent>
                   </Select>
+                </SettingsRow>
+              )}
+              {identifySpeakers && isCall && (
+                <SettingsRow
+                  label="I was alone at the microphone"
+                  htmlFor="user-alone"
+                  description="Then it heard only you. Turn off if others spoke in your room."
+                >
+                  <Switch id="user-alone" checked={isUserAlone} onCheckedChange={setIsUserAlone} />
                 </SettingsRow>
               )}
               <LanguageRow model={selectedModelDetails} value={selectedLang} onChange={setSelectedLang} />

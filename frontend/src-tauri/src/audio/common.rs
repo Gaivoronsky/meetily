@@ -24,12 +24,39 @@ pub(crate) enum BatchEngine {
 }
 
 impl BatchEngine {
+    pub(crate) const ALL: [Self; 3] = [Self::Whisper, Self::Parakeet, Self::TinyAsr];
+
     /// Whisper is the default, as it is when no provider is given.
     pub(crate) fn from_provider(provider: Option<&str>) -> Self {
         match provider {
             Some("parakeet") => Self::Parakeet,
             Some("tinyasr") => Self::TinyAsr,
             _ => Self::Whisper,
+        }
+    }
+}
+
+static ENGINES_IN_USE: std::sync::Mutex<Vec<BatchEngine>> = std::sync::Mutex::new(Vec::new());
+
+/// A recording or a batch job works with the model of this engine until this is dropped. Dictation must not replace it.
+pub(crate) struct EngineInUse(BatchEngine);
+
+impl EngineInUse {
+    pub(crate) fn mark(engine: BatchEngine) -> Self {
+        ENGINES_IN_USE.lock().unwrap_or_else(|e| e.into_inner()).push(engine);
+        Self(engine)
+    }
+
+    pub(crate) fn is_marked(engine: BatchEngine) -> bool {
+        ENGINES_IN_USE.lock().unwrap_or_else(|e| e.into_inner()).contains(&engine)
+    }
+}
+
+impl Drop for EngineInUse {
+    fn drop(&mut self) {
+        let mut engines = ENGINES_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(index) = engines.iter().position(|engine| *engine == self.0) {
+            engines.swap_remove(index);
         }
     }
 }
@@ -54,6 +81,11 @@ pub(crate) async fn unload_engine_after_batch(engine: BatchEngine) {
         return;
     }
 
+    unload_engine(engine).await;
+}
+
+/// Free the memory of an engine. The caller has the lifecycle lock.
+pub(crate) async fn unload_engine(engine: BatchEngine) {
     match engine {
         BatchEngine::Parakeet => {
             use crate::parakeet_engine::commands::PARAKEET_ENGINE;
@@ -268,6 +300,19 @@ mod tests {
         assert_eq!(BatchEngine::from_provider(Some("tinyasr")), BatchEngine::TinyAsr);
         assert_eq!(BatchEngine::from_provider(Some("whisper")), BatchEngine::Whisper);
         assert_eq!(BatchEngine::from_provider(None), BatchEngine::Whisper);
+    }
+
+    #[test]
+    fn an_engine_is_in_use_until_the_last_one_has_ended() {
+        // Nothing else in the tests uses TinyASR
+        let (engine, other) = (BatchEngine::TinyAsr, BatchEngine::Parakeet);
+        let recording = EngineInUse::mark(engine);
+        let import = EngineInUse::mark(engine);
+        assert!(EngineInUse::is_marked(engine) && !EngineInUse::is_marked(other));
+        drop(recording);
+        assert!(EngineInUse::is_marked(engine));
+        drop(import);
+        assert!(!EngineInUse::is_marked(engine));
     }
 
     #[tokio::test]

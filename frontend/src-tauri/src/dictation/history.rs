@@ -1,7 +1,8 @@
 //! Past dictations.
 
+use super::segments::{self, Segment};
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 use std::path::{Path, PathBuf};
 
 pub fn audio_path(data_dir: &Path, id: &str) -> PathBuf {
@@ -29,6 +30,9 @@ pub struct Dictation {
     pub prompt: Option<String>,
     /// JSON, see `segments::Segment`
     pub segments: Option<String>,
+    /// The text of another program, without a sound. The command line can read a database from before this column.
+    #[sqlx(default)]
+    pub imported: bool,
 }
 
 /// Shorter ones without a voice are not kept
@@ -73,11 +77,21 @@ pub async fn update(pool: &SqlitePool, dictation: &Dictation) -> sqlx::Result<bo
 }
 
 pub async fn save(pool: &SqlitePool, dictation: &Dictation) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT OR REPLACE INTO dictations (id, created_at, raw_text, result, error, mode_name, app_id, app_name,
-         duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, segments)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
+    insert(pool, "REPLACE", dictation).await.map(|_| ())
+}
+
+/// Returns false if there is one with this ID. It stays as it is.
+pub async fn add(db: impl SqliteExecutor<'_>, dictation: &Dictation) -> sqlx::Result<bool> {
+    insert(db, "IGNORE", dictation).await
+}
+
+async fn insert(db: impl SqliteExecutor<'_>, or: &str, dictation: &Dictation) -> sqlx::Result<bool> {
+    let query = format!(
+        "INSERT OR {or} INTO dictations (id, created_at, raw_text, result, error, mode_name, app_id, app_name,
+         duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, segments, imported)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    );
+    let done = sqlx::query(&query)
     .bind(&dictation.id)
     .bind(&dictation.created_at)
     .bind(&dictation.raw_text)
@@ -94,9 +108,33 @@ pub async fn save(pool: &SqlitePool, dictation: &Dictation) -> sqlx::Result<()> 
     .bind(&dictation.language_model)
     .bind(&dictation.prompt)
     .bind(&dictation.segments)
-    .execute(pool)
+    .bind(dictation.imported)
+    .execute(db)
     .await?;
-    Ok(())
+    Ok(done.rows_affected() > 0)
+}
+
+/// Changes who has said something, and with it the text. `None` if there is no such dictation, or if it has no speakers
+/// now, because it is being written again.
+pub async fn change_speakers(pool: &SqlitePool, id: &str, change: impl FnOnce(&mut [Segment])) -> sqlx::Result<Option<Dictation>> {
+    let Some(mut dictation) = get(pool, id).await? else { return Ok(None) };
+    let old = dictation.segments.take();
+    let mut segments: Vec<Segment> = old.as_deref().and_then(|json| serde_json::from_str(json).ok()).unwrap_or_default();
+    if dictation.error.as_deref() == Some(PENDING) || segments.iter().all(|segment| segment.speaker.is_none()) {
+        return Ok(None);
+    }
+    change(&mut segments);
+    dictation.raw_text = segments::transcript(&segments);
+    dictation.segments = serde_json::to_string(&segments).ok();
+    // Not if it was written again meanwhile: the speakers are other ones then
+    let done = sqlx::query("UPDATE dictations SET raw_text = ?, segments = ? WHERE id = ? AND segments = ?")
+        .bind(&dictation.raw_text)
+        .bind(&dictation.segments)
+        .bind(id)
+        .bind(old)
+        .execute(pool)
+        .await?;
+    Ok((done.rows_affected() > 0).then_some(dictation))
 }
 
 pub async fn get(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<Dictation>> {
@@ -152,8 +190,8 @@ pub struct Report {
     pub places: Vec<Place>,
 }
 
-/// Files have a name and no program. They were not dictated.
-const DICTATED: &str = "words > 0 AND (app_id IS NOT NULL OR app_name IS NULL)";
+/// Files have a name and no program. They were not dictated. Of some imported ones nobody knows how long they took.
+const DICTATED: &str = "words > 0 AND duration_ms > 0 AND (app_id IS NOT NULL OR app_name IS NULL)";
 
 pub async fn report(pool: &SqlitePool) -> sqlx::Result<Report> {
     // Every day has its own offset from UTC
@@ -162,12 +200,11 @@ pub async fn report(pool: &SqlitePool) -> sqlx::Result<Report> {
          FROM dictations WHERE {DICTATED} GROUP BY day ORDER BY day DESC"
     );
     let days = sqlx::query_as(&days).fetch_all(pool).await?;
-    let places = sqlx::query_as(
+    let places = format!(
         "SELECT MAX(app_id) AS app_id, app_name, SUM(words) AS words FROM dictations
-         WHERE words > 0 AND app_name IS NOT NULL AND app_id IS NOT NULL GROUP BY app_name ORDER BY words DESC LIMIT 6",
-    )
-    .fetch_all(pool)
-    .await?;
+         WHERE {DICTATED} AND app_name IS NOT NULL AND app_id IS NOT NULL GROUP BY app_name ORDER BY words DESC LIMIT 6"
+    );
+    let places = sqlx::query_as(&places).fetch_all(pool).await?;
     Ok(Report { days, places })
 }
 
@@ -206,15 +243,42 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn dictations_are_kept_newest_first() {
+    async fn pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         for migration in [
             include_str!("../../migrations/20261229000000_add_dictations.sql"),
             include_str!("../../migrations/20261230000000_add_models_to_dictations.sql"),
+            include_str!("../../migrations/20270116093000_add_imported_to_dictations.sql"),
         ] {
             sqlx::raw_sql(migration).execute(&pool).await.unwrap();
         }
+        pool
+    }
+
+    #[tokio::test]
+    async fn a_name_of_a_speaker_is_in_the_text() {
+        let pool = pool().await;
+        let segments = r#"[{"start":0.0,"end":1.0,"text":"Hello.","speaker":"1"},{"start":1.0,"end":2.0,"text":"Yes.","speaker":"2"}]"#;
+        let talk = Dictation { id: "talk".into(), raw_text: "Speaker 1: Hello.\nSpeaker 2: Yes.".into(), segments: Some(segments.into()), words: 6, ..Default::default() };
+        save(&pool, &talk).await.unwrap();
+        let named = change_speakers(&pool, "talk", |segments| segments::rename(segments, "2", "Anna")).await.unwrap().unwrap();
+        assert_eq!(named.raw_text, "Speaker 1: Hello.\nAnna: Yes.");
+        assert_eq!(get(&pool, "talk").await.unwrap(), Some(named.clone()));
+        assert_eq!((named.words, named.segments.unwrap().matches("Anna").count()), (6, 1));
+        assert_eq!(list(&pool, "anna", 10, 0).await.unwrap().len(), 1);
+        // One person, one that is being written, and one that is gone
+        let alone = Dictation { id: "alone".into(), raw_text: "Hello.".into(), segments: Some(r#"[{"start":0,"end":1,"text":"Hello.","speaker":null}]"#.into()), ..Default::default() };
+        save(&pool, &alone).await.unwrap();
+        save(&pool, &Dictation { id: "pending".into(), error: Some(PENDING.into()), ..talk }).await.unwrap();
+        for id in ["alone", "pending", "gone"] {
+            assert_eq!(change_speakers(&pool, id, |_| panic!("{id}")).await.unwrap(), None);
+        }
+        assert_eq!(get(&pool, "alone").await.unwrap(), Some(alone));
+    }
+
+    #[tokio::test]
+    async fn dictations_are_kept_newest_first() {
+        let pool = pool().await;
         let dictation = |id: &str, day: u8| Dictation {
             id: id.into(),
             created_at: format!("2026-12-{day:02}T10:00:00Z"),
@@ -232,6 +296,7 @@ mod tests {
             language_model: None,
             prompt: None,
             segments: None,
+            imported: false,
         };
         assert_eq!(stats(&pool).await.unwrap(), Stats { words: 0, duration_ms: 0 });
         save(&pool, &dictation("old", 1)).await.unwrap();

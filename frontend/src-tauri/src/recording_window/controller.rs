@@ -2,7 +2,7 @@
 
 use super::levels::{self, Silence, Wave, TAP};
 use super::macos;
-use super::phrases::{last_words, Phrases};
+use super::phrases::{last_words, last_words_steadily, Phrases};
 use super::protocol::{Asked, Kind, Request, Template, View};
 use super::settings::{self, Position, Settings, Style};
 use super::state::{Action, Event, Phase, WindowState};
@@ -80,7 +80,7 @@ fn listen(app: &AppHandle) {
 
 /// The same as in the interface
 fn templates() -> Vec<Template> {
-    crate::summary::templates::list_templates().into_iter().map(|(id, name, _)| Template { id, name }).collect()
+    crate::summary::templates::list_templates().into_iter().map(|template| Template { id: template.id, name: template.name }).collect()
 }
 
 struct Controller {
@@ -168,6 +168,7 @@ impl Controller {
             phase,
             message: self.state.message(),
             is_text: false,
+            offers_models: false,
             saving_failed: self.state.saving_failed(),
             elapsed,
             mic_silent: self.silence.is_silent(),
@@ -198,7 +199,7 @@ impl Controller {
             return;
         }
         self.status = status;
-        crate::tray::show_status(&self.app, status);
+        crate::tray::show_status(&self.app, status, macos::is_motion_reduced());
         if status == Some(Status::Done) {
             tauri::async_runtime::spawn(async {
                 tokio::time::sleep(DONE_SHOWN).await;
@@ -221,12 +222,10 @@ impl Controller {
                     }
                     match (&self.dictation, &dictation) {
                         (None, Some(_)) => macos::show_text(""),
-                        // The words of the meeting again
-                        (Some(_), None) => macos::show_text(&self.phrases.text()),
+                        (Some(_), None) if has_words(self.state.phase()) => macos::show_text(&self.phrases.text()),
                         _ => {}
                     }
-                    let is_next = dictation.as_ref().is_some_and(|dictation| dictation.phase == Phase::Starting);
-                    if is_next {
+                    if needs_new_text(&self.dictation, &dictation) {
                         macos::show_text("");
                     }
                     // Not at every look: the dot goes, but a text can stay in the window
@@ -243,10 +242,16 @@ impl Controller {
                     macos::show_text(last_words(&text));
                 }
             }
+            Message::DictationAnswer(text) => {
+                // The next dictation may run already
+                if self.dictation.as_ref().is_some_and(|dictation| dictation.phase == Phase::Processing) {
+                    macos::show_text(last_words_steadily(&text));
+                }
+            }
             Message::DoneShown => {
                 if self.status == Some(Status::Done) {
                     self.status = None;
-                    crate::tray::show_status(&self.app, None);
+                    crate::tray::show_status(&self.app, None, macos::is_motion_reduced());
                 }
             }
             Message::Recording(event) => {
@@ -275,6 +280,10 @@ impl Controller {
                 if changed {
                     self.show().await;
                 }
+            }
+            Message::TemplatesChanged => {
+                self.templates = templates();
+                self.show().await;
             }
             Message::PauseShortcut(paused) => {
                 self.shortcut_paused = paused;
@@ -314,6 +323,9 @@ impl Controller {
         let action = self.state.handle(Instant::now(), event);
         if self.state.phase() == Phase::Starting && !was_starting {
             self.meetings += 1;
+            // The interface may take a moment, and until then the last dictation or meeting would stand there
+            self.phrases = Phrases::default();
+            macos::show_text("");
         }
         self.show().await;
         match action {
@@ -380,6 +392,11 @@ impl Controller {
                 crate::tray::focus_main_window(&self.app);
                 self.emit("open-settings", if kind == Kind::Dictation { "dictation" } else { "recording" });
             }
+            Request::OpenModels => {
+                crate::tray::focus_main_window(&self.app);
+                self.emit("open-settings", "transcription");
+                crate::dictation::send(crate::dictation::Message::Dismiss);
+            }
             Request::OpenMeetings => {
                 crate::tray::focus_main_window(&self.app);
                 self.emit("open-meetings", ());
@@ -435,6 +452,19 @@ fn is_done(dictation: &Option<DictationView>) -> bool {
     dictation.as_ref().is_some_and(|dictation| dictation.is_done)
 }
 
+/// After a dictation the words of the meeting come back, also of one that only starts: nobody else would take the text of
+/// the dictation away. Without a meeting the window fades with the text that it has.
+fn has_words(meeting: Phase) -> bool {
+    meeting != Phase::Idle
+}
+
+/// The words of the last dictation go when the next one starts. After the stop the raw words go too: what stands there from
+/// then on is the answer of the language model.
+fn needs_new_text(last: &Option<DictationView>, next: &Option<DictationView>) -> bool {
+    let phase = |dictation: &Option<DictationView>| dictation.as_ref().map(|dictation| dictation.phase);
+    phase(next) == Some(Phase::Starting) || phase(next) == Some(Phase::Processing) && phase(last) != Some(Phase::Processing)
+}
+
 /// The dot for a phase. Green comes after the work, and goes when `DoneShown` has set it to `None`.
 fn next_status(last: Option<Status>, phase: Phase, is_done: bool) -> Option<Status> {
     match phase {
@@ -458,9 +488,11 @@ fn dictation_view<'a>(dictation: &'a DictationView, settings: &'a Settings, meet
         phase: dictation.phase,
         message: dictation.message.as_deref(),
         is_text: dictation.is_text,
+        offers_models: dictation.offers_models,
         saving_failed: false,
         elapsed: if dictation.phase == Phase::Recording { dictation.started.elapsed().as_secs_f64() } else { 0.0 },
-        mic_silent,
+        // The small window has no place for the message, which tells of a microphone that hears nothing
+        mic_silent: mic_silent || dictation.phase == Phase::Recording && dictation.message.is_some(),
         shortcut: dictation.shortcut.as_deref(),
         cancel_shortcut: dictation.cancel.as_deref(),
         meeting_shortcut,
@@ -488,6 +520,7 @@ mod tests {
             title: None,
             message: None,
             is_text: false,
+            offers_models: false,
             is_done: false,
             started: Instant::now(),
             shortcut: Some("alt+Space".into()),
@@ -509,6 +542,34 @@ mod tests {
         let shown = ["kind", "shortcut", "cancelShortcut", "meetingShortcut", "place", "progress"].map(|name| view[name].to_string());
         assert_eq!(shown, [r#""dictation""#, r#""alt+Space""#, r#""Escape""#, r#""alt+shift+KeyR""#, r#""Mail""#, "30"]);
         assert_eq!(view["captured"], serde_json::json!(["selected"]));
+    }
+
+    #[test]
+    fn the_small_window_warns_of_a_closed_mac_at_once() {
+        let settings = Settings::default();
+        let is_silent = |phase, message: Option<&str>| {
+            dictation_view(&DictationView { message: message.map(str::to_string), ..dictation(phase) }, &settings, None, false, 0).mic_silent
+        };
+        assert!(is_silent(Phase::Recording, Some("The Mac is closed: no microphone")));
+        assert!(!is_silent(Phase::Recording, None) && !is_silent(Phase::Processing, Some("Slow connection")));
+    }
+
+    #[test]
+    fn raw_words_are_never_shown_as_the_answer() {
+        let at = |phase| Some(dictation(phase));
+        assert!(needs_new_text(&at(Phase::Recording), &at(Phase::Processing)));
+        assert!(needs_new_text(&None, &at(Phase::Starting)) && needs_new_text(&at(Phase::Processing), &at(Phase::Starting)));
+        // The answer stays while it is written, and until the window is gone
+        assert!(!needs_new_text(&at(Phase::Processing), &at(Phase::Processing)));
+        assert!(!needs_new_text(&at(Phase::Processing), &None) && !needs_new_text(&at(Phase::Processing), &at(Phase::Failed)));
+        assert!(!needs_new_text(&at(Phase::Starting), &at(Phase::Recording)));
+    }
+
+    #[test]
+    fn a_dictation_leaves_no_text_in_a_meeting() {
+        assert!([Phase::Starting, Phase::Recording, Phase::Paused].into_iter().all(has_words));
+        // Not in the middle of the fading
+        assert!(!has_words(Phase::Idle));
     }
 
     #[test]

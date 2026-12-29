@@ -20,6 +20,10 @@ struct Target: Encodable {
   var windowTitle: String?
   /// The end of the text before the cursor
   var textBefore: String?
+  /// The start of the text after it. Like `around` only for modes that ask for it.
+  var textAfter: String?
+  /// Other texts of the window
+  var around: [Piece] = []
   /// A line break would send what is there, or go to the next field
   var isSingleLine = false
   /// The text there cannot be changed. Terminals say this too.
@@ -28,14 +32,17 @@ struct Target: Encodable {
   var isTerminal = false
   /// The program is for code or for commands, so it may have a terminal somewhere
   var isForCode = false
+  /// What the program says about itself, such as "public.app-category.healthcare-fitness"
+  var category: String?
 
   /// Call it off the main thread: the other program may answer slowly.
-  static func current(textLength: Int) -> Target {
+  static func current(textLength: Int, looksAround: Bool) -> Target {
     var target = Target()
     let isTrusted = AXIsProcessTrusted()
     guard let pid = Focus.program(), let app = NSRunningApplication(processIdentifier: pid) else { return target }
     (target.pid, target.appId, target.appName) = (pid, app.bundleIdentifier, app.localizedName)
     target.isForCode = Self.isForCode(app)
+    target.category = app.bundleURL.flatMap(Bundle.init(url:))?.infoDictionary?["LSApplicationCategoryType"] as? String
     // Asking Meetily itself would wait for its main thread
     guard isTrusted, pid != getpid() else { return target }
     let element = AXUIElementCreateApplication(pid)
@@ -49,10 +56,18 @@ struct Target: Encodable {
     let role = focused.string(kAXRoleAttribute)
     target.isSingleLine = role == kAXTextFieldRole || role == kAXComboBoxRole
     target.isReadOnly = target.field == .text && !focused.isSettable(kAXValueAttribute)
-    target.url = focused.pageAddress ?? element.element(kAXFocusedWindowAttribute)?.string(kAXDocumentAttribute)
+    let page = focused.page
+    target.url = page?.address ?? element.element(kAXFocusedWindowAttribute)?.string(kAXDocumentAttribute)
     if !isHidden {
       target.selectedText = focused.string(kAXSelectedTextAttribute).flatMap { $0.isEmpty ? nil : $0 }
       target.textBefore = focused.textBefore(textLength)
+      if looksAround {
+        target.textAfter = focused.textAfter(500)
+        // Around the page of a browser are other pages, so nothing is read if only the window knows its address. A mail
+        // program has the recipient around the page of the mail.
+        let isSite = target.url?.lowercased().hasPrefix("http") == true
+        if !isSite || page != nil { target.around = Surroundings.pieces(around: focused, in: isSite ? page?.area : nil) }
+      }
     }
     target.windowTitle = element.element(kAXFocusedWindowAttribute)?.string(kAXTitleAttribute)
     let names = [kAXDescriptionAttribute, kAXTitleAttribute, kAXRoleDescriptionAttribute, kAXIdentifierAttribute, "AXDOMIdentifier"]
@@ -135,12 +150,12 @@ extension AXUIElement {
     return AXUIElementCopyAttributeValue(self, name as CFString, &value) == .success ? value : nil
   }
 
-  fileprivate func string(_ name: String) -> String? {
+  func string(_ name: String) -> String? {
     let value = value(name)
     return value as? String ?? (value as? URL)?.absoluteString
   }
 
-  fileprivate func element(_ name: String) -> AXUIElement? {
+  func element(_ name: String) -> AXUIElement? {
     guard let value = value(name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
     return (value as! AXUIElement)
   }
@@ -161,20 +176,20 @@ extension AXUIElement {
     return others.contains(role) ? .other : .unknown
   }
 
-  /// The address of the page around this element, in a browser. An editor often sits in a frame without a real one.
-  fileprivate var pageAddress: String? {
-    var current: AXUIElement? = self, address: String?
+  /// The page around this element, in a browser. An editor often sits in a frame without a real address.
+  fileprivate var page: (address: String, area: AXUIElement)? {
+    var current: AXUIElement? = self, page: (String, AXUIElement)?
     let end = Date().addingTimeInterval(0.4)
     for _ in 0..<80 {
       guard let element = current, Date() < end else { break }
       if element.string(kAXRoleAttribute) == "AXWebArea", let own = element.string(kAXURLAttribute),
         ["http:", "https:", "file:"].contains(where: own.lowercased().hasPrefix)
       {
-        address = own
+        page = (own, element)
       }
       current = element.element(kAXParentAttribute)
     }
-    return address
+    return page
   }
 
   /// In web pages the text of all paragraphs stands together without breaks, so only that of the paragraph with the
@@ -200,13 +215,62 @@ extension AXUIElement {
   }
 
   private func lettersBefore(_ length: Int) -> String? {
+    guard let range = selection else { return nil }
+    let start = max(0, range.location - length)
+    return letters(from: start, to: range.location)
+  }
+
+  fileprivate func textAfter(_ length: Int) -> String? {
+    guard let range = selection, let count = value(kAXNumberOfCharactersAttribute) as? Int else { return nil }
+    let start = range.location + range.length
+    return letters(from: start, to: min(count, start + length))
+  }
+
+  /// Not the whole content, which can be a book
+  func firstLetters(_ length: Int) -> String? {
+    guard let count = value(kAXNumberOfCharactersAttribute) as? Int, let text = letters(from: 0, to: min(count, length)) else {
+      return string(kAXValueAttribute).map { String($0.prefix(length)) }
+    }
+    return text
+  }
+
+  private var selection: CFRange? {
     guard let selection = value(kAXSelectedTextRangeAttribute), CFGetTypeID(selection) == AXValueGetTypeID() else { return nil }
     var range = CFRange()
-    guard AXValueGetValue(selection as! AXValue, .cfRange, &range), range.location >= 0 else { return nil }
-    let start = max(0, range.location - length)
-    var before = CFRange(location: start, length: range.location - start)
-    if before.length == 0 { return "" }
-    return AXValueCreate(.cfRange, &before).flatMap { value(kAXStringForRangeParameterizedAttribute, for: $0) as? String }
+    return AXValueGetValue(selection as! AXValue, .cfRange, &range) && range.location >= 0 ? range : nil
+  }
+
+  private func letters(from start: Int, to end: Int) -> String? {
+    if start >= end { return "" }
+    var range = CFRange(location: start, length: end - start)
+    return AXValueCreate(.cfRange, &range).flatMap { value(kAXStringForRangeParameterizedAttribute, for: $0) as? String }
+  }
+}
+
+/// When the user has copied something. macOS only counts the changes, so somebody has to look now and then.
+struct CopyTimes {
+  /// A copy can seem younger by so many seconds. More looks would only cost battery.
+  static let interval = 2.0
+
+  private var count: Int
+  /// Nil if the copy was there before anybody looked
+  private var copied: Date?
+
+  init(count: Int) { self.count = count }
+
+  /// The clipboard has this count now.
+  mutating func look(_ count: Int, now: Date = Date()) {
+    if count != self.count { (self.count, copied) = (count, now) }
+  }
+
+  /// Meetily itself has changed the clipboard for a moment. The last copy of the user keeps its time.
+  mutating func skip(to count: Int) { self.count = count }
+
+  /// The last copy of the user is gone.
+  mutating func forget() { copied = nil }
+
+  func isFresh(within seconds: Double, now: Date = Date()) -> Bool {
+    copied.map { now.timeIntervalSince($0) <= seconds } ?? false
   }
 }
 
@@ -240,6 +304,9 @@ final class Clipboard {
   private(set) var taken: Double?
   /// The one whose text is on the clipboard until its old content returns
   private static var waiting: Clipboard?
+  /// Nil while no mode wants to know what was copied
+  private static var times: CopyTimes?
+  private static var watch: Timer?
 
   init(_ pasteboard: NSPasteboard = .general) {
     self.pasteboard = pasteboard
@@ -267,6 +334,26 @@ final class Clipboard {
       isUnreadable = !isEmpty && !isRead
       if known == pasteboard.changeCount { break }
     }
+    Self.times?.look(known)
+  }
+
+  /// What Meetily puts there is no copy of the user.
+  private static func put(_ items: [NSPasteboardItem], on pasteboard: NSPasteboard) -> Int {
+    let count = pasteboard.clearContents()
+    pasteboard.writeObjects(items)
+    times?.skip(to: count)
+    return count
+  }
+
+  /// Looks from now on when something is copied, but not at what it is. Main thread only.
+  static func watchCopies(_ isWanted: Bool, of pasteboard: NSPasteboard = .general) {
+    guard isWanted != (times != nil) else { return }
+    watch?.invalidate()
+    (times, watch) = (nil, nil)
+    guard isWanted else { return }
+    times = CopyTimes(count: pasteboard.changeCount)
+    watch = Timer.scheduledTimer(withTimeInterval: CopyTimes.interval, repeats: true) { _ in times?.look(pasteboard.changeCount) }
+    watch?.tolerance = CopyTimes.interval / 2
   }
 
   func write(_ text: String, isTransient: Bool) { write([.string: Data(text.utf8)], isTransient: isTransient) }
@@ -285,8 +372,7 @@ final class Clipboard {
     item.setDataProvider(promise, forTypes: [.string, .png, .tiff].filter { contents[$0] != nil })
     if isTransient { item.setString("", forType: Self.transient) }
     (self.promise, taken) = (promise, nil)
-    known = pasteboard.clearContents()
-    pasteboard.writeObjects([item])
+    known = Self.put([item], on: pasteboard)
     Self.waiting = self
   }
 
@@ -295,8 +381,7 @@ final class Clipboard {
     guard isOwn else { return }
     let item = NSPasteboardItem()
     item.setString(text, forType: .string)
-    known = pasteboard.clearContents()
-    pasteboard.writeObjects([item])
+    known = Self.put([item], on: pasteboard)
   }
 
   /// Only copies. What was there is gone.
@@ -304,13 +389,15 @@ final class Clipboard {
     let item = NSPasteboardItem()
     item.setString(text, forType: .string)
     if isTransient { item.setString("", forType: transient) }
-    pasteboard.clearContents()
-    pasteboard.writeObjects([item])
-    waiting = nil
+    _ = put([item], on: pasteboard)
+    forget()
   }
 
-  /// What the user has copied, also while a dictation is there for a moment. No secrets.
-  static func copiedText(_ pasteboard: NSPasteboard = .general) -> String? {
+  /// What the user has copied in the last seconds, also while a dictation is there for a moment. No secrets, and nothing
+  /// that nobody thinks of any more. Without `watchCopies` nobody knows how old something is.
+  static func copiedText(within seconds: Double, _ pasteboard: NSPasteboard = .general) -> String? {
+    times?.look(pasteboard.changeCount)
+    guard times?.isFresh(within: seconds) == true else { return nil }
     if let own = waiting, own.pasteboard == pasteboard, own.known == pasteboard.changeCount {
       return own.saved.first { $0[concealed] == nil && $0[.string] != nil }.flatMap { $0[.string].map { String(decoding: $0, as: UTF8.self) } }
     }
@@ -319,19 +406,21 @@ final class Clipboard {
   }
 
   /// The content stays on the clipboard
-  static func forget() { waiting = nil }
+  static func forget() {
+    waiting = nil
+    times?.forget()
+  }
 
   /// Not if something was copied in the meantime
   func restore() {
     if Self.waiting === self { Self.waiting = nil }
     guard pasteboard.changeCount == known else { return }
-    pasteboard.clearContents()
-    pasteboard.writeObjects(
-      saved.map { contents in
-        let item = NSPasteboardItem()
-        for (type, data) in contents { item.setData(data, forType: type) }
-        return item
-      })
+    let items = saved.map { contents in
+      let item = NSPasteboardItem()
+      for (type, data) in contents { item.setData(data, forType: type) }
+      return item
+    }
+    _ = Self.put(items, on: pasteboard)
   }
 }
 
@@ -421,18 +510,28 @@ public func dictationIsTrusted(_ ask: Bool) -> Bool {
   AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: ask] as CFDictionary)
 }
 
-/// A `Target` as JSON, with so many letters before the cursor. Not on the main thread.
+/// A `Target` as JSON, with so many letters before the cursor, and with other texts of the window if they are wanted. Not
+/// on the main thread.
 @_cdecl("dictation_target")
-public func dictationTarget(_ textLength: Int32) -> UnsafeMutablePointer<CChar>? { json(Target.current(textLength: Int(textLength))) }
+public func dictationTarget(_ textLength: Int32, _ looksAround: Bool) -> UnsafeMutablePointer<CChar>? {
+  json(Target.current(textLength: Int(textLength), looksAround: looksAround))
+}
 
 /// The process that gets the keys now, or 0
 @_cdecl("dictation_program")
 public func dictationProgram() -> Int32 { Focus.program() ?? 0 }
 
-/// Not on the main thread. The text that the user has copied, unless a password manager has marked it as a secret
+/// Not on the main thread. The text that the user has copied in the last seconds, unless a password manager has marked
+/// it as a secret
 @_cdecl("dictation_copied_text")
-public func dictationCopiedText() -> UnsafeMutablePointer<CChar>? {
-  DispatchQueue.main.sync { Clipboard.copiedText().flatMap { strdup($0) } }
+public func dictationCopiedText(_ seconds: Double) -> UnsafeMutablePointer<CChar>? {
+  DispatchQueue.main.sync { Clipboard.copiedText(within: seconds).flatMap { strdup($0) } }
+}
+
+/// Whether some mode wants to know what was copied
+@_cdecl("dictation_watch_copies")
+public func dictationWatchCopies(_ isWanted: Bool) {
+  DispatchQueue.main.async { Clipboard.watchCopies(isWanted) }
 }
 
 /// Not on the main thread. Another number after every copy, without a look at what was copied

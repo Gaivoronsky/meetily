@@ -3,8 +3,9 @@
 import { RefObject } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { BlockNoteSummaryView, BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummaryView';
-import { EmptyStateSummary } from '@/components/EmptyStateSummary';
+import { EmptyStateSummary, type SummaryBasis } from '@/components/EmptyStateSummary';
 import { Listener } from '@/components/Listener';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { MeetingSummary, Summary } from '@/types';
 import { SummaryContextField } from './SummaryContextField';
@@ -15,7 +16,11 @@ interface SummaryPanelProps {
   summaryVersion: number;
   summaryRef: RefObject<BlockNoteSummaryViewRef>;
   hasSummary: boolean;
-  hasTranscript: boolean;
+  /** The meeting was continued after the summary was written */
+  isFirstPartOnly: boolean;
+  /** Changes by hand that are not saved yet would be lost */
+  isDirty: boolean;
+  basis: SummaryBasis;
   hasModel: boolean;
   isModelLoading: boolean;
   isGenerating: boolean;
@@ -25,6 +30,8 @@ interface SummaryPanelProps {
   context: string;
   onContextChange: (context: string) => void;
   onGenerate: () => void;
+  /** With the new part of the meeting */
+  onRewrite: () => void;
   onSave: (summary: MeetingSummary) => Promise<void>;
   onChange: (summary: Summary) => void;
   onDirtyChange: (isDirty: boolean) => void;
@@ -35,7 +42,9 @@ export function SummaryPanel({
   summaryVersion,
   summaryRef,
   hasSummary,
-  hasTranscript,
+  isFirstPartOnly,
+  isDirty,
+  basis,
   hasModel,
   isModelLoading,
   isGenerating,
@@ -44,6 +53,7 @@ export function SummaryPanel({
   context,
   onContextChange,
   onGenerate,
+  onRewrite,
   onSave,
   onChange,
   onDirtyChange,
@@ -62,7 +72,7 @@ export function SummaryPanel({
         <EmptyStateSummary
           onGenerate={onGenerate}
           hasModel={hasModel}
-          hasTranscript={hasTranscript}
+          basis={basis}
           isModelLoading={isModelLoading}
           error={error}
           isClaude={isClaude}
@@ -83,6 +93,22 @@ export function SummaryPanel({
       <div className="min-h-0 flex-1 overflow-auto">
         {/* 54 px on both sides are the place for the menu of a block in the editor */}
         <div className="mx-auto w-full max-w-[828px] pb-10 pt-2">
+          {isFirstPartOnly && !isGenerating && (
+            <div className="mx-[54px] mb-4 flex items-center gap-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">
+              <p className="min-w-0 flex-1">
+                This summary is about the first part only. A new one includes the rest, and this one stays in the earlier summaries.
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={isDirty || isModelLoading || !hasModel}
+                title={isDirty ? 'Save your changes first' : undefined}
+                onClick={onRewrite}
+              >
+                Write it again
+              </Button>
+            </div>
+          )}
           {error && !isGenerating && (
             <div role="alert" className="mx-[54px] mb-4 flex gap-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-ink">
               <AlertCircle className="mt-0.5 size-3.5 shrink-0" />

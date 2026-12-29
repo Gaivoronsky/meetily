@@ -36,7 +36,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 
 ## Engineering Guardrails
 
-- Preserve both audio outputs: recordings receive mixed audio, while transcription receives VAD-selected speech. A change to one path must not silently break the other.
+- Preserve both audio outputs: recordings receive mixed audio (and the two sounds apart for a second track), while transcription receives VAD-selected speech. A change to one path must not silently break the other.
 - Preserve sample-rate conversions and the channel-drain/flush behavior during recording shutdown. Read the current pipeline and VAD implementation rather than assuming timing constants.
 - Follow existing shared-state synchronization and async boundaries. Do not block async tasks or audio callbacks with expensive work.
 - Use `perf_debug!()` and `perf_trace!()` for hot-path logging that should disappear in release builds. Keep pipeline and worker diagnostics aggregated rather than adding per-chunk logs.
@@ -66,11 +66,12 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Offers to record calls (macOS) | [call_detection/](frontend/src-tauri/src/call_detection/), [CALLS.md](docs/CALLS.md) |
 | Window that shows and controls a recording (macOS) | [recording_window/](frontend/src-tauri/src/recording_window/), [recording-window/](frontend/src-tauri/recording-window/) in Swift, [RECORDING_WINDOW.md](docs/RECORDING_WINDOW.md) |
 | Dictation into other programs (macOS) | [dictation/](frontend/src-tauri/src/dictation/), [DICTATION.md](docs/DICTATION.md) |
-| Command line (macOS) | [cli.rs](frontend/src-tauri/src/cli.rs), [DICTATION.md](docs/DICTATION.md#command-line) |
-| Meetings from the calendar (macOS) | [calendar/](frontend/src-tauri/src/calendar/), [CALLS.md](docs/CALLS.md#calendar) |
+| Command line (macOS) | [cli.rs](frontend/src-tauri/src/cli.rs), [DICTATION.md](docs/DICTATION.md#command-line), commands for Raycast in [launchers/](scripts/launchers/) |
+| Meetings from the calendar (macOS) | [calendar/](frontend/src-tauri/src/calendar/), [meeting_events.rs](frontend/src-tauri/src/meeting_events.rs), [CALLS.md](docs/CALLS.md#calendar) |
 | Answers to coding agents by voice (macOS) | [agents/](frontend/src-tauri/src/agents/), [AGENTS_BY_VOICE.md](docs/AGENTS_BY_VOICE.md) |
 | Meetings, dictations and vocabulary for Claude (MCP server) | [claude/](frontend/src-tauri/src/claude/), [CLAUDE_CONNECTION.md](docs/CLAUDE_CONNECTION.md) |
 | Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
+| Templates of summaries | [templates/](frontend/src-tauri/src/summary/templates/), [MEETINGS.md](docs/MEETINGS.md#templates-of-summaries) |
 | Summaries and meeting chat by the user's Claude Code | [claude_code.rs](frontend/src-tauri/src/summary/claude_code.rs), [meeting_chat.rs](frontend/src-tauri/src/meeting_chat.rs), [CLAUDE_SUMMARIES.md](docs/CLAUDE_SUMMARIES.md) |
 | Look of the interface | [DESIGN.md](docs/DESIGN.md) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |

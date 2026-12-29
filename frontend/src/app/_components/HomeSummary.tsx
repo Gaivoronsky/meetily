@@ -9,6 +9,7 @@ import { useSettings } from '@/contexts/SettingsContext';
 import type { MeetingCard } from '@/hooks/useMeetingCards';
 import { usePreferredMicrophone } from '@/hooks/usePreferredMicrophone';
 import { cachedDeviceLabel } from '@/lib/audioDevices';
+import { dictationKeys } from '@/lib/dictation';
 import { shortcutKeycaps } from '@/lib/shortcut';
 import { meetingLength, thisWeek } from '@/lib/time';
 import { languageForModel, selectedLanguages, TinyAsrAPI } from '@/lib/tinyasr';
@@ -103,18 +104,18 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
   const { overview } = useDictation();
   const stats = useDictationStats();
   const [hasStatistics, setHasStatistics] = useState(false);
-  const shortcut = overview?.supported ? overview.settings.shortcut : null;
+  const keys = overview?.supported ? dictationKeys(overview) : null;
 
   return (
     <div className="grid auto-cols-fr grid-flow-col overflow-hidden rounded-b-sm rounded-t-card border border-line bg-card">
       {overview?.supported && (
         <Column label="Dictate" title="Shortcuts of dictation" onClick={() => openSettings('dictation')}>
-          {shortcut ? (
+          {keys ? (
             <>
-              Press
-              <span className="flex gap-0.5">
-                {shortcutKeycaps(shortcut).map((key) => (
-                  <kbd key={key} className="rounded-sm bg-keycap px-1.5 py-px font-sans text-ctl font-medium shadow-keycap">{key}</kbd>
+              {keys.isHeld ? 'Hold' : 'Press'}
+              <span className="flex min-w-0 gap-0.5">
+                {shortcutKeycaps(keys.shortcut).map((key) => (
+                  <kbd key={key} className="truncate rounded-sm bg-keycap px-1.5 py-px font-sans text-ctl font-medium shadow-keycap">{key}</kbd>
                 ))}
               </span>
             </>

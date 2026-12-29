@@ -6,8 +6,9 @@
 use super::apps::{identify, CallApp};
 use super::card::{self, Answer, Card};
 use super::commands::{data_dir, mute};
-use super::detector::{Activity, Detector, Event};
+use super::detector::{Activity, Detector, Event, OwnRecording};
 use super::settings::Settings;
+use crate::audio::recording_commands::last_recording;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
@@ -148,7 +149,14 @@ fn with_detector<T>(action: impl FnOnce(&mut Detector) -> T) -> T {
     action(detector.get_or_insert_with(Detector::default))
 }
 
-/// Watch for calls until the app quits. Does nothing while the setting is off.
+static OWN: Mutex<OwnRecording> = Mutex::new(OwnRecording::none());
+
+fn with_own<T>(action: impl FnOnce(&mut OwnRecording) -> T) -> T {
+    action(&mut OWN.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Watch for calls until the app quits. Does nothing while the setting is off, except that a recording from a reminder
+/// has to end with its call.
 pub fn start(app: &AppHandle) {
     if !is_supported() {
         log::info!("Call detection needs macOS 14.2 or later");
@@ -161,7 +169,9 @@ pub fn start(app: &AppHandle) {
             tokio::time::sleep(INTERVAL).await;
             let Ok(data_dir) = data_dir(&app) else { continue };
             let settings = Settings::load(&data_dir);
-            if !settings.enabled {
+            let running = last_recording();
+            let is_own = with_own(|own| own.is(running));
+            if !settings.enabled && !is_own {
                 if awake.take().is_some() {
                     with_detector(|detector| *detector = Detector::default());
                     card::hide(&app);
@@ -170,17 +180,16 @@ pub fn start(app: &AppHandle) {
             }
             // Without this macOS slows down apps without a visible window, for minutes.
             awake.get_or_insert_with(StayAwake::new);
-            let recording = crate::audio::recording_commands::is_recording().await;
             let active = autoreleasepool(|_| activity(&settings));
-            match with_detector(|detector| detector.update(Instant::now(), &active, recording)) {
+            match with_detector(|detector| detector.update(Instant::now(), &active, running.1)) {
                 Some(Event::Offer(call)) if settings.automatic => {
                     log::info!("Recording a call in {}", call.name);
                     with_detector(Detector::answered);
-                    record(&app, &call);
+                    record(&app, &call, true);
                 }
-                Some(Event::Ended(call)) if settings.automatic => {
+                Some(Event::Ended(call)) if is_own => {
                     log::info!("The recorded call in {} has ended, the recording stops soon", call.name);
-                    stop_soon(&app, call);
+                    stop_soon(&app, call, running);
                 }
                 Some(Event::Offer(call)) => {
                     log::info!("Offering to record a call in {}", call.name);
@@ -229,8 +238,8 @@ fn ask(app: &AppHandle, question: Card) {
     });
 }
 
-/// Stops the recording after a countdown, unless the user wants to go on or the call does.
-fn stop_soon(app: &AppHandle, call: CallApp) {
+/// Stops a recording that began with the call after a countdown, unless the user wants to go on or the call does.
+fn stop_soon(app: &AppHandle, call: CallApp, recording: (u64, bool)) {
     let (answering_app, answered_call) = (app.clone(), call.clone());
     let shown = card::show(app, Card::Stopping(call), move |answer| answered(&answering_app, &answered_call, answer));
     let app = app.clone();
@@ -242,22 +251,29 @@ fn stop_soon(app: &AppHandle, call: CallApp) {
         // Not if it was answered or withdrawn meanwhile
         if card::hide_if_shown(&app, shown) {
             with_detector(Detector::answered);
-            crate::tray::stop_recording(&app);
+            if last_recording() == recording {
+                crate::tray::stop_recording(&app);
+            }
         }
     });
 }
 
-/// A meeting in the calendar begins. Joining opens its link in the browser or in the app of the call.
-pub fn remind(app: &AppHandle, title: String, link: Option<String>) {
+/// A meeting in the calendar begins. Joining opens its link in the browser or in the app of the call. `on_record` is
+/// told before the recording starts.
+pub fn remind(app: &AppHandle, title: String, link: Option<String>, on_record: impl Fn() + Send + 'static) {
     let calendar = CallApp { id: "com.apple.iCal".to_string(), name: title, messenger: false };
     let (answering_app, call, address) = (app.clone(), calendar.clone(), link.clone());
     let shown = card::show(app, Card::Upcoming(calendar, link), move |answer| {
-        if let (Answer::Record, Some(address)) = (answer, &address) {
-            if let Err(e) = open::that_detached(address) {
-                log::error!("The call did not open: {}", e);
-            }
+        if answer != Answer::Record {
+            return answered(&answering_app, &call, answer);
         }
-        answered(&answering_app, &call, answer);
+        if let Some(Err(e)) = address.as_ref().map(open::that_detached) {
+            log::error!("The call did not open: {}", e);
+        }
+        with_detector(Detector::answered);
+        on_record();
+        // Without a link it can be a meeting in a room, which does not end with a call
+        record(&answering_app, &call, address.is_some());
     });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -269,7 +285,7 @@ pub fn remind(app: &AppHandle, title: String, link: Option<String>) {
 fn answered(app: &AppHandle, call: &CallApp, answer: Answer) {
     with_detector(Detector::answered);
     match answer {
-        Answer::Record => record(app, call),
+        Answer::Record => record(app, call, true),
         Answer::Stop => {
             card::hide(app);
             crate::tray::stop_recording(app);
@@ -289,10 +305,13 @@ fn answered(app: &AppHandle, call: &CallApp, answer: Answer) {
 }
 
 /// Start recording without opening the main window, and say whether it worked.
-fn record(app: &AppHandle, call: &CallApp) {
+fn record(app: &AppHandle, call: &CallApp, ends_with_call: bool) {
     let (app, call) = (app.clone(), call.clone());
     super::take_start_failure();
     super::take_start_cancel();
+    if ends_with_call {
+        with_own(|own| own.requested(last_recording()));
+    }
     let starting = card::show(&app, Card::Starting(call.clone()), |_| {});
     crate::recording_window::report_start_request();
     if let Err(e) = app.emit("start-recording-requested", ()) {
@@ -304,6 +323,7 @@ fn record(app: &AppHandle, call: &CallApp) {
         while reason.is_none() && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(300)).await;
             if super::take_start_cancel() {
+                with_own(OwnRecording::did_not_start);
                 card::hide_if_shown(&app, starting);
                 return;
             }
@@ -315,6 +335,7 @@ fn record(app: &AppHandle, call: &CallApp) {
                 return;
             }
         }
+        with_own(OwnRecording::did_not_start);
         log::error!("The recording requested for a call did not start");
         let answering_app = app.clone();
         let failed_call = call.clone();

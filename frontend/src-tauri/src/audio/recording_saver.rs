@@ -670,7 +670,7 @@ mod storage_tests {
 
         let chunk = AudioChunk {
             data: vec![0.1; 48000], sample_rate: 48000, timestamp: 0.0, chunk_id: 0,
-            device_type: super::super::recording_state::DeviceType::Microphone, source: None,
+            device_type: super::super::recording_state::DeviceType::Microphone, source: None, apart: None,
         };
         sender.send(chunk).unwrap();
         drop(sender);
@@ -747,7 +747,7 @@ mod discard_tests {
         // Shorter than the time between two checkpoints
         let chunk = AudioChunk {
             data: (0..48000 * 7).map(|i| (i as f32 * 0.05).sin() * 0.3).collect(), sample_rate: 48000, timestamp: 0.0, chunk_id: 0,
-            device_type: super::super::recording_state::DeviceType::Microphone, source: None,
+            device_type: super::super::recording_state::DeviceType::Microphone, source: None, apart: None,
         };
         saver.incremental_saver.as_ref().unwrap().lock().await.add_chunk(chunk).unwrap();
         let kept = saver.keep();

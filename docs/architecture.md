@@ -54,7 +54,7 @@ The supported application uses Tauri commands and events, not a separate FastAPI
 
 The mixed audio has two consumers with different requirements:
 
-- **Recording:** mixed audio is sent to [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs), which uses incremental saving and tracks recording metadata and transcript segments.
+- **Recording:** mixed audio is sent to [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs), which uses incremental saving and tracks recording metadata and transcript segments. The two sounds go with it as they were before mixing, and become a second track of the file, see [tracks.rs](../frontend/src-tauri/src/audio/tracks.rs). Everything that decodes a meeting takes the first track.
 - **Transcription:** [vad.rs](../frontend/src-tauri/src/audio/vad.rs) selects speech segments and resamples them for the transcription workers. Silence filtering must not remove audio from the recording output.
 
 Before the two sounds are mixed, [sources.rs](../frontend/src-tauri/src/audio/sources.rs) remembers how loud each of them was. That tells "You" from "Others" in the live transcript, see [SPEAKERS.md](SPEAKERS.md#while-recording), and changes nothing of the sound.
@@ -72,6 +72,8 @@ For audio changes, start in the relevant subsystem:
 - Provider dispatch and transcript emission: [transcription/](../frontend/src-tauri/src/audio/transcription/).
 
 ## Transcription and Model Management
+
+Each engine holds one model at a time. Meetings use the one of the transcription settings, imports and [modes of dictation](DICTATION.md#voice-models) can ask for another one. All of them load theirs under the lifecycle lock in [common.rs](../frontend/src-tauri/src/audio/common.rs), and recordings and imports mark their engine there with `EngineInUse`. A dictation never replaces the model of a marked engine, see `get_engine_for_dictation` in [engine.rs](../frontend/src-tauri/src/audio/transcription/engine.rs).
 
 Local speech recognition is implemented through the Whisper, Parakeet and [TinyASR](TINYASR.md) providers under [audio/transcription/](../frontend/src-tauri/src/audio/transcription/). Whisper model discovery, downloads, loading, and cached context are managed by [whisper_engine.rs](../frontend/src-tauri/src/whisper_engine/whisper_engine.rs).
 

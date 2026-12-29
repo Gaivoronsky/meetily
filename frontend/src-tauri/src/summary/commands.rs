@@ -17,7 +17,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 
 static SUMMARY_START_LOCK: LazyLock<tokio::sync::Mutex<()>> =
@@ -45,6 +45,30 @@ pub struct SummaryResponse {
     pub end: Option<String>,
     pub data: Option<serde_json::Value>,
     pub error: Option<String>,
+    /// The meeting was continued after this summary was written
+    pub first_part_only: Option<FirstPartOnly>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct FirstPartOnly {
+    /// The template of the summary
+    pub template_id: Option<String>,
+    /// The user has changed it by hand, or it is so old that nobody knows
+    pub may_be_edited: bool,
+}
+
+impl FirstPartOnly {
+    fn read(metadata: Option<&str>, summary: Option<&serde_json::Value>) -> Option<Self> {
+        // The first summary can still be written, or have failed
+        let (metadata, summary): (serde_json::Value, _) = (serde_json::from_str(metadata?).ok()?, summary?);
+        // Summaries from before the template was remembered have it in their cache
+        let template = metadata["template_id"].as_str().or(summary["english_cache"]["source"]["template_id"].as_str());
+        metadata["first_part_only"].is_string().then(|| Self {
+            template_id: template.map(str::to_string),
+            // The editor saves only the text, without this
+            may_be_edited: summary.get("english_cache").is_none(),
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -409,6 +433,7 @@ pub async fn api_get_summary<R: Runtime>(
             };
 
             let response = SummaryResponse {
+                first_part_only: FirstPartOnly::read(process.metadata.as_deref(), data.as_ref()),
                 status: status.clone(),
                 meeting_name,
                 meeting_id: meeting_id.clone(),
@@ -446,6 +471,7 @@ pub async fn api_get_summary<R: Runtime>(
                 end: None,
                 data: None,
                 error: None,
+                first_part_only: None,
             })
         }
         Err(e) => {
@@ -471,6 +497,8 @@ pub async fn api_process_transcript<R: Runtime>(
     custom_prompt: Option<String>,
     template_id: Option<String>,
     summary_language: Option<String>,
+    // For a summary that nobody has asked for: the user may have named the meeting
+    keep_title: Option<bool>,
     _auth_token: Option<String>,
 ) -> Result<ProcessTranscriptResponse, String> {
     use uuid::Uuid;
@@ -483,7 +511,9 @@ pub async fn api_process_transcript<R: Runtime>(
     );
 
     let pool = state.db_manager.pool().clone();
-    let final_prompt = crate::meeting_notes::add_to_context(&pool, &m_id, custom_prompt.unwrap_or_default()).await;
+    let (text, final_prompt) = crate::meeting_notes::add_to_request(&pool, &m_id, text, custom_prompt.unwrap_or_default()).await;
+    let names_recordings = app.path().app_data_dir().is_ok_and(|dir| crate::calendar::Settings::load(&dir).names_recordings);
+    let final_prompt = if names_recordings { crate::meeting_events::add_to_context(&pool, &m_id, final_prompt).await } else { final_prompt };
     let final_template_id = template_id.unwrap_or_else(|| "daily_standup".to_string());
 
     // Normalise empty / whitespace-only to None so "" and null behave identically
@@ -539,6 +569,7 @@ pub async fn api_process_transcript<R: Runtime>(
             final_prompt,
             final_template_id,
             summary_language,
+            keep_title == Some(true),
         )
         .await;
     });
@@ -636,6 +667,21 @@ mod tests {
             redact_flagged_reasoning(json!({"reasoning": "custom", "markdown": "visible"})),
             json!({"reasoning": "custom", "markdown": "visible"})
         );
+    }
+
+    #[test]
+    fn a_summary_of_the_first_part_says_whether_it_may_be_replaced() {
+        let read = |metadata: &str, summary: serde_json::Value| FirstPartOnly::read(Some(metadata), Some(&summary));
+        let generated = json!({"markdown": "Plan", "english_cache": {}});
+        assert_eq!(read(r#"{"template_id": "retro"}"#, generated.clone()), None);
+        assert_eq!(FirstPartOnly::read(None, None), None);
+        let marked = r#"{"template_id": "retro", "first_part_only": "2027-01-01T10:00:00+00:00"}"#;
+        assert_eq!(read(marked, generated), Some(FirstPartOnly { template_id: Some("retro".into()), may_be_edited: false }));
+        assert!(read(marked, json!({"markdown": "Plan B", "summary_json": []})).unwrap().may_be_edited);
+        assert_eq!(FirstPartOnly::read(Some(marked), None), None);
+        // Written by an older version, which kept the template only in the summary
+        let old = json!({"markdown": "Plan", "english_cache": {"source": {"template_id": "daily_standup"}}});
+        assert_eq!(read(r#"{"first_part_only": "2027-01-01T10:00:00+00:00"}"#, old).unwrap().template_id.as_deref(), Some("daily_standup"));
     }
 
     #[test]

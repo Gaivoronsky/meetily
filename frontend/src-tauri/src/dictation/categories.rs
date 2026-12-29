@@ -1,5 +1,6 @@
 //! Kinds of programs, so that a mode does not need a list of all of them.
 
+use super::modes;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +19,23 @@ pub enum Category {
 }
 
 use Category::*;
+
+impl Category {
+    /// For the language model, which may not know the program by its name
+    pub fn in_words(self) -> &'static str {
+        match self {
+            Mail => "mail",
+            Messages => "messages",
+            Assistants => "chat with an AI assistant",
+            Writing => "notes and documents",
+            Code => "software development",
+            Terminal => "terminal",
+            Browser => "web browser",
+            Social => "social network",
+            Design => "design",
+        }
+    }
+}
 
 /// Beginnings of bundle identifiers in small letters
 const APPS: &[(Category, &[&str])] = &[
@@ -60,10 +78,17 @@ pub fn of_app(id: &str) -> Option<Category> {
     APPS.iter().find(|(_, apps)| apps.iter().any(|app| id.starts_with(app))).map(|(category, _)| *category)
 }
 
-/// `host` as "mail.google.com". The longest site wins, so that mail is not the same as its company.
-pub fn of_site(host: &str) -> Option<Category> {
+/// The longest site wins, so that mail is not the same as its company. A site can be only a folder of its host.
+pub fn of_site(url: &str) -> Option<Category> {
+    let host = modes::host(url)?;
+    let address = url.split_once("://").map_or(url, |(_, rest)| rest).split(['?', '#']).next()?;
+    let path = address.split_once('/').map_or("", |(_, path)| path);
     let sites = SITES.iter().flat_map(|(category, sites)| sites.iter().map(move |site| (*category, *site)));
-    let belongs = |site: &str| host == site || host.ends_with(&format!(".{site}"));
+    let belongs = |site: &str| {
+        let (site, folder) = site.split_once('/').unwrap_or((site, ""));
+        let is_below = path.strip_prefix(folder).is_some_and(|rest| folder.is_empty() || rest.is_empty() || rest.starts_with('/'));
+        is_below && (host == site || host.ends_with(&format!(".{site}")))
+    };
     sites.filter(|(_, site)| belongs(site)).max_by_key(|(_, site)| site.len()).map(|(category, _)| category)
 }
 
@@ -79,5 +104,16 @@ mod tests {
         assert_eq!(of_site("mail.google.com"), Some(Mail));
         assert_eq!(of_site("gist.github.com"), Some(Code));
         assert_eq!(of_site("notgithub.com"), None);
+    }
+
+    #[test]
+    fn a_site_can_be_a_folder() {
+        for mail in ["https://www.icloud.com/mail/", "https://icloud.com/mail?a=/notes", "https://www.icloud.com/mail#compose"] {
+            assert_eq!(of_site(mail), Some(Mail), "{mail}");
+        }
+        for other in ["https://www.icloud.com/", "https://www.icloud.com/notes/", "https://www.icloud.com/mailbox", "https://example.com/icloud.com/mail"] {
+            assert_eq!(of_site(other), None, "{other}");
+        }
+        assert_eq!(of_site("https://mail.google.com/mail/u/0/#inbox"), Some(Mail));
     }
 }

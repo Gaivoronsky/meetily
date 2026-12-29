@@ -10,6 +10,7 @@ extern "C" {
     fn recording_window_update(json: *const c_char);
     fn recording_window_levels(peaks: *const f32, count: i32);
     fn recording_window_text(text: *const c_char);
+    fn recording_window_is_motion_reduced() -> bool;
 }
 
 /// Swift calls this on the main thread.
@@ -43,6 +44,11 @@ pub fn show_levels(bars: &[f32; BARS]) {
 
 pub fn show_text(text: &str) {
     with_c_string(text, |text| unsafe { recording_window_text(text) });
+}
+
+/// "Reduce motion" in the settings of macOS
+pub fn is_motion_reduced() -> bool {
+    unsafe { recording_window_is_motion_reduced() }
 }
 
 fn with_c_string(text: &str, action: impl FnOnce(*const c_char)) {

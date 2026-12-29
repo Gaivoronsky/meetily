@@ -18,7 +18,7 @@ use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 use super::audio_processing::create_meeting_folder;
-use super::common::{BatchEngine, create_transcript_segments, split_segment_at_silence, write_transcripts_json};
+use super::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse, create_transcript_segments, split_segment_at_silence, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
 use super::recording_preferences::{load_recording_preferences, recording_folders};
 
@@ -512,6 +512,9 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "transcribing", 30, "Loading transcription engine...");
 
     // Initialize the appropriate engine
+    // Not while a dictation loads its own model, and from now on none of them replaces this one
+    let lifecycle = acquire_engine_lifecycle_lock().await;
+    let _in_use = EngineInUse::mark(batch_engine);
     let whisper_engine = if batch_engine == BatchEngine::Whisper && total_segments > 0 {
         Some(get_or_init_whisper(&app, model.as_deref()).await?)
     } else {
@@ -534,6 +537,7 @@ async fn run_import<R: Runtime>(
     } else {
         None
     };
+    drop(lifecycle);
 
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan

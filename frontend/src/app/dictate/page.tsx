@@ -2,45 +2,34 @@
 
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { invoke } from '@tauri-apps/api/core';
 import { ArrowLeft, Plus } from 'lucide-react';
 import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { ModeEditor } from '@/components/Dictation/ModeEditor';
 import { ModeList } from '@/components/Dictation/ModeList';
 import { PermissionCard } from '@/components/Dictation/PermissionCard';
 import { PresetIcon } from '@/components/Dictation/PresetIcon';
+import { TryIt } from '@/components/Dictation/TryIt';
 import { EmptyState } from '@/components/Meetings/EmptyState';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { PageHeader } from '@/components/ui/page-header';
 import { SettingsLoading } from '@/components/ui/settings-group';
-import { Textarea } from '@/components/ui/textarea';
 import { useDictation } from '@/contexts/DictationContext';
 import { newMode, PRESETS, replaceMode, type DictationMode, type Preset } from '@/lib/dictation';
 import { shortcutName } from '@/lib/shortcut';
-
-/** A place for the first dictation. Nothing that is written here is kept. */
-function TryIt({ shortcut }: { shortcut: string | null }) {
-  const [hasWords, setHasWords] = useState(true);
-  useEffect(() => {
-    invoke<{ words: number }>('get_dictation_stats').then(({ words }) => setHasWords(words > 0)).catch(() => {});
-  }, []);
-  // It goes when the page is opened again after the first dictation
-  if (hasWords || !shortcut) return null;
-  return (
-    <div className="space-y-2 rounded-card border border-line bg-card p-4">
-      <label htmlFor="try-dictation" className="block">Try it: click into the field, press {shortcutName(shortcut)} and speak. Press it again when you are done.</label>
-      <Textarea id="try-dictation" rows={3} placeholder="Your words appear here" />
-    </div>
-  );
-}
+import { cn } from '@/lib/utils';
 
 function Dictate() {
   const { overview, error, reload, changeModes } = useDictation();
   // In the address, so that Dictate in the sidebar leads back to the list
   const openId = useSearchParams().get('mode');
   const router = useRouter();
-  const setOpenId = (id: string | null) => router.push(id ? `/dictate?mode=${id}` : '/dictate');
+  /** Where a click leads: into a mode or back to the list. Null for who comes from the sidebar. */
+  const [way, setWay] = useState<'in' | 'back' | null>(null);
+  const setOpenId = (id: string | null) => {
+    setWay(id ? 'in' : 'back');
+    router.push(id ? `/dictate?mode=${id}` : '/dictate');
+  };
   const back = useRef<HTMLButtonElement>(null);
   const lastId = useRef<string | null>(null);
   useEffect(() => {
@@ -81,7 +70,7 @@ function Dictate() {
     content = (
       <div className="space-y-4">
         <PermissionCard />
-        <TryIt shortcut={overview.settings.shortcut} />
+        <TryIt className="rounded-card border border-line bg-card p-4" />
         <ModeList modes={overview.modes} onOpen={setOpenId} onChange={changeModes} onDelete={setDeleted} />
         {change_mode && overview.modes.modes.length > 1 && (
           <p className="text-center text-ctl text-ink-muted">{shortcutName(change_mode)} switches to the next mode, also while you speak.</p>
@@ -120,7 +109,8 @@ function Dictate() {
         )}
       </PageHeader>
       <div key={mode?.id ?? 'all'} className="min-h-0 flex-1 overflow-y-scroll px-5 pb-6 pt-3">
-        <div className="mx-auto max-w-[720px]">{content}</div>
+        {/* Not before the page has changed: the old one stands still */}
+        <div className={cn('mx-auto max-w-[720px]', way === (mode ? 'in' : 'back') && ['duration-150 ease-out animate-in fade-in-50', mode ? 'slide-in-from-right-2' : 'slide-in-from-left-2'])}>{content}</div>
       </div>
       <ConfirmationModal
         isOpen={deleted !== null} onCancel={() => setDeleted(null)} onConfirm={remove}

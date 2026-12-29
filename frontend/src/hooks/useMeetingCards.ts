@@ -15,6 +15,8 @@ export interface MeetingCard {
   excerpt: string | null;
   /** ID of the template of the summary */
   template: string | null;
+  /** Who was invited, as the calendar says */
+  attendees: string[];
 }
 
 // Shown at once on the next page, until the new answer is there

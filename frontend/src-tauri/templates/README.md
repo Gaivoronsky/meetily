@@ -24,6 +24,14 @@ General-purpose meeting notes template focusing on key outcomes and actions.
 - Action Items
 - Discussion Highlights
 
+### 3. `action_items.json`
+Only the tasks with owner and date, and the open questions.
+
+### 4. `follow_up_email.json`
+A message to the other participants. It has an instruction for the whole text instead of sections.
+
+There are also `project_sync.json`, `retrospective.json`, `sales_marketing_client_call.json` and `psychatric_session.json`.
+
 ## Template Structure
 
 Each template JSON file follows this schema:
@@ -32,6 +40,8 @@ Each template JSON file follows this schema:
 {
   "name": "Template Name",
   "description": "Brief description of the template's purpose",
+  "instruction": "Optional: what the text should be as a whole",
+  "keep_empty_sections": false,
   "sections": [
     {
       "title": "Section Title",
@@ -45,7 +55,7 @@ Each template JSON file follows this schema:
 
 ## Custom Templates
 
-Users can add custom templates to the application data directory:
+Users write custom templates in **Settings > Summary > Templates**. They are files in this directory, and can also be added by hand:
 
 - **macOS**: `~/Library/Application Support/Meetily/templates/`
 - **Windows**: `%APPDATA%\Meetily\templates\`
@@ -57,13 +67,15 @@ Custom templates override built-in templates with the same filename.
 
 ### Root Level
 - `name` (required): Display name for the template
-- `description` (required): Brief explanation of the template's use case
-- `sections` (required): Array of section definitions
+- `description` (optional): Brief explanation of the template's use case
+- `instruction` (optional): What the whole text below the title should be. Enough without sections, for example for an e-mail
+- `sections` (required without `instruction`): Array of section definitions
+- `keep_empty_sections` (optional): `true` writes "None noted in this section." where there is no information. Otherwise such sections are left out
 
 ### Section Object
 - `title` (required): Section heading text
 - `instruction` (required): LLM guidance for this section
-- `format` (required): One of `"paragraph"`, `"list"`, or `"string"`
+- `format` (required): One of `"paragraph"`, `"list"`, or `"string"` (one line). `item_format` counts more, and so does a form that the `instruction` asks for
 - `item_format` (optional): Markdown formatting hint for list items (e.g., table structure)
 - `example_item_format` (optional): Alternative formatting hint
 
@@ -82,5 +94,5 @@ let available = templates::list_templates();
 
 // Validate custom template JSON
 let custom_json = std::fs::read_to_string("custom.json")?;
-let validated = templates::validate_template(&custom_json)?;
+let validated = templates::validate_and_parse_template(&custom_json)?;
 ```

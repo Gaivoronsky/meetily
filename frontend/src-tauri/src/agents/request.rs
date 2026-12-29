@@ -57,7 +57,8 @@ pub struct Question {
 pub enum Matter {
     /// Claude has finished. An answer goes on with the work.
     Finished { text: String },
-    /// `updates` are what "Allow this session" would change, and `grants` the same in words
+    /// `updates` are what "Allow this session" would change, and `grants` the same in words. Each has the place where
+    /// Claude Code would keep it.
     Permission { tool: String, details: String, grants: Vec<String>, updates: Vec<Value> },
     /// `input` goes back with the answers
     Questions { questions: Vec<Question>, input: Value },
@@ -169,6 +170,34 @@ fn in_words(update: &Value) -> Option<String> {
     }
 }
 
+/// The rules that Claude Code itself would write into `.claude/settings.local.json` of the project if the user chose
+/// "don't ask again" there. Never a mode, a folder, or the settings for all projects.
+pub fn lasting(agent: Agent, updates: &[Value]) -> Vec<Value> {
+    let is_lasting = |update: &&Value| agent == Agent::ClaudeCode && update["type"] == "addRules" && update["destination"] == "localSettings";
+    // Nothing goes back that is not on the card
+    let only_name = |rule: &Value| match rule["ruleContent"].as_str() {
+        Some(content) => json!({ "toolName": rule["toolName"], "ruleContent": content }),
+        None => json!({ "toolName": rule["toolName"] }),
+    };
+    let only_rule = |update: &Value| {
+        let rules: Vec<Value> = update["rules"].as_array().into_iter().flatten().map(only_name).collect();
+        json!({ "type": "addRules", "rules": rules, "behavior": "allow", "destination": "localSettings" })
+    };
+    updates.iter().filter(is_lasting).filter(|update| update["behavior"] == "allow").map(only_rule).collect()
+}
+
+/// Each rule as it stands in the file then
+pub fn lasting_rules(agent: Agent, updates: &[Value]) -> Vec<String> {
+    let rule = |rule: &Value| {
+        let tool = visible_name(rule["toolName"].as_str().unwrap_or_default());
+        match rule["ruleContent"].as_str() {
+            Some(content) => format!("{tool}({})", visible_name(content)),
+            None => format!("{tool} (everything with it)"),
+        }
+    };
+    lasting(agent, updates).iter().flat_map(|update| update["rules"].as_array().into_iter().flatten().map(rule).collect::<Vec<_>>()).collect()
+}
+
 /// Letters that cannot be seen, that turn the direction of the text, or that look like a space or a new line
 static HIDDEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}\x{2800}--\n\t]").expect("a valid pattern"));
@@ -210,6 +239,8 @@ pub enum Decision {
     Allow,
     /// Also the next times in this session
     AllowForSession,
+    /// Also in later sessions of this project, by the rules that Claude Code has suggested for it
+    AllowInProject,
     Deny,
     /// One for each question
     Answers(Vec<String>),
@@ -240,6 +271,10 @@ pub fn output(agent: Agent, matter: &Matter, decision: Decision) -> Option<Value
             let mut updates = updates.clone();
             updates.iter_mut().for_each(|update| update["destination"] = json!("session"));
             Some(permission(json!({ "behavior": "allow", "updatedPermissions": updates })))
+        }
+        (Matter::Permission { updates, .. }, Decision::AllowInProject) => {
+            let updates = lasting(agent, updates);
+            (!updates.is_empty()).then(|| permission(json!({ "behavior": "allow", "updatedPermissions": updates })))
         }
         (Matter::Permission { .. }, Decision::Deny) => {
             Some(permission(json!({ "behavior": "deny", "message": "The user does not allow this." })))
@@ -368,6 +403,48 @@ mod tests {
         assert_eq!(decision(Decision::Deny)["behavior"], "deny");
         let said = decision(Decision::Text("use another folder".into()));
         assert!(said["behavior"] == "deny" && said["message"].as_str().unwrap().contains("another folder"));
+    }
+
+    #[test]
+    fn only_a_rule_for_the_project_is_kept() {
+        let rule = |content: &str, destination: &str| {
+            json!({ "type": "addRules", "behavior": "allow", "rules": [{ "toolName": "Bash", "ruleContent": content }], "destination": destination })
+        };
+        let request = |suggestions: Value| {
+            matter(json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "npm test" }, "permission_suggestions": suggestions })).unwrap()
+        };
+        let rules = |matter: &Matter, agent| match matter {
+            Matter::Permission { updates, .. } => lasting_rules(agent, updates),
+            _ => panic!(),
+        };
+        let updates = |matter: &Matter| Some(output(Agent::ClaudeCode, matter, Decision::AllowInProject)?["hookSpecificOutput"]["decision"].clone());
+        let mut suggested = rule("npm test:*", "localSettings");
+        suggested["more"] = json!("unknown");
+        suggested["rules"][0]["more"] = json!("unknown");
+        let whole = json!({ "type": "addRules", "behavior": "allow", "rules": [{ "toolName": "mcp__tracker__list" }], "destination": "localSettings" });
+        let several = request(json!([
+            suggested, rule("ls:*", "session"), rule("cat:*", "userSettings"), rule("date:*", "projectSettings"), whole,
+            { "type": "addDirectories", "directories": ["/w"], "destination": "localSettings" },
+            { "type": "setMode", "mode": "bypassPermissions", "destination": "localSettings" },
+            { "type": "addRules", "behavior": "deny", "rules": [{ "toolName": "Read" }], "destination": "localSettings" },
+        ]));
+        assert_eq!(rules(&several, Agent::ClaudeCode), ["Bash(npm test:*)", "mcp__tracker__list (everything with it)"]);
+        let decision = updates(&several).unwrap();
+        assert_eq!((decision["behavior"].as_str(), decision["updatedPermissions"].as_array().unwrap().len()), (Some("allow"), 2));
+        assert_eq!(decision["updatedPermissions"][0], rule("npm test:*", "localSettings"));
+        // Only Claude Code has this, and only if it suggests it itself
+        assert!(rules(&several, Agent::Codex).is_empty() && output(Agent::Codex, &several, Decision::AllowInProject).is_none());
+        for others in [json!([rule("ls:*", "session"), rule("cat:*", "userSettings")]), json!([]), json!([{ "type": "setMode", "mode": "acceptEdits", "destination": "localSettings" }])] {
+            let request = request(others);
+            assert!(rules(&request, Agent::ClaudeCode).is_empty() && updates(&request).is_none());
+        }
+        // What is too long for the card is not offered, and nothing hides in the rest
+        assert!(rules(&request(json!([rule(&"x".repeat(400), "localSettings")])), Agent::ClaudeCode).is_empty());
+        assert_eq!(rules(&request(json!([rule("a\u{200b}\nb", "localSettings")])), Agent::ClaudeCode), ["Bash(a\\u{200b}⏎b)"]);
+        // "This session" stays in the session, also with such a rule
+        let session = output(Agent::ClaudeCode, &several, Decision::AllowForSession).unwrap();
+        let session = session["hookSpecificOutput"]["decision"]["updatedPermissions"].as_array().unwrap().clone();
+        assert!(session.iter().all(|update| update["destination"] == "session"));
     }
 
     #[test]

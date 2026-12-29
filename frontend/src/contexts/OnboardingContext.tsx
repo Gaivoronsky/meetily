@@ -404,10 +404,11 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
     // Determine the correct step based on verified status
     // New simplified flow: Step 1: Welcome, Step 2: Setup Overview, Step 3: Download Progress, Step 4: Permissions (macOS)
+    // Step 5, Dictation, comes after the setup is saved as completed, so nobody comes back to it
     let currentStep = savedStatus.current_step;
     let completed = savedStatus.completed;
 
-    // Clamp step to new max (4)
+    // Clamp step to the last one that can be unfinished (4)
     if (currentStep > 4) {
       currentStep = 3; // Go to download progress step
     }
@@ -519,8 +520,9 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     }));
   }, []);
 
+  // The only way to step 5. A second click on Continue must not skip the permissions, so goNext ends before
   const goToStep = useCallback((step: number) => {
-    setCurrentStep(Math.max(1, Math.min(step, 4)));
+    setCurrentStep(Math.max(1, Math.min(step, 5)));
   }, []);
 
   const goNext = useCallback(() => {

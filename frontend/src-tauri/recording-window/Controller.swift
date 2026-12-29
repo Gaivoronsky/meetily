@@ -257,7 +257,7 @@ final class Controller {
   }
 
   /// Arrows, Return and numbers belong to the list that a click has opened, but only with the pointer over it, like Esc:
-  /// otherwise they would be missing where the user types. With held keys it is Rust that chooses.
+  /// otherwise they would be missing where the user types. With held keys it is Rust that listens and chooses.
   private func takeListKeys(_ isWanted: Bool) {
     listKeys = []
     guard isWanted, model.state.choosing == nil else { return }

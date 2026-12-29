@@ -30,7 +30,11 @@ public func recordingWindowLevels(_ peaks: UnsafePointer<Float>, _ count: Int32)
   DispatchQueue.main.async { Controller.shared.model.sound.show(values) }
 }
 
-/// The last phrases of the live transcript.
+/// "Reduce motion", for what Rust draws
+@_cdecl("recording_window_is_motion_reduced")
+public func recordingWindowIsMotionReduced() -> Bool { isMotionReduced }
+
+/// The last phrases of the live transcript, or of the answer of a language model.
 @_cdecl("recording_window_text")
 public func recordingWindowText(_ text: UnsafePointer<CChar>) {
   let phrases = String(cString: text)

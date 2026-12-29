@@ -62,6 +62,8 @@ struct ClassicView: View {
   private var chooserName: String { isDictation ? "Mode" : "Template of the summary" }
   private var isAsking: Bool { stage.classicFarewell == nil ? model.isAskingToDiscard : stage.wasAsking }
   private var keys: [String] { Shortcut.caps(state.shortcut) }
+  /// What is said, and after a dictation what the language model writes. The words of a meeting are over when it is saved.
+  private var isLiveTextShown: Bool { state.liveText && !model.text.isEmpty && (state.phase != .processing || isDictation) }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -121,8 +123,8 @@ struct ClassicView: View {
         .frame(width: Self.size.width, height: 80)
         .contentShape(Rectangle())
         .onTapGesture { model.send("start") }
-      } else if state.liveText && !model.text.isEmpty && state.phase != .processing {
-        LiveText(text: model.text, sound: model.sound)
+      } else if isLiveTextShown {
+        LiveText(text: model.text, sound: model.sound, isWritten: state.phase == .processing)
           .frame(width: 380, height: 56, alignment: .topLeading)
           .padding(.trailing, 10)
           .padding(.top, 14)
@@ -141,7 +143,7 @@ struct ClassicView: View {
     }
     .animation(.easeOut(duration: 0.18), value: isAsking)
     .animation(.easeOut(duration: 0.12), value: state.phase)
-    .animation(.easeOut(duration: 0.18), value: state.liveText && !model.text.isEmpty)
+    .animation(.easeOut(duration: 0.18), value: isLiveTextShown)
   }
 
   private func switchText() {
@@ -272,6 +274,9 @@ struct ClassicView: View {
       }
       if state.phase == .failed && state.isText {
         Action(title: "Copy") { model.send("copy") }
+      }
+      if state.phase == .failed && state.offersModels {
+        Action(title: "Choose a model") { model.send("openModels") }
       }
       let isRecording = isRunning || state.phase == .starting
       Action(title: isRecording ? "Cancel" : "Close", keys: isRecording ? cancelKeys : ["esc"], areKeysDim: !model.isPointerInside) {

@@ -11,6 +11,8 @@ interface SearchSelectProps {
   value: string;
   options: Array<{ value: string; label: string; hint?: string }>;
   onChange: (value: string) => void;
+  /** Loads options that are not needed before */
+  onOpen?: () => void;
   placeholder: string;
   searchPlaceholder: string;
   empty: string;
@@ -33,6 +35,7 @@ export function SearchSelect({
   value,
   options,
   onChange,
+  onOpen,
   placeholder,
   searchPlaceholder,
   empty,
@@ -45,7 +48,7 @@ export function SearchSelect({
 
   return (
     // Without `modal` the list does not scroll inside a dialog
-    <Popover open={isOpen} onOpenChange={setIsOpen} modal>
+    <Popover open={isOpen} onOpenChange={(open) => { setIsOpen(open); if (open) onOpen?.(); }} modal>
       <PopoverTrigger asChild>
         <Button
           type="button"

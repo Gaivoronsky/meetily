@@ -11,6 +11,23 @@ private struct Meeting: Encodable {
   let end: Double
   /// Where a link to the call can be
   let texts: [String]
+  /// Names, or the address of somebody without a name
+  let people: [String]
+}
+
+/// Who is invited, also the user, without rooms and who has declined
+private func people(_ event: EKEvent) -> [String] {
+  let invited = (event.attendees ?? []).filter {
+    ![.room, .resource, .group].contains($0.participantType) && $0.participantStatus != .declined
+  }
+  // Some calendars do not list who has invited the others
+  let organizer = invited.isEmpty ? nil : event.organizer
+  let isListed = invited.contains { $0.url == organizer?.url }
+  return ((isListed ? [] : [organizer].compactMap { $0 }) + invited).compactMap { person in
+    if let name = person.name, !name.isEmpty { return name }
+    let address = person.url.absoluteString.replacingOccurrences(of: "mailto:", with: "", options: .caseInsensitive)
+    return address.contains("@") ? address.removingPercentEncoding : nil
+  }
 }
 
 /// 0: not asked yet, 1: allowed, 2: denied. With `ask`, macOS shows its question the first time, and this waits for the
@@ -40,7 +57,8 @@ public func calendarMeetings(_ hours: Double) -> UnsafeMutablePointer<CChar>? {
   }.map { event in
     Meeting(
       id: event.calendarItemIdentifier, title: event.title ?? "Meeting", start: event.startDate.timeIntervalSince1970,
-      end: event.endDate.timeIntervalSince1970, texts: [event.url?.absoluteString, event.location, event.notes].compactMap { $0 })
+      end: event.endDate.timeIntervalSince1970, texts: [event.url?.absoluteString, event.location, event.notes].compactMap { $0 },
+      people: people(event))
   }
   return (try? JSONEncoder().encode(meetings)).flatMap { strdup(String(decoding: $0, as: UTF8.self)) }
 }

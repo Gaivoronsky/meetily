@@ -4,7 +4,7 @@ The **...** menu in the header of a finished meeting has what can be done with i
 
 ## Microphone
 
-A recording takes the microphone of **Settings > Recording**. If that is the one of the system, the stars in **Settings > Dictation > Microphones** count too (macOS): the first microphone with a star that is there is used, also after the current one was disconnected. One that is crossed out is not offered in the settings and the menu bar, and is used only if there is no other. The start page, the menu bar and the settings show the name of the microphone that the stars choose.
+A recording takes the microphone of **Settings > Recording**. If that is the one of the system, the stars in **Settings > Dictation > Microphones** count too (macOS): the first microphone with a star that is there is used, also after the current one was disconnected. One that is crossed out is not offered in the settings and the menu bar, and is used only if there is no other. The microphone of a closed Mac is off, so another one that is connected is used then. The start page, the menu bar and the settings show the name of the microphone that the stars choose.
 
 **Test microphone** in the same settings, and at the first start of Meetily, shows the level of the chosen microphone and says whether a voice is heard. The microphone is on only during the test, which ends after a minute by itself. Nothing is recorded or kept. It tests one microphone at a time: opening all of them would switch Bluetooth headphones to the sound of a phone call.
 
@@ -13,6 +13,12 @@ A recording takes the microphone of **Settings > Recording**. If that is the one
 **Settings > Recording > Recordings folder** shows where new meetings are saved, `meetily-recordings` in the Movies folder at first, and **Change...** chooses another place, also for imports. Older meetings stay where they are and work as before. Meetily refuses a folder that it cannot write to.
 
 If the folder is not there when a recording starts, for example on a disk that is not connected, the recording goes to the usual folder, and if that fails too, to the data folder of Meetily. If the disk gets full during a recording, the sound is kept in the memory, and Meetily tries again every 30 seconds. In all these cases the recording window and Meetily itself say so at once. If there is still no space at the stop, the sound of the meeting is not complete, and Meetily says that too. An import goes to the same places, but without a message.
+
+## Sound of a meeting
+
+`audio.mp4` in the folder of the meeting has your microphone and the sound of the computer mixed into one. That is what players play, in both ears.
+
+If both were heard, as in a call, the file has a second track with the microphone on the left and the computer on the right. Meetily uses it to [tell you from the others](SPEAKERS.md#you-and-the-others-in-a-call). Players do not play it by themselves; some of them, and programs for editing sound, let you choose it. It makes the recording of a call about a third larger, 115 instead of 86 MB for an hour. Whoever gets the file gets this track too, and can hear in it what you said while others were louder. Without a call the file has only the mixed sound, unless it was recovered after a crash.
 
 ## Screen and sleep
 
@@ -33,16 +39,35 @@ If Meetily is ended in another way, it still puts the end of the sound into the 
 - First the new part is saved as a meeting of its own, and only then the two are joined. If that fails, for example because the old meeting was deleted meanwhile, both stay as they are, and a message says so.
 - The sound of the first part from before, and the folder of the new part, go to the Trash of macOS. On other systems they stay in their folders.
 - If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. Those with a name keep it, see [SPEAKERS.md](SPEAKERS.md).
-- Your notes of both parts are put together.
-- An existing summary is not changed, because you may have edited it. Generate it again to include the new part. Without a summary the automatic one covers both parts.
+- Your notes of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar).
+- If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays.
+- A summary that you have changed by hand is never replaced without a question. The page says then that it is about the first part only, and **Write it again** makes a new one. This is the same if automatic summaries are off, or if the first summary was still being written.
 - One part with sound and one without cannot be joined.
+- If only one part has the [second track](#sound-of-a-meeting), it is silent during the other part.
 - **Cancel** in the recording window discards only the new part.
 
 ## Your notes
 
 While something is recorded, there is a field for your own notes above the recorder. The meeting gets them when it is saved, also after a crash if the recording is recovered. Later they are on the **Notes** tab, where they are saved while you type.
 
-The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. They are not in the files of **Share...** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or in the chat. But a summary can mention them.
+The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. They are not in the files of **Share...** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or in the chat. But a summary can mention them. If nothing was said, a summary can be written from the notes alone.
+
+## Templates of summaries
+
+A template says what a summary looks like. **Settings > Summary > Template** is the one for new summaries, and a meeting can use another one. Besides notes for several kinds of meetings there are **Action Items** and **Follow-up E-mail**, a message to the other participants.
+
+**Settings > Summary > Templates** changes them and makes new ones:
+
+- **Instructions** say what the whole text should be, for example a letter to the client. A template can consist of that alone.
+- **Sections** have a heading, an instruction and a form: text, a list, a table with the columns that you name, or one line.
+- A section is left out if nothing was said about it. **Keep empty sections** is for notes with a fixed form.
+- **Duplicate** in the menu of a template makes a new one out of it. If you change a template that Meetily brings, **Restore the original** takes the changes back.
+
+The model reads the template, and writes in the language of the summary. The files are in the folder `Meetily/templates` of the application data, one for each template, and can also be written [by hand](../frontend/src-tauri/templates/README.md).
+
+## Very short recordings
+
+If fewer than about 25 words were said and there are no notes, no summary is written by itself. The button on the page still works.
 
 ## Earlier summaries
 
@@ -50,7 +75,7 @@ Every generated summary is kept. When there is more than one, a button with a cl
 
 ## Find a meeting
 
-The filter in the list of meetings chooses by date, length, speakers with a name and the template of the summary, also together with the search. In a terminal, `meetily meetings` and `meetily meeting 1` show the list and the last meeting, see [DICTATION.md](DICTATION.md#command-line).
+The filter in the list of meetings chooses by date, length, speakers with a name, people who were invited in the [calendar](CALLS.md#calendar) and the template of the summary, also together with the search. In a terminal, `meetily meetings` and `meetily meeting 1` show the list and the last meeting, see [DICTATION.md](DICTATION.md#command-line).
 
 ## Import a transcript
 
@@ -71,11 +96,14 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Choice of the microphone | `automatic_microphone` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs), `Settings::microphone` in [settings.rs](../frontend/src-tauri/src/dictation/settings.rs) |
 | Test of the microphone | [level_monitor.rs](../frontend/src-tauri/src/audio/level_monitor.rs), [MicrophoneTest.tsx](../frontend/src/components/MicrophoneTest.tsx) |
 | Folder of the recordings, and what happens without it | `recording_folders` in [recording_preferences.rs](../frontend/src-tauri/src/audio/recording_preferences.rs), [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs) |
+| Mixed sound and second track | [tracks.rs](../frontend/src-tauri/src/audio/tracks.rs), [incremental_saver.rs](../frontend/src-tauri/src/audio/incremental_saver.rs) |
 | Staying awake | [awake.rs](../frontend/src-tauri/src/audio/awake.rs), [recording_manager.rs](../frontend/src-tauri/src/audio/recording_manager.rs) |
 | Quitting during a recording | [quit.rs](../frontend/src-tauri/src/quit.rs), [Quit.swift](../frontend/src-tauri/recording-window/Quit.swift), `keep_for_recovery` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs) |
 | Joining the sound, the text and the speakers | [join.rs](../frontend/src-tauri/src/audio/join.rs) |
 | Which meeting a recording continues | [continueMeeting.ts](../frontend/src/lib/continueMeeting.ts), [useRecordingStop.ts](../frontend/src/hooks/useRecordingStop.ts) |
 | Notes | [meeting_notes.rs](../frontend/src-tauri/src/meeting_notes.rs), [NotesPanel.tsx](../frontend/src/components/MeetingDetails/NotesPanel.tsx), [recordingNotes.ts](../frontend/src/lib/recordingNotes.ts) |
+| Templates | [templates/](../frontend/src-tauri/src/summary/templates/), [SummaryTemplates.tsx](../frontend/src/components/SummaryTemplates.tsx), [SummaryTemplateEditor.tsx](../frontend/src/components/SummaryTemplateEditor.tsx) |
+| Automatic summaries: too short, or of a continued meeting | [page.tsx](../frontend/src/app/meeting-details/page.tsx), [summaryInput.ts](../frontend/src/lib/summaryInput.ts), `mark_first_part_only` in [summary.rs](../frontend/src-tauri/src/database/repositories/summary.rs) |
 | Earlier summaries | [summary.rs](../frontend/src-tauri/src/database/repositories/summary.rs), [SummaryVersionsMenu.tsx](../frontend/src/components/MeetingDetails/SummaryVersionsMenu.tsx) |
 | Formats of sounds and videos | [constants.rs](../frontend/src-tauri/src/audio/constants.rs), [decoder.rs](../frontend/src-tauri/src/audio/decoder.rs) |
 | Import of a text | [text_import.rs](../frontend/src-tauri/src/text_import.rs) |

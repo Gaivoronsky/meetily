@@ -1,5 +1,5 @@
 import React from 'react';
-import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create } from 'react-test-renderer';
 
 const modules = ['@tauri-apps/api/core', '../../src/contexts/RecordingWindowContext', '../../src/lib/analytics'];
@@ -13,10 +13,13 @@ mock.module('@tauri-apps/api/core', () => ({ ...originals[0], invoke: async () =
 mock.module('../../src/contexts/RecordingWindowContext', () => ({ ...originals[1], useRecordingWindow: () => context }));
 mock.module('../../src/lib/analytics', () => ({ default: { trackFeatureUsed() {} } }));
 const { useTemplates } = await import('../../src/hooks/meeting-details/useTemplates');
+const { tellTemplatesChanged } = await import('../../src/hooks/useTemplateList');
 
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 let templates: ReturnType<typeof useTemplates>;
+let preferred: string | null;
 function Meeting() {
-  templates = useTemplates();
+  templates = useTemplates(preferred);
   return null;
 }
 const open = async () => {
@@ -27,6 +30,12 @@ const open = async () => {
 beforeEach(() => {
   list = async () => TEMPLATES;
   context = { settings: { template: 'daily_standup' }, error: null };
+  preferred = null;
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
+});
+afterEach(() => {
+  if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+  else Reflect.deleteProperty(globalThis, 'window');
 });
 
 test('a meeting starts with the default template, and its own choice stays there', async () => {
@@ -63,4 +72,24 @@ test('a deleted template, or settings that cannot be loaded, mean the standard o
   list = async () => { throw 'Not found'; };
   await open();
   expect(templates).toMatchObject({ selectedTemplate: 'standard_meeting', isLoading: false, availableTemplates: [] });
+});
+
+test('a continued meeting keeps the template of its summary, unless that is gone or another one is chosen', async () => {
+  preferred = 'retrospective';
+  await open();
+  expect(templates.selectedTemplate).toBe('retrospective');
+  await act(async () => { templates.handleTemplateSelection('standard_meeting', 'Standard'); });
+  expect(templates.selectedTemplate).toBe('standard_meeting');
+  preferred = 'deleted';
+  await open();
+  expect(templates.selectedTemplate).toBe('daily_standup');
+});
+
+test('a template that was written or deleted in the settings changes the open meeting', async () => {
+  await open();
+  await act(async () => { templates.handleTemplateSelection('retrospective', 'Retrospective'); });
+  list = async () => [...TEMPLATES.slice(0, 2), { id: 'mail', name: 'Mail', description: '' }];
+  await act(async () => { tellTemplatesChanged(); });
+  expect(templates.availableTemplates.map(({ id }) => id)).toEqual(['standard_meeting', 'daily_standup', 'mail']);
+  expect(templates.selectedTemplate).toBe('daily_standup');
 });

@@ -43,6 +43,8 @@ struct WindowState: Decodable, Equatable {
   var message: String?
   /// `message` is the text of a dictation, and nothing has failed
   var isText = false
+  /// There is no model to transcribe with, and a button leads to them
+  var offersModels = false
   /// The recording was made, but its meeting could not be saved
   var savingFailed = false
   /// Seconds without pauses

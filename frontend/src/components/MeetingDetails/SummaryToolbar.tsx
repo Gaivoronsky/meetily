@@ -23,7 +23,8 @@ import { ToolbarLabel } from './ToolbarLabel';
 
 interface SummaryToolbarProps {
   meetingId: string;
-  hasTranscript: boolean;
+  /** There is a transcript, or at least notes */
+  canSummarize: boolean;
   hasSummary: boolean;
   isGenerating: boolean;
   /** Claude writes the summary, by default or for this meeting */
@@ -58,7 +59,7 @@ interface SummaryToolbarProps {
 /** Everything about the summary, in the same row as the tabs. */
 export function SummaryToolbar({
   meetingId,
-  hasTranscript,
+  canSummarize,
   hasSummary,
   isGenerating,
   isClaude,
@@ -124,7 +125,7 @@ export function SummaryToolbar({
       )}
       {canEdit && <SummaryVersionsMenu meetingId={meetingId} revision={summaryVersion} isDirty={isDirty} onRestore={onRestore} />}
 
-      {hasTranscript && (
+      {canSummarize && (
         <>
           {/* Without a summary the field is on the page */}
           {hasSummary && (

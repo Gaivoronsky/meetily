@@ -128,9 +128,10 @@ fn build_summary_cache_source(
 
 fn template_cache_fingerprint(template: &Template) -> String {
     let rendered_template = format!(
-        "{}\n---SECTION-INSTRUCTIONS---\n{}",
+        "{}\n---SECTION-INSTRUCTIONS---\n{}\n---KEEPS-EMPTY---\n{}",
         template.to_markdown_structure(),
-        template.to_section_instructions()
+        template.to_section_instructions(),
+        template.keep_empty_sections
     );
     stable_text_fingerprint(&rendered_template)
 }
@@ -332,6 +333,7 @@ impl SummaryService {
     /// * `model_name` - Specific model (e.g., "gpt-4", "llama3.2:latest")
     /// * `custom_prompt` - Optional user-provided context
     /// * `template_id` - Template identifier (e.g., "daily_standup", "standard_meeting")
+    /// * `keeps_title` - The title of the summary does not become the name of the meeting
     pub async fn process_transcript_background<R: tauri::Runtime>(
         _app: AppHandle<R>,
         pool: SqlitePool,
@@ -344,6 +346,7 @@ impl SummaryService {
         custom_prompt: String,
         template_id: String,
         summary_language: Option<String>,
+        keeps_title: bool,
     ) {
         let start_time = Instant::now();
         info!(
@@ -595,6 +598,9 @@ impl SummaryService {
                     }
                 };
 
+                if let Err(error) = SummaryProcessesRepository::remember_template(&pool, &meeting_id, started_at, &template_id).await {
+                    warn!("The template of the summary is not remembered: {}", error);
+                }
                 match SummaryProcessesRepository::update_process_completed(
                     &pool,
                     &meeting_id,
@@ -606,12 +612,10 @@ impl SummaryService {
                 .await
                 {
                     Ok(true) => {
-                        if let Err(error) = SummaryProcessesRepository::remember_template(&pool, &meeting_id, &template_id).await {
-                            warn!("The template of the summary is not remembered: {}", error);
-                        }
+                        let keeps_title = keeps_title || crate::meeting_events::names_the_meeting(&pool, &meeting_id).await;
                         if let Some(name) =
                             extract_meeting_name_from_markdown(&generated.final_markdown)
-                                .filter(|name| !name.is_empty())
+                                .filter(|name| !name.is_empty() && !keeps_title)
                         {
                             if let Err(error) =
                                 MeetingsRepository::update_meeting_name(&pool, &meeting_id, &name)
@@ -815,6 +819,8 @@ mod tests {
         Template {
             name: "Test".to_string(),
             description: "Test template".to_string(),
+            instruction: None,
+            keep_empty_sections: false,
             sections: vec![crate::summary::templates::TemplateSection {
                 title: section_title.to_string(),
                 instruction: "Summarize this section".to_string(),

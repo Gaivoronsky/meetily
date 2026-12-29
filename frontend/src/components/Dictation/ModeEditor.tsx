@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Globe, LayoutGrid, Plus, X } from 'lucide-react';
-import { CLAUDE_CODE_MODELS, ClaudeCodeStatus, claudeModelName } from '@/components/ClaudeCodeStatus';
+import { ClaudeCodeStatus } from '@/components/ClaudeCodeStatus';
 import { SearchSelect } from '@/components/SearchSelect';
 import { ShortcutRow } from '@/components/Settings/ShortcutRow';
 import { Button } from '@/components/ui/button';
@@ -16,10 +16,10 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useDraft } from '@/hooks/useDraft';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
-import { CATEGORIES, hasTone, PRESETS, siteHost, SUMMARY_MODEL, usesModel, voiceCompany, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
+import { CATEGORIES, hasTone, localModel, PRESETS, siteHost, usesModel, voiceCompany, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
 import { LANGUAGES, withSpellings, type Language } from '@/lib/languages';
 import { languageNames, TinyAsrAPI } from '@/lib/tinyasr';
-import { useSummaryModelAbout } from './languageModel';
+import { isClaudeCode, useLanguageModelAbout, useLanguageModels } from './languageModel';
 import { IconPicker } from './IconPicker';
 import { VoiceModelRows } from './VoiceModel';
 import { ProgramIcon } from './ProgramIcon';
@@ -39,11 +39,13 @@ function languageName(code: string): string {
 const WHISPER_LANGUAGES = withSpellings(LANGUAGES.filter(({ code }) => !code.startsWith('auto')));
 
 /** Languages that the voice model can be told */
-function useLanguages(voiceModel: string | null): Language[] {
-  const { transcriptModelConfig: { provider, model } } = useConfig();
+function useLanguages(mode: DictationMode): Language[] {
+  const { transcriptModelConfig } = useConfig();
+  const { provider, model } = localModel(mode) ?? transcriptModelConfig;
+  const company = voiceCompany(mode);
   const [languages, setLanguages] = useState<Language[]>([]);
   useEffect(() => {
-    if (voiceModel) {
+    if (company) {
       setLanguages(WHISPER_LANGUAGES);
     } else if (provider === 'tinyasr') {
       TinyAsrAPI.getAvailableModels()
@@ -55,8 +57,14 @@ function useLanguages(voiceModel: string | null): Language[] {
     } else {
       setLanguages(provider === 'localWhisper' ? WHISPER_LANGUAGES : []);
     }
-  }, [provider, model, voiceModel]);
+  }, [provider, model, company]);
   return languages;
+}
+
+/** Only Whisper can, and its fast models have not learned it */
+function canTranslate(mode: DictationMode, inSettings: { provider: string; model: string }): boolean {
+  const { provider, model } = localModel(mode) ?? inSettings;
+  return !voiceCompany(mode) && provider === 'localWhisper' && !/turbo|\.en/.test(model);
 }
 
 /** What the choice of a language does not do by itself */
@@ -158,10 +166,15 @@ const POLISH_ABOUT: Record<Polish, string> = {
 };
 
 const CONTEXT = [
-  { id: 'application', label: 'Application', description: 'The program, its window, the address of the open page, the text before the cursor, your name and the time.' },
+  { id: 'application', label: 'Application', description: 'The program and its kind, the title of its window, the address of the open page, the text before the cursor, your name and the time.' },
+  { id: 'window', label: 'Text around the cursor', description: 'Also the text after the cursor, other fields such as the recipient of a mail, and names, headings and short texts near it in the window. Password fields are never read.' },
   { id: 'selected_text', label: 'Selected text', description: 'What is selected when you start to speak.' },
-  { id: 'copied_text', label: 'Copied text', description: 'What is on the clipboard, also if you copy it while you speak.' },
+  { id: 'copied_text', label: 'Copied text', description: 'What you copy while you speak, or in the 15 seconds before.' },
 ] as const;
+/** Super always sees the others. The text around the cursor is more than most people expect, so it is off at first. */
+const isChoice = (id: typeof CONTEXT[number]['id'], { preset, context }: DictationMode) => (
+  id === 'window' ? context.application : preset === 'custom'
+);
 
 interface ModeEditorProps {
   mode: DictationMode;
@@ -171,22 +184,27 @@ interface ModeEditorProps {
 }
 
 export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps) {
-  const languages = useLanguages(mode.voice_model);
+  const languages = useLanguages(mode);
   const change = (part: Partial<DictationMode>) => onChange({ ...mode, ...part });
   const name = useDraft(mode.name, (text) => change({ name: text }), { clean: (text) => text.trim() || mode.name });
   const instructions = useDraft(mode.instructions, (text) => change({ instructions: text }));
   const closingName = useDraft(mode.closing_name, (text) => change({ closing_name: text }), { clean: (text) => text.trim() });
   const shortcutOwner = useShortcutOwner(mode.id);
   const hasModel = usesModel(mode);
-  const isClaude = hasModel && mode.language_model !== SUMMARY_MODEL;
-  const summaryModelAbout = useSummaryModelAbout();
-  const { isModelConfigSaved, transcriptModelConfig } = useConfig();
-  /** Only Whisper can, and its fast models have not learned it */
-  const canTranslate = !mode.voice_model && transcriptModelConfig.provider === 'localWhisper' && !/turbo|\.en/.test(transcriptModelConfig.model);
+  const isClaude = hasModel && isClaudeCode(mode.language_model);
+  const languageModelAbout = useLanguageModelAbout();
+  const languageModels = useLanguageModels(mode.language_model);
+  const { transcriptModelConfig } = useConfig();
+  const translates = canTranslate(mode, transcriptModelConfig);
+  const changeVoice = (voice_model: string | null) => {
+    const next = { ...mode, voice_model };
+    const isLost = mode.language === 'auto-translate' && !canTranslate(next, transcriptModelConfig);
+    return onChange(isLost ? { ...next, language: null } : next);
+  };
   /** Then the words stay, and with them the tone */
   const isLight = mode.preset === 'message' && mode.polish === 'light';
   // The model may have been changed since
-  const isUnknownLanguage = mode.language !== null && mode.language !== 'auto' && !languages.some(({ code }) => code === mode.language) && !(canTranslate && mode.language === 'auto-translate');
+  const isUnknownLanguage = mode.language !== null && mode.language !== 'auto' && !languages.some(({ code }) => code === mode.language) && !(translates && mode.language === 'auto-translate');
 
   return (
     <div className="space-y-6">
@@ -241,12 +259,12 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
         )}
       </SettingsGroup>
 
-      {hasModel && mode.preset === 'custom' && (
+      {hasModel && (mode.preset === 'custom' || mode.preset === 'super') && (
         <SettingsGroup
           title="Context" description="What the language model may see besides your words"
           footer="What it has seen is also kept with the dictation in the history, until that is deleted."
         >
-          {CONTEXT.map(({ id, label, description }) => (
+          {CONTEXT.filter(({ id }) => isChoice(id, mode)).map(({ id, label, description }) => (
             <SettingsRow key={id} htmlFor={`mode-${id}`} label={label} description={description}>
               <Switch id={`mode-${id}`} checked={mode.context[id]} onCheckedChange={(checked) => change({ context: { ...mode.context, [id]: checked } })} />
             </SettingsRow>
@@ -263,22 +281,19 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
             options={[
               { value: 'default', label: 'As in the settings' },
               { value: 'auto', label: 'Auto-detect' },
-              ...(canTranslate ? [{ value: 'auto-translate', label: 'Translate to English' }] : []),
+              ...(translates ? [{ value: 'auto-translate', label: 'Translate to English' }] : []),
               ...(isUnknownLanguage ? [{ value: mode.language!, label: `${languageName(mode.language!)} (not in this model)` }] : []),
               ...languages.map(({ code, name }) => ({ value: code, label: name, hint: code })),
             ]}
           />
         </SettingsRow>
-        <VoiceModelRows value={mode.voice_model} onChange={(voice_model) => change({ voice_model, ...(voice_model && mode.language === 'auto-translate' && { language: null }) })} />
+        <VoiceModelRows value={mode.voice_model} onChange={changeVoice} />
         {hasModel && (
-          <SettingsRow label="Language model" htmlFor="mode-model" description={isClaude ? 'Haiku answers fastest.' : summaryModelAbout(mode)}>
-            <Select value={mode.language_model} onValueChange={(language_model) => change({ language_model })}>
-              <SelectTrigger id="mode-model" className="w-56"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {CLAUDE_CODE_MODELS.map((model) => <SelectItem key={model} value={model}>{claudeModelName(model)}</SelectItem>)}
-                {(isModelConfigSaved || !isClaude) && <SelectItem value={SUMMARY_MODEL}>As for summaries</SelectItem>}
-              </SelectContent>
-            </Select>
+          <SettingsRow label="Language model" description={isClaude ? 'Haiku answers fastest.' : languageModelAbout(mode)}>
+            <SearchSelect
+              label="Language model" className="w-56" placeholder="Select model" searchPlaceholder="Find a model" empty="No model found"
+              value={mode.language_model} options={languageModels.options} onOpen={languageModels.load} onChange={(language_model) => change({ language_model })}
+            />
           </SettingsRow>
         )}
         {isClaude && <SettingsBlock><ClaudeCodeStatus /></SettingsBlock>}

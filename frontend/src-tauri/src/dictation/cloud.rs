@@ -58,11 +58,15 @@ impl Model {
 pub async fn providers_with_key(pool: &SqlitePool) -> Vec<&'static str> {
     let mut found = Vec::new();
     for model in MODELS {
-        if !found.contains(&model.provider()) && key(pool, model).await.is_ok() {
+        if !found.contains(&model.provider()) && has_key(pool, model).await {
             found.push(model.provider());
         }
     }
     found
+}
+
+pub async fn has_key(pool: &SqlitePool, model: Model) -> bool {
+    key(pool, model).await.is_ok()
 }
 
 async fn key(pool: &SqlitePool, model: Model) -> Result<String, String> {

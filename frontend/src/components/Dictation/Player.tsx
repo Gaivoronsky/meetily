@@ -12,12 +12,14 @@ interface PlayerProps {
   seconds: number;
   /** A new object plays from this second */
   from?: { second: number } | null;
+  /** False while its card closes: then it is quiet at once */
+  isOpen?: boolean;
   /** Called many times a second while it plays, after a click on the wave, and with null at the end */
   onPosition?: (second: number | null) => void;
 }
 
 /** The sound of a dictation: its wave fills while it plays. A click on the wave goes there. */
-export function Player({ id, seconds, from = null, onPosition }: PlayerProps) {
+export function Player({ id, seconds, from = null, isOpen = true, onPosition }: PlayerProps) {
   const [peaks, setPeaks] = useState<number[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -27,6 +29,9 @@ export function Player({ id, seconds, from = null, onPosition }: PlayerProps) {
   const url = useRef<string | null>(null);
   const tell = useRef(onPosition);
   tell.current = onPosition;
+  const isHeard = useRef(isOpen);
+  isHeard.current = isOpen;
+  useEffect(() => { if (!isOpen) audio.current?.pause(); }, [isOpen]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -77,7 +82,7 @@ export function Player({ id, seconds, from = null, onPosition }: PlayerProps) {
     try {
       if (!url.current) await load(element);
       // The card may be closed by now
-      if (audio.current !== element) return;
+      if (audio.current !== element || !isHeard.current) return;
       if (second !== undefined) element.currentTime = second;
       await element.play();
     } catch (reason) {

@@ -781,7 +781,7 @@ mod linux_shutdown_tests {
                 assert!(both.0.load(Ordering::Acquire) && both.1.load(Ordering::Acquire));
                 assert!(state.is_recording());
                 state.send_audio_chunk(AudioChunk { data: vec![1.0], sample_rate: 48000,
-                    timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone, source: None }).unwrap();
+                    timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone, source: None, apart: None }).unwrap();
             });
             let stream = test_stream(if microphone { "mic" } else { "system" }, finish, task);
             if microphone { manager.stream_manager.set_mic_stream(stream); }

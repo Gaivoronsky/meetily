@@ -28,7 +28,7 @@ pub struct Line {
 impl Line {
     /// Without what the language model was asked: it has what the user had selected and copied, and a coding agent can
     /// run this command. The details of the dictation in the app show it.
-    fn new(dictation: Dictation) -> Self {
+    pub fn new(dictation: Dictation) -> Self {
         Self { dictation: Dictation { prompt: None, ..dictation } }
     }
 
@@ -120,6 +120,11 @@ pub fn allows_links(data_dir: &Path) -> Result<bool> {
     Ok(super::settings::Settings::load(data_dir)?.allow_links)
 }
 
+/// The script that gets each dictation, for `meetily doctor`
+pub fn script(data_dir: &Path) -> String {
+    super::script::describe(data_dir)
+}
+
 pub fn words(data_dir: &Path) -> Result<Vec<String>> {
     let line = |entry: Entry| text::one_line(&text::printable(&entry.replacement.map_or(entry.word.clone(), |text| format!("{} -> {text}", entry.word))));
     Ok(Vocabulary::load(data_dir)?.0.into_iter().map(line).collect())
@@ -193,6 +198,7 @@ pub mod tests {
             language_model: None,
             prompt: None,
             segments: None,
+            imported: false,
         };
         let changed = Dictation {
             result: Some("Can we move the meeting to Monday?".into()),

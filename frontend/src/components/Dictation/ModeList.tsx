@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Check, ChevronRight, Copy, Ellipsis, Globe, GripVertical, LayoutGrid, MoveDown, MoveUp, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { CATEGORIES, presetName, usesModel, voiceCompany, type DictationMode, type DictationModes } from '@/lib/dictation';
+import { CATEGORIES, localModelName, presetName, usesModel, voiceCompany, type DictationMode, type DictationModes } from '@/lib/dictation';
 import { shortcutKeycaps } from '@/lib/shortcut';
 import { cn } from '@/lib/utils';
 import { useLanguageModelName } from './languageModel';
@@ -110,7 +110,7 @@ export function ModeList({ modes, onOpen, onChange, onDelete }: ModeListProps) {
               {mode.id === active && <span title="Used where no other mode fits" className="size-2 shrink-0 rounded-full bg-ok"><span className="sr-only">Active</span></span>}
             </button>
             <p className="mt-0.5 truncate text-ctl text-ink-muted">
-              {[mode.name !== presetName(mode.preset) && presetName(mode.preset), voiceCompany(mode), usesModel(mode) ? modelName(mode.language_model) : !voiceCompany(mode) && 'On this Mac'].filter(Boolean).join(' · ')}
+              {[mode.name !== presetName(mode.preset) && presetName(mode.preset), voiceCompany(mode) ?? localModelName(mode), usesModel(mode) ? modelName(mode.language_model) : !voiceCompany(mode) && 'On this Mac'].filter(Boolean).join(' · ')}
             </p>
           </div>
           {mode.shortcut && <span className="text-ctl text-ink-muted">{shortcutKeycaps(mode.shortcut).join('')}</span>}

@@ -1,4 +1,5 @@
 // What dictation changes at the microphone, and why it may hear nothing.
+import AVFoundation
 import AppKit
 import CoreAudio
 import IOKit
@@ -65,6 +66,16 @@ final class InputVolume {
 @_cdecl("dictation_raise_microphone")
 public func dictationRaiseMicrophone(_ isRaised: Bool) {
   DispatchQueue.main.async { if isRaised { InputVolume.shared.raise() } else { InputVolume.shared.restore() } }
+}
+
+/// An `AVAuthorizationStatus`. Asks nobody.
+@_cdecl("microphone_status")
+public func microphoneStatus() -> Int32 { Int32(AVCaptureDevice.authorizationStatus(for: .audio).rawValue) }
+
+/// macOS asks the user, but only once. The answer comes on any thread.
+@_cdecl("microphone_ask")
+public func microphoneAsk(_ onAnswer: @escaping @convention(c) (Bool) -> Void) {
+  AVCaptureDevice.requestAccess(for: .audio) { onAnswer($0) }
 }
 
 /// The microphone of a closed MacBook is off.

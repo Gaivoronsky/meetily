@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Mic, Volume2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -24,7 +24,7 @@ const PERMISSIONS = {
 type Permission = keyof typeof PERMISSIONS;
 
 export function PermissionsStep() {
-  const { setPermissionStatus, setPermissionsSkipped, permissions, completeOnboarding } = useOnboarding();
+  const { goToStep, setPermissionStatus, setPermissionsSkipped, permissions, completeOnboarding } = useOnboarding();
   const [pending, setPending] = useState<Permission | null>(null);
 
   // Permissions are requested only after a click, never on mount
@@ -56,10 +56,25 @@ export function PermissionsStep() {
     }
   };
 
-  const handleFinish = async () => {
+  // It may be allowed after a visit to System Settings. macOS does not ask a second time, it only tells the answer
+  useEffect(() => {
+    if (permissions.microphone !== 'denied') return;
+    const check = async () => {
+      try {
+        if (await invoke<boolean>(PERMISSIONS.microphone.command)) setPermissionStatus('microphone', 'authorized');
+      } catch (error) {
+        console.error('Failed to check the microphone permission:', error);
+      }
+    };
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  }, [permissions.microphone, setPermissionStatus]);
+
+  // What follows can be left out, so the setup counts as completed here
+  const complete = async (next: () => void) => {
     try {
       await completeOnboarding();
-      window.location.reload();
+      next();
     } catch (error) {
       console.error('Failed to complete onboarding:', error);
       toast.error('Failed to complete setup', { description: 'Please try again.' });
@@ -68,7 +83,7 @@ export function PermissionsStep() {
 
   const handleSkip = async () => {
     setPermissionsSkipped(true);
-    await handleFinish();
+    await complete(() => window.location.reload());
   };
 
   const allPermissionsGranted =
@@ -86,10 +101,10 @@ export function PermissionsStep() {
     <OnboardingContainer
       step={4}
       title="Let Meetily listen"
-      description="Meetily records your microphone and the sound of the computer, only while you record a meeting."
+      description="Meetily records your microphone and the sound of the computer, only while you record or dictate."
       footer={(
         <>
-          <MainButton onClick={handleFinish} disabled={!allPermissionsGranted}>Finish setup</MainButton>
+          <MainButton onClick={() => complete(() => goToStep(5))} disabled={!allPermissionsGranted}>Continue</MainButton>
           {/* The only way out if access is denied. Keeps its place, so that the button does not move */}
           <button
             type="button"

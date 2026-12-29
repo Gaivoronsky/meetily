@@ -21,6 +21,23 @@ pub fn encode_single_audio(
     channels: u16,
     output_path: &PathBuf,
 ) -> anyhow::Result<()> {
+    encode(data, sample_rate, channels, &[], output_path)
+}
+
+/// The mix, the microphone and the system in turn become a file with two tracks, see `tracks`.
+pub fn encode_with_tracks(data: &[u8], sample_rate: u32, output_path: &PathBuf) -> anyhow::Result<()> {
+    let split = "[0:a]asplit[a][b];[a]pan=mono|c0=c0[mix];[b]pan=stereo|c0=c1|c1=c2[apart]";
+    let options = [&["-filter_complex", split, "-map", "[mix]", "-map", "[apart]"][..], &super::tracks::OPTIONS].concat();
+    encode(data, sample_rate, 3, &options, output_path)
+}
+
+fn encode(
+    data: &[u8],
+    sample_rate: u32,
+    channels: u16,
+    options: &[&str],
+    output_path: &PathBuf,
+) -> anyhow::Result<()> {
     debug!("Starting FFmpeg process for {} bytes of audio data", data.len());
 
     if data.is_empty() {
@@ -50,6 +67,9 @@ pub fn encode_single_audio(
             "192k", // Increased from 64k for better audio quality (especially for speech)
             "-profile:a",
             "aac_low", // Use AAC-LC profile for better compatibility
+        ])
+        .args(options)
+        .args([
             "-movflags",
             "+faststart", // Optimize for web streaming
             "-f",

@@ -4,6 +4,7 @@
 
 use super::engine::TranscriptionEngine;
 use super::provider::TranscriptionError;
+use crate::audio::common::EngineInUse;
 use crate::audio::sources::Source;
 use crate::audio::AudioChunk;
 use log::{debug, error, info, warn};
@@ -201,7 +202,13 @@ pub fn start_transcription_task<R: Runtime>(
     tokio::spawn(async move {
         info!("Starting transcription worker task");
 
-        let transcription_engine = match super::engine::get_or_init_transcription_engine(&app).await {
+        // This may load the configured model instead of one that a dictation has used
+        let lifecycle = crate::audio::common::acquire_engine_lifecycle_lock().await;
+        let engine = super::engine::get_or_init_transcription_engine(&app).await;
+        // Until this task ends, a dictation with another model does not replace this one
+        let _in_use = engine.as_ref().ok().map(|engine| EngineInUse::mark(engine.kind()));
+        drop(lifecycle);
+        let transcription_engine = match engine {
             Ok(engine) => engine,
             Err(e) => {
                 error!("Failed to initialize transcription engine");

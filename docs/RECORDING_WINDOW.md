@@ -10,16 +10,16 @@ Choose the window in **Settings > Recording > Recording window**:
 | --- | --- |
 | **Style** | **Classic**, a window with the wave of the sound and buttons below it. **Mini**, a pill that grows under the pointer. **None** |
 | **Keep on screen** | The pill stays when nothing is recorded. Under the pointer it starts a recording or a [dictation](DICTATION.md), changes the mode of dictation, and opens the large window |
-| **Live text** | The last phrases instead of the wave. A click on the wave or the text switches between them |
+| **Live text** | The last phrases instead of the wave. A click on the wave or the text switches between them. After a dictation also what [Claude writes](DICTATION.md#what-happens) |
 | **Start and stop from any app** | A keyboard shortcut, Option+Shift+R at first |
 
 Drag the window to another place; it is remembered. A window that is dropped over the edge of the screen comes back. The arrows in the corner of the classic window and the context menu of the pill switch between the two styles. The menu also opens the settings, the dictations and the meetings.
 
 An open list, and the large window while nothing is recorded, close with a click somewhere else. A window that records or shows a text stays.
 
-The window also chooses the template of the next summaries. It is the same setting as **Template** in **Settings > Summary**, and it exists on every system. A template that you choose on the page of a meeting is only for that meeting. If the default template is deleted, new summaries use the standard one.
+The window also chooses the template of the next summaries. It is the same setting as **Template** in **Settings > Summary**, and it exists on every system. A template that you choose on the page of a meeting is only for that meeting. If the default template is deleted, new summaries use the standard one. [Own templates](MEETINGS.md#templates-of-summaries) are in the list as soon as they are saved.
 
-If the microphone stays silent for 10 seconds, the window says so, and also if the sound cannot be [saved as usual](MEETINGS.md#folder-of-the-recordings). The wave leaves out the noise of the room: what is not much louder than the quietest moment of the last 3 seconds is drawn as silence. Only the picture changes, not the recording.
+If the microphone stays silent for 10 seconds, the window says so, for a [dictation](DICTATION.md#microphones) with the microphone of a closed Mac at once, and also if the sound cannot be [saved as usual](MEETINGS.md#folder-of-the-recordings). The wave leaves out the noise of the room: what is not much louder than the quietest moment of the last 3 seconds is drawn as silence. Only the picture changes, not the recording.
 
 ### Discard a recording
 
@@ -59,7 +59,7 @@ Rust follows a recording by the events that the interface uses too, and starts a
 | `recording-cancelled` | The recording was discarded. Comes after `recording-started`, and without `recording-stopped` |
 | `recording-discarded` | Comes after `recording-cancelled`, when the files are put away. `trashed` is false if the folder could not be moved, and null without files |
 | `recording-storage-problem` | Why the sound is not saved as usual, or null when that is over |
-| `open-settings` | The payload is a section, `"recording"` for the window, or `"dictation"` while it shows one. Without one the general settings open |
+| `open-settings` | The payload is a section, `"recording"` for the window, `"dictation"` while it shows one, or `"transcription"` if there is no model for it. Without one the general settings open |
 | `open-meetings`, `open-dictations` | Show the list of meetings or dictations |
 | `open-help` | Show the help page, for the menus |
 
