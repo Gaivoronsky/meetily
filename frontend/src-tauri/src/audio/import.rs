@@ -4,6 +4,7 @@ use crate::api::TranscriptSegment;
 use crate::audio::decoder::{decode_audio_file, decode_audio_file_with_progress};
 use crate::audio::vad::get_speech_chunks_with_progress;
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
+use crate::cohere_engine::Transcript;
 use crate::parakeet_engine::ParakeetEngine;
 use crate::state::AppState;
 use crate::whisper_engine::WhisperEngine;
@@ -537,6 +538,12 @@ async fn run_import<R: Runtime>(
     } else {
         None
     };
+    let cohere_session = if batch_engine == BatchEngine::Cohere && total_segments > 0 {
+        let session = crate::cohere_engine::commands::start_session(model.as_deref().unwrap_or_default(), language.as_deref(), Transcript::Verbatim).await;
+        Some(session.map_err(|e| anyhow!(e))?)
+    } else {
+        None
+    };
     drop(lifecycle);
 
     // Split very long segments at silence boundaries for better transcription quality.
@@ -604,6 +611,12 @@ async fn run_import<R: Runtime>(
                 .transcribe(segment.samples.clone(), language.as_deref())
                 .await
                 .map_err(|e| anyhow!("TinyASR transcription failed on segment {}: {}", i, e))?;
+            (text, 0.9f32)
+        } else if let Some(session) = &cohere_session {
+            let text = session
+                .transcribe(segment.samples.clone(), language.as_deref())
+                .await
+                .map_err(|e| anyhow!("Cohere transcription failed on segment {}: {}", i, e))?;
             (text, 0.9f32)
         } else if let Some(engine) = &parakeet_engine {
             let text = engine

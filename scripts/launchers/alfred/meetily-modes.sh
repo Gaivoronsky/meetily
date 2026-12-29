@@ -3,7 +3,7 @@
 
 meetily="$HOME/.local/bin/meetily"
 if [ ! -x "$meetily" ]; then
-  echo '{"items":[{"title":"Switch on the command “meetily” in Meetily: Settings > General","valid":false}]}'
+  echo '{"items":[{"title":"Switch on the command “meetily” in Meetily: Settings > Other","valid":false}]}'
   exit
 fi
 modes=$("$meetily" modes --json) || exit 1

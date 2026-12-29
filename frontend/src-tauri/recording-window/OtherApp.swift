@@ -32,6 +32,13 @@ struct Target: Encodable {
   var isTerminal = false
   /// The program is for code or for commands, so it may have a terminal somewhere
   var isForCode = false
+  /// The program opens web pages
+  var isBrowser = false
+  /// The field is in a page with an address. Otherwise `url` is only what the window shows, such as the page behind a
+  /// panel of the browser.
+  var isInPage = false
+  /// Addresses of the pages inside of that page that hold the field, such as a chat from somewhere else or of an extension
+  var frames: [String] = []
   /// What the program says about itself, such as "public.app-category.healthcare-fitness"
   var category: String?
 
@@ -42,6 +49,7 @@ struct Target: Encodable {
     guard let pid = Focus.program(), let app = NSRunningApplication(processIdentifier: pid) else { return target }
     (target.pid, target.appId, target.appName) = (pid, app.bundleIdentifier, app.localizedName)
     target.isForCode = Self.isForCode(app)
+    target.isBrowser = Self.opens("https://localhost", app.bundleURL?.standardizedFileURL)
     target.category = app.bundleURL.flatMap(Bundle.init(url:))?.infoDictionary?["LSApplicationCategoryType"] as? String
     // Asking Meetily itself would wait for its main thread
     guard isTrusted, pid != getpid() else { return target }
@@ -57,6 +65,7 @@ struct Target: Encodable {
     target.isSingleLine = role == kAXTextFieldRole || role == kAXComboBoxRole
     target.isReadOnly = target.field == .text && !focused.isSettable(kAXValueAttribute)
     let page = focused.page
+    (target.isInPage, target.frames) = (page?.isWhole == true, page?.frames ?? [])
     target.url = page?.address ?? element.element(kAXFocusedWindowAttribute)?.string(kAXDocumentAttribute)
     if !isHidden {
       target.selectedText = focused.string(kAXSelectedTextAttribute).flatMap { $0.isEmpty ? nil : $0 }
@@ -70,7 +79,9 @@ struct Target: Encodable {
       }
     }
     target.windowTitle = element.element(kAXFocusedWindowAttribute)?.string(kAXTitleAttribute)
-    let names = [kAXDescriptionAttribute, kAXTitleAttribute, kAXRoleDescriptionAttribute, kAXIdentifierAttribute, "AXDOMIdentifier"]
+    // Ghostty, which other programs have inside, says it only in its help: accessibilityHelp in
+    // https://github.com/ghostty-org/ghostty/blob/main/macos/Sources/Ghostty/Surface%20View/SurfaceView_AppKit.swift
+    let names = [kAXDescriptionAttribute, kAXTitleAttribute, kAXRoleDescriptionAttribute, kAXHelpAttribute, kAXIdentifierAttribute, "AXDOMIdentifier"]
     let classes = (focused.value("AXDOMClassList") as? [String] ?? []).joined(separator: " ")
     target.isTerminal = (names.compactMap(focused.string) + [classes]).contains { name in
       ["terminal", "терминал", "xterm"].contains { name.lowercased().contains($0) }
@@ -84,8 +95,12 @@ struct Target: Encodable {
     if about["LSApplicationCategoryType"] as? String == "public.app-category.developer-tools" { return true }
     let documents = about["CFBundleDocumentTypes"] as? [[String: Any]] ?? []
     if documents.contains(where: { $0["CFBundleTypeRole"] as? String == "Shell" }) { return true }
-    let shells = URL(string: "ssh://localhost").map(NSWorkspace.shared.urlsForApplications(toOpen:)) ?? []
-    return shells.contains { $0.standardizedFileURL == place }
+    return opens("ssh://localhost", place)
+  }
+
+  private static func opens(_ address: String, _ place: URL?) -> Bool {
+    let programs = URL(string: address).map(NSWorkspace.shared.urlsForApplications(toOpen:)) ?? []
+    return programs.contains { $0.standardizedFileURL == place }
   }
 }
 
@@ -225,20 +240,28 @@ extension AXUIElement {
     return others.contains(role) ? .other : .unknown
   }
 
-  /// The page around this element, in a browser. An editor often sits in a frame without a real address.
-  fileprivate var page: (address: String, area: AXUIElement)? {
-    var current: AXUIElement? = self, page: (String, AXUIElement)?
+  /// The page around this element, in a browser. An editor often sits in a frame without a real address. `isWhole`: the
+  /// way up to the window was seen, so there is no other page around this one.
+  fileprivate var page: (address: String, area: AXUIElement, frames: [String], isWhole: Bool)? {
+    var current: AXUIElement? = self, page: (address: String, area: AXUIElement)?, frames: [String] = [], isWhole = false
     let end = Date().addingTimeInterval(0.4)
-    for _ in 0..<80 {
+    for _ in 0..<150 {
       guard let element = current, Date() < end else { break }
-      if element.string(kAXRoleAttribute) == "AXWebArea", let own = element.string(kAXURLAttribute),
-        ["http:", "https:", "file:"].contains(where: own.lowercased().hasPrefix)
-      {
-        page = (own, element)
+      let role = element.string(kAXRoleAttribute)
+      isWhole = role == kAXWindowRole || role == kAXApplicationRole
+      if isWhole { break }
+      if role == "AXWebArea", let own = element.string(kAXURLAttribute) {
+        if ["http:", "https:", "file:"].contains(where: own.lowercased().hasPrefix) {
+          if let page { frames.append(page.address) }
+          page = (own, element)
+        } else if own.lowercased().contains("-extension://") {
+          // Rust decides about it, see has_harmless_name in process.rs
+          frames.append(own)
+        }
       }
       current = element.element(kAXParentAttribute)
     }
-    return page
+    return page.map { ($0.address, $0.area, frames, isWhole) }
   }
 
   /// In web pages the text of all paragraphs stands together without breaks, so only that of the paragraph with the
@@ -298,18 +321,23 @@ extension AXUIElement {
 
 /// When the user has copied something. macOS only counts the changes, so somebody has to look now and then.
 struct CopyTimes {
-  /// A copy can seem younger by so many seconds. More looks would only cost battery.
-  static let interval = 2.0
+  /// A copy is seen about so many seconds later, and seems younger by that. So one that was just made is never too old.
+  /// A look only asks for a number, and macOS may move it to a moment when the Mac does something anyway.
+  static let interval = 1.0
+  /// macOS can hold the looks of a program in the background back. After so many seconds nobody knows when a copy was made.
+  private static let longestGap = 10.0
 
   private var count: Int
+  private var looked: Date
   /// Nil if the copy was there before anybody looked
   private var copied: Date?
 
-  init(count: Int) { self.count = count }
+  init(count: Int, now: Date = Date()) { (self.count, looked) = (count, now) }
 
   /// The clipboard has this count now.
   mutating func look(_ count: Int, now: Date = Date()) {
-    if count != self.count { (self.count, copied) = (count, now) }
+    if count != self.count { (self.count, copied) = (count, now.timeIntervalSince(looked) <= Self.longestGap ? now : nil) }
+    looked = now
   }
 
   /// Meetily itself has changed the clipboard for a moment. The last copy of the user keeps its time.
@@ -492,12 +520,12 @@ enum Keyboard {
     let source = CGEventSource(stateID: .privateState)
     // Return can also be the shortcut that ends the next dictation
     HotKey.ignoring(key: UInt32(key), modifiers: flags.contains(.maskCommand) ? UInt32(cmdKey) : flags.contains(.maskShift) ? UInt32(shiftKey) : 0) {
-      for isDown in [true, false] {
+      KeyWay.send([true, false].compactMap { isDown in
         let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: isDown)
         event?.flags = flags
         event?.setIntegerValueField(.eventSourceUserData, value: ownMark)
-        event?.post(tap: .cghidEventTap)
-      }
+        return event
+      })
     }
   }
 
@@ -520,13 +548,13 @@ enum Keyboard {
     // Return alone would send a message
     if part == "\n" { return press(key: CGKeyCode(kVK_Return), flags: .maskShift) }
     let source = CGEventSource(stateID: .privateState), letters = Array(part.utf16)
-    for isDown in [true, false] {
+    KeyWay.send([true, false].compactMap { isDown in
       let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: isDown)
       event?.keyboardSetUnicodeString(stringLength: letters.count, unicodeString: letters)
       event?.flags = []
       event?.setIntegerValueField(.eventSourceUserData, value: ownMark)
-      event?.post(tap: .cghidEventTap)
-    }
+      return event
+    })
   }
 
   static func key(for letter: String) -> CGKeyCode {

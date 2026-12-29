@@ -229,7 +229,7 @@ pub async fn complete_onboarding<R: Runtime>(
 
 /// Whether a model that was chosen before this setup can go on: its engine is one of this app, and has it on the disk
 fn keeps_model(provider: Option<&str>, missing: Option<Missing>) -> bool {
-    matches!(provider, Some("localWhisper" | "parakeet" | "tinyasr")) && missing.is_none()
+    matches!(provider, Some("localWhisper" | "parakeet" | "tinyasr" | "cohere")) && missing.is_none()
 }
 
 #[cfg(test)]
@@ -240,6 +240,7 @@ mod tests {
     fn a_second_setup_keeps_a_model_that_works() {
         assert!(keeps_model(Some("tinyasr"), None));
         assert!(!keeps_model(Some("tinyasr"), Some(Missing::NotDownloaded)));
+        assert!(keeps_model(Some("cohere"), None) && !keeps_model(Some("cohere"), Some(Missing::Downloading)));
         // The first setup, and an engine that older versions had
         assert!(!keeps_model(None, None) && !keeps_model(Some("deepgram"), None));
     }

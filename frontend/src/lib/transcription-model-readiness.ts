@@ -24,6 +24,11 @@ const PROVIDER_COMMANDS: Record<string, ProviderCommands> = {
     hasAvailableModels: 'tinyasr_has_available_models',
     getAvailableModels: 'tinyasr_get_available_models',
   },
+  cohere: {
+    initialize: 'cohere_init',
+    hasAvailableModels: 'cohere_has_available_models',
+    getAvailableModels: 'cohere_get_available_models',
+  },
 };
 
 export function getProviderCommands(provider: string): ProviderCommands | null {

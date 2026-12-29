@@ -68,7 +68,7 @@ interface TranscriptPanelProps {
 
 /** The transcript in memory. It scrolls inside, so the parent decides the height. */
 export function TranscriptPanel({ isProcessing, isStopping, isLive }: TranscriptPanelProps) {
-  const { transcripts } = useTranscripts();
+  const { transcripts, liveVoices } = useTranscripts();
   const { isRecording, isPaused } = useRecordingState();
   const panelRef = useRef<HTMLDivElement>(null);
   const hasView = isRecording || transcripts.length > 0;
@@ -76,7 +76,7 @@ export function TranscriptPanel({ isProcessing, isStopping, isLive }: Transcript
 
   // Convert transcripts to segments for virtualized view
   const segments = useMemo(() => {
-    const speakers = liveSpeakers(transcripts);
+    const speakers = liveSpeakers(transcripts, liveVoices);
     return transcripts.map((t, index) => ({
       id: t.id,
       timestamp: t.audio_start_time ?? 0,
@@ -85,7 +85,7 @@ export function TranscriptPanel({ isProcessing, isStopping, isLive }: Transcript
       confidence: t.confidence,
       speaker: speakers[index],
     }));
-  }, [transcripts]);
+  }, [transcripts, liveVoices]);
 
   return (
     <div

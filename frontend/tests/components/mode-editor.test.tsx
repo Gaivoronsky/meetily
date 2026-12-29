@@ -14,6 +14,7 @@ beforeEach(() => { Object.defineProperty(globalThis, 'window', { configurable: t
 afterAll(() => { for (const [path, exports] of [...originals, ...originalParts]) mock.module(path, () => exports); });
 
 let provider = 'localWhisper';
+let selectedLanguage = 'auto';
 const NO_KEYS = { claude: null, groq: null, openai: null, openrouter: null, gemini: null, grok: null };
 let keys: Record<string, string | null> = NO_KEYS;
 let apiKeysStatus: { place: string; error: string | null } | null = { place: 'keychain', error: null };
@@ -26,7 +27,7 @@ const lists: Record<string, unknown> = {
 const asked: string[] = [];
 mock.module(paths[0], () => ({
   ...originals[0][1],
-  useConfig: () => ({ isModelConfigSaved: true, modelConfig, modelOptions: { ollama: ['llama3.2'] }, providerApiKeys: keys, apiKeysStatus, transcriptModelConfig: { provider, model: 'large-v3' } }),
+  useConfig: () => ({ isModelConfigSaved: true, modelConfig, modelOptions: { ollama: ['llama3.2'] }, providerApiKeys: keys, apiKeysStatus, transcriptModelConfig: { provider, model: 'large-v3' }, selectedLanguage }),
 }));
 mock.module(paths[1], () => ({ ...originals[1][1], useShortcutOwner: () => () => null }));
 mock.module(paths[2], () => ({ ...originals[2][1], invoke: async (command: string) => { asked.push(command); return lists[command] ?? []; } }));
@@ -84,6 +85,19 @@ test('the older Parakeet says that it knows only English', async () => {
   await act(async () => { view.unmount(); });
   await show({ ...newMode('voice_to_text', 'id'), voice_model: 'parakeet/parakeet-tdt-0.6b-v3-int8' });
   expect(text()).toContain('This transcription model detects it by itself.');
+});
+
+test('a model of Cohere offers its languages, and shows one that it does not know', async () => {
+  await show({ ...newMode('voice_to_text', 'id'), voice_model: 'cohere/transcribe-2-nano', language: 'ru' });
+  const offered = languages().map(({ value }) => value);
+  expect(offered).toContain('ja');
+  expect(offered).toContain('zh-Hant');
+  expect(offered).not.toContain('uk');
+  expect(languages().find(({ value }) => value === 'ru')!.label).toBe('Russian (not in this model)');
+  expect(text()).toContain('This voice model knows only 14 languages, not Russian.');
+  await act(async () => { view.unmount(); });
+  await show({ ...newMode('voice_to_text', 'id'), voice_model: 'cohere/transcribe-2-nano', language: 'zh-Hant' });
+  expect(text()).toContain('Cohere may still write Simplified characters.');
 });
 
 test('Parakeet is not told a language', async () => {
@@ -161,6 +175,38 @@ test('a greeting that was not said is a choice of mails, on in a new one and off
   await act(async () => { view.unmount(); });
   await show(newMode('note', 'id'));
   expect(choice()).toBeUndefined();
+});
+
+test('the tone is a slider that says the name of its step', async () => {
+  const slider = () => view.root.findByProps({ id: 'mode-tone', type: 'range' }).props;
+  const move = (step: number) => act(async () => { slider().onChange({ target: { value: String(step) } }); });
+  const update = await show(newMode('note', 'id'));
+  expect(slider()).toMatchObject({ min: 0, max: 4, step: 1, value: 2, 'aria-valuetext': 'As spoken', 'aria-describedby': 'mode-tone-about', disabled: false });
+  const names: string[] = [];
+  const examples = new Set<string>();
+  for (const step of [0, 1, 2, 3, 4]) {
+    await move(step);
+    await update();
+    names.push(`${mode.tone}: ${slider()['aria-valuetext']}`);
+    examples.add(view.root.findAll(({ type, props }) => type === 'span' && String(props.className).includes('text-ink-soft'))[0].props.children.join(''));
+  }
+  expect(names).toEqual(['casual: Casual', 'relaxed: Relaxed', 'neutral: As spoken', 'polite: Polite', 'formal: Formal']);
+  expect(examples.size).toBe(5);
+  expect([...examples][0]).toMatch(/^“hey anna.*”$/);
+  await act(async () => { view.unmount(); });
+
+  // With light corrections the words stay, and with them the tone. The own choice is not lost.
+  await show({ ...newMode('message', 'id'), tone: 'formal', polish: 'light' });
+  expect(slider()).toMatchObject({ value: 2, disabled: true });
+  expect(mode.tone).toBe('formal');
+  await act(async () => { view.unmount(); });
+  await show(newMode('super', 'id'));
+  expect(view.root.findAllByProps({ id: 'mode-tone' })).toHaveLength(0);
+});
+
+test('it is told how much of the computer the language model sees', async () => {
+  await show(newMode('custom', 'id'));
+  for (const part of ['your name, the name of this Mac and the time', 'or in the 3 seconds before']) expect(text()).toContain(part);
 });
 
 test('the text around the cursor is a choice, and off at first', async () => {
@@ -251,6 +297,35 @@ test('a mode can have live text of its own', async () => {
   expect(live().value).toBe('false');
   await act(async () => { live().onValueChange('default'); });
   expect(mode.live_text).toBeNull();
+});
+
+test('the live text says when a company gets the sound at once, and what that costs', async () => {
+  const shown = async (change: Partial<DictationMode>) => {
+    await show({ ...newMode('message', 'id'), ...change });
+    const all = text();
+    await act(async () => { view.unmount(); });
+    return all;
+  };
+  for (const [voice_model, company] of [['deepgram/nova-3', 'Deepgram'], ['deepgram/nova-3-medical', 'Deepgram'], ['elevenLabs/scribe_v3', 'ElevenLabs']]) {
+    const all = await shown({ voice_model });
+    for (const part of [`${company} then gets the sound meanwhile`, 'also if you discard the dictation', 'about 10% more']) expect(all).toContain(part);
+    // Then the whole sound is needed, and the words come from this Mac
+    for (const change of [{ speakers: true }, { system_sound: true }]) expect(await shown({ voice_model, ...change })).toContain('This costs battery.');
+  }
+  // In a stream Nova-3 finds the language only with its dearer model
+  const dearer = 'or up to 35% as long as no language is chosen';
+  expect(await shown({ voice_model: 'deepgram/nova-3' })).toContain(dearer);
+  for (const change of [{ voice_model: 'deepgram/nova-3', language: 'ru' }, { voice_model: 'elevenLabs/scribe_v3' }]) expect(await shown(change)).not.toContain(dearer);
+  selectedLanguage = 'ru';
+  expect(await shown({ voice_model: 'deepgram/nova-3' })).not.toContain(dearer);
+  expect(await shown({ voice_model: 'deepgram/nova-3', language: 'auto' })).toContain(dearer);
+  selectedLanguage = 'auto';
+  for (const voice_model of [null, 'localWhisper/small', 'openai/gpt-transcribe', 'groq/whisper-large-v3']) {
+    const all = await shown({ voice_model });
+    expect(all).toContain('This costs battery.');
+    expect(all).not.toContain('gets the sound meanwhile');
+  }
+  await show(newMode('message', 'id'));
 });
 
 test('Gemini and Grok are there with a key, and it says who gets the words', async () => {

@@ -7,6 +7,7 @@ use super::provider::TranscriptionError;
 use crate::audio::common::EngineInUse;
 use crate::audio::sources::Source;
 use crate::audio::AudioChunk;
+use crate::diarization::live::LiveSpeakers;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -222,6 +223,7 @@ pub fn start_transcription_task<R: Runtime>(
             }
         };
 
+        let live_speakers = LiveSpeakers::start(&app).await.map(Arc::new);
         const NUM_WORKERS: usize = 1;
         let (work_sender, work_receiver) = tokio::sync::mpsc::unbounded_channel::<AudioChunk>();
         let work_receiver = Arc::new(tokio::sync::Mutex::new(work_receiver));
@@ -239,6 +241,7 @@ pub fn start_transcription_task<R: Runtime>(
             let work_receiver_clone = work_receiver.clone();
             let chunks_completed_clone = chunks_completed.clone();
             let chunks_queued_clone = chunks_queued.clone();
+            let live_speakers = live_speakers.clone();
 
             worker_handles.push(tokio::spawn(async move {
                 let mut stats = WorkerLogStats::default();
@@ -262,6 +265,7 @@ pub fn start_transcription_task<R: Runtime>(
                     let chunk_timestamp = chunk.timestamp;
                     let chunk_duration = chunk.data.len() as f64 / chunk.sample_rate as f64;
                     let chunk_source = chunk.source;
+                    let voice = live_speakers.as_ref().and_then(|speakers| speakers.keep(&chunk));
                     let processing_started = Instant::now();
 
                     if !engine_clone.is_model_loaded().await {
@@ -313,6 +317,9 @@ pub fn start_transcription_task<R: Runtime>(
 
                                     if app_clone.emit("transcript-update", &update).is_ok() {
                                         stats.emitted += 1;
+                                        if let (Some(speakers), Some(voice)) = (&live_speakers, voice) {
+                                            speakers.hear(sequence_id, voice);
+                                        }
                                         #[cfg(debug_assertions)]
                                         if should_log_transcript_snippet(stats.emitted) {
                                             debug!(

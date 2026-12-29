@@ -7,9 +7,12 @@ import { useRecordingState } from './RecordingStateContext';
 import { transcriptService } from '@/services/transcriptService';
 import { recordingService } from '@/services/recordingService';
 import { indexedDBService } from '@/services/indexedDBService';
+import { type LiveVoices, withLiveSpeaker } from '@/lib/speakers';
 
 interface TranscriptContextType {
   transcripts: Transcript[];
+  /** Who of the others has said which line. Only for the running recording, so it is not in `transcripts`, which are saved */
+  liveVoices: LiveVoices;
   transcriptsRef: MutableRefObject<Transcript[]>
   addTranscript: (update: TranscriptUpdate) => void;
   copyTranscript: () => void;
@@ -25,6 +28,7 @@ const TranscriptContext = createContext<TranscriptContextType | undefined>(undef
 
 export function TranscriptProvider({ children }: { children: ReactNode }) {
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
+  const [liveVoices, setLiveVoices] = useState<LiveVoices>({});
   const [meetingTitle, setMeetingTitle] = useState('+ New Call');
   const [currentMeetingId, setCurrentMeetingId] = useState<string | null>(null);
 
@@ -147,7 +151,10 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
   // A discarded recording leaves nothing here, and must not be offered for recovery.
   // Separate from the listeners above, which are renewed for every meeting and could miss the event.
   useEffect(() => {
-    const nextStarted = recordingService.onRecordingStarted(() => { isDiscardedRef.current = false; });
+    const nextStarted = recordingService.onRecordingStarted(() => {
+      isDiscardedRef.current = false;
+      setLiveVoices({});
+    });
     const cancelled = recordingService.onRecordingCancelled(async () => {
       isDiscardedRef.current = true;
       // The same as currentMeetingId, but also known after a reload
@@ -169,6 +176,12 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
       void nextStarted.then((stop) => stop());
       void cancelled.then((stop) => stop());
     };
+  }, []);
+
+  useEffect(() => {
+    const listening = transcriptService.onLiveSpeaker((update) => setLiveVoices((voices) => withLiveSpeaker(voices, update)));
+    listening.catch((error) => console.error('The others are not told apart in the live transcript:', error));
+    return () => { void listening.then((stop) => stop(), () => {}); };
   }, []);
 
   // Main transcript buffering logic with sequence_id ordering
@@ -514,6 +527,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
 
   const value: TranscriptContextType = {
     transcripts,
+    liveVoices,
     transcriptsRef,
     addTranscript,
     copyTranscript,

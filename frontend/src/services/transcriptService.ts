@@ -7,6 +7,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
+import type { LiveSpeakerUpdate } from '@/lib/speakers';
 import { TranscriptUpdate, Transcript } from '@/types';
 
 export interface TranscriptionStatus {
@@ -56,6 +57,17 @@ export class TranscriptService {
    */
   async onTranscriptUpdate(callback: (update: TranscriptUpdate) => void): Promise<UnlistenFn> {
     return listen<TranscriptUpdate>('transcript-update', (event) => {
+      callback(event.payload);
+    });
+  }
+
+  /**
+   * Listen for the voices of the others, some time after their lines. Only if the user wants them to be told apart
+   * @param callback - Function to call when a line has a voice, or when two voices are one
+   * @returns Promise that resolves to unlisten function
+   */
+  async onLiveSpeaker(callback: (update: LiveSpeakerUpdate) => void): Promise<UnlistenFn> {
+    return listen<LiveSpeakerUpdate>('live-speaker', (event) => {
       callback(event.payload);
     });
   }

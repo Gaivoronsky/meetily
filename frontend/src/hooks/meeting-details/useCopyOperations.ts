@@ -5,18 +5,11 @@ import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
+import { loadAllTranscripts, meetingFile, summaryMarkdown } from '@/lib/meetingFile';
 import { speakersOf, transcriptLine } from '@/lib/speakers';
 
-async function loadAllTranscripts(meetingId: string): Promise<Transcript[]> {
-  const read = (limit: number) => invokeTauri<{ transcripts: Transcript[]; total_count: number }>(
-    'api_get_meeting_transcripts', { meetingId, limit, offset: 0 }
-  );
-  const { total_count } = await read(1);
-  return total_count === 0 ? [] : (await read(total_count)).transcripts;
-}
-
 /** Only the last one needs a program, by its bundle identifier */
-export type ExportCommand = 'share_meeting' | 'save_meeting_file' | 'open_meeting_in';
+export type ExportCommand = 'share_meeting' | 'save_meeting_file' | 'drag_meeting' | 'open_meeting_in';
 
 interface UseCopyOperationsProps {
   meeting: any;
@@ -48,16 +41,7 @@ export function useCopyOperations({
   /** The summary as it is on the page, also with changes that are not saved yet */
   const readSummary = useCallback(async (): Promise<string> => {
     const edited = await blockNoteSummaryRef.current?.getMarkdown?.();
-    if (edited) return edited;
-    if (aiSummary && typeof aiSummary.markdown === 'string' && aiSummary.markdown) return aiSummary.markdown;
-    // Older summaries have sections
-    return Object.entries(aiSummary ?? {})
-      .filter(([key]) => !['markdown', 'summary_json', '_section_order', 'MeetingName'].includes(key))
-      .map(([, section]) => (section && typeof section === 'object' && 'title' in section && 'blocks' in section
-        ? `## ${section.title}\n\n${section.blocks.map((block: any) => `- ${block.content}`).join('\n')}`
-        : ''))
-      .filter((section) => section.trim())
-      .join('\n\n');
+    return edited || summaryMarkdown(aiSummary);
   }, [aiSummary, blockNoteSummaryRef]);
 
   // Copy transcript to clipboard
@@ -146,22 +130,11 @@ export function useCopyOperations({
     }
   }, [aiSummary, meetingTitle, meeting, readSummary]);
 
-  /** Summary and transcript in a file: for a dialog of the system, for its menu of programs to share with, or for a program */
+  /** Summary and transcript in a file: for a dialog of the system, for its menu of programs to share with, for the mouse, or for a program */
   const handleExport = useCallback(async (command: ExportCommand, program?: string) => {
     try {
-      // Not a file without the transcript, if it cannot be read
-      const all = await loadAllTranscripts(meeting.id);
-      const speakers = await speakersOf(meeting.id, all);
-      const summary = (await readSummary()).trim();
-      const parts = [
-        `# ${meetingTitle}`,
-        new Date(meeting.created_at).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }),
-        summary && `## Summary\n\n${summary}`,
-        all.length > 0 && `## Transcript\n\n${all.map((line) => transcriptLine(line, speakers)).join('\n\n')}`,
-      ];
-      const saved = await invokeTauri<string | null>(command, {
-        title: meetingTitle, text: `${parts.filter(Boolean).join('\n\n')}\n`, ...(program && { program }),
-      });
+      const file = await meetingFile({ id: meeting.id, title: meetingTitle, started: meeting.created_at }, await readSummary());
+      const saved = await invokeTauri<string | null>(command, { ...file, ...(program && { program }) });
       if (saved) toast.success('Saved', { description: saved });
     } catch (error) {
       toast.error('Could not export the meeting', { description: String(error) });

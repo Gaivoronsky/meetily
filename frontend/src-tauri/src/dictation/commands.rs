@@ -6,7 +6,7 @@ use super::pictures;
 use super::segments::{self, Segment};
 use super::settings::Settings;
 use super::vocabulary::Vocabulary;
-use super::{cloud, send, Message};
+use super::{by_claude, cloud, send, Message};
 use crate::api_keys;
 use crate::database::repositories::setting::SettingsRepository;
 use crate::state::AppState;
@@ -39,6 +39,8 @@ pub struct Overview {
     settings: Settings,
     modes: Modes,
     vocabulary: Vocabulary,
+    /// What Claude has changed in it, until the user has looked at it
+    claude_changes: Vec<by_claude::Change>,
 }
 
 #[command]
@@ -59,6 +61,7 @@ pub async fn get_dictation_overview<R: Runtime>(app: AppHandle<R>) -> Result<Ove
         settings: Settings::load(&dir).map_err(message)?,
         modes: Modes::load(&dir).map_err(message)?,
         vocabulary: Vocabulary::load(&dir).map_err(message)?,
+        claude_changes: by_claude::changes(&dir).map_err(message)?,
     })
 }
 
@@ -102,7 +105,23 @@ pub async fn set_dictation_modes<R: Runtime>(app: AppHandle<R>, modes: Modes) ->
 
 #[command]
 pub async fn set_dictation_vocabulary<R: Runtime>(app: AppHandle<R>, vocabulary: Vocabulary) -> Result<(), String> {
-    vocabulary.save(&data_dir(&app)?).map_err(message)?;
+    by_claude::save_by_user(&data_dir(&app)?, &vocabulary).map_err(message)?;
+    changed(&app);
+    Ok(())
+}
+
+/// A replacement is again as it was before Claude has changed it.
+#[command]
+pub async fn undo_claude_change<R: Runtime>(app: AppHandle<R>, word: String) -> Result<(), String> {
+    let undone = by_claude::undo(&data_dir(&app)?, &word).map_err(message);
+    changed(&app);
+    undone
+}
+
+/// The user has seen the changes until this one.
+#[command]
+pub async fn keep_claude_changes<R: Runtime>(app: AppHandle<R>, until: String) -> Result<(), String> {
+    by_claude::keep(&data_dir(&app)?, &until).map_err(message)?;
     changed(&app);
     Ok(())
 }

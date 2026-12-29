@@ -10,13 +10,22 @@ use std::sync::LazyLock;
 
 const FILE: &str = "dictation-vocabulary.json";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub word: String,
     /// What is written instead. Without it the word only has this spelling: the models are told it, and near misses
     /// are corrected.
     #[serde(default)]
     pub replacement: Option<String>,
+    /// Claude has made this replacement, see by_claude.rs. It is the user's own one as soon as he changes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_claude: bool,
+}
+
+impl Entry {
+    pub fn is_replacement_by_claude(&self) -> bool {
+        self.by_claude && self.replacement.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +34,16 @@ pub struct Vocabulary(pub Vec<Entry>);
 impl Vocabulary {
     pub fn load(data_dir: &Path) -> anyhow::Result<Self> {
         Ok(store::load(&data_dir.join(FILE))?.unwrap_or_default())
+    }
+
+    /// For a dictation, from its first word to its text: what was written with other words is thrown away. Nobody reads an
+    /// answer before the agent gets it, and Claude must not write its own permission.
+    pub fn of_dictation(data_dir: &Path, is_answer: bool) -> Self {
+        let all = Self::load(data_dir).unwrap_or_else(|e| {
+            log::error!("The vocabulary is not readable: {}", e);
+            Self::default()
+        });
+        if is_answer { all.without_replacements_by_claude() } else { all }
     }
 
     pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
@@ -59,6 +78,16 @@ impl Vocabulary {
                 .collect();
         }
         parts.into_iter().map(|(part, _)| part).collect()
+    }
+
+    pub fn without_replacements_by_claude(self) -> Self {
+        Self(self.0.into_iter().filter(|entry| !entry.is_replacement_by_claude()).collect())
+    }
+
+    /// Also if the user has said the same words, because a text does not tell where it is from
+    pub fn has_replacement_by_claude(&self, text: &str) -> bool {
+        let is_in_it = |replacement: &str| !replacement.is_empty() && text.contains(replacement);
+        self.0.iter().filter(|entry| entry.by_claude).any(|entry| entry.replacement.as_deref().is_some_and(is_in_it))
     }
 
     /// The spellings for the language model. Not what other replacements write, such as a whole address: they are
@@ -405,7 +434,7 @@ mod tests {
     use super::*;
 
     fn replace(entries: &[(&str, &str)], text: &str) -> String {
-        let entries = entries.iter().map(|(word, new)| Entry { word: word.to_string(), replacement: Some(new.to_string()) });
+        let entries = entries.iter().map(|(word, new)| Entry { word: word.to_string(), replacement: Some(new.to_string()), ..Default::default() });
         Vocabulary(entries.collect()).replace(text)
     }
 
@@ -440,16 +469,26 @@ mod tests {
 
     #[test]
     fn a_word_without_a_replacement_changes_nothing() {
-        let vocabulary = Vocabulary(vec![Entry { word: "Priya".into(), replacement: None }]);
+        let vocabulary = Vocabulary(vec![Entry { word: "Priya".into(), ..Default::default() }]);
         assert_eq!(vocabulary.replace("priya"), "priya");
         assert_eq!(vocabulary.spellings(), ["Priya"]);
-        let entry = |word: &str, new: &str| Entry { word: word.into(), replacement: Some(new.into()) };
+        let entry = |word: &str, new: &str| Entry { word: word.into(), replacement: Some(new.into()), ..Default::default() };
         let vocabulary = Vocabulary(vec![entry("my address", "Example Street 1"), entry("meetily", "Meetily")]);
         assert_eq!(vocabulary.spellings(), ["Meetily"]);
     }
 
+    #[test]
+    fn an_answer_to_an_agent_has_no_words_of_claude_from_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = |word: &str, new: &str, by_claude| Entry { word: word.into(), replacement: Some(new.into()), by_claude, ..Default::default() };
+        // Those that only change capitals are told to the voice model too
+        Vocabulary(vec![entry("meetily", "Meetily", false), entry("nordwind", "NordWind", true)]).save(dir.path()).unwrap();
+        let spelled = |is_answer| Vocabulary::of_dictation(dir.path(), is_answer).spellings().into_iter().map(str::to_string).collect::<Vec<_>>();
+        assert_eq!((spelled(false), spelled(true)), (vec!["Meetily".to_string(), "NordWind".into()], vec!["Meetily".to_string()]));
+    }
+
     fn corrected(words: &[&str], text: &str) -> String {
-        let vocabulary = Vocabulary(words.iter().map(|word| Entry { word: word.to_string(), replacement: None }).collect());
+        let vocabulary = Vocabulary(words.iter().map(|word| Entry { word: word.to_string(), ..Default::default() }).collect());
         correct(text, &vocabulary.near_misses(text))
     }
 
@@ -579,7 +618,7 @@ mod tests {
 
     #[test]
     fn ordinary_sentences_stay_as_they_are() {
-        let vocabulary = Vocabulary(TRICKY.iter().map(|word| Entry { word: word.to_string(), replacement: None }).collect());
+        let vocabulary = Vocabulary(TRICKY.iter().map(|word| Entry { word: word.to_string(), ..Default::default() }).collect());
         for sentence in ORDINARY {
             let misses = vocabulary.near_misses(sentence);
             // No word gets other letters, even if no dictionary knew it
@@ -595,7 +634,7 @@ mod tests {
     #[test]
     fn a_term_is_corrected_only_if_a_word_of_it_is_none() {
         let sure = |terms: &[&str], text: &str, unknown: &[&str]| {
-            let vocabulary = Vocabulary(terms.iter().map(|word| Entry { word: word.to_string(), replacement: None }).collect());
+            let vocabulary = Vocabulary(terms.iter().map(|word| Entry { word: word.to_string(), ..Default::default() }).collect());
             let unknown: Vec<String> = unknown.iter().map(|word| word.to_string()).collect();
             let misses: Vec<Miss> = vocabulary.near_misses(text).into_iter().filter(|miss| miss.is_sure(&unknown)).collect();
             correct(text, &misses)
@@ -617,7 +656,7 @@ mod tests {
 
     #[test]
     fn a_dictionary_is_asked_about_what_was_heard() {
-        let entry = |word: &str, new: Option<&str>| Entry { word: word.into(), replacement: new.map(str::to_string) };
+        let entry = |word: &str, new: Option<&str>| Entry { word: word.into(), replacement: new.map(str::to_string), ..Default::default() };
         let vocabulary = Vocabulary(vec![entry("Meetily", None), entry("Slack", None), entry("budget", Some("BUDGET")), entry("Example", Some("Main Street"))]);
         // "Meatily" is a word, "slack" too
         let misses = vocabulary.near_misses("meatily, slack, budgat, and Exemple.");

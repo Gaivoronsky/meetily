@@ -63,6 +63,14 @@ test('an entry is changed in its place', async () => {
   expect(entries).toEqual([{ word: 'Meetily', replacement: null }, { word: 'my address', replacement: 'Example Street 2' }]);
 });
 
+test('a replacement by Claude is the own one after a change, and stays marked without', async () => {
+  entries = [{ word: 'clean up', replacement: 'rm -r build', by_claude: true }, { word: 'my mail', replacement: 'me@example.com', by_claude: true }];
+  await act(async () => { view.update(<VocabularyPage />); });
+  await act(async () => { button('Change clean up').props.onClick(); });
+  await press('Replace with', 'Enter');
+  expect(entries).toEqual([{ word: 'clean up', replacement: 'rm -r build' }, { word: 'my mail', replacement: 'me@example.com', by_claude: true }]);
+});
+
 test('Esc leaves an entry as it was, and a word is there only once', async () => {
   const before = structuredClone(entries);
   await act(async () => { button('Change my address').props.onClick(); });
@@ -73,4 +81,20 @@ test('Esc leaves an entry as it was, and a word is there only once', async () =>
   expect(field('Word').props.value).toBe('');
   expect(field('Replace with')).toBeUndefined();
   expect(entries).toEqual(before);
+});
+
+test('a file that is no vocabulary adds nothing', async () => {
+  const read = (text: string, size = text.length) => act(async () => {
+    const file = view.root.findByProps({ type: 'file' }).props;
+    await file.onChange({ target: { files: [{ size, text: async () => text }], value: 'words.csv' } });
+  });
+  const words = (count: number) => Array.from({ length: count }, (_, index) => `Word ${index}`).join('\n');
+  await read(words(5001));
+  await read('Kubernetes', 3 * 1024 * 1024 + 1);
+  await read('Stra\uFFFDe');
+  expect(entries).toHaveLength(2);
+  await read('[{"from":"my mail","to":"anna@example.com"}]');
+  expect(entries[0]).toEqual({ word: 'my mail', replacement: 'anna@example.com' });
+  await read(words(5000));
+  expect(entries).toHaveLength(5003);
 });

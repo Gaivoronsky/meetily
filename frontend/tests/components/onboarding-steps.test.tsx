@@ -227,6 +227,12 @@ test('the step for dictation asks and sets nothing by itself, and can be left', 
   expect(dictation.settings.push_to_talk).toBeNull();
 });
 
+test('the setup tells where Meetily is without an icon in the Dock', async () => {
+  expect(JSON.stringify((await showDictation()).toJSON())).toContain('stays in the menu bar');
+  dictation.settings.shows_in_dock = true;
+  expect(JSON.stringify((await showDictation()).toJSON())).not.toContain('stays in the menu bar');
+});
+
 test('a second setup does not give the key that starts and stops to the key that is held', async () => {
   const free = (view: ReactTestRenderer) => view.root.findAll((node) => node.type === 'button' && node.props.role === 'tab' && !node.props.disabled)
     .map((node) => node.props['aria-label'] ?? 'None');

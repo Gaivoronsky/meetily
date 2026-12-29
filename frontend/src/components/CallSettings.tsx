@@ -1,20 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import React from 'react';
 import { X } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { SettingsBlock, SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-
-interface CallSettingsState {
-  supported: boolean;
-  enabled: boolean;
-  /** Records without asking */
-  automatic: boolean;
-  muted: Array<{ id: string; name: string }>;
-  open_at_login: boolean;
-}
+import { useCallSettings } from '@/hooks/useCallSettings';
 
 const DESCRIPTIONS = {
   off: 'Meetily can notice when another app uses the microphone for a call.',
@@ -24,33 +13,7 @@ const DESCRIPTIONS = {
 
 /** Offers to record calls, see src-tauri/src/call_detection. */
 export function CallSettings() {
-  const [settings, setSettings] = useState<CallSettingsState | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setSettings(await invoke<CallSettingsState>('get_call_settings'));
-      setError(null);
-    } catch (error) {
-      console.error('Failed to load call settings:', error);
-      setError(String(error));
-    }
-  }, []);
-  // An app can be muted on the card while this page is open.
-  useEffect(() => {
-    void load();
-    window.addEventListener('focus', load);
-    return () => window.removeEventListener('focus', load);
-  }, [load]);
-
-  const change = async (command: string, args: Record<string, unknown>) => {
-    try {
-      await invoke(command, args);
-    } catch (error) {
-      toast.error('Could not change the setting', { description: String(error) });
-    }
-    await load();
-  };
+  const { settings, error, load, change } = useCallSettings();
 
   if (!settings) {
     return error && (
@@ -97,17 +60,6 @@ export function CallSettings() {
           ))}
         </SettingsBlock>
       )}
-      <SettingsRow
-        htmlFor="open-at-login"
-        label="Open Meetily at login"
-        description="Starts in the background, with an icon in the menu bar."
-      >
-        <Switch
-          id="open-at-login"
-          checked={settings.open_at_login}
-          onCheckedChange={(enabled) => change('set_open_at_login', { enabled })}
-        />
-      </SettingsRow>
     </SettingsGroup>
   );
 }

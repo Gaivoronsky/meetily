@@ -5,7 +5,6 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
-import { AgentSettings } from '@/components/AgentSettings';
 import { ClaudeSummarySettings } from '@/components/ClaudeSummarySettings';
 
 /** What Claude may use, see src-tauri/src/claude/access.rs */
@@ -16,6 +15,8 @@ interface Allowed {
   dictations: boolean;
   /** To read and change the words of dictation */
   vocabulary: boolean;
+  /** With `vocabulary` also what is written instead of a word */
+  replacements: boolean;
 }
 
 interface ClaudeAccess extends Allowed {
@@ -40,11 +41,11 @@ export function ClaudeSettings() {
 
   const allow = async (choice: Partial<Allowed>) => {
     const next = { ...access!, ...choice };
-    // At once: all three are saved together, so the next switch must know about this one
+    // At once: all of them are saved together, so the next switch must know about this one
     setAccess(next);
-    const { enabled, dictations, vocabulary } = next;
+    const { enabled, dictations, vocabulary, replacements } = next;
     try {
-      await invoke('set_claude_access', { access: { enabled, dictations, vocabulary } });
+      await invoke('set_claude_access', { access: { enabled, dictations, vocabulary, replacements } });
     } catch (error) {
       toast.error('Could not change the setting', { description: String(error) });
       load();
@@ -73,7 +74,6 @@ export function ClaudeSettings() {
   return (
     <div className="space-y-5">
       <ClaudeSummarySettings title="Summaries and chat" />
-      <AgentSettings />
 
       {(access || error) && (
         <SettingsGroup
@@ -106,10 +106,19 @@ export function ClaudeSettings() {
               <SettingsRow
                 htmlFor="claude-vocabulary"
                 label="Let Claude change the vocabulary"
-                description="Claude can read the vocabulary, also what is written instead of a word, such as your address. It can add and remove how words and names are spelled, but no replacements."
+                description="Claude can read the vocabulary, also what is written instead of a word, such as your address. It can add and remove how words and names are spelled. To change what is written instead of a word, it needs another switch, which appears below."
               >
-                <Switch id="claude-vocabulary" aria-describedby="claude-vocabulary-about" checked={access.vocabulary} onCheckedChange={(vocabulary) => allow({ vocabulary })} />
+                <Switch id="claude-vocabulary" aria-describedby="claude-vocabulary-about" checked={access.vocabulary} onCheckedChange={(vocabulary) => allow(vocabulary ? { vocabulary } : { vocabulary, replacements: false })} />
               </SettingsRow>
+              {access.vocabulary && (
+                <SettingsRow
+                  htmlFor="claude-replacements"
+                  label="Let Claude change replacements"
+                  description="Claude can also add, change and remove what is written instead of a word. That text goes into every program that you dictate into, without a question. Meetily tells you each change, and you can undo it on the page Vocabulary. After such a text Return is not pressed in terminals and AI chats."
+                >
+                  <Switch id="claude-replacements" aria-describedby="claude-replacements-about" checked={access.replacements} onCheckedChange={(replacements) => allow({ replacements })} />
+                </SettingsRow>
+              )}
             </>
           )}
           {access && isAnyAllowed && (

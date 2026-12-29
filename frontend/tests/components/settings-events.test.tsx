@@ -1,6 +1,9 @@
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create } from 'react-test-renderer';
+import { ALL_SECTIONS } from '../../src/components/Settings/sections';
 
 const modules = ['@tauri-apps/api/event', 'next/navigation', '../../src/components/Sidebar/SidebarProvider'];
 const originals = await Promise.all(modules.map(async (name) => ({ ...await import(name) })));
@@ -33,13 +36,27 @@ beforeEach(async () => {
   await act(async () => { create(<SettingsProvider><RecordingRequestListener /><Section /></SettingsProvider>); });
 });
 
-test('the menu bar opens the general settings, the recording window its own', async () => {
+test('the menu bar opens the first section, the recording window its own', async () => {
   await emit('open-settings');
-  expect(section).toBe('general');
-  await emit('open-settings', 'recording');
-  expect(section).toBe('recording');
+  expect(section).toBe('appearance');
+  await emit('open-settings', 'shortcuts');
+  expect(section).toBe('shortcuts');
   await emit('open-settings', '');
-  expect(section).toBe('general');
+  expect(section).toBe('appearance');
+});
+
+test('a section of an earlier version leads to its settings, and an unknown one to the first', async () => {
+  for (const [name, now] of [['general', 'application'], ['dictation', 'shortcuts'], ['recording', 'recording'], ['beta', 'other'], ['nothing', 'appearance']]) {
+    await emit('open-settings', name);
+    expect([name, section]).toEqual([name, now]);
+  }
+});
+
+test('Rust asks only for sections that exist', () => {
+  const controller = readFileSync(join(import.meta.dir, '../../src-tauri/src/recording_window/controller.rs'), 'utf8');
+  const asked = [...controller.matchAll(/emit\("open-settings", (.*)\);/g)].flatMap(([, payload]) => [...payload.matchAll(/"(.+?)"/g)].map(([, name]) => name));
+  expect(asked).toEqual(['shortcuts', 'appearance', 'transcription']);
+  for (const name of asked) expect(ALL_SECTIONS.map(({ id }) => id as string)).toContain(name);
 });
 
 test('the list of meetings opens instead of the settings', async () => {

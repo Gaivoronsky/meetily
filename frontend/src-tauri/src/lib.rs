@@ -71,6 +71,7 @@ pub mod model_files;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod tinyasr_engine;
+pub mod cohere_engine;
 pub mod diarization;
 pub mod settings_files;
 pub mod state;
@@ -724,6 +725,11 @@ pub fn run() {
                 log::error!("Failed to initialize TinyASR engine on startup: {}", e);
             }
 
+            // Set up Cohere Transcribe in the same way
+            if let Err(e) = cohere_engine::commands::init_engine(&_app.handle()) {
+                log::error!("Failed to initialize Cohere engine on startup: {}", e);
+            }
+
             if let Err(e) = diarization::models::set_directory(&_app.handle()) {
                 log::error!("Failed to set the speaker models directory on startup: {}", e);
             }
@@ -862,10 +868,19 @@ pub fn run() {
             tinyasr_engine::commands::tinyasr_download_model,
             tinyasr_engine::commands::tinyasr_cancel_download,
             tinyasr_engine::commands::tinyasr_delete_model,
+            // Cohere Transcribe engine commands
+            cohere_engine::commands::cohere_init,
+            cohere_engine::commands::cohere_get_available_models,
+            cohere_engine::commands::cohere_has_available_models,
+            cohere_engine::commands::cohere_download_model,
+            cohere_engine::commands::cohere_cancel_download,
+            cohere_engine::commands::cohere_delete_model,
             // Speakers of saved meetings
             diarization::commands::get_meeting_speakers,
             diarization::commands::rename_meeting_speaker,
             diarization::commands::merge_meeting_speakers,
+            diarization::commands::has_speaker_models,
+            diarization::commands::download_speaker_models,
             claude::commands::get_claude_access,
             summary::claude_code::get_claude_code_status,
             meeting_cards::get_meeting_cards,
@@ -889,6 +904,8 @@ pub fn run() {
             dictation::commands::set_dictation_settings,
             dictation::commands::set_dictation_modes,
             dictation::commands::set_dictation_vocabulary,
+            dictation::commands::undo_claude_change,
+            dictation::commands::keep_claude_changes,
             dictation::commands::pause_dictation_shortcuts,
             dictation::commands::toggle_dictation,
             dictation::commands::ask_for_dictation_permission,
@@ -918,7 +935,9 @@ pub fn run() {
             dictation::commands::list_programs,
             dictation::commands::get_program_icon,
             dictation::commands::play_dictation_sound,
+            dictation::import::read_old_dictations,
             dictation::import::import_dictations,
+            dictation::import::forget_old_dictations,
             dictation::mode_file::save_dictation_mode,
             dictation::mode_file::open_dictation_mode,
             dictation::script::get_dictation_script,
@@ -995,6 +1014,7 @@ pub fn run() {
             export::save_meeting_file,
             export::share_meeting,
             export::open_meeting_in,
+            export::drag_meeting,
             api::api_get_meeting,
             api::api_get_meeting_metadata,
             api::api_get_meeting_transcripts,

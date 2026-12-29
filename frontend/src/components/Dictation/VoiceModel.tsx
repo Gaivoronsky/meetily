@@ -9,11 +9,15 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { DictationContext } from '@/contexts/DictationContext';
 import { useTranscriptionModels } from '@/hooks/useTranscriptionModels';
 import { keysPlace, keysProblem, type ApiKeysStatus } from '@/lib/apiKeys';
+import { COHERE_LANGUAGES_NOTE } from '@/lib/cohere';
 import { localModelName, starredFirst, voiceCompany } from '@/lib/dictation';
 import { isEnglishOnly } from '@/lib/parakeet';
 
 /** In a list the languages matter: somebody who speaks another one would get nonsense */
-const nameOfOwn = (id: string) => `${localModelName({ voice_model: id })}${isEnglishOnly(id.slice(id.indexOf('/') + 1)) ? ' (English only)' : ''}`;
+const nameOfOwn = (id: string) => {
+  const note = id.startsWith('cohere/') ? COHERE_LANGUAGES_NOTE : isEnglishOnly(id.slice(id.indexOf('/') + 1)) && 'English only';
+  return `${localModelName({ voice_model: id })}${note ? ` (${note})` : ''}`;
+};
 
 export interface VoiceModels {
   models: Array<{ id: string; company: string; name: string }>;

@@ -94,7 +94,7 @@ struct Wanted {
 
 impl Wanted {
     fn new(own: Option<LocalModel>, mode: &Mode, words: &[String]) -> Self {
-        let language = mode.language.clone().or_else(crate::get_language_preference_internal);
+        let language = language_of(mode);
         Self { own, before: cloud::whisper_prompt(words, language.as_deref()), language }
     }
 
@@ -208,8 +208,13 @@ pub struct Written {
     pub before_stop: Duration,
 }
 
+/// The choice of the mode, or the one of the transcription settings
+pub fn language_of(mode: &Mode) -> Option<String> {
+    mode.language.clone().or_else(crate::get_language_preference_internal)
+}
+
 /// The company that gets the sound of a mode
-fn company(mode: &Mode) -> Option<cloud::Model> {
+pub fn company(mode: &Mode) -> Option<cloud::Model> {
     mode.voice_model.as_deref().and_then(cloud::Model::find)
 }
 
@@ -282,7 +287,7 @@ async fn estimate<R: Runtime>(app: &AppHandle<R>, progress: Option<&Progress>, m
 }
 
 /// Words that cost extra are sent only if the user wants it.
-fn words_for<'a>(model: cloud::Model, mode: &Mode, words: &'a [String]) -> &'a [String] {
+pub fn words_for<'a>(model: cloud::Model, mode: &Mode, words: &'a [String]) -> &'a [String] {
     if model.charges_for_words() && !mode.paid_words { &[] } else { words }
 }
 
@@ -300,7 +305,7 @@ async fn in_cloud<R: Runtime>(
     if pieces.is_empty() {
         return Ok(Default::default());
     }
-    let language = mode.language.clone().or_else(crate::get_language_preference_internal);
+    let language = language_of(mode);
     let words = words_for(model, mode, words);
     let mut texts = Vec::new();
     for piece in pieces {
@@ -330,7 +335,7 @@ fn of_tinyasr(language: &str) -> &str {
 }
 
 /// The whole text, and when its sentences were said
-fn join(texts: Vec<Heard>, language: Option<&str>) -> (String, Vec<Segment>) {
+pub fn join(texts: Vec<Heard>, language: Option<&str>) -> (String, Vec<Segment>) {
     let language = language.map(spoken);
     let texts: Vec<_> = texts.into_iter().map(|(text, speech)| (text::without_fillers(&text::printable(&text), language), speech)).filter(|(text, _)| !text.is_empty()).collect();
     let segments = texts.iter().flat_map(|(text, speech)| segments::by_sentence(&Spoken { text, speech: speech.clone() })).collect();
@@ -424,10 +429,10 @@ pub fn gain(mut peaks: Vec<f32>) -> f32 {
     if loud > NOISE && loud < WANTED { (WANTED / loud).min(MOST) } else { 1.0 }
 }
 
+/// Also without a gain nothing stays above 1, which the VAD refuses. A voice that is too loud for its microphone gets there
+/// when it is brought to `SAMPLE_RATE`.
 pub fn amplify(mut samples: Vec<f32>, gain: f32) -> Vec<f32> {
-    if gain != 1.0 {
-        samples.iter_mut().for_each(|sample| *sample = (*sample * gain).clamp(-1.0, 1.0));
-    }
+    samples.iter_mut().for_each(|sample| *sample = (*sample * gain).clamp(-1.0, 1.0));
     samples
 }
 

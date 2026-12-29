@@ -44,6 +44,7 @@ mock.module('sonner', () => ({ ...originals[2], toast: { error: showError } }));
 const { DictationContext } = await import('../../src/contexts/DictationContext');
 const { RecordingWindowProvider } = await import('../../src/contexts/RecordingWindowContext');
 const { RecordingWindowSettings } = await import('../../src/components/RecordingWindowSettings');
+const { RecordingShortcut } = await import('../../src/components/Settings/RecordingShortcut');
 
 let view: ReactTestRenderer;
 const text = () => JSON.stringify(view.toJSON());
@@ -71,7 +72,7 @@ beforeEach(async () => {
   paused.mockClear();
   showError.mockClear();
   Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
-  await act(async () => { view = create(<RecordingWindowProvider><RecordingWindowSettings /></RecordingWindowProvider>); });
+  await act(async () => { view = create(<RecordingWindowProvider><RecordingWindowSettings /><RecordingShortcut /></RecordingWindowProvider>); });
 });
 afterEach(async () => {
   await act(async () => view.unmount());
@@ -193,7 +194,7 @@ test('keys that dictation has are not taken', async () => {
   await act(async () => {
     view = create(
       <DictationContext.Provider value={{ overview } as any}>
-        <RecordingWindowProvider><RecordingWindowSettings /></RecordingWindowProvider>
+        <RecordingWindowProvider><RecordingWindowSettings /><RecordingShortcut /></RecordingWindowProvider>
       </DictationContext.Provider>,
     );
   });
@@ -205,4 +206,23 @@ test('keys that dictation has are not taken', async () => {
   expect(saved).not.toHaveBeenCalled();
   await key('KeyJ', 'j', { altKey: true });
   expect(stored.shortcut).toBe('alt+KeyJ');
+});
+
+test('live text tells which companies get the sound meanwhile', async () => {
+  const mode = (id: string, voice_model: string | null, more = {}) => ({ id, name: id, shortcut: null, voice_model, live_text: null, speakers: false, system_sound: false, ...more });
+  const show = async (modes: object[]) => {
+    await act(async () => { view.unmount(); });
+    await act(async () => {
+      view = create(
+        <DictationContext.Provider value={{ overview: { supported: true, modes: { modes }, settings: {} } } as any}>
+          <RecordingWindowProvider><RecordingWindowSettings /></RecordingWindowProvider>
+        </DictationContext.Provider>,
+      );
+    });
+    return text();
+  };
+  // The choice of the mode itself goes first, and speakers are told apart in the whole file
+  const others = [mode('a', null), mode('b', 'openai/gpt-transcribe'), mode('c', 'deepgram/nova-3', { live_text: false }), mode('d', 'deepgram/nova-3', { speakers: true })];
+  expect(await show(others)).not.toContain('send the sound');
+  expect(await show([...others, mode('e', 'deepgram/nova-3'), mode('f', 'deepgram/nova-3')])).toContain('voice model of Deepgram then send the sound while you speak');
 });

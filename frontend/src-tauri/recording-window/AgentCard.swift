@@ -28,8 +28,10 @@ struct AgentState: Decodable, Equatable {
   var many = false
   /// What "Allow this session" allows besides. Without them there is no such button.
   var grants: [String] = []
-  /// The rules that "Always in this project" writes into its settings. Without them there is no such button.
+  /// The rules that "Always in this project" makes. Without them there is no such button.
   var rules: [String] = []
+  /// Where they are kept
+  var aboutRules = ""
   var more = 0
   var isAnswering = false
   /// Starts an answer by voice
@@ -353,7 +355,7 @@ struct AgentView: View {
       }
       if !state.rules.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
-          Text("“Always in this project” adds to its .claude/settings.local.json:").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
+          Text(state.aboutRules).font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
           Text(state.rules.joined(separator: "\n")).font(.system(size: 11, design: .monospaced)).foregroundStyle(.white.opacity(0.85))
         }
         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 2)

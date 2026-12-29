@@ -17,6 +17,8 @@ pub struct Access {
     pub dictations: bool,
     /// To read and change the words of dictation
     pub vocabulary: bool,
+    /// With `vocabulary` also what is written instead of a word, which goes into other programs
+    pub replacements: bool,
 }
 
 impl Access {
@@ -43,10 +45,13 @@ mod tests {
     fn access_is_off_until_it_is_allowed() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(Access::load(dir.path()), Access::default());
-        assert_eq!(Access::default(), Access { enabled: false, dictations: false, vocabulary: false });
+        assert_eq!(Access::default(), Access { enabled: false, dictations: false, vocabulary: false, replacements: false });
         let allowed = Access { dictations: true, ..Default::default() };
         allowed.save(dir.path()).unwrap();
         assert_eq!(Access::load(dir.path()), allowed);
+        // Who has allowed the vocabulary before there were replacements has not allowed them
+        std::fs::write(dir.path().join(FILE), r#"{"enabled":true,"dictations":true,"vocabulary":true}"#).unwrap();
+        assert_eq!(Access::load(dir.path()), Access { enabled: true, dictations: true, vocabulary: true, replacements: false });
         std::fs::write(dir.path().join(FILE), r#"{"enabled":true,"dictat"#).unwrap();
         assert_eq!(Access::load(dir.path()), Access::default());
         assert!(dir.path().join(FILE).exists(), "the server leaves it to the app");
@@ -59,6 +64,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // Written before there were dictations here
         std::fs::write(dir.path().join(FILE), r#"{"enabled":true}"#).unwrap();
-        assert_eq!(Access::load(dir.path()), Access { enabled: true, dictations: false, vocabulary: false });
+        assert_eq!(Access::load(dir.path()), Access { enabled: true, ..Default::default() });
     }
 }

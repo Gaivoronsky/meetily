@@ -1,6 +1,6 @@
 # Answering coding agents by voice
 
-macOS only. Settings > Claude > Answer coding agents by voice.
+macOS only. Settings > Agents > Answer coding agents by voice. The keys for an answer are in Settings > Shortcuts.
 
 When Claude Code, Codex, Cursor, Grok, OpenCode or Pi finishes, asks a question, needs a permission or stops with an error while you are in another program, a card appears at the upper right corner of the screen. Press ⌥⇧Space or the microphone on the card and speak, type, or click an answer. It goes back into the same session.
 
@@ -15,7 +15,7 @@ When Claude Code, Codex, Cursor, Grok, OpenCode or Pi finishes, asks a question,
 | | Claude Code | Codex | Cursor | Grok | OpenCode | Pi |
 | --- | --- | --- | --- | --- | --- | --- |
 | has finished | yes | yes | yes | yes | yes | yes |
-| needs a permission | yes | yes, only once | no | only told | yes, only once | it does not ask |
+| needs a permission | yes | yes, only once | no | only told | yes, once or always | it does not ask |
 | asks with choices | yes | yes | no | only told | yes | only told, for its extensions |
 | has stopped with an error | yes, from version 2.1.78 | no | yes, without the reason | yes | yes | yes |
 
@@ -24,9 +24,9 @@ All but Claude Code are built after their documentation and source, read in Dece
 - **Codex** runs new hooks only after you have trusted them there with `/hooks`. A hook cannot answer its questions, only refuse the tool that asks and give a reason. So your answer is that reason, and Codex shows that a hook has blocked the question. A permission also shows why Codex asks, such as the address in the network. Outside plan mode Codex asks only if you have switched on an experiment of its own. It would then go on after two minutes without an answer, but it waits as long as the card is open.
 - **Cursor** is called the Agents Window of Grok Build in its newer documentation. It has hooks before every command, but none of them says whether Cursor would ask. A card would then come for commands that it runs by itself, so there is none for permissions.
 - **Grok** is the terminal program of xAI, not the one of the same name from others. It lets a hook only refuse a tool, never allow it, and cuts the reason after 256 letters. So the card says that Grok waits, and you answer there. After eight answers in a row it wants the next message in its own window, and it cuts an answer after 10,000 letters. If its sessions share one process (`use_leader` in its settings, off by default), the card may not come, because that process does not belong to a window. `grok --no-leader` starts one without it.
-- **OpenCode** needs version 2 and its terminal interface. Its server works in the background, so in the web and desktop interface nobody can tell when you look at the session. A permission for a tool that the card cannot show as a whole is left to its window, without a card. OpenCode takes a refusal for all permissions that the session waits for.
+- **OpenCode** needs version 2.0.4 or later and its terminal interface: in earlier ones the answer does not arrive. Its server works in the background, so in the web and desktop interface nobody can tell when you look at the session. A permission for a tool that the card cannot show as a whole is left to its window, without a card. OpenCode takes a refusal for all permissions that the session waits for. “Always” is its own [Allow always](https://opencode.ai/docs/permissions/#approvals).
 - **Pi** needs version 0.84.4.
-- **DeepSeek Harness** is left out. It is a [preview that announces changes which break other programs](https://github.com/deepseek-ai/deepseek-harness#developer-preview), and it works in the browser, where nobody can tell when you look at the session.
+- **DeepSeek Harness** is left out. It is a page in the browser, or in a [program around it](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md), so nobody can tell when you look at the session. For permissions it provides for [one place that answers](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/interaction/user-approval/README.md#composing-answerers), and that is this page. Its [bridge for the hooks of Claude Code](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/experimental/hooks-claude-code/README.md) is an experiment that does not come with the program. Of what a card needs it tells only that a turn ends, without the last message, and nothing about errors and permissions. And it is a [preview that announces changes which break other programs](https://github.com/deepseek-ai/deepseek-harness#developer-preview).
 
 ## Rules
 
@@ -35,8 +35,9 @@ All but Claude Code are built after their documentation and source, read in Dece
 - Nothing that an agent does without asking gets a card.
 - A click counts only for the request that was there when the mouse went down, and only after 0.8 seconds. Allowing needs the end of the text to have been on the screen. Characters that hide something are written out.
 - “Allow this session” names what else it allows. Other modes and rules that cannot be named are never allowed from here.
-- “Always in this project” is there only if Claude Code itself suggests a rule for the project, as it does in the terminal. The card shows the whole rule, and nothing else is added. Claude Code writes it into `.claude/settings.local.json` of the project, where you can delete it. Rules for all projects are never made from here, and there is no button that switches the questions off.
-- A language model may rewrite the spoken answer, but it gets nothing from the clipboard or the screen for it.
+- “Always in this project” is there only if the agent itself suggests a rule. For Claude Code it has to be one for the project, as it is suggested in the terminal. The card shows the whole rule, and nothing else is added. Claude Code writes it into `.claude/settings.local.json` of the project, where you can delete it. Rules for all projects are never made from here, and there is no button that switches the questions off.
+- For OpenCode the same button gives its own answer “always”. OpenCode then saves the patterns that it has proposed for this request, and the card shows all of them: `shell: git push *` allows every command that begins so. `*` stands for anything and `?` for any one sign, and `*` alone is written out as everything with that tool. They hold for later sessions too, and for other copies of the same repository, because these are one project for OpenCode. What waits already and is covered by them goes on as well. A rule of its settings that forbids something still wins. There is no such button if OpenCode proposes nothing, if the patterns are too long or more than twelve, if one cannot be read, or if the folder has no project of its own: up to version 2.4.2 all folders without a repository are one project.
+- A language model may rewrite the spoken answer, but it gets nothing from the clipboard or the screen for it. [Replacements that Claude has made](CLAUDE_CONNECTION.md#replacements) are not used in it.
 - “Has finished” goes after five minutes. The session stands still while a card is open, only OpenCode and Pi go on when you write there.
 - An error, or an agent that waits in its own window, goes when it was on the screen for five minutes, or when the session goes on. Nothing waits for it, and cards that want an answer come before it.
 - “...” on the card silences this session until Meetily ends, or its project for good. What waits from there goes on without a decision, and the agent asks in its own window. The settings list the silent projects and let them speak again. A project is the folder where the session was started, without the folders in it.

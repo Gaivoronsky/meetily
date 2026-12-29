@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
-import { type SpeakerJob, speakerJobFor, SpeakerQueue } from '../../src/lib/speakerQueue';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { type SpeakerJob, speakerJobFor, SpeakerQueue, withCompany } from '../../src/lib/speakerQueue';
 
 const job = (meetingId: string): SpeakerJob => ({
   meetingId, title: `Meeting ${meetingId}`, folderPath: `/${meetingId}`,
@@ -154,6 +154,166 @@ describe('speaker queue', () => {
   });
 });
 
+describe('a company that writes the text', () => {
+  const model = 'deepgram/nova-3';
+  let sent: Array<string | null>;
+  /** Something else begins in the moment of the start, after this */
+  let beforeOther: (() => void) | null;
+  // The page shows the company for as long as this clock says, however slow the computer is
+  let time: number;
+  beforeEach(() => {
+    [sent, beforeOther, time] = [[], null, 1_000_000];
+    spyOn(Date, 'now').mockImplementation(() => time);
+    queue = new SpeakerQueue({
+      start: async (started) => {
+        if (beforeOther) {
+          beforeOther();
+          beforeOther = null;
+          throw 'Retranscription already in progress';
+        }
+        sent.push(started.company ? started.company.model : null);
+      },
+      cancel: async () => { cancels += 1; },
+      isBusy: async () => false,
+    }, ({ meetingId }, error) => { finished.push([meetingId, error]); }, 1);
+    queue.setCompany(model);
+    queue.setPaused(false);
+  });
+  afterEach(() => { mock.restore(); });
+  const company = (meetingId: string, withSpeakers: boolean) => withCompany(job(meetingId), model, 'ru', withSpeakers);
+  const notice = () => {
+    time += 10_000;
+    return settle();
+  };
+
+  test('gets nothing before the page has shown who it is, and nothing after a refusal', async () => {
+    queue.add(company('a', false));
+    await settle();
+    expect(sent).toEqual([]);
+    expect(queue.status('a')).toEqual({ running: false, percent: 0, company: 'Deepgram', isSent: false });
+    queue.refuseCompany('a');
+    expect(queue.status('a')).toBeNull();
+    // The speakers are identified here, and at once
+    queue.add(company('b', true));
+    queue.refuseCompany('b');
+    await settle();
+    expect(sent).toEqual([null]);
+    await notice();
+    expect(sent).toEqual([null]);
+  });
+
+  test('writes the text and the speakers in one go', async () => {
+    queue.add(company('a', true));
+    await notice();
+    expect(sent).toEqual([model]);
+    queue.handleProgress('a', 40, 'speakers');
+    expect(queue.status('a')).toMatchObject({ running: true, isSent: false });
+    queue.handleProgress('a', 45, 'transcribing');
+    expect(queue.status('a')).toEqual({ running: true, percent: 45, company: 'Deepgram', isSent: true });
+    queue.handleFinished('a', null);
+    await settle();
+    expect(sent).toEqual([model]);
+    expect(finished).toEqual([['a', null]]);
+  });
+
+  test('that fails is not asked again, and the speakers are identified here', async () => {
+    queue.add(company('a', true));
+    queue.add(company('b', false));
+    await notice();
+    queue.handleFinished('b', 'Deepgram was not reached.');
+    expect(queue.status('b')).toBeNull();
+    await notice();
+    queue.handleFinished('a', 'Deepgram was not reached.');
+    await settle();
+    expect(sent).toEqual([model, model, null]);
+    expect(finished).toEqual([['b', 'Deepgram was not reached.'], ['a', 'Deepgram was not reached.']]);
+    queue.handleFinished('a', null);
+    expect(queue.status('a')).toBeNull();
+  });
+
+  test('makes way for a recording only as long as it has got nothing', async () => {
+    queue.add(company('a', true));
+    await notice();
+    queue.setPaused(true);
+    await settle();
+    expect(cancels).toBeGreaterThan(0);
+    queue.handleFinished('a', 'Retranscription cancelled');
+    queue.setPaused(false);
+    await settle();
+    // The page shows it again first
+    expect(sent).toEqual([model]);
+    await notice();
+    expect(sent).toEqual([model, model]);
+
+    queue.handleProgress('a', 50, 'transcribing');
+    const cancelsBefore = cancels;
+    queue.setPaused(true);
+    await settle();
+    expect(cancels).toBe(cancelsBefore);
+    // Now it fails, and the model here waits for the end of the recording
+    queue.handleFinished('a', 'Deepgram was not reached.');
+    await settle();
+    expect(sent).toEqual([model, model]);
+    queue.setPaused(false);
+    await settle();
+    expect(sent).toEqual([model, model, null]);
+  });
+
+  test('can still be refused while it works, without an error message', async () => {
+    queue.add(company('a', true));
+    await notice();
+    queue.handleProgress('a', 50, 'transcribing');
+    queue.refuseCompany('a');
+    await settle();
+    expect(cancels).toBeGreaterThan(0);
+    queue.handleFinished('a', 'Retranscription cancelled');
+    await settle();
+    expect(sent).toEqual([model, null]);
+    expect(finished).toEqual([]);
+  });
+
+  test.each([
+    ['refused', () => queue.refuseCompany('a'), [null]],
+    ['deleted', () => queue.skip('a'), []],
+  ])('gets nothing of a meeting that is %s while something else begins', async (_name, stop, expected) => {
+    beforeOther = stop;
+    queue.add(company('a', true));
+    await notice();
+    expect(sent).toEqual(expected);
+  });
+
+  test('gets nothing any more when the choice in the settings changes', async () => {
+    queue.add(company('a', false));
+    queue.add(company('b', true));
+    queue.setCompany('groq/whisper-large-v3');
+    expect(queue.status('a')).toBeNull();
+    await notice();
+    expect(sent).toEqual([null]);
+  });
+
+  test('ends what it has begun if another one is chosen, but not if nobody is', async () => {
+    queue.add(company('a', false));
+    await notice();
+    queue.handleProgress('a', 50, 'transcribing');
+    queue.setCompany('groq/whisper-large-v3');
+    await settle();
+    expect(cancels).toBe(0);
+    queue.setCompany(null);
+    await settle();
+    expect(cancels).toBeGreaterThan(0);
+    queue.handleFinished('a', 'Retranscription cancelled');
+    expect(queue.status('a')).toBeNull();
+    expect(finished).toEqual([]);
+  });
+
+  test('is asked in the language of the meetings, if it is one', () => {
+    expect(withCompany(job('a'), model, 'ru', true).company).toEqual({ model, language: 'ru', withSpeakers: true });
+    for (const preference of ['auto', 'ru,en', 'auto-translate']) {
+      expect(withCompany(job('a'), model, preference, false).company!.language).toBeNull();
+    }
+  });
+});
+
 describe('job settings', () => {
   const meeting = { meetingId: 'a', title: 'A', folderPath: '/a' };
 
@@ -165,6 +325,9 @@ describe('job settings', () => {
     expect(speakerJobFor(meeting, { provider: 'localWhisper', model: 'base' }, 'ru,en')?.language).toBeNull();
     expect(speakerJobFor(meeting, { provider: 'parakeet', model: 'v3' }, 'ru')?.language).toBeNull();
     expect(speakerJobFor(meeting, { provider: 'tinyasr', model: 'en-ru-uk' }, 'auto')?.language).toBeNull();
+    // Cohere tells that it does not know a language, instead of guessing
+    expect(speakerJobFor(meeting, { provider: 'cohere', model: 'transcribe-2' }, 'ru'))
+      .toMatchObject({ provider: 'cohere', model: 'transcribe-2', language: 'ru' });
   });
 
   test('are missing for engines that cannot transcribe a file', () => {

@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { CohereAPI } from '@/lib/cohere';
 import { TinyAsrAPI } from '@/lib/tinyasr';
 
 export interface RawModelInfo {
@@ -10,7 +11,7 @@ export interface RawModelInfo {
 
 export interface ModelOption {
   /** 'company': a voice model that gets the sound, with the user's own key */
-  provider: 'whisper' | 'parakeet' | 'tinyasr' | 'company';
+  provider: 'whisper' | 'parakeet' | 'tinyasr' | 'cohere' | 'company';
   name: string;
   displayName: string;
   /** Null for the model of a company */
@@ -25,7 +26,7 @@ interface TranscriptModelConfig {
 }
 
 /**
- * Custom hook for fetching and managing transcription models (Whisper, Parakeet and TinyASR).
+ * Custom hook for fetching and managing transcription models (Whisper, Parakeet, TinyASR and Cohere).
  *
  * This hook centralizes the model fetching logic that was previously duplicated
  * in ImportAudioDialog and RetranscribeDialog components.
@@ -99,6 +100,23 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
       console.error('Failed to fetch TinyASR models:', err);
     }
 
+    // Fetch Cohere models
+    try {
+      const cohereModels = await CohereAPI.getAvailableModels();
+      const availableCohere = cohereModels
+        .filter((m) => m.status === 'Available')
+        .map((m) => ({
+          provider: 'cohere' as const,
+          name: m.name,
+          displayName: m.title,
+          size_mb: m.size_mb,
+          languages: m.languages,
+        }));
+      allModels.push(...availableCohere);
+    } catch (err) {
+      console.error('Failed to fetch Cohere models:', err);
+    }
+
     setAvailableModels(allModels);
 
     // Set default model based on user's saved configuration
@@ -111,7 +129,8 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
       (m) =>
         (configuredProvider === 'localWhisper' && m.provider === 'whisper' && m.name === configuredModel) ||
         (configuredProvider === 'parakeet' && m.provider === 'parakeet' && m.name === configuredModel) ||
-        (configuredProvider === 'tinyasr' && m.provider === 'tinyasr' && m.name === configuredModel)
+        (configuredProvider === 'tinyasr' && m.provider === 'tinyasr' && m.name === configuredModel) ||
+        (configuredProvider === 'cohere' && m.provider === 'cohere' && m.name === configuredModel)
     );
 
     // Only set default model if user hasn't manually selected one

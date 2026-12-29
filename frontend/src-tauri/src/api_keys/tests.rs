@@ -698,3 +698,12 @@ fn no_message_shows_a_key() {
     let error = load(&store).unwrap_err();
     assert!(!format!("{error} {error:?} {:?}", sqlx::Error::from(error.clone())).contains("made-up"));
 }
+
+#[tokio::test]
+async fn an_engine_on_this_computer_needs_no_key() {
+    let (_dir, pool) = database(&[]).await;
+    for provider in ["parakeet", "tinyasr", "cohere"] {
+        SettingsRepository::save_transcript_api_key(&pool, provider, "").await.unwrap();
+        assert_eq!(SettingsRepository::get_transcript_api_key(&pool, provider).await.unwrap(), None, "{provider}");
+    }
+}

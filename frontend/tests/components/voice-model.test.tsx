@@ -15,6 +15,7 @@ const answers: Record<string, unknown> = {
   whisper_get_available_models: [{ name: 'small', ...downloaded }, { name: 'large-v3', size_mb: 1, status: 'Missing' }],
   parakeet_get_available_models: [{ name: 'parakeet-tdt-0.6b-v3-int8', ...downloaded }],
   tinyasr_get_available_models: [{ name: 'en-ru-uk', title: 'English, Russian, Ukrainian', languages: ['en'], ...downloaded }],
+  cohere_get_available_models: [{ name: 'transcribe-2-nano', title: 'Cohere Transcribe 2 Nano', languages: ['en'], ...downloaded }, { name: 'transcribe-2', size_mb: 1, status: 'Missing' }],
 };
 mock.module('@tauri-apps/api/core', () => ({ ...core, invoke: async (command: string) => answers[command] }));
 const askForApiKeys = mock(async () => {});
@@ -39,12 +40,16 @@ function choices(node: React.ReactNode): string[] {
     return child.type === SelectItem ? [child.props.value!] : choices(child.props.children);
   });
 }
+const names = (node: React.ReactNode): string[] => React.Children.toArray(node).flatMap((child) => {
+  if (!React.isValidElement<{ children?: React.ReactNode }>(child)) return [];
+  return child.type === SelectItem ? [React.Children.toArray(child.props.children).join('')] : names(child.props.children);
+});
 const offered = () => choices(view.root.findByType(SelectContent).props.children);
 const text = () => JSON.stringify(view.toJSON());
 
 test('the downloaded models of this Mac are offered besides the companies', async () => {
   await show(null);
-  expect(offered()).toEqual(['local', 'localWhisper/small', 'parakeet/parakeet-tdt-0.6b-v3-int8', 'tinyasr/en-ru-uk', 'deepgram/nova-3']);
+  expect(offered()).toEqual(['local', 'localWhisper/small', 'parakeet/parakeet-tdt-0.6b-v3-int8', 'tinyasr/en-ru-uk', 'cohere/transcribe-2-nano', 'deepgram/nova-3']);
   expect(text()).toContain('The one of Settings > Transcription. The sound stays on this Mac.');
   await act(async () => { view.root.findByType(Select).props.onValueChange('localWhisper/small'); });
   expect(chosen).toBe('localWhisper/small');
@@ -58,7 +63,12 @@ test('models with a star come first, in the order of the stars, and only once', 
     view = create(<DictationContext.Provider value={{ overview: { settings: { starred_models } } } as any}><VoiceModelRows value={null} onChange={() => {}} /></DictationContext.Provider>);
   });
   // One that is not downloaded is not offered, whatever its star says
-  expect(offered()).toEqual(['local', 'deepgram/nova-3', 'tinyasr/en-ru-uk', 'localWhisper/small', 'parakeet/parakeet-tdt-0.6b-v3-int8']);
+  expect(offered()).toEqual(['local', 'deepgram/nova-3', 'tinyasr/en-ru-uk', 'localWhisper/small', 'parakeet/parakeet-tdt-0.6b-v3-int8', 'cohere/transcribe-2-nano']);
+});
+
+test('a model of Cohere says in the list that it does not know every language', async () => {
+  await show(null);
+  expect(names(view.root.findByType(SelectContent).props.children)).toContain('Cohere Transcribe 2 Nano (14 languages, not Russian)');
 });
 
 test('an own model on this Mac needs no key, and says when it is gone', async () => {

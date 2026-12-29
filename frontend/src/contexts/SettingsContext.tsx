@@ -1,9 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { listen } from '@tauri-apps/api/event';
-
-export type SettingsSection =
-  | 'general' | 'dictation' | 'recording' | 'transcription' | 'summary' | 'models' | 'claude' | 'beta' | 'about';
+import { FIRST_SECTION, sectionOf, type SettingsSection } from '@/components/Settings/sections';
 
 interface SettingsContextType {
   /** The open section, or null while the settings are closed */
@@ -23,12 +21,12 @@ export function useSettings(): SettingsContextType {
 /** The settings open over any page, so that a recording and the open meeting stay as they are. */
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [section, setSection] = useState<SettingsSection | null>(null);
-  const openSettings = useCallback((next: SettingsSection = 'general') => setSection(next), []);
+  const openSettings = useCallback((next: SettingsSection = FIRST_SECTION) => setSection(next), []);
   const closeSettings = useCallback(() => setSection(null), []);
 
   // The menu bar, and the recording window, which asks for its own section
   useEffect(() => {
-    const listening = listen<SettingsSection | null>('open-settings', ({ payload }) => openSettings(payload || undefined));
+    const listening = listen<string | null>('open-settings', ({ payload }) => openSettings(sectionOf(payload)));
     return () => { void listening.then((stop) => stop()); };
   }, [openSettings]);
 

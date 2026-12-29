@@ -51,6 +51,7 @@ const dictation: Dictation = {
     { start: 0, end: 2, text: 'First.', speaker: null }, { start: 3, end: 5, text: 'Second.', speaker: null }, { start: 6, end: 9, text: 'Third.', speaker: null },
   ]),
   imported: false,
+  app_version: '0.5.0',
 };
 
 const talk = (name?: string): Dictation => ({

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { COHERE_LANGUAGES } from './cohere';
 
 // Types for TinyASR (Telegram) integration, matching src-tauri/src/tinyasr_engine
 
@@ -48,6 +49,7 @@ export function languageOptionsForModel(
   all: LanguageOption[]
 ): LanguageOption[] {
   if (model?.provider === 'tinyasr') return tinyAsrLanguageOptions(model.languages ?? []);
+  if (model?.provider === 'cohere') return tinyAsrLanguageOptions(COHERE_LANGUAGES);
   // The companies are not asked to translate
   return model?.provider === 'company' ? all.filter(({ code }) => code !== 'auto-translate') : all;
 }
@@ -94,6 +96,8 @@ export function languageForModel(
       && supportsLanguage(model.languages ?? [], preference);
     return usable ? preference : 'auto';
   }
+  // It is told one language or none, and cannot translate
+  if (model.provider === 'cohere') return COHERE_LANGUAGES.includes(preference) ? preference : 'auto';
   if (model.provider === 'company' && preference === 'auto-translate') return 'auto';
   // Other engines take a single language.
   return selectedLanguages(preference).length > 1 ? 'auto' : preference;
@@ -105,7 +109,7 @@ export function filterModels(models: TinyAsrModelInfo[], query: string): TinyAsr
   const matches = models.filter((model) => (
     !wanted
     || model.title.toLowerCase().includes(wanted)
-    || model.languages.includes(wanted)
+    || model.languages.some((code) => code === wanted || languageNames.of(code)?.toLowerCase().includes(wanted))
   ));
   return [
     ...matches.filter((model) => model.status !== 'Missing'),

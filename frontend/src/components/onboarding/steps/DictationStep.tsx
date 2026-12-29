@@ -46,7 +46,7 @@ export function DictationStep({ languageModel = null }: { languageModel?: string
     <OnboardingContainer
       step={5}
       title="Dictate into any program"
-      description="Your words appear where the cursor is. All of this is also in Settings > Dictation, for later."
+      description="Your words appear where the cursor is. All of this is also in Settings > Shortcuts, for later."
       footer={<MainButton onClick={() => window.location.reload()}>Finish setup</MainButton>}
     >
       {overview?.supported && (
@@ -84,6 +84,9 @@ export function DictationStep({ languageModel = null }: { languageModel?: string
             </OnboardingRow>
           )}
           <TryIt className="border-t border-line pt-4" />
+          {!overview.settings.shows_in_dock && (
+            <p className="text-sm text-ink-muted">Meetily stays in the menu bar and not in the Dock. You find its window there, or if you open Meetily again.</p>
+          )}
         </>
       )}
     </OnboardingContainer>

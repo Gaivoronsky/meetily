@@ -1,11 +1,12 @@
 import React from 'react';
 import Link from 'next/link';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, GripVertical } from 'lucide-react';
 import { EditableTitle } from '@/components/EditableTitle';
 import { SpeakerAvatars } from '@/components/SpeakerAvatars';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { useMeetingCards } from '@/hooks/useMeetingCards';
+import { usePlatform } from '@/hooks/usePlatform';
 import type { MeetingSpeaker } from '@/lib/speakers';
 import { dayLabel, meetingLength, timeOfDay } from '@/lib/time';
 
@@ -17,17 +18,36 @@ export function BackToMeetings() {
   );
 }
 
+/** For the mouse only: the menu of the meeting gives the same file. The header around it would move the window. */
+function DragHandle({ onDragOut }: { onDragOut: () => void }) {
+  return (
+    <span
+      draggable
+      aria-hidden="true"
+      data-tauri-drag-region="false"
+      title="Drag the meeting into another program, as a Markdown file"
+      onDragStart={(event) => { event.preventDefault(); onDragOut(); }}
+      className="shrink-0 cursor-grab rounded-sm py-0.5 text-ink-muted hover:bg-hover hover:text-ink"
+    >
+      <GripVertical className="size-3.5" />
+    </span>
+  );
+}
+
 interface MeetingHeaderProps {
   meeting: { id: string; created_at: string };
   title: string;
   onRename: (title: string) => Promise<void>;
+  /** The mouse has begun to drag the meeting. Missing if there is nothing in it. */
+  onDragOut?: () => void;
   speakers: MeetingSpeaker[];
   /** Buttons on the right */
   children: React.ReactNode;
 }
 
-export function MeetingHeader({ meeting, title, onRename, speakers, children }: MeetingHeaderProps) {
+export function MeetingHeader({ meeting, title, onRename, onDragOut, speakers, children }: MeetingHeaderProps) {
   const { cards } = useMeetingCards();
+  const isMac = usePlatform() === 'macos';
   const seconds = cards?.find(({ id }) => id === meeting.id)?.seconds;
   const started = new Date(meeting.created_at);
   const details = [
@@ -39,7 +59,12 @@ export function MeetingHeader({ meeting, title, onRename, speakers, children }: 
     <PageHeader
       className="border-b pl-3"
       leading={<BackToMeetings />}
-      title={<EditableTitle title={title} onSave={onRename} label="Meeting title" className="h-5" />}
+      title={(
+        <span className="flex items-center gap-0.5">
+          <EditableTitle title={title} onSave={onRename} label="Meeting title" className="h-5 min-w-0" />
+          {isMac && onDragOut && <DragHandle onDragOut={onDragOut} />}
+        </span>
+      )}
       details={(
         <div className="flex h-5 items-center gap-1.5 pl-[5px] text-xs tabular-nums text-ink-muted">
           {details}

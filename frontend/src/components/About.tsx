@@ -10,7 +10,7 @@ import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 const FEATURES = [
-  { label: 'Private', text: 'Recorded and transcribed on this computer' },
+  { label: 'Private', text: 'Recorded and transcribed on this computer, unless you choose a company' },
   { label: 'Any model', text: 'Local, Claude or another provider' },
   { label: 'Any meeting', text: 'Google Meet, Zoom, Teams or in one room' },
 ];

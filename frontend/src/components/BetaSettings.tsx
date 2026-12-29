@@ -16,7 +16,7 @@ export function BetaSettings() {
   const featureOrder: BetaFeatureKey[] = ['importAndRetranscribe'];
 
   return (
-    <SettingsGroup footer="Still being tested, so there may be problems. A feature that is off is hidden; your meetings stay as they are.">
+    <SettingsGroup title="Beta" footer="Still being tested, so there may be problems. A feature that is off is hidden; your meetings stay as they are.">
       {featureOrder.map((featureKey) => (
         <SettingsRow
           key={featureKey}

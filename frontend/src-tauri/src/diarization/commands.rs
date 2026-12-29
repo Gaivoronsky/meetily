@@ -1,13 +1,15 @@
-//! Tauri commands for the speakers of a saved meeting.
+//! Tauri commands for the speakers of a saved meeting, and for the models that find them.
 
 use crate::api::TranscriptSegment;
 use crate::audio::common::write_transcripts_json;
 use crate::database::repositories::meeting::MeetingsRepository;
 use crate::database::repositories::speaker::{MeetingSpeaker, SpeakersRepository};
 use crate::state::AppState;
+use super::models;
 use sqlx::SqlitePool;
 use std::path::Path;
-use tauri::{command, State};
+use tauri::{command, AppHandle, Emitter, Runtime, State};
+use tokio_util::sync::CancellationToken;
 
 #[command]
 pub async fn get_meeting_speakers(
@@ -45,6 +47,21 @@ pub async fn merge_meeting_speakers(
         .await
         .map_err(|e| format!("Failed to merge the speakers: {}", e))?;
     updated_speakers(pool, &meeting_id).await
+}
+
+#[command]
+pub async fn has_speaker_models() -> bool {
+    models::directory().is_ok_and(|dir| models::are_installed(&dir))
+}
+
+/// Only when the user asks for it in the settings. Identifying the speakers of a meeting downloads them too.
+#[command]
+pub async fn download_speaker_models<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    let dir = models::directory().map_err(|e| e.to_string())?;
+    let on_progress = |percent| {
+        let _ = app.emit("speaker-models-progress", percent);
+    };
+    models::ensure_installed(&dir, &CancellationToken::new(), on_progress).await.map_err(|e| e.to_string())
 }
 
 async fn updated_speakers(pool: &SqlitePool, meeting_id: &str) -> Result<Vec<MeetingSpeaker>, String> {

@@ -55,12 +55,14 @@ test('downloads of all engines are in one panel', async () => {
   });
   await emit('model-download-progress', { modelName: 'tiny', progress: 7 });
   await emit('tinyasr-model-download-progress', { modelName: 'en-ru-uk', progress: 9, status: 'downloading' });
+  await emit('cohere-model-download-progress', { modelName: 'transcribe-2-nano', progress: 31, status: 'downloading' });
   await emit('builtin-ai-download-progress', { model: 'qwen3.5:4b', progress: 12, downloaded_mb: 313, status: 'downloading' });
   await emit('ollama-model-download-progress', { modelName: 'llama', progress: 5 });
   expect(text()).toContain('43%');
   expect(text()).toContain('288 of 670 MB · 12.4 MB/s');
   expect(text()).toContain('Whisper: tiny');
   expect(text()).toContain('TinyASR: English, Russian, Ukrainian');
+  expect(text()).toContain('Cohere: Transcribe 2 Nano');
   // The size comes from the catalog if the backend does not tell it
   expect(text()).toContain('313 of 2614 MiB');
   expect(text()).toContain('Ollama: llama');

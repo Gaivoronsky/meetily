@@ -122,7 +122,7 @@ export function RetranscribeDialog({
   const isParakeetModel = selectedModelDetails?.provider === 'parakeet';
   const company = selectedModelDetails?.provider === 'company'
     ? voiceCompany({ voice_model: selectedModelDetails.name }) : null;
-  /** TinyASR knows only some languages, and does not guess in the others */
+  /** TinyASR and Cohere know only some languages, and do not guess in the others */
   const canStepIn = localModel && (!localModel.languages || supportsLanguage(localModel.languages, selectedLang));
 
   const selectModel = (key: string) => {

@@ -6,7 +6,7 @@ These instructions apply to AI coding agents working in this repository.
 
 - Meetily is a desktop application for recording meetings, transcribing audio, and generating summaries.
 - The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio, persistence, transcription, and summary orchestration.
-- Local transcription uses Whisper, Parakeet or TinyASR. Summaries use the configured local or cloud provider; do not assume every provider runs locally.
+- Local transcription uses Whisper, Parakeet, TinyASR or Cohere Transcribe. Summaries use the configured local or cloud provider; do not assume every provider runs locally.
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
 - `backend/` is an unsupported legacy archive, not a runtime dependency or a place to add new application behavior. Its FastAPI/CORS behavior is not a supported production API.
 
@@ -60,6 +60,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Whisper model loading and acceleration | [whisper_engine/](frontend/src-tauri/src/whisper_engine/) |
 | Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |
 | TinyASR models, languages, and inference (GPL dependency) | [tinyasr_engine/](frontend/src-tauri/src/tinyasr_engine/), [TINYASR.md](docs/TINYASR.md) |
+| Cohere Transcribe models, spectrogram, and inference | [cohere_engine/](frontend/src-tauri/src/cohere_engine/), [COHERE.md](docs/COHERE.md) |
 | Speakers and both sides of saved meetings, "You" and "Others" in live ones | [diarization/](frontend/src-tauri/src/diarization/), [sources.rs](frontend/src-tauri/src/audio/sources.rs), [SPEAKERS.md](docs/SPEAKERS.md) |
 | Checks of downloaded Whisper and built-in language models | [model_files.rs](frontend/src-tauri/src/model_files.rs) |
 | Damaged settings files | [settings_files.rs](frontend/src-tauri/src/settings_files.rs), [architecture.md](docs/architecture.md#settings-files) |
@@ -77,6 +78,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Templates of summaries | [templates/](frontend/src-tauri/src/summary/templates/), [MEETINGS.md](docs/MEETINGS.md#templates-of-summaries) |
 | Summaries and meeting chat by the user's Claude Code | [claude_code.rs](frontend/src-tauri/src/summary/claude_code.rs), [meeting_chat.rs](frontend/src-tauri/src/meeting_chat.rs), [CLAUDE_SUMMARIES.md](docs/CLAUDE_SUMMARIES.md) |
 | Look of the interface | [DESIGN.md](docs/DESIGN.md) |
+| Sections of the settings | [sections.ts](frontend/src/components/Settings/sections.ts), [SettingsDialog.tsx](frontend/src/components/Settings/SettingsDialog.tsx), [DESIGN.md](docs/DESIGN.md#settings) |
 | Help page: the documents of docs/ without their parts about the code. A heading of the second level that is only about the code needs one of the names there | [help.rs](frontend/src-tauri/src/help.rs), [help.ts](frontend/src/lib/help.ts) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 

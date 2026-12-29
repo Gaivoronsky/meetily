@@ -13,7 +13,7 @@ afterAll(() => {
 
 let source: string | null;
 let savesSound: boolean;
-let config: { identifySpeakersAfterRecording: boolean; transcriptModelConfig: { provider: string; model: string }; selectedLanguage: string };
+let config: { identifySpeakersAfterRecording: boolean; companyAfterRecording: string | null; transcriptModelConfig: { provider: string; model: string }; selectedLanguage: string };
 const setIdentifySpeakersAfterRecording = mock((_enabled: boolean) => {});
 mock.module(modules[0], () => ({ ...originals[0], invoke: async () => ({ auto_save: savesSound }) }));
 mock.module(modules[1], () => ({ ...originals[1], useSearchParams: () => new URLSearchParams(source ? { source } : {}) }));
@@ -37,7 +37,7 @@ const click = (name: string) => act(async () => {
 
 beforeEach(() => {
   [source, savesSound] = ['recording', true];
-  config = { identifySpeakersAfterRecording: false, transcriptModelConfig: { provider: 'parakeet', model: 'small' }, selectedLanguage: 'auto' };
+  config = { identifySpeakersAfterRecording: false, companyAfterRecording: null, transcriptModelConfig: { provider: 'parakeet', model: 'small' }, selectedLanguage: 'auto' };
   setIdentifySpeakersAfterRecording.mockClear();
   // Paused, so that a job only waits
   queue = new SpeakerQueue({ start: async () => {}, cancel: async () => {}, isBusy: async () => false }, () => {}, 1);
@@ -82,6 +82,8 @@ test.each([
   ['a meeting that is opened later', () => { source = null; }],
   ['a recording without its sound', () => { savesSound = false; }],
   ['speakers that come by themselves', () => { config.identifySpeakersAfterRecording = true; }],
+  // The speakers would come with a new text by the model on this computer
+  ['a text that a company writes', () => { config.companyAfterRecording = 'deepgram/nova-3'; }],
   ['a model that is not on this computer', () => { config.transcriptModelConfig.provider = 'groq'; }],
 ])('nothing is offered for %s', async (_name, change) => {
   change();

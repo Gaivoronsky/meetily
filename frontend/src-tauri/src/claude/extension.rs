@@ -68,7 +68,7 @@ mod tests {
         };
         let manifest: serde_json::Value = serde_json::from_str(&read("manifest.json")).unwrap();
         assert_eq!(manifest["server"]["entry_point"], "server/index.js");
-        assert_eq!(manifest["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(manifest["tools"].as_array().unwrap().len(), 10);
         let launcher = read("server/index.js");
         assert!(launcher.contains(r#"["/Applications/My \"App\".app/meetily","--mcp","/data dir"]"#));
     }

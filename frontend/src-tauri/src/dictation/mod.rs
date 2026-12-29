@@ -4,6 +4,7 @@
 
 mod ahead;
 mod around;
+pub(crate) mod by_claude;
 pub(crate) mod capture;
 mod categories;
 pub mod cli;
@@ -11,6 +12,8 @@ pub(crate) mod cloud;
 pub mod commands;
 #[cfg(target_os = "macos")]
 mod controller;
+#[cfg(target_os = "macos")]
+mod gate;
 mod history;
 pub mod import;
 mod key;
@@ -25,10 +28,13 @@ mod pictures;
 mod process;
 mod progress;
 mod prompt;
+mod rows;
 pub mod script;
 mod segments;
 pub(crate) mod settings;
 mod speech;
+#[cfg(target_os = "macos")]
+mod stream;
 pub(crate) mod store;
 pub(crate) mod text;
 mod vocabulary;
@@ -161,7 +167,10 @@ fn wav_header(rate: u32, size: u32) -> [u8; 44] {
 const TERMINALS: &[&str] = &[
     "com.apple.terminal", "com.googlecode.iterm2", "dev.warp", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
     "org.alacritty", "io.alacritty", "com.github.wez", "co.zeit.hyper", "org.tabby", "com.termius", "com.raphaelamorim.rio",
-    "dev.commandline.waveterm", "com.panic.prompt", "com.vandyke.securecrt",
+    "dev.commandline.waveterm", "com.panic.prompt", "com.vandyke.securecrt", "com.cmuxterm", "com.emtec.zoc", "org.electerm",
+    "com.raphaelamorim.canario", "com.calyx.terminal", "dev.archipelago", "fun.tw93.kaku", "sh.kero", "io.appmakes.otty", "com.oxideterm", "com.superlogical.rex",
+    "so.stencil.tern", "io.vlinx.vlxterm", "be.zenjoy.zentty", "com.netsarang", "com.kkterm", "app.crynta.terax", "com.nodeterm", "com.supaterm", "app.supabit.supacode",
+    "dev.herdr", "com.dirijor.diri", "com.nashaofu.shell360", "com.shellrs", "com.lollipopkit.toolbox",
 ];
 
 static CONTROLLER: OnceLock<UnboundedSender<Message>> = OnceLock::new();

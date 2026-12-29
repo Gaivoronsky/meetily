@@ -92,9 +92,9 @@ test('owner completion waits for the native stop and preserves errors', async ()
 });
 
 for (const message of [
-  'Your saved audio selection needs updating. Choose a device in Recording Settings.',
-  'Your saved microphone selection needs updating. Choose a device in Recording Settings.',
-  'Your saved system-audio selection needs updating. Choose a device in Recording Settings.',
+  'Your saved audio selection needs updating. Choose a device in Settings > Sound.',
+  'Your saved microphone selection needs updating. Choose a device in Settings > Sound.',
+  'Your saved system-audio selection needs updating. Choose a device in Settings > Sound.',
 ]) {
   test(`Start preserves migration repair guidance: ${message}`, async () => {
     await act(async () => {

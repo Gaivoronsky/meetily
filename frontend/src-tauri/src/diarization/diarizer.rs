@@ -10,7 +10,7 @@ use super::reconstruct::{
     NUM_LOCAL,
 };
 use super::segmentation::SegmentationModel;
-use super::{Cancelled, Turn};
+use super::{intra_op_threads, Cancelled, Turn};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -148,7 +148,7 @@ impl Diarizer {
     pub fn load(models_dir: &Path) -> Result<Self> {
         Ok(Self {
             segmentation: SegmentationModel::load(&models_dir.join(SEGMENTATION.file_name))?,
-            embedding: EmbeddingModel::load(&models_dir.join(EMBEDDING.file_name))?,
+            embedding: EmbeddingModel::load(&models_dir.join(EMBEDDING.file_name), intra_op_threads())?,
         })
     }
 

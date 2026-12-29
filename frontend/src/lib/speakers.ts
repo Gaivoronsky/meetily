@@ -32,21 +32,53 @@ export function speakerName(key: string, speakers: MeetingSpeaker[]): string {
   return speakers.find((speaker) => speaker.key === key)?.name || defaultSpeakerName(key);
 }
 
-/** The sides of a running recording. They are no people: there can be several on each side. */
+/** How many of the others are told apart in a running recording, see src-tauri/src/diarization/live.rs */
+const LIVE_VOICES = 7;
+const liveVoiceKey = (voice: number) => `spk_${voice + 2}`;
+
+/**
+ * The sides of a running recording. They are no people: there can be several on each side. The voices after them are
+ * people, if the user wants the others to be told apart.
+ */
 export const LIVE_SPEAKERS: MeetingSpeaker[] = [
   { key: 'spk_0', name: 'You', seconds: 0 },
   { key: 'spk_1', name: 'Others', seconds: 0 },
   { key: 'spk_2', name: 'You and others', seconds: 0 },
+  ...Array.from({ length: LIVE_VOICES }, (_, index) => ({ key: liveVoiceKey(index + 1), name: `Speaker ${index + 1}`, seconds: 0 })),
 ];
 const LIVE_KEYS: Record<string, string | undefined> = { microphone: 'spk_0', system: 'spk_1', both: 'spk_2' };
+
+/** Which of the others has said a line, by its `sequence_id`. From 1. */
+export type LiveVoices = Record<number, number>;
+
+export interface LiveSpeakerUpdate {
+  sequence_id: number;
+  /** null: it is not clear */
+  voice: number | null;
+  /** Voices that have turned out to be an older one, and that one */
+  joined: Array<[number, number]>;
+}
+
+export function withLiveSpeaker(voices: LiveVoices, { sequence_id, voice, joined }: LiveSpeakerUpdate): LiveVoices {
+  const now = (known: number) => joined.reduce((current, [gone, stays]) => (current === gone ? stays : current), known);
+  const next = joined.length > 0
+    ? Object.fromEntries(Object.entries(voices).map(([line, known]) => [line, now(known)]))
+    : { ...voices };
+  if (voice !== null) next[sequence_id] = voice;
+  return next;
+}
 
 /**
  * Keys of LIVE_SPEAKERS for the lines of a running recording, see src-tauri/src/audio/sources.rs. None before the
  * computer has played a voice: in a room everybody speaks into the same microphone.
  */
-export function liveSpeakers(lines: Array<Pick<Transcript, 'source'>>): Array<string | undefined> {
+export function liveSpeakers(lines: Array<Pick<Transcript, 'source' | 'sequence_id'>>, voices: LiveVoices = {}): Array<string | undefined> {
   const hasOthers = lines.some(({ source }) => source === 'system' || source === 'both');
-  return lines.map(({ source }) => (hasOthers && source ? LIVE_KEYS[source] : undefined));
+  return lines.map(({ source, sequence_id }) => {
+    const voice = source === 'system' && sequence_id !== undefined ? voices[sequence_id] : undefined;
+    if (voice) return liveVoiceKey(voice);
+    return hasOthers && source ? LIVE_KEYS[source] : undefined;
+  });
 }
 
 /** "[75:12] Anna: text". Old transcripts have the time of day instead, and imported ones can have no time. */

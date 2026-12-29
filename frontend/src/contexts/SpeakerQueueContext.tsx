@@ -4,8 +4,9 @@ import React, { createContext, useCallback, useContext, useEffect, useState, use
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
+import { useConfig } from '@/contexts/ConfigContext';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
-import { type SpeakerJob, type SpeakerJobStatus, SpeakerQueue } from '@/lib/speakerQueue';
+import { companyOf, type SpeakerJob, type SpeakerJobStatus, SpeakerQueue } from '@/lib/speakerQueue';
 
 export const SpeakerQueueContext = createContext<SpeakerQueue | null>(null);
 
@@ -17,15 +18,18 @@ const RECORDING_STATUSES = [
   RecordingStatus.SAVING,
 ];
 
-const backend = {
-  start: async ({ meetingId, folderPath, language, model, provider }: SpeakerJob) => {
+export const backend = {
+  start: async ({ meetingId, folderPath, language, model, provider, company }: SpeakerJob) => {
     await invoke('start_retranscription_command', {
       meetingId,
       meetingFolderPath: folderPath,
-      language,
+      language: company ? company.language : language,
       model,
       provider,
-      identifySpeakers: true,
+      companyModel: company?.model ?? null,
+      // The text of the recording stays then
+      companyOrNothing: true,
+      identifySpeakers: company?.withSpeakers ?? true,
       speakerCount: null,
     });
   },
@@ -36,8 +40,19 @@ const backend = {
   ),
 };
 
-function notifyFinished({ title }: SpeakerJob, error: string | null) {
-  if (error === null) {
+export function notifyFinished(job: SpeakerJob, error: string | null) {
+  const { title } = job;
+  const company = companyOf(job);
+  if (company && error === null) {
+    toast.success(`${company} has written the transcript`, { description: title });
+  } else if (company) {
+    // Not every error is a sentence
+    const reason = error?.replace(/([^.!?])$/, '$1.');
+    toast.error(`${company} has not written the transcript`, {
+      description: `${title}: ${reason} The text of the recording stays.${job.company?.withSpeakers ? ' The speakers are identified on this computer.' : ''}`,
+      duration: 15_000,
+    });
+  } else if (error === null) {
     toast.success('Speakers identified', { description: title });
   } else {
     toast.error('Could not identify speakers', {
@@ -46,16 +61,17 @@ function notifyFinished({ title }: SpeakerJob, error: string | null) {
   }
 }
 
-/** Identifies speakers in new recordings in the background, on whichever page the user is. */
+/** What is done with new recordings in the background, on whichever page the user is, see lib/speakerQueue.ts. */
 export function SpeakerQueueProvider({ children }: { children: React.ReactNode }) {
   const { isRecording, status } = useRecordingState();
+  const { companyAfterRecording } = useConfig();
   const [queue] = useState(() => new SpeakerQueue(backend, notifyFinished));
   const [listening, setListening] = useState(false);
 
   useEffect(() => {
     const subscriptions = Promise.all([
-      listen<{ meeting_id: string; progress_percentage: number }>('retranscription-progress', ({ payload }) => {
-        queue.handleProgress(payload.meeting_id, payload.progress_percentage);
+      listen<{ meeting_id: string; progress_percentage: number; stage: string }>('retranscription-progress', ({ payload }) => {
+        queue.handleProgress(payload.meeting_id, payload.progress_percentage, payload.stage);
       }),
       listen<{ meeting_id: string }>('retranscription-complete', ({ payload }) => {
         queue.handleFinished(payload.meeting_id, null);
@@ -77,6 +93,7 @@ export function SpeakerQueueProvider({ children }: { children: React.ReactNode }
 
   const paused = !listening || isRecording || RECORDING_STATUSES.includes(status);
   useEffect(() => { queue.setPaused(paused); }, [queue, paused]);
+  useEffect(() => { queue.setCompany(companyAfterRecording); }, [queue, companyAfterRecording]);
 
   return <SpeakerQueueContext.Provider value={queue}>{children}</SpeakerQueueContext.Provider>;
 }

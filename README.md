@@ -66,7 +66,7 @@ A privacy-first AI meeting assistant that captures, transcribes, and summarizes 
 
 ## Introduction
 
-Meetily is a privacy-first AI meeting assistant that runs entirely on your local machine. It captures your meetings, transcribes them in real-time, and generates summaries with a local model by default. Audio and transcription stay on your device, unless you choose the voice model of a company for a dictation mode or for a finished meeting. If you choose a cloud AI provider for summaries, only the transcript text is sent to it. This makes it the perfect solution for professionals and enterprises who need to maintain complete control over their sensitive information.
+Meetily is a privacy-first AI meeting assistant that runs entirely on your local machine. It captures your meetings, transcribes them in real-time, and generates summaries with a local model by default. Audio and transcription stay on your device, unless you choose the voice model of a company for a dictation mode or for finished meetings. If you choose a cloud AI provider for summaries, only the transcript text is sent to it. This makes it the perfect solution for professionals and enterprises who need to maintain complete control over their sensitive information.
 
 ## Why Meetily?
 
@@ -153,7 +153,7 @@ To build from source, see [Building on Linux](docs/building_in_linux.md) or [Gen
 
 ### 🎯 Local Transcription
 
-Transcribe meetings entirely on your device using **Whisper** or **Parakeet** models. No cloud required.
+Transcribe meetings entirely on your device using **Whisper**, **Parakeet**, **TinyASR** or **Cohere Transcribe** models. No cloud required.
 
 <p align="center">
     <img src="docs/home.png" width="650" style="border-radius: 10px;" alt="Meetily Demo" />
@@ -161,7 +161,7 @@ Transcribe meetings entirely on your device using **Whisper** or **Parakeet** mo
 
 ### 📥 Import & Retranscribe `Beta`
 
-Import existing audio files to generate transcripts, or retranscribe any recorded meeting with a different model or language. This happens on your device, unless you [choose a company](docs/MEETINGS.md#retranscribe-with-a-model-of-a-company) for a meeting.
+Import existing audio files to generate transcripts, or retranscribe any recorded meeting with a different model or language. This happens on your device, unless you [choose a company](docs/MEETINGS.md#retranscribe-with-a-model-of-a-company) for a meeting, or for all that you record.
 
 > Contributed by [Jeremi Joslin](https://github.com/jeremi), improved by [Vishnu P S](https://github.com/p-s-vishnu) and [Mohammed Safvan](https://github.com/mohammedsafvan)
 
@@ -286,6 +286,7 @@ It also links [TinyASR](docs/TINYASR.md), which is licensed under GPL-3.0-or-lat
 - We borrowed some code from [transcribe-rs](https://crates.io/crates/transcribe-rs).
 - Thanks to **NVIDIA** for developing the **Parakeet** model.
 - Thanks to [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) for providing the **ONNX conversion** of the Parakeet model.
+- Thanks to **Cohere** for developing [Cohere Transcribe](docs/COHERE.md), and to [onnx-community](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX) for its **ONNX conversion**. Both are licensed under Apache 2.0.
 
 ## Star History
 

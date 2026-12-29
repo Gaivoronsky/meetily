@@ -9,8 +9,8 @@ Meetily is built on the principle that your meeting data should remain private a
 ## Data Processing Philosophy
 
 ### Local-First Processing
-- **Meeting transcription**: Processed on your device using local models, unless you choose the voice model of a company for a finished meeting
-- **Audio recordings**: Never transmitted to external servers, except to a company that you choose for a meeting or for a dictation mode
+- **Meeting transcription**: Processed on your device using local models, unless you choose the voice model of a company for a finished meeting, or in the settings for every meeting. That is off by default
+- **Audio recordings**: Never transmitted to external servers, except to a company that you choose for a meeting, for every meeting or for a dictation mode
 - **Meeting content**: Remains on your infrastructure
 - **AI summaries**: Generated locally or through your chosen LLM provider
 
@@ -75,7 +75,7 @@ If you choose to use external LLM providers:
 - **Local Ollama**: Processed entirely on your device
 
 ### Voice Models of Companies (Optional)
-If you choose one for a finished meeting, the sound of everybody in it is sent there with your own key. The sound of a dictation is sent if its mode uses one, together with the words of your vocabulary. ElevenLabs gets these words only if the mode allows it.
+If you choose one for a finished meeting, the sound of everybody in it is sent there with your own key. The sound of a dictation is sent if its mode uses one, together with the words of your vocabulary. ElevenLabs gets these words only if the mode allows it. If the live text is on, Deepgram and ElevenLabs get the sound while you speak, also that of a dictation that you discard.
 - **Deepgram**, **ElevenLabs**, **OpenAI**, **Groq**: Subject to the privacy policy of the company
 
 ### Analytics Service (Optional)

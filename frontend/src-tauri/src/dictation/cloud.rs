@@ -12,6 +12,7 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 use std::time::Duration;
 use tinyasr::Word;
+use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Model {
@@ -68,6 +69,15 @@ impl Model {
     pub fn tells_times(&self) -> bool {
         self.provider() != "openai"
     }
+
+    /// Where it takes the sound while the user still speaks. The others want a whole file.
+    pub fn live_address(&self) -> Option<&'static str> {
+        match self.provider() {
+            "deepgram" => Some("wss://api.deepgram.com/v1/listen"),
+            "elevenLabs" => Some("wss://api.elevenlabs.io/v1/speech-to-text/realtime"),
+            _ => None,
+        }
+    }
 }
 
 /// What is asked for besides the sound
@@ -101,7 +111,7 @@ async fn stored_key(pool: &SqlitePool, model: Model) -> Result<Option<String>, S
     Ok(key.filter(|key| !key.trim().is_empty()))
 }
 
-async fn key(pool: &SqlitePool, model: Model) -> Result<String, String> {
+pub async fn key(pool: &SqlitePool, model: Model) -> Result<String, String> {
     stored_key(pool, model).await?.ok_or_else(|| format!("There is no key for {}.", model.company))
 }
 
@@ -222,22 +232,76 @@ async fn send(model: Model, address: &str, key: &str, wav: Vec<u8>, wanted: Want
     }
 }
 
-fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>, wanted: Wanted) -> RequestBuilder {
-    let Wanted { language, words, is_meeting } = wanted;
-    // They refuse a request with other letters in a word
+/// They refuse a request with other letters in a word.
+fn allowed(words: &[String]) -> Vec<String> {
     let words = words.iter().map(|word| word.trim()).filter(|word| {
         !word.is_empty() && word.chars().count() <= 50 && !word.contains(['<', '>', '{', '}', '[', ']', '\\', '\r', '\n'])
     });
-    let words: Vec<String> = words.take(MOST_WORDS).map(str::to_string).collect();
+    words.take(MOST_WORDS).map(str::to_string).collect()
+}
+
+/// As ElevenLabs wants it
+fn is_short(word: &String) -> bool {
+    word.split_whitespace().count() <= 5
+}
+
+/// The medical model detects no language, but knows several at once.
+fn of_deepgram(model: Model, language: Option<String>) -> Option<String> {
+    let is_multilingual = language.as_deref().is_none_or(|language| OF_MEDICAL.contains(&language));
+    if model.model() == "nova-3-medical" && is_multilingual { Some("multi".to_string()) } else { language }
+}
+
+/// The address for the sound of a running dictation, with everything that is asked for, and the header with the key.
+/// Nothing of it may be in a log: the address has the words in it.
+pub fn live_request(model: Model, address: &str, key: &str, language: Option<&str>, words: &[String]) -> Result<(Url, (&'static str, String)), String> {
+    let (rate, language) = (SAMPLE_RATE.to_string(), language.map(|language| spoken(language).to_string()));
+    let words = allowed(words);
+    let (query, header) = match model.provider() {
+        // https://developers.deepgram.com/reference/speech-to-text/listen-streaming
+        "deepgram" => {
+            // It detects no language in a stream. Instead the model can know all of those at once:
+            // https://developers.deepgram.com/docs/language-detection
+            let language = of_deepgram(model, language).unwrap_or_else(|| "multi".into());
+            // Milliseconds of a pause after which it does not wait for more. People stop to think in a dictation, but it
+            // wants this for several languages: https://developers.deepgram.com/docs/multilingual-code-switching
+            let pause = if language == "multi" { "100" } else { "300" };
+            let mut query = vec![("model", model.model().to_string()), ("language", language), ("smart_format", "true".into())];
+            query.extend([("encoding", "linear16"), ("sample_rate", &rate), ("channels", "1"), ("interim_results", "true"), ("endpointing", pause)].map(|(name, value)| (name, value.to_string())));
+            // As in `request`
+            query.push(("mip_opt_out", "true".into()));
+            query.extend(words.into_iter().map(|word| ("keyterm", word)));
+            (query, ("Authorization", format!("Token {key}")))
+        }
+        // https://elevenlabs.io/docs/api-reference/speech-to-text/v-1-speech-to-text-realtime
+        _ => {
+            // The model for streams that belongs to Scribe v3. It answers also in a pause, so that a lost connection is noticed.
+            let mut query: Vec<(&str, String)> = [("model_id", "scribe_v3_live"), ("audio_format", "pcm_16000"), ("commit_strategy", "manual"), ("keepalive_interval_ms", "5000")]
+                .map(|(name, value)| (name, value.to_string())).into();
+            query.extend(language.map(|language| ("language_code", language)));
+            // At most 1000 letters in all: https://elevenlabs.io/docs/overview/capabilities/speech-to-text
+            let mut letters = 0;
+            let words = words.into_iter().filter(is_short).take_while(|word| {
+                letters += word.chars().count();
+                letters <= 1000
+            });
+            query.extend(words.map(|word| ("keyterms", word)));
+            (query, ("xi-api-key", key.to_string()))
+        }
+    };
+    let address = Url::parse_with_params(address, &query).map_err(|_| format!("{} was not reached.", model.company))?;
+    Ok((address, header))
+}
+
+fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>, wanted: Wanted) -> RequestBuilder {
+    let Wanted { language, words, is_meeting } = wanted;
+    let words = allowed(words);
     let prompt = whisper_prompt(&words, language);
     let language = language.map(|language| spoken(language).to_string());
     let file = || Part::bytes(wav.clone()).file_name("dictation.wav").mime_str("audio/wav").expect("a known type");
     match model.provider() {
         // https://developers.deepgram.com/docs/pre-recorded-audio
         "deepgram" => {
-            // It detects no language, but knows several at once
-            let is_multilingual = language.as_deref().is_none_or(|language| OF_MEDICAL.contains(&language));
-            let language = if model.model() == "nova-3-medical" && is_multilingual { Some("multi".to_string()) } else { language };
+            let language = of_deepgram(model, language);
             let mut query = vec![("model", model.model().to_string()), ("smart_format", "true".into())];
             query.push(language.map_or(("detect_language", "true".into()), |language| ("language", language)));
             // Otherwise the company keeps the sound and trains its models with it. In a meeting it has the voices of others.
@@ -250,7 +314,7 @@ fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>
         "elevenLabs" => {
             let form = Form::new().text("model_id", model.model()).text("tag_audio_events", "false").part("file", file());
             let form = language.into_iter().fold(form, |form, language| form.text("language_code", language));
-            let words = words.into_iter().filter(|word| word.split_whitespace().count() <= 5);
+            let words = words.into_iter().filter(is_short);
             let form = words.fold(form, |form, word| form.text("keyterms", word));
             client.post(address).header("xi-api-key", key).multipart(form)
         }
@@ -412,6 +476,36 @@ mod tests {
         assert!(asked[0].contains("name=\"language\"\r\n\r\nzh\r\n") && asked[0].contains("繁體中文"));
         let (_, asked) = ask("deepgram/nova-3", vec![(200, deepgram)], Some("en-GB")).await;
         assert!(asked[0].contains("&language=en&"));
+    }
+
+    #[test]
+    fn a_stream_is_asked_for_in_the_way_of_its_company() {
+        let words = ["Priya".to_string(), "bad\nword".to_string(), "São Paulo".to_string()];
+        let asked = |id, language, words: &[String]| {
+            let model = Model::find(id).unwrap();
+            let (address, header) = live_request(model, model.live_address().unwrap(), "secret", language, words).unwrap();
+            assert!(!address.as_str().contains("secret"));
+            (address.to_string(), header)
+        };
+        let (address, header) = asked("deepgram/nova-3", Some("en-GB"), &words);
+        assert_eq!(address, "wss://api.deepgram.com/v1/listen?model=nova-3&language=en&smart_format=true&encoding=linear16&sample_rate=16000&channels=1&interim_results=true&endpointing=300&mip_opt_out=true&keyterm=Priya&keyterm=S%C3%A3o+Paulo");
+        assert_eq!(header, ("Authorization", "Token secret".to_string()));
+        // Without a language it knows several at once
+        for (id, language, expected) in [("deepgram/nova-3", None, "multi"), ("deepgram/nova-3-medical", Some("ru"), "multi"), ("deepgram/nova-3-medical", Some("en"), "en"), ("deepgram/nova-3", Some("ru"), "ru")] {
+            let (address, _) = asked(id, language, &[]);
+            assert!(address.contains(&format!("&language={expected}&")) && address.ends_with("&mip_opt_out=true"), "{address}");
+            assert!(address.contains(if expected == "multi" { "&endpointing=100&" } else { "&endpointing=300&" }));
+        }
+
+        let (address, header) = asked("elevenLabs/scribe_v3", None, &[]);
+        assert_eq!(address, "wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live&audio_format=pcm_16000&commit_strategy=manual&keepalive_interval_ms=5000");
+        assert_eq!(header, ("xi-api-key", "secret".to_string()));
+        let (address, _) = asked("elevenLabs/scribe_v3", Some("zh-Hant"), &words);
+        assert!(address.ends_with("&language_code=zh&keyterms=Priya&keyterms=S%C3%A3o+Paulo"), "{address}");
+        let many: Vec<String> = (10..60).map(|number| format!("{number}{}", "a".repeat(38))).collect();
+        assert_eq!(asked("elevenLabs/scribe_v3", None, &many).0.matches("keyterms=").count(), 25);
+        // The others only take a file
+        assert!(MODELS.iter().filter(|model| model.live_address().is_none()).all(|model| ["OpenAI", "Groq"].contains(&model.company)));
     }
 
     #[tokio::test]

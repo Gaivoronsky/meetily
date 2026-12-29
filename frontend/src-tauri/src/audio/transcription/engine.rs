@@ -2,8 +2,10 @@
 //
 // TranscriptionEngine enum and model initialization/validation logic.
 
+use super::cohere_provider::CohereProvider;
 use super::provider::TranscriptionProvider;
 use crate::audio::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse};
+use crate::cohere_engine::Transcript;
 use log::{info, warn};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime};
@@ -38,11 +40,12 @@ impl TranscriptionEngine {
         }
     }
 
-    /// TinyASR is the only one behind the trait
+    /// TinyASR and Cohere are behind the trait
     pub(crate) fn kind(&self) -> BatchEngine {
         match self {
             Self::Whisper(_) => BatchEngine::Whisper,
             Self::Parakeet(_) => BatchEngine::Parakeet,
+            Self::Provider(provider) if provider.provider_name() == CohereProvider::NAME => BatchEngine::Cohere,
             Self::Provider(_) => BatchEngine::TinyAsr,
         }
     }
@@ -149,10 +152,18 @@ pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) 
                     e
                 })
         }
+        "cohere" => {
+            info!("🔍 Validating Cohere model...");
+            let language = crate::get_language_preference_internal();
+            crate::cohere_engine::commands::start_session(&config.model, language.as_deref(), Transcript::Verbatim)
+                .await
+                .map(|_| ())
+                .inspect_err(|e| warn!("❌ Cohere model validation failed: {}", e))
+        }
         other => {
             warn!("❌ Unsupported transcription provider for local recording: {}", other);
             Err(format!(
-                "Provider '{}' is not supported for local transcription. Please select 'localWhisper', 'parakeet' or 'tinyasr'.",
+                "Provider '{}' is not supported for local transcription. Please select 'localWhisper', 'parakeet', 'tinyasr' or 'cohere'.",
                 other
             ))
         }
@@ -213,6 +224,13 @@ pub async fn get_or_init_transcription_engine<R: Runtime>(
                 super::tinyasr_provider::TinyAsrProvider::new(session),
             )))
         }
+        "cohere" => {
+            info!("Initializing Cohere transcription engine");
+            let language = crate::get_language_preference_internal();
+            // A meeting is written down as it was said
+            let session = crate::cohere_engine::commands::start_session(&config.model, language.as_deref(), Transcript::Verbatim).await?;
+            Ok(TranscriptionEngine::Provider(Arc::new(CohereProvider::new(session))))
+        }
         "localWhisper" | _ => {
             info!("🎤 Initializing Whisper transcription engine");
             let whisper_engine = get_or_init_whisper(app).await?;
@@ -239,7 +257,7 @@ impl LocalModel {
     /// "localWhisper/small" for example. `None` if no engine here has this provider.
     pub fn from_id(id: &str) -> Option<Self> {
         let (provider, name) = id.split_once('/')?;
-        let is_known = matches!(provider, "localWhisper" | "parakeet" | "tinyasr") && !name.is_empty();
+        let is_known = matches!(provider, "localWhisper" | "parakeet" | "tinyasr" | "cohere") && !name.is_empty();
         is_known.then(|| Self { provider: provider.to_string(), name: name.to_string() })
     }
 }
@@ -252,7 +270,7 @@ pub enum Missing {
 }
 
 /// Whether the engine of the settings has no model. Whisper and Parakeet take another one of theirs if the chosen one is
-/// gone, TinyASR does not.
+/// gone, TinyASR and Cohere do not.
 pub async fn missing_model<R: Runtime>(app: &AppHandle<R>) -> Option<Missing> {
     app.try_state::<crate::state::AppState>()?;
     let config = configured_model(app).await;
@@ -271,6 +289,12 @@ pub async fn missing_model<R: Runtime>(app: &AppHandle<R>) -> Option<Missing> {
         "tinyasr" => {
             use crate::tinyasr_engine::ModelStatus::{Available, Downloading};
             let models = crate::tinyasr_engine::commands::engine().ok()?.models();
+            let chosen = models.iter().filter(|model| model.name == config.model);
+            chosen.map(|model| (matches!(model.status, Available), matches!(model.status, Downloading { .. }))).collect()
+        }
+        "cohere" => {
+            use crate::tinyasr_engine::ModelStatus::{Available, Downloading};
+            let models = crate::cohere_engine::commands::engine().ok()?.models();
             let chosen = models.iter().filter(|model| model.name == config.model);
             chosen.map(|model| (matches!(model.status, Available), matches!(model.status, Downloading { .. }))).collect()
         }
@@ -311,6 +335,9 @@ pub async fn get_engine_for_dictation<R: Runtime>(
         let session = crate::tinyasr_engine::commands::start_session(&wanted.name, language).await?;
         return Ok((TranscriptionEngine::Provider(Arc::new(super::tinyasr_provider::TinyAsrProvider::new(session))), wanted.name));
     }
+    if wanted.provider == "cohere" {
+        return cohere_for_dictation(&wanted.name, language).await;
+    }
     if let Some(loaded) = loaded_engine(&wanted.provider).await.filter(|(_, model)| stays(model, &wanted.name, false)) {
         return Ok(loaded);
     }
@@ -329,6 +356,18 @@ pub async fn get_engine_for_dictation<R: Runtime>(
     };
     let model = engine.get_current_model().await.unwrap_or_default();
     Ok((engine, model))
+}
+
+/// A session keeps its model here too, but two of these would need a lot of memory: that of a meeting is taken as it is.
+async fn cohere_for_dictation(wanted: &str, language: Option<&str>) -> Result<(TranscriptionEngine, String), String> {
+    let engine = crate::cohere_engine::commands::engine()?;
+    // Not while a recording starts or a model is unloaded
+    let _lifecycle = if engine.loaded_model().await == Some(wanted) { None } else { Some(acquire_engine_lifecycle_lock().await) };
+    let loaded = engine.loaded_model().await;
+    let name = loaded.filter(|loaded| stays(loaded, wanted, EngineInUse::is_marked(BatchEngine::Cohere))).unwrap_or(wanted);
+    // Filler words and false starts are no part of a dictation
+    let session = crate::cohere_engine::commands::start_session(name, language, Transcript::Clean).await?;
+    Ok((TranscriptionEngine::Provider(Arc::new(CohereProvider::new(session))), name.to_string()))
 }
 
 fn engine_of(provider: &str) -> Option<TranscriptionEngine> {
@@ -615,9 +654,34 @@ mod tests {
         let model = LocalModel::from_id("localWhisper/large-v3-turbo-q5_0").unwrap();
         assert_eq!((model.provider.as_str(), model.name.as_str()), ("localWhisper", "large-v3-turbo-q5_0"));
         assert!(LocalModel::from_id("parakeet/parakeet-tdt-0.6b-v3-int8").is_some() && LocalModel::from_id("tinyasr/en-ru-uk").is_some());
+        assert!(LocalModel::from_id("cohere/transcribe-2-nano").is_some());
         for other in ["deepgram/nova-3", "groq/whisper-large-v3", "localWhisper/", "localWhisper", ""] {
             assert_eq!(LocalModel::from_id(other), None, "{other}");
         }
+    }
+
+    struct Named(&'static str);
+
+    #[async_trait::async_trait]
+    impl TranscriptionProvider for Named {
+        async fn transcribe(&self, _: Vec<f32>, _: Option<String>) -> Result<crate::audio::transcription::TranscriptResult, crate::audio::transcription::TranscriptionError> {
+            unreachable!()
+        }
+        async fn is_model_loaded(&self) -> bool {
+            true
+        }
+        async fn get_current_model(&self) -> Option<String> {
+            None
+        }
+        fn provider_name(&self) -> &'static str {
+            self.0
+        }
+    }
+
+    #[test]
+    fn the_engines_behind_the_trait_are_told_apart() {
+        let kind = |name| TranscriptionEngine::Provider(Arc::new(Named(name))).kind();
+        assert_eq!((kind("Cohere"), kind("TinyASR")), (BatchEngine::Cohere, BatchEngine::TinyAsr));
     }
 
     #[test]
@@ -633,5 +697,16 @@ mod tests {
         assert!(stays("large-v3", "large-v3", false) && stays("large-v3", "large-v3", true));
         assert!(stays("large-v3", "small", true));
         assert!(!stays("large-v3", "small", false));
+    }
+
+    #[tokio::test]
+    async fn a_dictation_with_cohere_waits_while_a_recording_loads_its_model() {
+        use futures_util::FutureExt;
+        crate::cohere_engine::commands::init_engine_without_models();
+        let recording = acquire_engine_lifecycle_lock().await;
+        let mut dictation = Box::pin(cohere_for_dictation("transcribe-2-nano", None));
+        assert!((&mut dictation).now_or_never().is_none());
+        drop(recording);
+        assert!(dictation.await.err().unwrap().contains("not downloaded"));
     }
 }

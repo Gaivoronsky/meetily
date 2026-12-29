@@ -47,6 +47,14 @@ pub fn directory() -> Result<PathBuf> {
     DIRECTORY.get().cloned().ok_or_else(|| anyhow!("Speaker models directory is not set"))
 }
 
+fn missing(dir: &Path) -> Vec<&'static ModelFile> {
+    FILES.into_iter().filter(|file| !dir.join(file.file_name).is_file()).collect()
+}
+
+pub fn are_installed(dir: &Path) -> bool {
+    missing(dir).is_empty()
+}
+
 /// Download the missing files. A file gets its final name only after its checksum matched, so
 /// an existing one is complete.
 pub async fn ensure_installed(
@@ -55,8 +63,7 @@ pub async fn ensure_installed(
     on_progress: impl Fn(u8) + Send + Sync,
 ) -> Result<()> {
     let _download = DOWNLOAD.lock().await;
-    let missing: Vec<&ModelFile> =
-        FILES.into_iter().filter(|file| !dir.join(file.file_name).is_file()).collect();
+    let missing = missing(dir);
     if missing.is_empty() {
         return Ok(());
     }
@@ -97,8 +104,10 @@ mod tests {
     async fn installed_models_are_not_downloaded_again() {
         let dir = tempfile::tempdir().unwrap();
         for file in FILES {
+            assert!(!are_installed(dir.path()));
             std::fs::write(dir.path().join(file.file_name), b"model").unwrap();
         }
+        assert!(are_installed(dir.path()));
         ensure_installed(dir.path(), &CancellationToken::new(), |_| panic!("no download expected"))
             .await
             .unwrap();

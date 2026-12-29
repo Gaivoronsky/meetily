@@ -5,11 +5,12 @@
 //!   <https://github.com/Zackriya-Solutions/meetily/pull/833>
 //! - `user`: both sides of a call, each in its own sound. The user needs no comparison of voices.
 //! - `echo`: the sound of the microphone without the others from loudspeakers
+//! - `live`: the others of a running recording, roughly and only if the user wants it
 //! - `assign`: speaker turns to words and speech segments
 //! - `models`: verified download of the two models
-//! - `commands`: names of the speakers in a meeting
+//! - `commands`: names of the speakers in a meeting, and the models for the settings
 //!
-//! Voice embeddings only live while a recording is processed and are never stored.
+//! Voice embeddings only live while a recording runs or is processed, and are never stored.
 
 pub mod assign;
 pub mod cluster;
@@ -18,6 +19,7 @@ pub mod diarizer;
 mod echo;
 pub mod embedding;
 pub mod fbank;
+pub mod live;
 pub mod models;
 pub mod reconstruct;
 pub mod segmentation;
@@ -79,11 +81,11 @@ fn intra_op_threads() -> usize {
 }
 
 /// Session builder shared by the diarization models: CPU and full graph optimisation.
-fn session_builder() -> Result<ort::session::builder::SessionBuilder> {
+fn session_builder(threads: usize) -> Result<ort::session::builder::SessionBuilder> {
     Ok(ort::session::Session::builder()?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)?
         .with_execution_providers(vec![ort::execution_providers::CPUExecutionProvider::default().build()])?
-        .with_intra_threads(intra_op_threads())?)
+        .with_intra_threads(threads)?)
 }
 
 /// A custom metadata value of a loaded model, if present.

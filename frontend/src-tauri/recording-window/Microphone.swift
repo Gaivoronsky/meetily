@@ -3,6 +3,7 @@ import AVFoundation
 import AppKit
 import CoreAudio
 import IOKit
+import SystemConfiguration
 
 /// The input volume of the system microphone: as loud as it can be during a dictation
 final class InputVolume {
@@ -90,3 +91,10 @@ public func dictationIsLidClosed() -> Bool {
 
 @_cdecl("dictation_user_name")
 public func dictationUserName() -> UnsafeMutablePointer<CChar>? { strdup(NSFullUserName()) }
+
+/// As in System Settings > General > Sharing.
+/// https://developer.apple.com/documentation/systemconfiguration/scdynamicstorecopycomputername(_:_:)
+@_cdecl("dictation_computer_name")
+public func dictationComputerName() -> UnsafeMutablePointer<CChar>? {
+  (SCDynamicStoreCopyComputerName(nil, nil) as String?).flatMap { strdup($0) }
+}

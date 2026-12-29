@@ -19,6 +19,7 @@ const CONTENTS: Record<string, string> = {
   'calendar.json': 'Calendar, which is off now',
   'claude-access.json': 'What Claude may read, which is nothing now',
   'agents.json': 'Projects whose agents show no card',
+  'dictation-vocabulary-changes.json': 'What Claude has changed in the vocabulary, which stays as it is now',
   'notifications.json': 'Notifications',
   'onboarding-status.json': 'The first setup, which starts again',
   'preferences.json': 'Reminder to tell the participants',

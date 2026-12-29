@@ -9,6 +9,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { type ApiKeysStatus } from '@/lib/apiKeys';
 import { listen } from '@tauri-apps/api/event';
 import Analytics from '@/lib/analytics';
+import { keepCompanyChoice, readCompanyChoice } from '@/lib/companyAfterRecording';
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
 
@@ -89,6 +90,9 @@ interface ConfigContextType {
   // Speakers
   identifySpeakersAfterRecording: boolean;
   setIdentifySpeakersAfterRecording: (enabled: boolean) => void;
+  /** The voice model of a company that gets the sound of every meeting and writes it, see lib/companyAfterRecording. Usually null */
+  companyAfterRecording: string | null;
+  setCompanyAfterRecording: (model: string | null) => void;
 
   /** The sidebar has an entry for Settings > Models */
   isModelsInSidebar: boolean;
@@ -203,6 +207,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   const [identifySpeakersAfterRecording, setIdentifySpeakers] = useState<boolean>(() => (
     typeof window !== 'undefined' && localStorage.getItem('identifySpeakersAfterRecording') === 'true'
   ));
+
+  const [companyAfterRecording, setCompany] = useState<string | null>(() => (typeof window !== 'undefined' ? readCompanyChoice() : null));
 
   const [isModelsInSidebar, setModelsInSidebar] = useState<boolean>(() => (
     typeof window !== 'undefined' && localStorage.getItem('isModelsInSidebar') === 'true'
@@ -464,6 +470,11 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('identifySpeakersAfterRecording', enabled.toString());
   }, []);
 
+  const setCompanyAfterRecording = useCallback((model: string | null) => {
+    setCompany(model);
+    keepCompanyChoice(model);
+  }, []);
+
   const setIsModelsInSidebar = useCallback((enabled: boolean) => {
     setModelsInSidebar(enabled);
     localStorage.setItem('isModelsInSidebar', enabled.toString());
@@ -573,6 +584,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     setRewritesContinued,
     identifySpeakersAfterRecording,
     setIdentifySpeakersAfterRecording,
+    companyAfterRecording,
+    setCompanyAfterRecording,
     isModelsInSidebar,
     setIsModelsInSidebar,
     providerApiKeys,
@@ -608,6 +621,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     setRewritesContinued,
     identifySpeakersAfterRecording,
     setIdentifySpeakersAfterRecording,
+    companyAfterRecording,
+    setCompanyAfterRecording,
     isModelsInSidebar,
     setIsModelsInSidebar,
     providerApiKeys,

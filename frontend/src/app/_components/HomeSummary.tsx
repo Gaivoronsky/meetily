@@ -13,10 +13,11 @@ import { dictationKeys } from '@/lib/dictation';
 import { shortcutKeycaps } from '@/lib/shortcut';
 import { meetingLength, thisWeek } from '@/lib/time';
 import { languageForModel, selectedLanguages, TinyAsrAPI } from '@/lib/tinyasr';
+import { cn } from '@/lib/utils';
 
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 
-const ENGINES: Record<string, string> = { localWhisper: 'Whisper', parakeet: 'Parakeet', tinyasr: 'TinyASR' };
+const ENGINES: Record<string, string> = { localWhisper: 'Whisper', parakeet: 'Parakeet', tinyasr: 'TinyASR', cohere: 'Cohere' };
 
 /** The engine and the language that the next recording will use. */
 function useTranscription(): { engine: string; language: string } {
@@ -99,7 +100,7 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
   const { engine, language } = useTranscription();
   const preferred = usePreferredMicrophone();
   const microphone = selectedDevices.micDevice ? cachedDeviceLabel(selectedDevices.micDevice) : preferred ?? 'Default microphone';
-  const hasLanguages = transcriptModelConfig.provider === 'localWhisper' || transcriptModelConfig.provider === 'tinyasr';
+  const hasLanguages = ['localWhisper', 'tinyasr', 'cohere'].includes(transcriptModelConfig.provider);
   const week = thisWeek(cards ?? []);
   const { overview } = useDictation();
   const stats = useDictationStats();
@@ -107,22 +108,23 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
   const keys = overview?.supported ? dictationKeys(overview) : null;
 
   return (
-    <div className="grid auto-cols-fr grid-flow-col overflow-hidden rounded-b-sm rounded-t-card border border-line bg-card">
+    // The keys are always shown whole. The other columns give way, and have their whole text in the title.
+    <div className={cn('grid auto-cols-fr grid-flow-col overflow-hidden rounded-b-sm rounded-t-card border border-line bg-card', overview?.supported && 'grid-cols-[minmax(max-content,1fr)]')}>
       {overview?.supported && (
-        <Column label="Dictate" title="Shortcuts of dictation" onClick={() => openSettings('dictation')}>
+        <Column label="Dictate" title="Shortcuts of dictation" onClick={() => openSettings('shortcuts')}>
           {keys ? (
             <>
               {keys.isHeld ? 'Hold' : 'Press'}
-              <span className="flex min-w-0 gap-0.5">
+              <span className="flex shrink-0 gap-0.5">
                 {shortcutKeycaps(keys.shortcut).map((key) => (
-                  <kbd key={key} className="truncate rounded-sm bg-keycap px-1.5 py-px font-sans text-ctl font-medium shadow-keycap">{key}</kbd>
+                  <kbd key={key} className="whitespace-nowrap rounded-sm bg-keycap px-1.5 py-px font-sans text-ctl font-medium shadow-keycap">{key}</kbd>
                 ))}
               </span>
             </>
           ) : <span className="text-ink-muted">Choose a shortcut</span>}
         </Column>
       )}
-      <Column label="Microphone" title={microphone} onClick={() => openSettings('recording')}>
+      <Column label="Microphone" title={microphone} onClick={() => openSettings('sound')}>
         <Mic aria-hidden="true" className="size-3.5 shrink-0" />
         {hasMicrophone
           ? <span className="truncate">{microphone}</span>

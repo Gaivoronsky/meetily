@@ -262,6 +262,7 @@ export default function PageContent({
         meeting={meeting}
         title={meetingData.meetingTitle}
         onRename={meetingData.renameMeeting}
+        onDragOut={totalCount > 0 ? () => void copyOperations.handleExport('drag_meeting') : undefined}
         speakers={speakers}
       >
         <MeetingActions

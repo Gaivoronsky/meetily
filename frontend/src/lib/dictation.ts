@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { cohereModelName } from './cohere';
 import { getModelDisplayName } from './parakeet';
 import { isTwice, MOUSE_BUTTONS, shortcutName, SINGLE_KEYS } from './shortcut';
 import type { MeetingSpeaker } from './speakers';
@@ -60,6 +61,9 @@ export const CATEGORIES = [
   { id: 'browser', name: 'All browsers' }, { id: 'social', name: 'All social networks' }, { id: 'design', name: 'All design programs' },
 ] as const;
 export type Category = typeof CATEGORIES[number]['id'];
+
+/** Below the settings that press Return after a text */
+export const WITHOUT_RETURN = 'After a text of a language model, Return is not pressed in terminals, code editors and AI chats, or where Meetily cannot tell what the program or the page is. If a mode without one hears the Mac or several speakers, it is pressed only in mail, messengers, social networks and programs for writing.';
 
 export interface DictationModes { active: string; modes: DictationMode[] }
 
@@ -139,7 +143,21 @@ export function howToDictate({ shortcut, isHeld }: DictationKeys): string {
     : `press ${name} and speak. Press it ${isTwice(shortcut) ? 'twice ' : ''}again to insert the text.`;
 }
 
-export interface VocabularyEntry { word: string; replacement: string | null }
+export interface VocabularyEntry {
+  word: string;
+  replacement: string | null;
+  /** Claude has made this replacement. An entry that the user saves loses this. */
+  by_claude?: boolean;
+}
+
+/** What Claude has done with a word, see src-tauri/src/dictation/by_claude.rs */
+export interface ClaudeChange {
+  /** Null if the word is new */
+  before: VocabularyEntry | null;
+  /** Null if Claude has removed it. It can also have added the word again without a replacement. */
+  after: VocabularyEntry | null;
+  at: string;
+}
 
 export interface Dictation {
   id: string;
@@ -163,6 +181,8 @@ export interface Dictation {
   segments: string | null;
   /** The text of another program. It has no sound */
   imported: boolean;
+  /** Of Meetily, when it has written the text. Older and imported ones have none */
+  app_version: string | null;
 }
 
 /** How many of them there were. As in src-tauri/src/dictation/import.rs */
@@ -176,15 +196,35 @@ export interface ImportedDictations {
   unusable: number;
 }
 
-/** The title of a message, and what did not come and why */
-export function importedInWords({ added, known, too_old, unusable }: ImportedDictations): [string, { description?: string }] {
+/** What a file or a folder has, before anything of it is in the history. As in src-tauri/src/dictation/import.rs */
+export interface FoundDictations {
+  /** What an import would do */
+  count: ImportedDictations;
+  /** Of the new ones */
+  first: string | null;
+  last: string | null;
+  /** The beginning of the last one */
+  example: string | null;
+  /** Which column or field was taken for what. A folder has none */
+  columns: Array<{ part: 'text' | 'spoken' | 'time' | 'program' | 'mode' | 'length'; name: string }>;
+}
+
+export const dictationsInWords = (count: number) => `${count.toLocaleString('en-US')} ${count === 1 ? 'dictation' : 'dictations'}`;
+
+/** What does not come and why, or nothing if all come */
+export function leftOutInWords({ known, too_old, unusable }: ImportedDictations): string | undefined {
   const rest = [
     known > 0 && `${known} ${known === 1 ? 'was' : 'were'} there already.`,
     too_old > 0 && `${too_old} ${too_old === 1 ? 'is' : 'are'} older than you keep dictations.`,
     unusable > 0 && `${unusable} had no text or no time, or could not be read.`,
   ];
-  return [`${added} ${added === 1 ? 'dictation' : 'dictations'} imported`, { description: rest.filter(Boolean).join(' ') || undefined }];
+  return rest.filter(Boolean).join(' ') || undefined;
 }
+
+/** The title of a message, and what did not come and why */
+export const importedInWords = (count: ImportedDictations): [string, { description?: string }] => (
+  [`${dictationsInWords(count.added)} imported`, { description: leftOutInWords(count) }]
+);
 
 export interface DictationSegment {
   /** Seconds from the start of the sound */
@@ -248,7 +288,7 @@ export function starredFirst<T>(models: T[], starred: string[] = [], idOf: (mode
 }
 
 /** As in the transcription settings */
-const LOCAL_ENGINES: Record<string, string> = { localWhisper: 'Whisper', parakeet: 'Parakeet', tinyasr: 'TinyASR' };
+const LOCAL_ENGINES: Record<string, string> = { localWhisper: 'Whisper', parakeet: 'Parakeet', tinyasr: 'TinyASR', cohere: 'Cohere' };
 /** The model on this Mac that a mode has of its own, or null */
 export function localModel({ voice_model }: Pick<DictationMode, 'voice_model'>): { provider: string; model: string } | null {
   const [provider, ...model] = (voice_model ?? '').split('/');
@@ -257,7 +297,7 @@ export function localModel({ voice_model }: Pick<DictationMode, 'voice_model'>):
 /** "Whisper small" for example */
 export function localModelName(mode: Pick<DictationMode, 'voice_model'>): string | null {
   const own = localModel(mode);
-  return own && `${LOCAL_ENGINES[own.provider]} ${getModelDisplayName(own.model)}`;
+  return own && `${LOCAL_ENGINES[own.provider]} ${own.provider === 'cohere' ? cohereModelName(own.model) : getModelDisplayName(own.model)}`;
 }
 
 /** Whether its company wants 20% more for a dictation with the vocabulary. As in src-tauri/src/dictation/cloud.rs */
@@ -269,6 +309,10 @@ export const voiceCompany = (mode: Pick<DictationMode, 'voice_model'>): string |
   const provider = mode.voice_model?.split('/')[0];
   return provider && !localModel(mode) ? VOICE_COMPANIES[provider] ?? provider : null;
 };
+
+/** The company that gets the sound while the user still speaks, if the live text is on. As in src-tauri/src/dictation/stream.rs */
+export const liveCompany = (mode: Pick<DictationMode, 'voice_model' | 'speakers' | 'system_sound'>): string | null =>
+  /^(deepgram|elevenLabs)\//.test(mode.voice_model ?? '') && !mode.speakers && !mode.system_sound ? voiceCompany(mode) : null;
 
 export const hasTone = (preset: Preset) => preset === 'message' || preset === 'mail' || preset === 'note';
 export const presetName = (preset: Preset) => PRESETS.find(({ id }) => id === preset)?.name ?? preset;
@@ -376,18 +420,25 @@ function readRows(source: string, separator: string): string[][] {
   return rows;
 }
 
+/** The names that programs give to a word, and to what is written instead of it */
+const WORD = /^(words?|from|phrase|term|misspelling|name)$/i;
+const REPLACEMENT = /^(replacement|to|correction|text)$/i;
+/** As in the files of Aqua Voice. "#general" is a word. */
+const COMMENT = /^#(\s|$)/;
+
 /**
  * A file with a word, or a word and its replacement, on each line. A replacement with a comma may stand without quotes.
  * If the first line names both columns, they can stand anywhere between others, as in the tables of other programs.
  */
 export function readVocabularyCsv(text: string): VocabularyEntry[] {
   const source = text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
-  // The first line tells the separator, but not inside of quotes
-  const firstLine = source.split('\n', 1)[0].replace(/"[^"]*"/g, '');
-  const separator = firstLine.includes(';') && !firstLine.includes(',') ? ';' : ',';
-  const rows = readRows(source, separator);
+  // The first line tells the separator, but not inside of quotes. Nobody has a tab in a word.
+  const firstLine = (source.split('\n').find((line) => !COMMENT.test(line)) ?? '').replace(/"[^"]*"/g, '');
+  const separator = firstLine.includes('\t') ? '\t' : firstLine.includes(';') && !firstLine.includes(',') ? ';' : ',';
+  const rows = readRows(source, separator).filter(([first]) => !COMMENT.test(first));
+  if (rows.length === 0) return [];
   const names = rows[0].map((name) => name.trim());
-  const [from, to] = [/^(word|from)$/i, /^(replacement|to)$/i].map((column) => names.findIndex((name) => column.test(name)));
+  const [from, to] = [WORD, REPLACEMENT].map((column) => names.findIndex((name) => column.test(name)));
   const isUsual = from === 0 && to === 1 && !names.slice(2).some(Boolean);
   if (from >= 0 && to >= 0 && !isUsual) {
     return rows.slice(1).flatMap((fields) => (fields[from]?.trim() ? [{ word: fields[from].trim(), replacement: fields[to]?.trim() || null }] : []));
@@ -397,9 +448,66 @@ export function readVocabularyCsv(text: string): VocabularyEntry[] {
     while (fields.length > 1 && !fields[fields.length - 1].trim()) fields.pop();
     const [word, ...rest] = fields;
     const replacement = rest.join(separator).trim();
-    const isHeader = index === 0 && /^(word|from)$/i.test(word.trim()) && /^(replacement|to)?$/i.test(replacement);
+    // "Name" alone can be a word of the user
+    const isHeader = index === 0 && (replacement ? WORD.test(word.trim()) && REPLACEMENT.test(replacement) : /^(words?|from|phrase|term)$/i.test(word.trim()));
     return word.trim() && !isHeader ? [{ word: word.trim(), replacement: replacement || null }] : [];
   });
+}
+
+/** Lists of words, or of objects such as `{"from": "...", "to": "..."}`, also inside of an object. Null if it is no JSON. */
+function readVocabularyJson(text: string): VocabularyEntry[] | null {
+  let whole: unknown;
+  try {
+    whole = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const isList = (value: unknown): value is unknown[] => Array.isArray(value);
+  const lists = isList(whole) ? [whole] : Object.values(whole ?? {}).filter(isList);
+  return lists.flat().flatMap((item) => {
+    if (typeof item === 'string') return item.trim() ? [{ word: item.trim(), replacement: null }] : [];
+    const fields = Object.entries(item ?? {}).filter((field): field is [string, string] => typeof field[1] === 'string' && field[1].trim() !== '');
+    const [word, replacement] = [WORD, REPLACEMENT].map((column) => fields.find(([name]) => column.test(name))?.[1].trim());
+    return word ? [{ word, replacement: replacement ?? null }] : [];
+  });
+}
+
+/** Signs that nobody sees, and those that join letters or belong to an emoji. As in src-tauri/src/dictation/mode_file.rs */
+const HIDDEN = /(?![\n\t])\p{Cc}|[\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\ufe00-\ufe0d\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
+const JOINER = /[\u200c\u200d\ufe0e\ufe0f]/;
+const canJoin = (letter = '') => /[\u0600-\u08ff\u0900-\u0dff\u1000-\u109f\u1780-\u17ff]/.test(letter);
+const isPicture = (letter = '') => /[©®\u203c-\u3299\u{1f000}-\u{1faff}]/u.test(letter) && !/[\p{L}\p{N}\s]/u.test(letter);
+
+/** Of a text from somebody else, only what is seen. No look back in the expressions: WebKit does not find emoji with it. */
+export function withoutHidden(text: string): string {
+  const letters = [...text.replace(HIDDEN, '')];
+  const isWanted = (letter: string, at: number) => {
+    if (!JOINER.test(letter)) return true;
+    const [first, before, after] = [letters[at - 2], letters[at - 1], letters[at + 1]];
+    if (letter === '\ufe0e' || letter === '\ufe0f') return isPicture(before) || (after === '\u20e3' && /[0-9#*]/.test(before ?? ''));
+    if (letter === '\u200d' && isPicture(after)) return isPicture(before) || (before === '\ufe0f' && isPicture(first));
+    return canJoin(before) && canJoin(after);
+  };
+  return letters.filter(isWanted).join('');
+}
+
+/** Bytes of a file. Everything above is no vocabulary, as is one with more words or longer ones. */
+export const LARGEST_VOCABULARY = 3 * 1024 * 1024;
+export const MOST_WORDS = 5000;
+const LONGEST_WORD = 200;
+const LONGEST_REPLACEMENT = 10_000;
+
+/**
+ * The vocabulary of another program, whose file nobody has checked. These forms are documented:
+ * Wispr Flow https://docs.wisprflow.ai/articles/8955301725-how-do-i-bulk-import-for-dictionary-and-snippets
+ * Aqua Voice https://aquavoice.com/docs/cli
+ */
+export function readVocabulary(text: string): VocabularyEntry[] {
+  const source = text.replace(/^\uFEFF/, '');
+  const found = (/^\s*[[{]/.test(source) && readVocabularyJson(source)) || readVocabularyCsv(source);
+  return found
+    .map(({ word, replacement }) => ({ word: withoutHidden(word).trim(), replacement: (replacement && withoutHidden(replacement).trim()) || null }))
+    .filter(({ word, replacement }) => word !== '' && word.length <= LONGEST_WORD && (replacement?.length ?? 0) <= LONGEST_REPLACEMENT);
 }
 
 /** Puts the changed entry where the old one was */

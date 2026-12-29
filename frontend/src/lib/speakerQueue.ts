@@ -1,20 +1,33 @@
+import { voiceCompany } from '@/lib/dictation';
 import { languageForModel } from '@/lib/tinyasr';
 
-// Identifies speakers in new recordings, one meeting at a time and never during a recording.
+// What is done with new recordings: a company writes the text if the user has chosen one, and the speakers are identified.
+// Both are one job, because each of them replaces the transcript. One meeting at a time, and never during a recording.
 
 export interface SpeakerJob {
   meetingId: string;
   title: string;
   folderPath: string;
-  provider: 'whisper' | 'parakeet' | 'tinyasr';
+  provider: 'whisper' | 'parakeet' | 'tinyasr' | 'cohere';
   model: string;
   /** null: automatic detection */
   language: string | null;
+  /** Gets the sound and writes the text. Without it a model on this computer does, to identify the speakers. */
+  company?: {
+    /** ID of the voice model */
+    model: string;
+    language: string | null;
+    withSpeakers: boolean;
+  };
 }
 
 export interface SpeakerJobStatus {
   running: boolean;
   percent: number;
+  /** Who gets the sound */
+  company?: string;
+  /** It has got the first part of it */
+  isSent?: boolean;
 }
 
 export interface SpeakerQueueBackend {
@@ -28,6 +41,7 @@ const ENGINES: Record<string, SpeakerJob['provider'] | undefined> = {
   localWhisper: 'whisper',
   parakeet: 'parakeet',
   tinyasr: 'tinyasr',
+  cohere: 'cohere',
 };
 
 /** A job with the engine and language of live transcription, or null if the engine is not local. */
@@ -38,11 +52,24 @@ export function speakerJobFor(
 ): SpeakerJob | null {
   const provider = ENGINES[config.provider];
   if (!provider || !config.model) return null;
-  // The TinyASR engine reads the preference itself, exactly as during the recording.
-  const language = provider === 'tinyasr'
+  // These engines read the preference themselves, exactly as during the recording.
+  const language = provider === 'tinyasr' || provider === 'cohere'
     ? languagePreference
     : languageForModel(languagePreference, { provider });
   return { ...meeting, provider, model: config.model, language: language === 'auto' ? null : language };
+}
+
+/** The same job, but a company writes the text. */
+export function withCompany(job: SpeakerJob, model: string, languagePreference: string, withSpeakers: boolean): SpeakerJob {
+  const language = languageForModel(languagePreference, { provider: 'company' });
+  return { ...job, company: { model, language: language === 'auto' ? null : language, withSpeakers } };
+}
+
+export const companyOf = ({ company }: SpeakerJob) => (company ? voiceCompany({ voice_model: company.model }) : null);
+
+/** What is left of a job if nothing may be sent */
+function onlyHere({ company, ...job }: SpeakerJob): SpeakerJob | null {
+  return !company || company.withSpeakers ? job : null;
 }
 
 export class SpeakerQueue {
@@ -53,6 +80,12 @@ export class SpeakerQueue {
   /** The current job was stopped to make way for a recording and will run again. */
   private interrupted = false;
   private skipped = false;
+  /** The company of the current job is not wanted any more. */
+  private refused = false;
+  /** The company of the current job has got the first part of the sound. */
+  private isSent = false;
+  /** Since then the page of the newest meeting can show who gets the sound. */
+  private shownSince = 0;
   private paused = true;
   private running = false;
   private statuses = new Map<string, SpeakerJobStatus>();
@@ -62,7 +95,9 @@ export class SpeakerQueue {
   constructor(
     private readonly backend: SpeakerQueueBackend,
     private readonly onFinished: (job: SpeakerJob, error: string | null) => void,
-    private readonly retryMs = 1000
+    private readonly retryMs = 1000,
+    /** So long the page of the meeting shows who gets the sound before that happens */
+    private readonly noticeMs = 10_000
   ) {}
 
   subscribe = (listener: () => void): (() => void) => {
@@ -78,6 +113,7 @@ export class SpeakerQueue {
   /** The newest recording goes first: its page is open. */
   add(job: SpeakerJob): void {
     this.jobs = [job, ...this.jobs.filter(({ meetingId }) => meetingId !== job.meetingId)];
+    this.shownSince = Date.now();
     this.summaryDue.add(job.meetingId);
     this.publish();
     void this.run();
@@ -94,13 +130,35 @@ export class SpeakerQueue {
     this.publish();
   }
 
+  /** Send nothing of a meeting. Its speakers are still identified here, if that was wanted. */
+  refuseCompany(meetingId: string): void {
+    if (this.current?.meetingId === meetingId) {
+      if (!this.current.company) return;
+      this.refused = true;
+      void this.stopCurrent();
+      return;
+    }
+    this.replace(meetingId, onlyHere);
+    this.publish();
+  }
+
+  /** The choice in the settings. Without one nothing more is sent. If it is another company, the one before ends what it has begun: that is paid. */
+  setCompany(model: string | null): void {
+    for (const job of [...this.jobs]) {
+      const isPaid = job === this.current && this.isSent;
+      if (job.company && job.company.model !== model && !(isPaid && model)) this.refuseCompany(job.meetingId);
+    }
+  }
+
   /** Paused while recording. The job in progress starts again afterwards. */
   setPaused(paused: boolean): void {
     if (paused === this.paused) return;
     this.paused = paused;
     if (!paused) {
+      this.shownSince = Date.now();
       void this.run();
-    } else if (this.current) {
+    } else if (this.current && !this.isSent) {
+      // What a company has got is paid, and waiting for its answer disturbs no recording
       this.interrupted = true;
       void this.stopCurrent();
     }
@@ -114,9 +172,10 @@ export class SpeakerQueue {
     return this.summaryDue.delete(meetingId);
   }
 
-  handleProgress(meetingId: string, percent: number): void {
+  handleProgress(meetingId: string, percent: number, stage?: string): void {
     if (this.current?.meetingId !== meetingId) return;
     this.percent = percent;
+    if (this.current.company && stage === 'transcribing') this.isSent = true;
     this.publish();
   }
 
@@ -124,11 +183,13 @@ export class SpeakerQueue {
   handleFinished(meetingId: string, error: string | null): void {
     const job = this.jobs.find((candidate) => candidate.meetingId === meetingId);
     const wasCurrent = this.current?.meetingId === meetingId;
-    const runAgain = error !== null && (!wasCurrent || (this.interrupted && !this.skipped));
+    const runAgain = error !== null && (!wasCurrent || (this.interrupted && !this.skipped && !this.refused));
     if (wasCurrent) this.current = null;
     if (job && !runAgain) {
-      this.jobs = this.jobs.filter((candidate) => candidate !== job);
-      if (wasCurrent && !(this.skipped && error !== null)) this.onFinished(job, error);
+      // The company has failed or was refused. The speakers do not need it.
+      const rest = wasCurrent && error !== null && !this.skipped && job.company ? onlyHere : () => null;
+      this.replace(meetingId, rest);
+      if (wasCurrent && !((this.skipped || this.refused) && error !== null)) this.onFinished(job, error);
     }
     this.publish();
     void this.run();
@@ -145,11 +206,17 @@ export class SpeakerQueue {
         }
         const job = this.jobs[0];
         if (this.paused || !job) continue; // changed in the meantime
+        if (job.company && Date.now() < this.shownSince + this.noticeMs) {
+          await this.wait();
+          continue;
+        }
         this.current = job;
         this.attempt += 1;
         this.percent = 0;
         this.interrupted = false;
         this.skipped = false;
+        this.refused = false;
+        this.isSent = false;
         this.publish();
         try {
           await this.backend.start(job);
@@ -157,6 +224,9 @@ export class SpeakerQueue {
           const message = error instanceof Error ? error.message : String(error);
           if (message.includes('already in progress')) {
             this.current = null;
+            // It waits again, but what the user has said in that moment counts
+            if (this.skipped) this.replace(job.meetingId, () => null);
+            else if (this.refused) this.replace(job.meetingId, onlyHere);
             this.publish();
             await this.wait();
           } else {
@@ -183,10 +253,17 @@ export class SpeakerQueue {
     return new Promise((resolve) => setTimeout(resolve, this.retryMs));
   }
 
+  private replace(meetingId: string, change: (job: SpeakerJob) => SpeakerJob | null): void {
+    this.jobs = this.jobs.flatMap((job) => (job.meetingId === meetingId ? change(job) ?? [] : job));
+  }
+
   private publish(): void {
     this.statuses = new Map(this.jobs.map((job) => {
       const running = job === this.current;
-      return [job.meetingId, { running, percent: running ? this.percent : 0 }];
+      const company = companyOf(job);
+      return [job.meetingId, {
+        running, percent: running ? this.percent : 0, ...(company && { company, isSent: running && this.isSent }),
+      }];
     }));
     this.listeners.forEach((listener) => listener());
   }

@@ -128,11 +128,16 @@ fn may_see(preset: Preset) -> bool {
     matches!(preset, Preset::Super | Preset::Custom)
 }
 
+/// Of a text from somebody else, only what is seen
+pub fn without_hidden(text: &str) -> String {
+    let shown: Vec<char> = text.chars().filter(|c| !is_hidden(*c)).collect();
+    shown.iter().enumerate().filter(|(at, c)| !is_joiner(**c) || is_joined(&shown, *at)).map(|(_, c)| c).collect()
+}
+
 /// What a reader sees of a text: without hidden characters, and without gaps that push a part of it out of sight
-fn visible(text: &str) -> String {
+pub(super) fn visible(text: &str) -> String {
     const MOST_LINES: usize = 3;
     const MOST_SPACES: usize = 20;
-    let shown: Vec<char> = text.chars().filter(|c| !is_hidden(*c)).collect();
     let (mut lines, mut spaces) = (0, 0);
     let mut is_seen = |c: char| {
         match c {
@@ -142,8 +147,7 @@ fn visible(text: &str) -> String {
         }
         lines <= MOST_LINES && spaces <= MOST_SPACES
     };
-    let joined: String = shown.iter().enumerate().filter(|(at, c)| !is_joiner(**c) || is_joined(&shown, *at)).map(|(_, c)| c).collect();
-    joined.trim().chars().filter(|c| is_seen(*c)).collect()
+    without_hidden(text).trim().chars().filter(|c| is_seen(*c)).collect()
 }
 
 /// Nobody sees these signs, and between the letters of a harmless sentence they could spell another one, which a language

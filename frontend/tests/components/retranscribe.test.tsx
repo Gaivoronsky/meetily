@@ -18,6 +18,7 @@ afterAll(() => {
 let isCall = true;
 let withKey: string[] = [];
 let tinyAsr: unknown[] = [];
+let cohere: unknown[] = [];
 const voiceModels = [
   { id: 'deepgram/nova-3', company: 'Deepgram', name: 'Nova-3' }, { id: 'groq/whisper-large-v3', company: 'Groq', name: 'Whisper v3' },
 ];
@@ -26,6 +27,7 @@ const invoke = mock(async (command: string, _args?: Record<string, unknown>): Pr
   if (command === 'get_voice_models') return { models: voiceModels, with_key: withKey };
   if (command === 'parakeet_get_available_models') return [{ name: 'v3', size_mb: 670, status: 'Available' }];
   if (command === 'tinyasr_get_available_models') return tinyAsr;
+  if (command === 'cohere_get_available_models') return cohere;
   return command.endsWith('_get_available_models') ? [] : null;
 });
 const listeners: Record<string, (event: { payload: unknown }) => unknown> = {};
@@ -80,6 +82,7 @@ beforeEach(() => {
   isCall = true;
   withKey = [];
   tinyAsr = [];
+  cohere = [];
   invoke.mockClear();
 });
 
@@ -152,6 +155,30 @@ test('no model on this computer is promised that does not know the language', as
   expect(text(view)).toContain('If Deepgram fails, the current transcript stays.');
   await language('ru');
   expect(text(view)).toContain('writes the text on this computer.');
+});
+
+const nano = { name: 'transcribe-2-nano', title: 'Cohere Transcribe 2 Nano', size_mb: 546, status: 'Available', languages: ['de', 'en'] };
+
+test('Cohere is chosen already if it is the one of the settings', async () => {
+  cohere = [nano];
+  const stored = { ...transcriptModelConfig };
+  Object.assign(transcriptModelConfig, { provider: 'cohere', model: 'transcribe-2-nano' });
+  const view = await show();
+  Object.assign(transcriptModelConfig, stored);
+  expect(models(view).props.value).toBe('cohere:transcribe-2-nano');
+  expect(await started(view)).toMatchObject({ provider: 'cohere', model: 'transcribe-2-nano', language: null });
+});
+
+test('Cohere is told only a language that it knows', async () => {
+  cohere = [nano];
+  const view = await show();
+  await choose(view, 'cohere:transcribe-2-nano');
+  const row = () => view.root.findByType(LanguageRow).props;
+  await act(async () => { row().onChange('de'); });
+  expect(row().value).toBe('de');
+  await act(async () => { row().onChange('ru'); });
+  expect(row().value).toBe('auto');
+  expect(text(view)).toContain('This model knows only the languages of the list, not Russian.');
 });
 
 test('the next time the dialog has the model of the settings again', async () => {

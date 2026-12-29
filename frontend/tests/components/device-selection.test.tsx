@@ -108,7 +108,7 @@ test('a crossed out microphone is offered only if it is chosen, and the one with
     return JSON.stringify(renderer!.toJSON());
   };
   const automatic = await show(null);
-  expect(automatic).toContain('Now Headset, as chosen in Settings > Dictation');
+  expect(automatic).toContain('Now Headset, as chosen below');
   expect(automatic).not.toContain('Camera');
   const chosen = await show('Camera');
   expect(chosen).toContain('Camera');

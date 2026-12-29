@@ -1,6 +1,6 @@
 # Meetily in Raycast, Alfred and Shortcuts
 
-macOS only. Everything here calls the command `meetily`, so switch it on first: **Settings > General > The command “meetily”**. To start dictations, to change the mode and to write a dictation again, the command opens links such as `meetily://record`. The first one brings Meetily to the front with the question whether links may do that. If you do not allow it, the command says so from then on, and **Settings > Dictation > Let links control dictation** changes it.
+macOS only. Everything here calls the command `meetily`, so switch it on first: **Settings > Other > The command “meetily”**. To start dictations, to change the mode and to write a dictation again, the command opens links such as `meetily://record`. The first one brings Meetily to the front with the question whether links may do that. If you do not allow it, the command says so from then on, and **Settings > Other > Let links control dictation** changes it.
 
 What you type goes to `meetily` as one argument in quotes, so a shell never reads it as a command. Keep it so in your own ones.
 

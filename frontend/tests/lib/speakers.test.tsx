@@ -8,7 +8,7 @@ afterAll(() => { mock.module('@tauri-apps/api/core', () => originalCore); });
 const invoke = mock(async (_command: string, _args?: unknown): Promise<unknown> => []);
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
 
-const { LIVE_SPEAKERS, liveSpeakers, speakerColor, speakerName, speakersOf, textWithSpeaker } = await import('../../src/lib/speakers');
+const { LIVE_SPEAKERS, liveSpeakers, speakerColor, speakerName, speakersOf, textWithSpeaker, withLiveSpeaker } = await import('../../src/lib/speakers');
 const { SpeakerEditor } = await import('../../src/components/MeetingDetails/SpeakerBar');
 const { useMeetingSpeakers } = await import('../../src/hooks/useMeetingSpeakers');
 
@@ -65,6 +65,20 @@ describe('sides of a running recording', () => {
 
   test('stay open when nobody knows', () => {
     expect(names('system', 'Audio', undefined)).toEqual(['Others', undefined, undefined]);
+  });
+
+  test('the others get numbers if they are told apart, and only on their own lines', () => {
+    const lines = ['microphone', 'system', 'system', 'both', 'system'].map((source, index) => ({ source, sequence_id: index + 1 }));
+    const shown = (voices: Record<number, number>) => liveSpeakers(lines, voices).map((key) => speakerName(key!, LIVE_SPEAKERS));
+    let voices = withLiveSpeaker({}, { sequence_id: 2, voice: 1, joined: [] });
+    voices = withLiveSpeaker(voices, { sequence_id: 3, voice: 2, joined: [] });
+    expect(shown(voices)).toEqual(['You', 'Speaker 1', 'Speaker 2', 'You and others', 'Others']);
+    // The second voice was the first one after all
+    voices = withLiveSpeaker(voices, { sequence_id: 5, voice: null, joined: [[2, 1]] });
+    expect(shown(voices)).toEqual(['You', 'Speaker 1', 'Speaker 1', 'You and others', 'Others']);
+    expect(shown({ ...voices, 1: 3, 4: 3 })).toEqual(shown(voices));
+    // Everybody has a color
+    expect(new Set(LIVE_SPEAKERS.map(({ key }) => speakerColor(key))).size).toBe(10);
   });
 });
 

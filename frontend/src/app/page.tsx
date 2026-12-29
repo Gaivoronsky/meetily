@@ -205,7 +205,7 @@ export default function Home() {
     }
   };
 
-  const hasLanguages = transcriptModelConfig.provider === 'localWhisper' || transcriptModelConfig.provider === 'tinyasr';
+  const hasLanguages = ['localWhisper', 'tinyasr', 'cohere'].includes(transcriptModelConfig.provider);
 
   return (
     <div className="flex h-full flex-col">

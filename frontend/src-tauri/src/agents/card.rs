@@ -29,8 +29,10 @@ pub struct View {
     pub many: bool,
     /// What "Allow this session" allows besides. Without them there is no such button.
     pub grants: Vec<String>,
-    /// The rules that "Always in this project" writes into its settings. Without them there is no such button.
+    /// The rules that "Always in this project" makes. Without them there is no such button.
     pub rules: Vec<String>,
+    /// Where they are kept
+    pub about_rules: &'static str,
     /// How many others wait behind it
     pub more: usize,
     pub is_answering: bool,

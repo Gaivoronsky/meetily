@@ -46,6 +46,7 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [Button](../frontend/src/components/ui/button.tsx) | `default` one main action, `secondary` next to it and in lists of models, `outline` inside a settings row, `ghost`, `destructive`, `clay` where Claude works, `glass` with `size="icon"` for round buttons in a header |
 | [Tabs](../frontend/src/components/ui/tabs.tsx) | A segmented control: two to four short choices. The background of the chosen one slides to the next |
 | [Select](../frontend/src/components/ui/select.tsx), [Switch](../frontend/src/components/ui/switch.tsx), [Input](../frontend/src/components/ui/input.tsx), [Textarea](../frontend/src/components/ui/textarea.tsx) | Controls, 28 px high |
+| [StepSlider](../frontend/src/components/ui/step-slider.tsx) | A few choices that go from less to more, with the name of the chosen one beside it |
 | [Dialog](../frontend/src/components/ui/dialog.tsx), [ConfirmationModal](../frontend/src/components/ConfirmationModel/confirmation-modal.tsx) | Instead of `alert`, `confirm` and hand-made overlays |
 | [ModelList, ModelRow, ModelStar](../frontend/src/components/ModelList.tsx) | Models to download, choose and delete, with speed and accuracy. The star puts one first in the lists of the modes. All lists together are in [ModelLibrary](../frontend/src/components/ModelLibrary.tsx) |
 | [ShortcutRow](../frontend/src/components/Settings/ShortcutRow.tsx) | A settings row with a field that takes a keyboard shortcut and shows it as keycaps |
@@ -55,6 +56,16 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [SpeakerAvatars](../frontend/src/components/SpeakerAvatars.tsx) | Circles with first letters |
 | [Listener](../frontend/src/components/Listener.tsx) | The small character where Claude works: 32 px on an empty page, 16 px next to text. Never bigger |
 | [time.ts](../frontend/src/lib/time.ts) | Durations, days and groups by day |
+
+## Settings
+
+The sections and their order are in [sections.ts](../frontend/src/components/Settings/sections.ts). The first five are for everybody, **Meetings** has what only recordings and their texts need, and **Advanced** is for the rest. A new setting goes where people would look for it, and into one section only:
+
+- All keys are in **Shortcuts**, except those of a mode, which are in the mode.
+- A section that needs macOS as a whole is not in the list on other systems.
+- A setting that needs another one says so in its description. If that one is in another section, the description names the place.
+
+Texts and documents write a place as `Settings > Sound > Microphones`. A [test](../frontend/tests/components/settings-sections.test.tsx) looks for each of them, and has the list of all rows.
 
 ## Sizes
 
@@ -73,4 +84,4 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 
 Every list and page needs its own empty, loading and error state: one short sentence about what is there or what went wrong, and the action that helps. Loading is a small spinner (`Loader2` with `animate-spin`) with text. Disabled controls are 40% opaque. Focus is a 2 px blue ring, only for the keyboard. Long titles are cut with `truncate` and shown whole in `title`. The operating system setting to reduce motion is respected. Messages (`toast`) appear below the header, and in a meeting below its toolbar. Do not repeat in a message what the page shows itself: a changed setting, a finished summary.
 
-Animations are short (150 ms, 200 ms where a height changes) and only show what changed. Pages do not fade in. Only what opens from a list in its place, such as a mode, moves in a little from the right, and the list comes back from the left. What closes keeps its content until it is closed. With reduced motion [globals.css](../frontend/src/app/globals.css) stops everything in CSS; code that calls `element.animate` asks `isMotionReduced` first.
+Animations are short (150 ms, 200 ms where a height changes) and only show what changed. Pages do not fade in, but another section of the settings does. What opens from a list in its place, such as a mode, moves in a little from the right, and the list comes back from the left. What closes keeps its content until it is closed. With reduced motion [globals.css](../frontend/src/app/globals.css) stops everything in CSS; code that calls `element.animate` asks `isMotionReduced` first.

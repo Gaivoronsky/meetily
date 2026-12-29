@@ -193,6 +193,8 @@ futures-channel = "0.3.31"
 # API keys in the keychain. The same versions as those of other crates here
 security-framework = { version = "=3.7.0", default-features = false }
 core-foundation = "=0.10.1"
+# Sound for a company while the user speaks. The version that shares most crates with the others here, and the TLS of reqwest
+tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
 
 # PERFORMANCE: Enable Metal GPU + CoreML acceleration automatically on macOS
 # CoreML provides additional acceleration for Apple Silicon chips

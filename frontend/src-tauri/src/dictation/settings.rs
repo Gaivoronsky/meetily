@@ -125,7 +125,7 @@ impl Default for Settings {
             allow_links: false,
             links_asked: false,
             keep_days: None,
-            keep_model_seconds: 5 * 60,
+            keep_model_seconds: 60,
             raises_microphone: false,
             shortens_pauses: true,
             evens_loudness: true,
@@ -133,7 +133,7 @@ impl Default for Settings {
             starred_models: Vec::new(),
             hidden_microphones: Vec::new(),
             menu_bar_dictates: false,
-            shows_in_dock: true,
+            shows_in_dock: false,
         }
     }
 }
@@ -206,6 +206,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap(), Settings::default());
         assert!(!Settings::default().allow_links);
+        assert_eq!((Settings::default().shows_in_dock, Settings::default().keep_model_seconds), (false, 60));
+        std::fs::write(dir.path().join(FILE), r#"{ "shows_in_dock": true, "keep_model_seconds": 300 }"#).unwrap();
+        let chosen = Settings::load(dir.path()).unwrap();
+        assert_eq!((chosen.shows_in_dock, chosen.keep_model_seconds), (true, 300));
         std::fs::write(dir.path().join(FILE), r#"{ "shortcut": null, "volume": 0.2 }"#).unwrap();
         let expected = Settings { shortcut: None, volume: 0.2, ..Default::default() };
         assert_eq!(Settings::load(dir.path()).unwrap(), expected);

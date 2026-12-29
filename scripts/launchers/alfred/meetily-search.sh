@@ -4,7 +4,7 @@
 
 meetily="$HOME/.local/bin/meetily"
 if [ ! -x "$meetily" ]; then
-  echo '{"items":[{"title":"Switch on the command “meetily” in Meetily: Settings > General","valid":false}]}'
+  echo '{"items":[{"title":"Switch on the command “meetily” in Meetily: Settings > Other","valid":false}]}'
   exit
 fi
 found=$("$meetily" search "$1" --json) || exit 1

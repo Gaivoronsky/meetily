@@ -10,13 +10,15 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SettingsBlock, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
+import { StepSlider } from '@/components/ui/step-slider';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useDraft } from '@/hooks/useDraft';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
-import { CATEGORIES, chargesForWords, hasTone, localModel, PRESETS, siteHost, usesModel, voiceCompany, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
+import { COHERE_LANGUAGES } from '@/lib/cohere';
+import { CATEGORIES, chargesForWords, hasTone, liveCompany, localModel, PRESETS, siteHost, usesModel, voiceCompany, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
 import { LANGUAGES, withSpellings, type Language } from '@/lib/languages';
 import { isEnglishOnly } from '@/lib/parakeet';
 import { languageNames, TinyAsrAPI } from '@/lib/tinyasr';
@@ -55,6 +57,8 @@ function useLanguages(mode: DictationMode): Language[] {
           setLanguages(withSpellings(codes.map((code) => ({ code, name: languageName(code) }))));
         })
         .catch((error) => console.error('Failed to load TinyASR languages:', error));
+    } else if (provider === 'cohere') {
+      setLanguages(withSpellings(COHERE_LANGUAGES.map((code) => ({ code, name: languageName(code) }))));
     } else {
       setLanguages(provider === 'localWhisper' ? WHISPER_LANGUAGES : []);
     }
@@ -68,13 +72,27 @@ function canTranslate(mode: DictationMode, inSettings: { provider: string; model
   return !voiceCompany(mode) && provider === 'localWhisper' && !/turbo|\.en/.test(model);
 }
 
+/**
+ * The company wants a tenth more for a stream than for a file: deepgram.com/pricing and elevenlabs.io/pricing/api, December 2026.
+ * Without a language, Nova-3 needs its dearer model for several languages in a stream, but not for a file.
+ */
+function liveTextAbout(mode: DictationMode, languageInSettings: string): string {
+  const company = liveCompany(mode);
+  const isDearer = mode.voice_model === 'deepgram/nova-3' && /^auto/.test(mode.language ?? languageInSettings);
+  return `Your words in the large recording window while you speak. ${company
+    ? `${company} then gets the sound meanwhile, also if you discard the dictation, and charges about 10% more${isDearer ? ', or up to 35% as long as no language is chosen' : ''}. The text comes sooner after the stop.`
+    : 'This costs battery.'}`;
+}
+
 /** What the choice of a language does not do by itself */
-function languageAbout(mode: DictationMode, model: string, canChoose: boolean): string | undefined {
+function languageAbout(mode: DictationMode, { provider, model }: { provider: string; model: string }, canChoose: boolean): string | undefined {
   if (!canChoose) return isEnglishOnly(model) ? 'This voice model knows only English.' : 'This transcription model detects it by itself.';
   const hasModel = usesModel(mode);
   if (mode.language === 'en-GB' && !hasModel) return 'British spelling needs a preset with a language model.';
   const company = voiceCompany(mode);
-  if (mode.language === 'zh-Hant' && !hasModel && company) return `${company} may still write Simplified characters. A preset with a language model asks for Traditional ones.`;
+  const isCohere = !company && provider === 'cohere';
+  if (mode.language === 'zh-Hant' && !hasModel && (company || isCohere)) return `${company ?? 'Cohere'} may still write Simplified characters. A preset with a language model asks for Traditional ones.`;
+  if (isCohere) return 'This voice model knows only 14 languages, not Russian.';
   return company && mode.language && mode.language !== 'auto' ? `If ${company} does not know this language, this Mac writes the text.` : undefined;
 }
 
@@ -160,6 +178,11 @@ const TONE_ABOUT: Record<Tone, string> = {
   casual: 'Small letters and little punctuation, as to a close friend.', relaxed: 'As to a colleague you know well.',
   neutral: 'Your own tone.', polite: 'Polite and professional.', formal: 'Complete sentences, no slang, no short forms.',
 };
+/** The same message in every tone */
+const TONE_EXAMPLE: Record<Tone, string> = {
+  casual: 'hey anna, can we do friday instead', relaxed: 'Hey Anna, can we do Friday instead?', neutral: 'Hi Anna, can we move it to Friday?',
+  polite: 'Hello Anna, could we move the meeting to Friday, please?', formal: 'Dear Anna, would it be possible to move the meeting to Friday?',
+};
 const POLISH: Array<[Polish, string]> = [['light', 'Light'], ['standard', 'Standard'], ['heavy', 'Heavy']];
 const POLISH_ABOUT: Record<Polish, string> = {
   light: 'Your words and your tone, with punctuation. What you correct yourself stays too.',
@@ -167,10 +190,10 @@ const POLISH_ABOUT: Record<Polish, string> = {
 };
 
 const CONTEXT = [
-  { id: 'application', label: 'Application', description: 'The program and its kind, the title of its window, the address of the open page, the text before the cursor, your name and the time.' },
+  { id: 'application', label: 'Application', description: 'The program and its kind, the title of its window, the address of the open page, the text before the cursor, your name, the name of this Mac and the time.' },
   { id: 'window', label: 'Text around the cursor', description: 'Also the text after the cursor, other fields such as the recipient of a mail, and names, headings and short texts near it in the window. Password fields are never read.' },
   { id: 'selected_text', label: 'Selected text', description: 'What is selected when you start to speak.' },
-  { id: 'copied_text', label: 'Copied text', description: 'What you copy while you speak, or in the 15 seconds before.' },
+  { id: 'copied_text', label: 'Copied text', description: 'What you copy while you speak, or in the 3 seconds before.' },
 ] as const;
 /** Super always sees the others. The text around the cursor is more than most people expect, so it is off at first. */
 const isChoice = (id: typeof CONTEXT[number]['id'], { preset, context }: DictationMode) => (
@@ -197,7 +220,7 @@ export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: 
   const isClaude = hasModel && isClaudeCode(mode.language_model);
   const languageModelAbout = useLanguageModelAbout();
   const languageModels = useLanguageModels(mode.language_model);
-  const { transcriptModelConfig } = useConfig();
+  const { transcriptModelConfig, selectedLanguage } = useConfig();
   const translates = canTranslate(mode, transcriptModelConfig);
   const changeVoice = (voice_model: string | null) => {
     const next = { ...mode, voice_model };
@@ -212,6 +235,7 @@ export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: 
   };
   /** Then the words stay, and with them the tone */
   const isLight = mode.preset === 'message' && mode.polish === 'light';
+  const tone = isLight ? 'neutral' : mode.tone;
   // The model may have been changed since
   const isUnknownLanguage = mode.language !== null && mode.language !== 'auto' && !languages.some(({ code }) => code === mode.language) && !(translates && mode.language === 'auto-translate');
 
@@ -236,10 +260,8 @@ export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: 
           </SettingsRow>
         )}
         {hasModel && hasTone(mode.preset) && (
-          <SettingsRow label="Tone" description={TONE_ABOUT[isLight ? 'neutral' : mode.tone]}>
-            <Tabs value={isLight ? 'neutral' : mode.tone} onValueChange={(tone) => change({ tone: tone as Tone })}>
-              <TabsList aria-label="Tone">{TONES.map(([id, name]) => <TabsTrigger key={id} value={id} disabled={isLight}>{name}</TabsTrigger>)}</TabsList>
-            </Tabs>
+          <SettingsRow label="Tone" htmlFor="mode-tone" description={<>{TONE_ABOUT[tone]}<span className="block text-ink-soft">“{TONE_EXAMPLE[tone]}”</span></>}>
+            <StepSlider id="mode-tone" aria-describedby="mode-tone-about" steps={TONES} value={tone} disabled={isLight} onValueChange={(next) => change({ tone: next })} />
           </SettingsRow>
         )}
         {hasModel && mode.preset === 'mail' && (
@@ -297,7 +319,7 @@ export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: 
       )}
 
       <SettingsGroup title="Models">
-        <SettingsRow label="Language" description={languageAbout(mode, (localModel(mode) ?? transcriptModelConfig).model, languages.length > 0)}>
+        <SettingsRow label="Language" description={languageAbout(mode, localModel(mode) ?? transcriptModelConfig, languages.length > 0)}>
           <SearchSelect
             label="Language" className="w-56" placeholder="Select language" searchPlaceholder="Find a language" empty="No language found"
             value={mode.language ?? 'default'} disabled={languages.length === 0 && mode.language === null}
@@ -317,7 +339,7 @@ export function ModeEditor({ mode, isNew = false, others, onChange, onDelete }: 
             <Switch id="mode-words" aria-describedby="mode-words-about" checked={mode.paid_words} onCheckedChange={(paid_words) => change({ paid_words })} />
           </SettingsRow>
         )}
-        <SettingsRow label="Live text" htmlFor="mode-live" description="Your words in the large recording window while you speak. This costs battery.">
+        <SettingsRow label="Live text" htmlFor="mode-live" description={liveTextAbout(mode, selectedLanguage)}>
           <Select value={mode.live_text === null ? 'default' : String(mode.live_text)} onValueChange={(live) => change({ live_text: live === 'default' ? null : live === 'true' })}>
             <SelectTrigger id="mode-live" className="w-56"><SelectValue /></SelectTrigger>
             <SelectContent>

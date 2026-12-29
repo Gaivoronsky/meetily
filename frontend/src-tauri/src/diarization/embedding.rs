@@ -63,7 +63,7 @@ pub struct EmbeddingModel {
 }
 
 impl EmbeddingModel {
-    pub fn load(path: &Path) -> Result<Self> {
+    pub fn load(path: &Path, threads: usize) -> Result<Self> {
         crate::ensure_onnx_runtime_available()?;
         // The downloaded file stays byte-for-byte as pinned; the pooling fix is applied in memory.
         let original =
@@ -76,7 +76,7 @@ impl EmbeddingModel {
             ));
         }
         log::debug!("Corrected {} speaker-model pooling layers for onnxruntime before 1.29", patched);
-        let session = session_builder()?.commit_from_memory(&model)?;
+        let session = session_builder(threads)?.commit_from_memory(&model)?;
         let meta = |key: &str| model_metadata(&session, key);
         let scale_to_int16 = meta("normalize_samples").map(|v| v == "0").unwrap_or(false);
         let global_mean = meta("feature_normalize_type").map(|v| v == "global-mean").unwrap_or(true);

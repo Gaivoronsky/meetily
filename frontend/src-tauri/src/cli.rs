@@ -270,7 +270,7 @@ async fn doctor(data_dir: &Path, agents: Vec<(&'static str, String)>) -> String 
     };
     let (count, model) = count.await.map_or_else(|e| (format!("! {e:#}"), "?".into()), |found| found);
     let access = Access::load(data_dir);
-    let allowed: Vec<&str> = [(access.enabled, "meetings"), (access.dictations, "dictations"), (access.vocabulary, "the vocabulary")]
+    let allowed: Vec<&str> = [(access.enabled, "meetings"), (access.dictations, "dictations"), (access.vocabulary, "the vocabulary"), (access.vocabulary && access.replacements, "replacements")]
         .into_iter()
         .filter_map(|(is_allowed, name)| is_allowed.then_some(name))
         .collect();
@@ -291,7 +291,7 @@ async fn doctor(data_dir: &Path, agents: Vec<(&'static str, String)>) -> String 
     ];
     facts.extend(agents);
     // macOS would answer for the terminal here, not for the app
-    facts.push(("Permissions", "see Settings > Dictation in the app".into()));
+    facts.push(("Permissions", "see Settings > Shortcuts in the app".into()));
     facts.iter().map(|(name, value)| format!("{name:<13}{}\n", one_line(&printable(value)))).collect()
 }
 
@@ -335,7 +335,7 @@ impl App {
     fn control(&self, link: &str, done: &str) -> Result<()> {
         let links = dictation::links(&self.data_dir)?;
         if links == Links::Refused {
-            bail!("Links may not control dictation. Switch it on in Meetily: Settings > Dictation");
+            bail!("Links may not control dictation. Switch it on in Meetily: Settings > Other");
         }
         self.open(link.as_ref())?;
         let told = if links == Links::NotAsked { "Links may not control dictation yet. Meetily asks for it in its window." } else { done };
@@ -460,7 +460,8 @@ mod tests {
         export_meetings(dir.path(), &mut meetings).await.unwrap();
         let read = |lines: Vec<u8>| -> Vec<serde_json::Value> { String::from_utf8(lines).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect() };
         assert!(!String::from_utf8_lossy(&dictations).contains(dictation::tests::SECRET));
-        assert_eq!(read(dictations).len(), 3);
+        let versions: Vec<_> = read(dictations).iter().map(|dictation| dictation["app_version"].clone()).collect();
+        assert_eq!(versions, [json!(null), json!("0.5.0"), json!(null)]);
         let meetings = read(meetings);
         assert_eq!((meetings[1]["id"].as_str(), meetings[1]["lines"][0]["speaker"].as_str()), (Some("old"), Some("Анна")));
     }

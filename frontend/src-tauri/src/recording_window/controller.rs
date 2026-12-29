@@ -453,7 +453,7 @@ impl Controller {
             Request::Dismiss => self.handle(Event::Dismissed).await,
             Request::OpenSettings => {
                 crate::tray::focus_main_window(&self.app);
-                self.emit("open-settings", if kind == Kind::Dictation { "dictation" } else { "recording" });
+                self.emit("open-settings", if kind == Kind::Dictation { "shortcuts" } else { "appearance" });
             }
             Request::OpenModels => {
                 crate::tray::focus_main_window(&self.app);

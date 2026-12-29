@@ -169,7 +169,7 @@ async fn unpack(source: PathBuf, target: PathBuf) -> Result<(), DownloadError> {
 }
 
 #[cfg(test)]
-pub(super) mod test_support {
+pub(crate) mod test_support {
     use super::*;
     use std::io::Write;
     use tokio::io::AsyncReadExt;

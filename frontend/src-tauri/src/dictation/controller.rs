@@ -12,6 +12,7 @@ use super::process::{self, Job};
 use super::prompt;
 use super::settings::Settings;
 use super::speech::Care;
+use super::stream::Stream;
 use super::vocabulary::Vocabulary;
 use super::{send, speech, KeyEvent, Message, Outcome, CONTROLLER, IN_BACKGROUND, LISTENING, PROCESSING};
 use crate::audio::awake::Awake;
@@ -23,7 +24,7 @@ use crate::recording_window::protocol::{Captured, Template};
 use crate::recording_window::state::Phase;
 use crate::recording_window::{is_hidden, show_dictation, show_offer, DictationOffer, DictationView};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -44,9 +45,8 @@ const LIVE_INTERVAL: Duration = Duration::from_millis(500);
 const MODEL_INTERVAL: Duration = Duration::from_secs(5);
 /// How often a copy is looked for that the language model will get
 const COPY_INTERVAL: Duration = Duration::from_secs(1);
-/// What was copied longer before the start is not meant for the dictation. It takes a moment to go from one program to
-/// the other and to find the place for the text.
-const COPY_AGE: Duration = Duration::from_secs(15);
+/// What was copied longer before the start is probably meant for something else, and must not go to a language model.
+const COPY_AGE: Duration = Duration::from_secs(3);
 /// More than the window shows, so that its first words do not change any more
 const LIVE_SECONDS: usize = 20;
 const TOGGLE: &str = "toggle";
@@ -155,7 +155,7 @@ async fn process_files(app: AppHandle, mut files: UnboundedReceiver<(PathBuf, Mo
 }
 
 /// The setting, for the task below
-static KEEP_MODEL_SECONDS: AtomicU64 = AtomicU64::new(300);
+static KEEP_MODEL_SECONDS: AtomicU64 = AtomicU64::new(60);
 
 /// Gives the memory of the model back some time after its last use.
 async fn unload_unused_model(app: AppHandle) {
@@ -208,21 +208,25 @@ async fn offered_download(app: &AppHandle, missing: Option<Missing>) -> Option<u
     if missing == Some(Missing::NotDownloaded) { speech::offered_download(app).await } else { None }
 }
 
-/// Writes the finished parts of a long dictation, and shows the last words if the window wants them.
-async fn write_live(app: AppHandle, mut listener: Listener, mut mode: Mode, care: Care, mut writer: Option<Writer>) {
+/// The spellings that a voice model may be told, the same as at the end
+fn words(data_dir: &Path, is_answer: bool) -> Vec<String> {
+    Vocabulary::of_dictation(data_dir, is_answer).spellings().into_iter().map(str::to_string).collect()
+}
+
+/// Writes the finished parts of a long dictation, and shows the last words if the window wants them. Not as long as a
+/// company writes them: `streamed` tells when that ends.
+async fn write_live(app: AppHandle, mut listener: Listener, mut mode: Mode, words: Vec<String>, care: Care, mut writer: Option<Writer>, streamed: Option<CancellationToken>) {
     let Some(note) = wait_for_model(&app, &mode).await else { return };
     if note.is_some() {
         // Its own model is not there, and would be looked for again every time
         mode.voice_model = None;
     }
-    let vocabulary = app.path().app_data_dir().ok().and_then(|dir| Vocabulary::load(&dir).ok()).unwrap_or_default();
-    let words: Vec<String> = vocabulary.spellings().into_iter().map(str::to_string).collect();
     loop {
         tokio::time::sleep(LIVE_INTERVAL).await;
         if let Some(following) = writer.take() {
             writer = following.step(&app, &mode, &words).await;
         }
-        if !crate::recording_window::wants_live_text() {
+        if !crate::recording_window::wants_live_text() || streamed.as_ref().is_some_and(|ended| !ended.is_cancelled()) {
             if super::is_listening() { continue } else { return }
         }
         let heard = tokio::task::spawn_blocking(move || {
@@ -239,6 +243,8 @@ async fn write_live(app: AppHandle, mut listener: Listener, mut mode: Mode, care
 }
 
 struct Running {
+    /// What a company writes already. First, so that a discarded dictation goes nowhere from the first moment.
+    stream: Option<Stream>,
     capture: Capture,
     /// `capture` is the microphone of the Mac itself
     is_built_in: bool,
@@ -505,7 +511,7 @@ impl Controller {
                 if let Some(running) = &mut self.dictation {
                     let (sender, picture) = oneshot::channel();
                     running.shots.push(Shot { at: (running.seconds() - age).max(0.0), picture });
-                    running.ahead = None;
+                    (running.ahead, running.stream) = (None, None);
                     self.pictures.insert(number, sender);
                 }
             }
@@ -735,6 +741,7 @@ impl Controller {
             if !ahead::is_same_voice(&running.mode, &mode) {
                 running.ahead = None;
             }
+            running.stream.take_if(|stream| !stream.fits(&self.app, &mode));
             if running.mode.voice_model != mode.voice_model {
                 running.missing = None;
                 let (app, mode) = (self.app.clone(), mode.clone());
@@ -826,7 +833,10 @@ impl Controller {
         }
         let care = Care::of(&self.settings);
         let (writer, ahead) = ahead::is_possible(&mode).then(|| Writer::new(capture.listener(Vec::new()), Vec::new(), care)).unzip();
-        tauri::async_runtime::spawn(write_live(self.app.clone(), capture.listener(Vec::new()), mode.clone(), care, writer));
+        let words = words(&self.data_dir, reply_to.is_some());
+        let stream = Stream::start(&self.app, capture.listener(Vec::new()), &mode, words.clone(), care);
+        let streamed = stream.as_ref().map(Stream::ended);
+        tauri::async_runtime::spawn(write_live(self.app.clone(), capture.listener(Vec::new()), mode.clone(), words, care, writer, streamed));
         let mut copies = Copies::new(super::history::writable_folder(&self.data_dir));
         copies.follow(&capture);
         copies.follow_system(system.as_ref());
@@ -836,7 +846,7 @@ impl Controller {
         let tell = { let app = self.app.clone(); move |live| { let _ = app.emit(live::CHANGED, live); } };
         let shown = Shown::new(mode.name.clone(), target.app_id.clone(), target.app_name.clone(), tell);
         self.dictation = Some(Running {
-            capture, is_built_in, next, warning: warning(is_built_in), earlier: Recorded::default(), system, copies,
+            stream, capture, is_built_in, next, warning: warning(is_built_in), earlier: Recorded::default(), system, copies,
             awake: Awake::new("Dictation", true), started, target, copied_text, read_copy, mode, reply_to, shots: Vec::new(), ahead,
             missing: None, download_mb: None, shown,
         });
@@ -930,11 +940,17 @@ impl Controller {
                 Default::default()
             }
         };
+        match (&running.stream, &whole) {
+            (Some(stream), Some(whole)) => stream.go_on(whole.clone(), running.capture.listener(Vec::new())),
+            _ => running.stream = None,
+        }
         let whole = whole.filter(|_| ahead::is_possible(&running.mode));
         let care = Care::of(&self.settings);
         let (writer, ahead) = whole.map(|whole| Writer::new(running.capture.listener(Vec::new()), whole, care)).unzip();
         running.ahead = ahead;
-        tauri::async_runtime::spawn(write_live(self.app.clone(), running.capture.listener(recent), running.mode.clone(), care, writer));
+        let words = words(&self.data_dir, running.reply_to.is_some());
+        let streamed = running.stream.as_ref().map(Stream::ended);
+        tauri::async_runtime::spawn(write_live(self.app.clone(), running.capture.listener(recent), running.mode.clone(), words, care, writer, streamed));
     }
 
     /// The one that the user wants now
@@ -963,7 +979,7 @@ impl Controller {
         let Some(running) = self.dictation.take() else { return };
         let (said, copy_age) = (running.seconds(), running.copy_age());
         let if_silent = why_silent(running.is_built_in && macos::is_lid_closed(), said, running.started.elapsed());
-        let Running { capture, next, earlier, system, copies, target, copied_text, mode, reply_to, mut shots, awake, ahead, shown, .. } = running;
+        let Running { stream, capture, next, earlier, system, copies, target, copied_text, mode, reply_to, mut shots, awake, ahead, shown, .. } = running;
         // A headset that is still starting would only spoil the sound of the music
         drop((awake, next));
         // What was copied while the user spoke
@@ -974,7 +990,8 @@ impl Controller {
             self.pictures.insert(number, sender);
         }
         // The pictures cut the text, and the sound of the Mac is not in the parts
-        let ahead = ahead.filter(|_| shots.is_empty() && system.is_none());
+        let is_whole = shots.is_empty() && system.is_none();
+        let (ahead, stream) = (ahead.filter(|_| is_whole), stream.filter(|_| is_whole));
         self.show(Some(Phase::Processing));
         self.listen_to_keys();
         let system = self.sound_the_end(&capture, system).await.filter(|_| mode.system_sound && reply_to.is_none());
@@ -987,7 +1004,7 @@ impl Controller {
                 PROCESSING.fetch_add(1, Ordering::Relaxed);
                 // Saved at once, also while an earlier dictation is still being written
                 let saved = tauri::async_runtime::spawn(process::keep(self.app.clone(), recorded, system, copies, mode.name.clone(), target.clone(), shown));
-                let _ = self.jobs.send(Job { saved, mode, target, copied_text, settings: self.settings.clone(), sends, reply_to, shots, ahead, if_silent });
+                let _ = self.jobs.send(Job { saved, mode, target, copied_text, settings: self.settings.clone(), sends, reply_to, shots, ahead, stream, if_silent });
             }
             Err(e) => {
                 log::error!("The sound of a dictation is lost: {}", e);

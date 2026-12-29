@@ -73,7 +73,7 @@ onMac('Alfred gets the dictations that were found, with their whole text', () =>
 test('without the command Alfred shows how to get it', () => {
   for (const script of readdirSync(join(folder, '../alfred'))) {
     const { stdout } = spawnSync(join(folder, '../alfred', script), ['x'], { env: { ...process.env, HOME: join(home, 'nobody') }, encoding: 'utf8' });
-    expect(JSON.parse(stdout).items[0]).toMatchObject({ valid: false, title: expect.stringContaining('Settings > General') });
+    expect(JSON.parse(stdout).items[0]).toMatchObject({ valid: false, title: expect.stringContaining('Settings > Other') });
   }
 });
 
@@ -86,6 +86,6 @@ test('every command has what Raycast needs, and says so if the command is not th
     }
     const { status, stdout } = run(script, ['x'], join(home, 'nobody'));
     expect(status).toBe(1);
-    expect(stdout).toContain('Settings > General');
+    expect(stdout).toContain('Settings > Other');
   }
 });

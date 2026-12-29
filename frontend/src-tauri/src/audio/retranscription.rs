@@ -12,6 +12,7 @@ use super::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse, cre
 use super::constants::AUDIO_EXTENSIONS;
 use super::tracks::{self, Tracks};
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
+use crate::cohere_engine::Transcript;
 use crate::parakeet_engine::ParakeetEngine;
 use crate::state::AppState;
 use crate::whisper_engine::WhisperEngine;
@@ -97,6 +98,21 @@ pub struct SpeakerRequest {
     pub is_user_alone: bool,
 }
 
+/// A company that gets the sound and writes the text
+#[derive(Debug, Clone, Copy)]
+pub struct ByCompany {
+    pub model: cloud::Model,
+    /// If it fails, the text stays as it is. Otherwise a model on this computer writes it anew.
+    pub or_nothing: bool,
+}
+
+impl ByCompany {
+    /// Why it has not written the text, as a note to the new one, if there is to be one
+    fn note_of(self, error: anyhow::Error, is_cancelled: bool) -> Result<String> {
+        if self.or_nothing || is_cancelled { Err(error) } else { Ok(error.to_string()) }
+    }
+}
+
 /// A stretch of speech, and who speaks when in the sound that it comes from
 #[derive(Clone)]
 struct Part {
@@ -142,7 +158,7 @@ pub fn cancel_retranscription() {
 }
 
 /// Start retranscription of a meeting's audio
-/// `company`: gets the sound of this meeting. If it fails, `provider` and `model` on this computer write the text.
+/// `company`: gets the sound of this meeting. If it fails, `provider` and `model` on this computer can write the text.
 pub async fn start_retranscription<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
@@ -150,7 +166,7 @@ pub async fn start_retranscription<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
-    company: Option<cloud::Model>,
+    company: Option<ByCompany>,
     speakers: Option<SpeakerRequest>,
 ) -> Result<RetranscriptionResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
@@ -236,11 +252,18 @@ async fn run_retranscription<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
-    company: Option<cloud::Model>,
+    company: Option<ByCompany>,
     speakers: Option<SpeakerRequest>,
 ) -> Result<RetranscriptionResult> {
     let folder_path = PathBuf::from(&meeting_folder_path);
     let audio_path = find_audio_file(&folder_path)?;
+    if let Some(ByCompany { model, or_nothing: true }) = company {
+        // Nobody has looked at the list of companies just before. Not after minutes of work for nothing
+        let state = app.try_state::<AppState>().ok_or_else(|| anyhow!("App state not available"))?;
+        if !cloud::has_key(state.db_manager.pool(), model).await {
+            return Err(anyhow!("There is no key for {}.", model.company));
+        }
+    }
 
     // Determine which provider to use (default to whisper)
     let batch_engine = BatchEngine::from_provider(provider.as_deref());
@@ -388,13 +411,13 @@ async fn run_retranscription<R: Runtime>(
 
     let mut note = None;
     let mut texts = Vec::new();
-    if let Some(model) = company {
-        match transcribe_by(&app, &meeting_id, model, language.as_deref(), parts.clone(), transcribing_from).await {
+    if let Some(company) = company {
+        match transcribe_by(&app, &meeting_id, company.model, language.as_deref(), parts.clone(), transcribing_from).await {
             Ok(written) => texts = written,
-            Err(e) if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) => return Err(e),
             Err(e) => {
-                warn!("{} A model on this computer transcribes the meeting instead", e);
-                note = Some(e.to_string());
+                let reason = company.note_of(e, RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst))?;
+                warn!("{} A model on this computer transcribes the meeting instead", reason);
+                note = Some(reason);
             }
         }
     }
@@ -457,6 +480,12 @@ async fn transcribe_here<R: Runtime>(
     } else {
         None
     };
+    let cohere_session = if batch_engine == BatchEngine::Cohere {
+        let session = crate::cohere_engine::commands::start_session(model.as_deref().unwrap_or_default(), language, Transcript::Verbatim).await;
+        Some(session.map_err(|e| anyhow!(e))?)
+    } else {
+        None
+    };
     drop(lifecycle);
 
     let processable_segments = without_long_parts(parts);
@@ -510,6 +539,12 @@ async fn transcribe_here<R: Runtime>(
                 continue;
             }
             (join_words(words.iter()), 0.9f32)
+        } else if let Some(session) = &cohere_session {
+            let text = session
+                .transcribe(segment.samples.clone(), language)
+                .await
+                .map_err(|e| anyhow!("Cohere transcription failed on segment {}: {}", i, e))?;
+            (text, 0.9f32)
         } else if let Some(engine) = &parakeet_engine {
             let text = engine
                 .transcribe_audio(segment.samples.clone())
@@ -1179,6 +1214,7 @@ pub async fn start_retranscription_command<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
     company_model: Option<String>,
+    company_or_nothing: Option<bool>,
     identify_speakers: Option<bool>,
     speaker_count: Option<usize>,
     is_user_alone: Option<bool>,
@@ -1190,6 +1226,7 @@ pub async fn start_retranscription_command<R: Runtime>(
 
     // Never another one than the user has agreed to
     let company = company_model.map(|id| cloud::Model::find(&id).ok_or_else(|| format!("There is no voice model {}.", id))).transpose()?;
+    let company = company.map(|model| ByCompany { model, or_nothing: company_or_nothing.unwrap_or(false) });
 
     // Check if retranscription is already in progress (guard will be acquired in start_retranscription)
     if RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst) {
@@ -1342,6 +1379,19 @@ mod tests {
 
         // Reset for other tests
         RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_company_that_fails_leaves_the_text_alone_if_nobody_else_is_to_write_it() {
+        let fail = |or_nothing, is_cancelled| {
+            let company = ByCompany { model: cloud::MODELS[0], or_nothing };
+            company.note_of(anyhow!("Deepgram was not reached."), is_cancelled).map_err(|e| e.to_string())
+        };
+        let reason = "Deepgram was not reached.".to_string();
+        assert_eq!(fail(false, false), Ok(reason.clone()));
+        for (or_nothing, is_cancelled) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(fail(or_nothing, is_cancelled), Err(reason.clone()));
+        }
     }
 
     #[test]

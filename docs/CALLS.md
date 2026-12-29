@@ -5,13 +5,13 @@ Meetily can stay in the background and offer to record when a call starts. It wo
 ## Use
 
 1. Open **Settings > Recording** and choose what happens **When a call starts**: nothing, an offer, or a recording. The first setup of Meetily proposes the offer, and its switch turns it off. Where Meetily was set up before it asked for this, nothing happens until you choose something.
-2. Turn on **Open Meetily at login** if Meetily should always be ready. It starts without a window, with an icon in the menu bar.
+2. Turn on **Settings > Application > Open Meetily at login** if Meetily should always be ready. It starts without a window, with an icon in the menu bar.
 
 With **Offer to record**, a card appears in the corner of the screen, also over a full-screen call:
 
 - **Record** starts recording with your usual devices and model. The main window does not open.
 - **Not Now** hides the card until the next call. Without an answer it disappears after a minute.
-- **Never for ...** stops offers for that app. Undo it in the same settings.
+- **Never for ...** stops offers for that app. Undo it in **Settings > Recording**, below **When a call starts**.
 
 With **Record**, every call is recorded at once, and a card says so. Calls in apps with **Never for ...** are left out. Tell the others that you record: in many countries that is required.
 
@@ -25,7 +25,7 @@ Closing the main window keeps Meetily running. Quit it from the menu bar icon.
 
 ## Calendar
 
-In the same settings, all off until you switch them on. macOS then asks once whether Meetily may see the calendars.
+In **Settings > Recording**, all off until you switch them on. macOS then asks once whether Meetily may see the calendars.
 
 - **Remind me of meetings**: a card a minute before a meeting begins. **Join and Record** opens the link of the call and starts recording. Without a link the button only records. There is no card while something is being recorded. After the call the recording stops with the countdown above, also if **When a call starts** is off: Meetily looks for the end of the call only during this recording. In an app with **Never for ...** it does not notice the end. Without a link it can be a meeting in a room, so it does not stop by itself.
 - **Next meeting in the menu bar**: its name stands next to the icon from 15 minutes before until it ends, and the menu joins it.

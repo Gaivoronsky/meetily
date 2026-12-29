@@ -7,12 +7,13 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { BuiltInAIAPI } from '@/lib/builtin-ai';
+import { CohereAPI, cohereModelName } from '@/lib/cohere';
 import { getDownloadTotalMb } from '@/lib/onboarding-summary-model';
 import { getModelDisplayName, ParakeetAPI, type ParakeetDownloadProgressEvent } from '@/lib/parakeet';
 import { languageNames, TinyAsrAPI } from '@/lib/tinyasr';
 import { WHISPER_MODEL_NAMES, WhisperAPI } from '@/lib/whisper';
 
-type Engine = 'parakeet' | 'whisper' | 'tinyasr' | 'builtin-ai' | 'ollama';
+type Engine = 'parakeet' | 'whisper' | 'tinyasr' | 'cohere' | 'builtin-ai' | 'ollama';
 
 interface Download {
   engine: Engine;
@@ -45,6 +46,7 @@ const ENGINES: Record<Engine, EngineInfo> = {
     nameOf: (model) => model.split('-').map((code) => languageNames.of(code) ?? code).join(', '),
     cancel: TinyAsrAPI.cancelDownload,
   },
+  cohere: { label: 'Cohere', nameOf: cohereModelName, cancel: CohereAPI.cancelDownload },
   'builtin-ai': { label: 'Summary', unit: 'MiB', cancel: BuiltInAIAPI.cancelDownload },
   ollama: { label: 'Ollama' },
 };
@@ -180,6 +182,7 @@ function useDownloads() {
       ...speechEngine('parakeet', 'parakeet-model-download'),
       ...speechEngine('whisper', 'model-download'),
       ...speechEngine('tinyasr', 'tinyasr-model-download'),
+      ...speechEngine('cohere', 'cohere-model-download'),
       listen<{
         model: string;
         progress: number;

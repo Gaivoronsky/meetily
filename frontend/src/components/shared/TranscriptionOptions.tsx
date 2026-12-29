@@ -30,7 +30,10 @@ export function LanguageRow({ model, value, onChange }: LanguageRowProps) {
     );
   }
   return (
-    <SettingsRow label="Language" description="Automatic detection is less accurate.">
+    <SettingsRow
+      label="Language"
+      description={model?.provider === 'cohere' ? 'This model knows only the languages of the list, not Russian.' : 'Automatic detection is less accurate.'}
+    >
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger className="w-80" aria-label="Language">
           <SelectValue placeholder="Select language" />

@@ -31,6 +31,9 @@ pub struct RecordingPreferences {
     /// The screen does not turn off or lock itself during a recording (macOS)
     #[serde(default)]
     pub keep_screen_on: bool,
+    /// The live transcript says "Speaker 1" and "Speaker 2" instead of "Others", see diarization/live.rs
+    #[serde(default)]
+    pub tell_others_apart: bool,
     #[cfg(target_os = "macos")]
     #[serde(default)]
     pub system_audio_backend: Option<String>,
@@ -56,6 +59,7 @@ impl Default for RecordingPreferences {
             preferred_mic_device: None,
             preferred_system_device: None,
             keep_screen_on: false,
+            tell_others_apart: false,
             #[cfg(target_os = "macos")]
             system_audio_backend: Some("coreaudio".to_string()),
         }
@@ -119,7 +123,7 @@ fn unresolved_start_device(index: usize, id: String, linux: bool) -> Result<Opti
     let role = if index == 0 { "microphone" } else { "system-audio" };
     if linux {
         return Err(format!(
-            "Your saved {} selection needs updating. Choose a device in Recording Settings.",
+            "Your saved {} selection needs updating. Choose a device in Settings > Sound.",
             role
         ));
     }
@@ -683,10 +687,13 @@ mod device_preference_tests {
     }
 
     #[test]
-    fn settings_of_an_older_version_let_the_screen_turn_off() {
+    fn settings_of_an_older_version_let_the_screen_turn_off_and_compare_no_voices() {
         let mut stored = serde_json::to_value(RecordingPreferences::default()).unwrap();
-        stored.as_object_mut().unwrap().remove("keep_screen_on");
-        assert!(!serde_json::from_value::<RecordingPreferences>(stored).unwrap().keep_screen_on);
+        for name in ["keep_screen_on", "tell_others_apart"] {
+            stored.as_object_mut().unwrap().remove(name).unwrap();
+        }
+        let read = serde_json::from_value::<RecordingPreferences>(stored).unwrap();
+        assert!(!read.keep_screen_on && !read.tell_others_apart);
     }
 
     #[test]

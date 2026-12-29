@@ -149,11 +149,11 @@ fn cut(samples: &[f32], parts: &[(f64, f64)]) -> Vec<SpeechSegment> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Silence with vowels in it that the VAD takes for a voice, in these seconds. Everybody has another `pitch`.
-    fn voice(length: usize, pitch: f32, loudness: f32, seconds: &[(f64, f64)]) -> Vec<f32> {
+    pub fn voice(length: usize, pitch: f32, loudness: f32, seconds: &[(f64, f64)]) -> Vec<f32> {
         let mut samples = vec![0.0; length * RATE];
         let mut phase = 0.0;
         for (start, end) in seconds {

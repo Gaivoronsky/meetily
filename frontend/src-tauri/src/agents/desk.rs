@@ -1,7 +1,7 @@
 //! The requests of agents that wait for the user, and the card that shows the first of them.
 
 use super::card::{self, CardEvent, View};
-use super::request::{lasting_rules, output, visible, visible_name, Decision, Matter, Request};
+use super::request::{about_lasting_rules, lasting_rules, output, visible, visible_name, Decision, Matter, Request};
 use super::silence;
 use crate::dictation::{self, Message};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -410,6 +410,7 @@ impl Desk {
                 view.text = details.clone();
                 view.grants = grants.clone();
                 view.rules = lasting_rules(waiting.request.agent, updates);
+                view.about_rules = about_lasting_rules(waiting.request.agent);
             }
             Matter::Questions { questions, .. } => {
                 let index = waiting.answers.len().min(questions.len().saturating_sub(1));
@@ -535,6 +536,20 @@ mod tests {
         assert!(desk.view().unwrap().rules.is_empty());
         desk.decide(2, Decision::AllowInProject);
         assert_eq!(read(&mut desk, hook), "");
+    }
+
+    #[test]
+    fn a_rule_of_opencode_says_where_it_is_kept() {
+        let save = json!({ "type": "save", "action": "shell", "resources": ["git push *"] });
+        let mut desk = Desk::new();
+        let hook = open(&mut desk, 1, Matter::Permission { tool: "shell".into(), details: "git push".into(), grants: Vec::new(), updates: vec![save] });
+        assert!(desk.view().unwrap().rules.is_empty(), "Claude Code has no such rule");
+        desk.waiting[0].request.agent = Agent::OpenCode;
+        let view = desk.view().unwrap();
+        assert_eq!(view.rules, ["shell: git push *"]);
+        assert!(view.about_rules.contains("saved by OpenCode") && !view.about_rules.contains(".claude"));
+        desk.decide(1, Decision::AllowInProject);
+        assert_eq!(read(&mut desk, hook), "{\"decision\":\"always\"}\n");
     }
 
     #[test]

@@ -1,27 +1,11 @@
-import React, { useCallback, useContext, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
-import { ShortcutRow } from '@/components/Settings/ShortcutRow';
 import { Button } from '@/components/ui/button';
 import { SettingsBlock, SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
-import { DictationContext } from '@/contexts/DictationContext';
-import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
-
-interface AgentStatus {
-  id: 'claude-code' | 'codex' | 'cursor' | 'grok' | 'opencode' | 'pi';
-  name: string;
-  /** It is on this computer */
-  found: boolean;
-  connected: boolean;
-  /** The hooks are from another version of Meetily, and something is missing */
-  outdated: boolean;
-  /** The settings that are changed */
-  file: string;
-  /** Why its settings cannot be used */
-  problem: string | null;
-}
+import { agentStatus, connectAgent, type AgentStatus } from '@/lib/agents';
 
 /** Its agents show no card */
 interface SilentProject { path: string; name: string }
@@ -40,6 +24,7 @@ const MISSING: Partial<Record<AgentStatus['id'], string>> = {
   'claude-code': 'Without them you are not told, for example, that it has stopped with an error. If this does not go away, update the agent first.',
   codex: 'Without them you cannot answer its questions here. Codex asks you to trust the new ones: /hooks.',
   cursor: 'Without them the card does not show its last message.',
+  opencode: 'Without them a permission can only be given once here. Start OpenCode again after that.',
 };
 
 /** Answers to coding agents by voice, see src-tauri/src/agents. */
@@ -47,12 +32,10 @@ export function AgentSettings() {
   const [agents, setAgents] = useState<AgentStatus[]>([]);
   const [silent, setSilent] = useState<SilentProject[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const dictation = useContext(DictationContext);
-  const answerOwner = useShortcutOwner('answer');
 
   const load = useCallback(async () => {
     try {
-      setAgents(await invoke<AgentStatus[]>('get_agent_status'));
+      setAgents(await agentStatus());
       setSilent(await invoke<SilentProject[]>('get_silent_projects'));
       setError(null);
     } catch (reason) {
@@ -69,7 +52,7 @@ export function AgentSettings() {
   const connect = async (agent: AgentStatus, connected: boolean) => {
     setAgents((shown) => shown.map((other) => (other.id === agent.id ? { ...other, connected } : other)));
     try {
-      await invoke('set_agent_connected', { agent: agent.id, connected });
+      await connectAgent(agent.id, connected);
     } catch (reason) {
       toast.error(`Could not change the settings of ${agent.name}`, { description: String(reason) });
     }
@@ -117,12 +100,6 @@ export function AgentSettings() {
             </Button>
           ))}
         </SettingsBlock>
-      )}
-      {isAnyConnected && dictation?.overview && (
-        <ShortcutRow
-          id="answer" label="Speak an answer" description="Only while the card is open. Tap to start and to stop, or hold. The dictation shortcut still writes into the program in front."
-          value={dictation.overview.settings.answer} defaultValue="alt+shift+Space" onChange={(answer) => dictation.changeSettings({ answer })} ownerOf={answerOwner} onListening={pauseAllShortcuts}
-        />
       )}
     </SettingsGroup>
   );

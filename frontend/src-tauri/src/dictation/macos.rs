@@ -17,6 +17,7 @@ extern "C" {
     fn dictation_raise_microphone(is_raised: bool);
     fn dictation_is_lid_closed() -> bool;
     fn dictation_user_name() -> *mut c_char;
+    fn dictation_computer_name() -> *mut c_char;
     fn dictation_copied_text(seconds: f64) -> *mut c_char;
     fn dictation_watch_copies(is_wanted: bool);
     fn dictation_copy_count() -> i32;
@@ -87,6 +88,13 @@ pub struct Target {
     pub is_terminal: bool,
     /// The program is for code or for commands, so it may have a terminal somewhere
     pub is_for_code: bool,
+    /// The program opens web pages
+    pub is_browser: bool,
+    /// The field is in a page with an address. Otherwise `url` is only what the window shows, such as the page behind a
+    /// panel of the browser.
+    pub is_in_page: bool,
+    /// Addresses of the pages inside of that page that hold the field, such as a chat from somewhere else or of an extension
+    pub frames: Vec<String>,
     /// What the program says about itself, such as "public.app-category.healthcare-fitness"
     pub category: Option<String>,
 }
@@ -147,7 +155,7 @@ pub fn copied_text(within: Duration) -> Option<String> {
     take(unsafe { dictation_copied_text(within.as_secs_f64()) })
 }
 
-/// macOS does not tell when something was copied, so Swift looks every two seconds, but only if a mode needs it.
+/// macOS does not tell when something was copied, so Swift looks every second, but only if a mode needs it.
 pub fn watch_copies(is_wanted: bool) {
     unsafe { dictation_watch_copies(is_wanted) }
 }
@@ -284,6 +292,10 @@ pub fn is_lid_closed() -> bool {
 
 pub fn user_name() -> Option<String> {
     take(unsafe { dictation_user_name() }).filter(|name| !name.trim().is_empty())
+}
+
+pub fn computer_name() -> Option<String> {
+    take(unsafe { dictation_computer_name() }).filter(|name| !name.trim().is_empty())
 }
 
 pub fn may_take_pictures(ask: bool) -> bool {

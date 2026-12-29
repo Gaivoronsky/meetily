@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { addEntries, dictationKeys, howToDictate, newMode, PRESETS, readVocabularyCsv, replaceEntry, replaceMode, segmentAt, siteHost, speakersIn, starredFirst, timeAgo, withPreset, localModel, localModelName, voiceCompany } from '../src/lib/dictation';
+import { addEntries, dictationKeys, howToDictate, newMode, PRESETS, readVocabulary, readVocabularyCsv, replaceEntry, replaceMode, segmentAt, siteHost, speakersIn, starredFirst, timeAgo, withPreset, localModel, localModelName, voiceCompany } from '../src/lib/dictation';
 import { LANGUAGES, withSpellings } from '../src/lib/languages';
 
 test('addresses become hosts', () => {
@@ -22,6 +22,7 @@ test('a model on this Mac is no company', () => {
   expect(of('deepgram/nova-3')).toEqual(['Deepgram', null]);
   expect(of('localWhisper/large-v3-q5_0')).toEqual([null, 'Whisper large-v3-q5_0']);
   expect(of('parakeet/parakeet-tdt-0.6b-v2-int8')).toEqual([null, 'Parakeet Compact']);
+  expect(of('cohere/transcribe-2-nano')).toEqual([null, 'Cohere Transcribe 2 Nano']);
   expect(localModel({ voice_model: 'tinyasr/en-ru-uk' })).toEqual({ provider: 'tinyasr', model: 'en-ru-uk' });
 });
 
@@ -96,6 +97,42 @@ test('the columns of a CSV file are found by their names', () => {
   expect(readVocabularyCsv('word,replacement,,\nmy address,Main Street 1, Berlin')).toEqual([{ word: 'my address', replacement: 'Main Street 1, Berlin' }]);
   // Without both names the first line is an entry
   expect(readVocabularyCsv('hello,word\na,b')).toHaveLength(2);
+});
+
+test('the vocabulary of other programs is understood', () => {
+  const plain = (...words: string[]) => words.map((word) => ({ word, replacement: null }));
+  const mail = { word: 'my mail', replacement: 'anna@example.com' };
+  // Wispr Flow: one column, or two. A name for them is left out, although it would import it.
+  expect(readVocabulary('Kubernetes\n"Smith, Anna"\n')).toEqual(plain('Kubernetes', 'Smith, Anna'));
+  expect(readVocabulary('misspelling,correction\nmy mail,anna@example.com')).toEqual([mail]);
+  expect(readVocabulary('phrase\nKubernetes')).toEqual(plain('Kubernetes'));
+  expect(readVocabulary('[{"name":"my mail","text":"anna@example.com"},{"name":5,"text":"x"},{"text":"x"}]')).toEqual([mail]);
+  // Aqua Voice: lists of words, and replacements with their names or with a tab between them
+  expect(readVocabulary('["Kubernetes", " Siobhan ", ""]')).toEqual(plain('Kubernetes', 'Siobhan'));
+  expect(readVocabulary('{"replacements":[{"from":"my mail","to":"anna@example.com"}],"count":1}')).toEqual([mail]);
+  expect(readVocabulary('from,to\nmy mail,anna@example.com')).toEqual([mail]);
+  expect(readVocabulary('my mail\tanna@example.com\nmy address\tMain Street 1, Berlin')).toEqual([mail, { word: 'my address', replacement: 'Main Street 1, Berlin' }]);
+  expect(readVocabulary('# Names\n#general\n#\nSiobhan')).toEqual(plain('#general', 'Siobhan'));
+  expect(readVocabulary('# Mine, all\nmy mail\tanna@example.com')).toEqual([mail]);
+  expect(readVocabulary('# Nothing yet')).toEqual([]);
+  // The own file, and a table that only begins like JSON
+  expect(readVocabulary(JSON.stringify([mail, ...plain('Meetily')]))).toEqual([mail, ...plain('Meetily')]);
+  expect(readVocabulary('[draft],DRAFT\nName')).toEqual([{ word: '[draft]', replacement: 'DRAFT' }, ...plain('Name')]);
+  expect(readVocabulary('Name\nText')).toEqual(plain('Name', 'Text'));
+  for (const nothing of ['', '{}', '[]', '[1, null, [2]]', '{"words":5}']) expect(readVocabulary(nothing)).toEqual([]);
+});
+
+test('nothing is hidden in a vocabulary from a file', () => {
+  const read = (word: string, replacement: string) => readVocabulary(JSON.stringify([{ word, replacement }]));
+  expect(read('sign\u200b', 'Best\u202e,\n\u001b[201~Anna\u{e0041}')).toEqual([{ word: 'sign', replacement: 'Best,\n[201~Anna' }]);
+  expect(read('a\u200d\ufe0fb', 'yes\ufe0f\u200d')).toEqual([{ word: 'ab', replacement: 'yes' }]);
+  expect(read('\u200b', 'x')).toEqual([]);
+  expect(read('word', '\u2800')).toEqual([{ word: 'word', replacement: null }]);
+  for (const seen of ['می‌خواهم', 'क्‍ष', '👩‍💻', '👩🏽‍🚀', '❤️‍🔥', '1️⃣ ✔︎', 'Zoë\tO’Neill']) expect(read('word', seen)).toEqual([{ word: 'word', replacement: seen }]);
+  // A whole text is no word
+  expect(read('a'.repeat(201), 'x')).toEqual([]);
+  expect(read('a'.repeat(200), 'x')).toHaveLength(1);
+  expect(read('a', 'x'.repeat(10_001))).toEqual([]);
 });
 
 test('words are added once and first', () => {

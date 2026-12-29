@@ -78,7 +78,7 @@ export function LinkQuestion() {
           </DialogDescription>
         </DialogHeader>
         <p className="text-sm text-ink-muted">
-          The answer counts for all links, and none asks again. You can change it in Settings &gt; Dictation.
+          The answer counts for all links, and none asks again. You can change it in Settings &gt; Other.
         </p>
         <DialogFooter>
           <Button variant="secondary" disabled={!canAnswer} onClick={() => answer(false)}>Don&apos;t allow</Button>

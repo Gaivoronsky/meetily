@@ -8,7 +8,7 @@
 
 meetily="$HOME/.local/bin/meetily"
 if [ ! -x "$meetily" ]; then
-  echo "Switch on the command “meetily” in Meetily: Settings > General"
+  echo "Switch on the command “meetily” in Meetily: Settings > Other"
   exit 1
 fi
 exec "$meetily" record

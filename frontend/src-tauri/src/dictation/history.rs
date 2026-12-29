@@ -4,6 +4,7 @@ use super::segments::{self, Segment};
 use crate::audio::recording_preferences::get_default_recordings_folder;
 use serde::Serialize;
 use sqlx::{SqliteExecutor, SqlitePool};
+use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -96,6 +97,9 @@ pub struct Dictation {
     /// The text of another program, without a sound. The command line can read a database from before this column.
     #[sqlx(default)]
     pub imported: bool,
+    /// Of Meetily, when it has written the text. Older dictations have none.
+    #[sqlx(default)]
+    pub app_version: Option<String>,
 }
 
 /// Shorter ones without a voice are not kept
@@ -151,8 +155,8 @@ pub async fn add(db: impl SqliteExecutor<'_>, dictation: &Dictation) -> sqlx::Re
 async fn insert(db: impl SqliteExecutor<'_>, or: &str, dictation: &Dictation) -> sqlx::Result<bool> {
     let query = format!(
         "INSERT OR {or} INTO dictations (id, created_at, raw_text, result, error, mode_name, app_id, app_name,
-         duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, segments, imported)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+         duration_ms, voice_ms, language_ms, words, voice_model, language_model, prompt, segments, imported, app_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
     let done = sqlx::query(&query)
     .bind(&dictation.id)
@@ -172,6 +176,7 @@ async fn insert(db: impl SqliteExecutor<'_>, or: &str, dictation: &Dictation) ->
     .bind(&dictation.prompt)
     .bind(&dictation.segments)
     .bind(dictation.imported)
+    .bind(&dictation.app_version)
     .execute(db)
     .await?;
     Ok(done.rows_affected() > 0)
@@ -202,6 +207,10 @@ pub async fn change_speakers(pool: &SqlitePool, id: &str, change: impl FnOnce(&m
 
 pub async fn get(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<Dictation>> {
     sqlx::query_as("SELECT * FROM dictations WHERE id = ?").bind(id).fetch_optional(pool).await
+}
+
+pub async fn ids(pool: &SqlitePool) -> sqlx::Result<HashSet<String>> {
+    Ok(sqlx::query_scalar::<_, String>("SELECT id FROM dictations").fetch_all(pool).await?.into_iter().collect())
 }
 
 /// Newest first. An empty query finds all.
@@ -306,7 +315,15 @@ mod tests {
         }
     }
 
+    const APP_VERSION: &str = include_str!("../../migrations/20270323000000_add_app_version_to_dictations.sql");
+
     async fn pool() -> SqlitePool {
+        let pool = older_pool().await;
+        sqlx::raw_sql(APP_VERSION).execute(&pool).await.unwrap();
+        pool
+    }
+
+    async fn older_pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         for migration in [
             include_str!("../../migrations/20261229000000_add_dictations.sql"),
@@ -316,6 +333,19 @@ mod tests {
             sqlx::raw_sql(migration).execute(&pool).await.unwrap();
         }
         pool
+    }
+
+    #[tokio::test]
+    async fn older_dictations_have_no_version() {
+        let pool = older_pool().await;
+        sqlx::raw_sql("INSERT INTO dictations (id, created_at, raw_text, mode_name, duration_ms, voice_ms, words) VALUES ('old', '2026-12-01T10:00:00+00:00', 'Yes', 'Note', 900, 90, 1)").execute(&pool).await.unwrap();
+        // The command line can come before the first start of the new app
+        assert_eq!(list(&pool, "", 1, 0).await.unwrap()[0].app_version, None);
+        sqlx::raw_sql(APP_VERSION).execute(&pool).await.unwrap();
+        let old = get(&pool, "old").await.unwrap().unwrap();
+        assert_eq!((old.raw_text.as_str(), old.app_version.as_ref()), ("Yes", None));
+        save(&pool, &Dictation { id: "new".into(), app_version: Some("0.5.0".into()), ..old }).await.unwrap();
+        assert_eq!(get(&pool, "new").await.unwrap().unwrap().app_version.as_deref(), Some("0.5.0"));
     }
 
     #[tokio::test]
@@ -398,6 +428,7 @@ mod tests {
             prompt: None,
             segments: None,
             imported: false,
+            app_version: Some("0.5.0".into()),
         };
         assert_eq!(stats(&pool).await.unwrap(), Stats { words: 0, duration_ms: 0 });
         save(&pool, &dictation("old", 1)).await.unwrap();

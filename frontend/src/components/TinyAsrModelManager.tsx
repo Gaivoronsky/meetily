@@ -17,7 +17,27 @@ import {
   supportsLanguage,
 } from '../lib/tinyasr';
 
-interface TinyAsrModelManagerProps {
+/** An engine whose models have their own languages, with the same commands and events for each */
+export interface ListedEngine {
+  /** Also the start of the names of its events */
+  provider: 'tinyasr' | 'cohere';
+  name: string;
+  title: string;
+  description: React.ReactNode;
+  /** What a model is good for */
+  about?: (modelName: string) => string;
+  api: typeof TinyAsrAPI;
+}
+
+const TINYASR: ListedEngine = {
+  provider: 'tinyasr',
+  name: 'TinyASR',
+  title: 'TinyASR models',
+  description: 'About 20 times smaller than Parakeet, but less accurate.',
+  api: TinyAsrAPI,
+};
+
+export interface TinyAsrModelManagerProps {
   selectedModel?: string;
   onModelSelect?: (modelName: string) => void;
   autoSave?: boolean;
@@ -25,6 +45,7 @@ interface TinyAsrModelManagerProps {
   query?: string;
   /** A finished download is also a choice, because only the models of this engine are shown */
   choosesDownloads?: boolean;
+  engine?: ListedEngine;
 }
 
 export function TinyAsrModelManager({
@@ -33,6 +54,7 @@ export function TinyAsrModelManager({
   autoSave = false,
   query: outerQuery,
   choosesDownloads = true,
+  engine = TINYASR,
 }: TinyAsrModelManagerProps) {
   const { selectedLanguage, setSelectedLanguage } = useConfig();
   const [models, setModels] = useState<TinyAsrModelInfo[]>([]);
@@ -51,7 +73,7 @@ export function TinyAsrModelManager({
     if (autoSave) {
       try {
         await invoke('api_save_transcript_config', {
-          provider: 'tinyasr',
+          provider: engine.provider,
           model: model.name,
           apiKey: null,
         });
@@ -65,7 +87,7 @@ export function TinyAsrModelManager({
     const languageSupported = supportsLanguage(model.languages, selectedLanguage);
     if (!languageSupported) setSelectedLanguage('auto');
     if (!languageSupported) {
-      toast.info('The language is now Auto-detect', { description: 'This model does not support the one you had chosen.' });
+      toast.info('The language is now Auto-detect', { description: `This model does not support the one you had chosen.${engine === TINYASR ? '' : ' Speech in it would be written down wrongly.'}` });
     }
     onModelSelect?.(model.name);
   };
@@ -86,7 +108,7 @@ export function TinyAsrModelManager({
     const setup = async () => {
       try {
         unlisteners.push(
-          await listen<TinyAsrDownloadProgressEvent>('tinyasr-model-download-progress', ({ payload }) => {
+          await listen<TinyAsrDownloadProgressEvent>(`${engine.provider}-model-download-progress`, ({ payload }) => {
             setStatus(
               payload.modelName,
               payload.status === 'cancelled'
@@ -94,20 +116,20 @@ export function TinyAsrModelManager({
                 : { Downloading: { progress: payload.progress } }
             );
           }),
-          await listen<{ modelName: string }>('tinyasr-model-download-complete', ({ payload }) => {
+          await listen<{ modelName: string }>(`${engine.provider}-model-download-complete`, ({ payload }) => {
             setStatus(payload.modelName, 'Available');
             const model = latest.current.models.find(({ name }) => name === payload.modelName);
             if (model && latest.current.choosesDownloads) void latest.current.selectModel(model);
           }),
-          await listen<{ modelName: string; error: string }>('tinyasr-model-download-error', ({ payload }) => {
+          await listen<{ modelName: string; error: string }>(`${engine.provider}-model-download-error`, ({ payload }) => {
             setStatus(payload.modelName, { Error: payload.error });
-            toast.error(`Failed to download TinyASR: ${titleOf(payload.modelName)}`, {
+            toast.error(`Failed to download ${engine.name}: ${titleOf(payload.modelName)}`, {
               description: payload.error,
               duration: 6000,
             });
           })
         );
-        const available = await TinyAsrAPI.getAvailableModels();
+        const available = await engine.api.getAvailableModels();
         if (!disposed) setModels(available);
       } catch (err) {
         if (!disposed) setError(errorText(err));
@@ -122,7 +144,7 @@ export function TinyAsrModelManager({
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [setStatus, attempt]);
+  }, [setStatus, attempt, engine]);
 
   const retryLoading = () => {
     setError(null);
@@ -133,32 +155,32 @@ export function TinyAsrModelManager({
   const downloadModel = async (model: TinyAsrModelInfo) => {
     setStatus(model.name, { Downloading: { progress: 0 } });
     try {
-      await TinyAsrAPI.downloadModel(model.name);
+      await engine.api.downloadModel(model.name);
     } catch (err) {
       // The error event has already told the user what went wrong.
-      console.error('TinyASR download failed:', err);
+      console.error(`${engine.name} download failed:`, err);
       setStatus(model.name, { Error: errorText(err) });
     }
   };
 
   const deleteModel = async (model: TinyAsrModelInfo) => {
     try {
-      await TinyAsrAPI.deleteModel(model.name);
+      await engine.api.deleteModel(model.name);
       setStatus(model.name, 'Missing');
     } catch (err) {
       toast.error('Failed to delete the model', { description: errorText(err) });
     }
   };
 
-  // "tinyasr" finds all of them
-  const query = outerQuery === undefined ? ownQuery : matchOption('TinyASR', outerQuery) > 0 ? '' : outerQuery;
+  // The name of the engine finds all of them
+  const query = outerQuery === undefined ? ownQuery : matchOption(engine.name, outerQuery) > 0 ? '' : outerQuery;
   const visibleModels = useMemo(() => filterModels(models, query), [models, query]);
 
   return (
     <ModelList
-      title="TinyASR models"
-      description="About 20 times smaller than Parakeet, but less accurate."
-      action={outerQuery === undefined && models.length > 0 && (
+      title={engine.title}
+      description={engine.description}
+      action={engine === TINYASR && outerQuery === undefined && models.length > 0 && (
         <div className="relative w-44 shrink-0">
           <Search aria-hidden="true" className="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-ink-muted" />
           <Input
@@ -174,20 +196,21 @@ export function TinyAsrModelManager({
       isLoading={loading}
       error={error}
       onRetry={retryLoading}
-      empty={query ? 'No TinyASR model for this language' : 'No models found'}
+      empty={query ? `No ${engine.name} model for this language` : 'No models found'}
       query={outerQuery}
     >
       {visibleModels.map((model) => (
         <ModelRow
           key={model.name}
-          id={`tinyasr/${model.name}`}
+          id={`${engine.provider}/${model.name}`}
           name={model.title}
+          about={engine.about?.(model.name)}
           size={model.size_mb}
           status={model.status}
           isSelected={model.name === selectedModel}
           onSelect={() => selectModel(model)}
           onDownload={() => downloadModel(model)}
-          onCancel={() => TinyAsrAPI.cancelDownload(model.name)}
+          onCancel={() => engine.api.cancelDownload(model.name)}
           onDelete={model.name === selectedModel ? undefined : () => deleteModel(model)}
         />
       ))}

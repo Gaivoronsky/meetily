@@ -7,6 +7,7 @@ import { isEnglishOnly } from '@/lib/parakeet';
 import {
   TinyAsrAPI,
   languageForModel,
+  languageOptionsForModel,
   languagePreferenceName,
   selectedLanguages,
   tinyAsrLanguageOptions,
@@ -19,7 +20,7 @@ interface LanguageSelectionProps {
   selectedLanguage: string;
   onLanguageChange?: (language: string) => void;
   disabled?: boolean;
-  provider?: 'localWhisper' | 'parakeet' | 'tinyasr' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
+  provider?: 'localWhisper' | 'parakeet' | 'tinyasr' | 'cohere' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
   model?: string;
 }
 
@@ -50,7 +51,7 @@ export function LanguageSelection({
 
   // Parakeet only supports auto-detection (doesn't support manual language selection)
   const isParakeet = provider === 'parakeet';
-  const availableLanguages = isTinyAsr ? tinyAsrLanguageOptions(tinyAsrLanguages) : LANGUAGES;
+  const availableLanguages = isTinyAsr ? tinyAsrLanguageOptions(tinyAsrLanguages) : languageOptionsForModel({ provider }, LANGUAGES);
   // TinyASR cannot translate, and other engines cannot take several languages: both detect instead
   const shownLanguage = isTinyAsr
     ? (selectedLanguages(selectedLanguage).filter((code) => tinyAsrLanguages.includes(code)).join(',') || 'auto')
@@ -115,7 +116,8 @@ export function LanguageSelection({
     <SettingsRow
       label="Language"
       description={
-        shownLanguage === 'auto' ? 'Detection can be wrong: choosing a language is safer.'
+        provider === 'cohere' ? `This model knows only the 14 languages of the list, not Russian.${shownLanguage === 'auto' ? ' With a chosen language it understands short remarks better.' : ''}`
+          : shownLanguage === 'auto' ? 'Detection can be wrong: choosing a language is safer.'
           : shownLanguage === 'auto-translate' ? 'Everything is translated to English.'
             : 'Transcription is optimized for this language.'
       }

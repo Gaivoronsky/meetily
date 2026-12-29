@@ -957,8 +957,9 @@ pub(super) mod tests {
         let client = Client::new();
         let cancellation_token = CancellationToken::new();
         let endpoint = format!("http://{address}");
+        // On a busy computer a second is not enough, and the server would then wait for the second request for ever
         let completion = timeout(
-            Duration::from_secs(1),
+            Duration::from_secs(30),
             generate_summary(
                 &client,
                 &LLMProvider::Ollama,

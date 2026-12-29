@@ -4,15 +4,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { SettingsError, SettingsGroup, SettingsRow } from './ui/settings-group';
 import { useConfig } from '@/contexts/ConfigContext';
 import { keysPlace } from '@/lib/apiKeys';
+import { COHERE_LANGUAGES_NOTE } from '@/lib/cohere';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { ApiKeyInput } from './ApiKeyInput';
 import { LanguageSelection } from './LanguageSelection';
 import { ModelManager } from './WhisperModelManager';
 import { ParakeetModelManager } from './ParakeetModelManager';
 import { TinyAsrModelManager } from './TinyAsrModelManager';
+import { CohereModelManager } from './CohereModelManager';
 
 export interface TranscriptModelProps {
-    provider: 'localWhisper' | 'parakeet' | 'tinyasr' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
+    provider: 'localWhisper' | 'parakeet' | 'tinyasr' | 'cohere' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
     model: string;
     apiKey?: string | null;
 }
@@ -22,6 +24,7 @@ const LOCAL_ENGINES: Array<{ provider: TranscriptModelProps['provider']; name: s
     { provider: 'parakeet', name: 'Parakeet', about: 'Recommended. Real time and accurate.' },
     { provider: 'localWhisper', name: 'Whisper', about: 'High accuracy. You can set the language.' },
     { provider: 'tinyasr', name: 'TinyASR', about: 'The smallest models, 75 languages.' },
+    { provider: 'cohere', name: 'Cohere', about: `${COHERE_LANGUAGES_NOTE}. You can set the language.` },
 ];
 const isLocal = (provider: TranscriptModelProps['provider']) => LOCAL_ENGINES.some((engine) => engine.provider === provider);
 
@@ -67,6 +70,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
         localWhisper: [], // Model selection handled by ModelManager component
         parakeet: [], // Model selection handled by ParakeetModelManager component
         tinyasr: [], // Model selection handled by TinyAsrModelManager component
+        cohere: [], // Model selection handled by CohereModelManager component
         deepgram: ['nova-2-phonecall'],
         elevenLabs: ['eleven_multilingual_v2'],
         groq: ['llama-3.3-70b-versatile'],
@@ -111,6 +115,11 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
         if (onModelSelect) {
             onModelSelect();
         }
+    };
+
+    const handleCohereModelSelect = (modelName: string) => {
+        setTranscriptModelConfig({ ...transcriptModelConfig, provider: 'cohere', model: modelName });
+        onModelSelect?.();
     };
 
     const engineName = (provider: TranscriptModelProps['provider']) =>
@@ -218,6 +227,14 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                 <TinyAsrModelManager
                     selectedModel={transcriptModelConfig.provider === 'tinyasr' ? transcriptModelConfig.model : undefined}
                     onModelSelect={handleTinyAsrModelSelect}
+                    autoSave={true}
+                />
+            )}
+
+            {uiProvider === 'cohere' && (
+                <CohereModelManager
+                    selectedModel={transcriptModelConfig.provider === 'cohere' ? transcriptModelConfig.model : undefined}
+                    onModelSelect={handleCohereModelSelect}
                     autoSave={true}
                 />
             )}

@@ -1,11 +1,10 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { EyeOff } from 'lucide-react';
-import { ShortcutRow } from '@/components/Settings/ShortcutRow';
 import { SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
+import { DictationContext } from '@/contexts/DictationContext';
 import { useRecordingWindow, type RecordingWindowSettings as Settings } from '@/contexts/RecordingWindowContext';
-import { DEFAULT_SHORTCUT } from '@/lib/shortcut';
-import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
+import { liveCompany } from '@/lib/dictation';
 import { cn } from '@/lib/utils';
 
 function Wave({ heights }: { heights: number[] }) {
@@ -68,8 +67,8 @@ function StylePicker({ value, onChange }: { value: Settings['style']; onChange: 
 
 /** The window over all programs that shows and controls a recording. */
 export function RecordingWindowSettings() {
-  const ownerOf = useShortcutOwner('recording');
   const { settings, error, reload, change } = useRecordingWindow();
+  const modes = useContext(DictationContext)?.overview?.modes.modes ?? [];
 
   if (!settings) {
     return error && (
@@ -81,6 +80,8 @@ export function RecordingWindowSettings() {
   if (!settings.supported) return null;
 
   const isShown = settings.style !== 'none';
+  /** They get the sound while the user speaks, if this decides it */
+  const companies = [...new Set(modes.flatMap((mode) => (typeof mode.live_text === 'boolean' ? [] : liveCompany(mode) ?? [])))];
   return (
     <SettingsGroup
       title="Recording window"
@@ -112,21 +113,11 @@ export function RecordingWindowSettings() {
       <SettingsRow
         htmlFor="live-text"
         label="Live text"
-        description="Shows the last phrases instead of the wave, and after a dictation what Claude writes. A click on the words or the wave switches."
+        description={`Shows the last phrases instead of the wave, and after a dictation what Claude writes. A click on the words or the wave switches.${
+          companies.length ? ` Modes with a voice model of ${companies.join(' or ')} then send the sound while you speak, if they have no choice of their own.` : ''}`}
       >
         <Switch id="live-text" checked={settings.live_text} onCheckedChange={(live_text) => change({ live_text })} />
       </SettingsRow>
-      <ShortcutRow
-        id="recording-shortcut"
-        label="Start and stop from any app"
-        description={ownerOf(settings.shortcut ?? '')
-          ? <span className="text-warn-ink">{`Already used by ${ownerOf(settings.shortcut ?? '')}. Choose other keys.`}</span>
-          : 'Also works while Meetily is hidden.'}
-        value={settings.shortcut}
-        defaultValue={DEFAULT_SHORTCUT}
-        onChange={(shortcut) => change({ shortcut })}
-        ownerOf={ownerOf} onListening={pauseAllShortcuts}
-      />
     </SettingsGroup>
   );
 }

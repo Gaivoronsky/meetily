@@ -84,7 +84,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const preferredMicrophone = usePreferredMicrophone();
-  // Crossed out in the settings of dictation
+  // Crossed out in the list below
   const hidden = useContext(DictationContext)?.overview?.settings.hidden_microphones ?? [];
 
   // Fetch available audio devices
@@ -209,7 +209,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
         id="mic-selection"
         label="Microphone"
         description={selectedDevices.micDevice === null && preferredMicrophone
-          ? `Now ${preferredMicrophone}, as chosen in Settings > Dictation`
+          ? `Now ${preferredMicrophone}, as chosen below`
           : 'Your voice and the room'}
         noneFound="No microphone found. Connect one, or allow Meetily to use it in the privacy settings of the system."
         type="Input"

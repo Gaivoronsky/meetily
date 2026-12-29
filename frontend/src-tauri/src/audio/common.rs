@@ -21,16 +21,18 @@ pub(crate) enum BatchEngine {
     Whisper,
     Parakeet,
     TinyAsr,
+    Cohere,
 }
 
 impl BatchEngine {
-    pub(crate) const ALL: [Self; 3] = [Self::Whisper, Self::Parakeet, Self::TinyAsr];
+    pub(crate) const ALL: [Self; 4] = [Self::Whisper, Self::Parakeet, Self::TinyAsr, Self::Cohere];
 
     /// Whisper is the default, as it is when no provider is given.
     pub(crate) fn from_provider(provider: Option<&str>) -> Self {
         match provider {
             Some("parakeet") => Self::Parakeet,
             Some("tinyasr") => Self::TinyAsr,
+            Some("cohere") => Self::Cohere,
             _ => Self::Whisper,
         }
     }
@@ -99,6 +101,11 @@ pub(crate) async fn unload_engine(engine: BatchEngine) {
         }
         BatchEngine::TinyAsr => {
             if let Ok(e) = crate::tinyasr_engine::commands::engine() {
+                e.unload_model().await;
+            }
+        }
+        BatchEngine::Cohere => {
+            if let Ok(e) = crate::cohere_engine::commands::engine() {
                 e.unload_model().await;
             }
         }
@@ -298,6 +305,7 @@ mod tests {
     fn batch_engine_follows_the_provider_and_defaults_to_whisper() {
         assert_eq!(BatchEngine::from_provider(Some("parakeet")), BatchEngine::Parakeet);
         assert_eq!(BatchEngine::from_provider(Some("tinyasr")), BatchEngine::TinyAsr);
+        assert_eq!(BatchEngine::from_provider(Some("cohere")), BatchEngine::Cohere);
         assert_eq!(BatchEngine::from_provider(Some("whisper")), BatchEngine::Whisper);
         assert_eq!(BatchEngine::from_provider(None), BatchEngine::Whisper);
     }

@@ -24,6 +24,7 @@ import { RecordingAnnouncer } from '@/components/RecordingAnnouncer'
 import { RecordingPhaseReporter } from '@/components/RecordingPhaseReporter'
 import { RecordingRequestListener } from '@/components/RecordingRequestListener'
 import { DamagedSettings } from '@/components/DamagedSettings'
+import { ClaudeChangesNotice } from '@/components/Dictation/ClaudeChanges'
 import { LinkQuestion } from '@/components/LinkQuestion'
 import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
@@ -31,6 +32,7 @@ import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
 import { SettingsProvider } from '@/contexts/SettingsContext'
 import { DictationProvider } from '@/contexts/DictationContext'
 import { RecordingWindowProvider } from '@/contexts/RecordingWindowContext'
+import { isDraggedOut } from '@/lib/dragOut'
 import { followTheme, SET_THEME, useTheme } from '@/lib/theme'
 import { SettingsDialog } from '@/components/Settings/SettingsDialog'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
@@ -146,7 +148,7 @@ export default function RootLayout({
 
     if (!betaFeatures.importAndRetranscribe) {
       toast.error('Beta feature disabled', {
-        description: 'Enable "Import Audio & Retranscribe" in Settings > Beta to use this feature.'
+        description: 'Enable "Import Audio & Retranscribe" in Settings > Other to use this feature.'
       });
       return;
     }
@@ -177,8 +179,8 @@ export default function RootLayout({
 
     const setupListeners = async () => {
       // Drag enter/over - show overlay only if beta feature is enabled
-      const unlistenDragEnter = await listen('tauri://drag-enter', () => {
-        if (loadBetaFeatures().importAndRetranscribe) {
+      const unlistenDragEnter = await listen<{ paths?: string[] }>('tauri://drag-enter', ({ payload }) => {
+        if (loadBetaFeatures().importAndRetranscribe && !isDraggedOut(payload.paths)) {
           setShowDropOverlay(true);
         }
       });
@@ -202,7 +204,7 @@ export default function RootLayout({
       // Drop - process files
       const unlistenDrop = await listen<{ paths: string[] }>('tauri://drag-drop', (event) => {
         setShowDropOverlay(false);
-        handleFileDrop(event.payload.paths);
+        if (!isDraggedOut(event.payload.paths)) handleFileDrop(event.payload.paths);
       });
       if (cleanedUpRef.current) {
         unlistenDrop();
@@ -286,6 +288,7 @@ export default function RootLayout({
                                 handleImportDialogClose={handleImportDialogClose}
                                 importFile={importFile}
                               />
+                              <ClaudeChangesNotice />
                             </DictationProvider>
                             </RecordingWindowProvider>
                             </SettingsProvider>

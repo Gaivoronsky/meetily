@@ -1,5 +1,6 @@
 //! What the command line and Claude read and change. See src/cli.rs and src/claude/server.rs
 
+use super::by_claude;
 use super::history::{self, Dictation, PENDING};
 use super::modes::Modes;
 use super::settings::{Links, Settings};
@@ -10,14 +11,18 @@ use chrono::{DateTime, Local};
 use serde::Serialize;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
+use std::fs::File;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 /// Claude can add several words at once, and each change reads and writes the whole vocabulary.
 static CHANGING: Mutex<()> = Mutex::new(());
 
-fn one_change() -> MutexGuard<'static, ()> {
-    CHANGING.lock().unwrap_or_else(|e| e.into_inner())
+/// Holds the others off until it is dropped. The server for Claude is another process than the app, so the folder is locked
+/// too: <https://doc.rust-lang.org/std/fs/struct.File.html#method.lock>.
+pub(super) fn one_change(data_dir: &Path) -> (MutexGuard<'static, ()>, Option<File>) {
+    let alone = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    (alone, File::open(data_dir).ok().filter(|folder| folder.lock().is_ok()))
 }
 
 #[derive(Serialize)]
@@ -145,7 +150,7 @@ pub fn words(data_dir: &Path) -> Result<Vec<String>> {
 
 /// Returns whether the word was there before, and is now another one.
 pub fn add_word(data_dir: &Path, word: &str, replacement: Option<String>) -> Result<bool> {
-    change_word(data_dir, word, Some(Entry { word: word.trim().to_string(), replacement }), false)
+    change_word(data_dir, word, Some(Entry { word: word.trim().to_string(), replacement, by_claude: false }), false)
 }
 
 pub fn remove_word(data_dir: &Path, word: &str) -> Result<()> {
@@ -153,9 +158,9 @@ pub fn remove_word(data_dir: &Path, word: &str) -> Result<()> {
 }
 
 /// For a language model: only how a word is spelled. A replacement is written into any program later, also into a
-/// terminal, so only the user makes, changes or removes one.
+/// terminal, so it needs another permission, see by_claude.rs.
 pub fn add_spelling(data_dir: &Path, word: &str) -> Result<bool> {
-    change_word(data_dir, word, Some(Entry { word: word.trim().to_string(), replacement: None }), true)
+    change_word(data_dir, word, Some(Entry { word: word.trim().to_string(), ..Default::default() }), true)
 }
 
 pub fn remove_spelling(data_dir: &Path, word: &str) -> Result<()> {
@@ -163,7 +168,7 @@ pub fn remove_spelling(data_dir: &Path, word: &str) -> Result<()> {
 }
 
 fn change_word(data_dir: &Path, word: &str, new: Option<Entry>, only_spellings: bool) -> Result<bool> {
-    let _one = one_change();
+    let _one = one_change(data_dir);
     let mut vocabulary = Vocabulary::load(data_dir)?;
     let word = word.trim();
     if word.is_empty() {
@@ -171,7 +176,10 @@ fn change_word(data_dir: &Path, word: &str, new: Option<Entry>, only_spellings: 
     }
     let is_same = |entry: &Entry| entry.word.to_lowercase() == word.to_lowercase();
     if only_spellings && vocabulary.0.iter().any(|entry| is_same(entry) && entry.replacement.is_some()) {
-        bail!("This word has a replacement. Only the user can change it, on the page Vocabulary in Meetily.");
+        bail!("This word has a replacement, which stays as it is. The user can change it on the page Vocabulary in Meetily.");
+    }
+    if only_spellings {
+        by_claude::follow(data_dir, word, vocabulary.0.iter().find(|entry| is_same(entry)), new.as_ref())?;
     }
     let count = vocabulary.0.len();
     vocabulary.0.retain(|entry| !is_same(entry));
@@ -190,6 +198,17 @@ pub mod tests {
     use super::*;
 
     pub const SECRET: &str = "a copied password";
+
+    #[test]
+    fn the_app_and_the_server_change_the_vocabulary_one_after_another() {
+        let dir = tempfile::tempdir().unwrap();
+        // As the other process has it
+        let other = File::open(dir.path()).unwrap();
+        let one = one_change(dir.path());
+        assert!(other.try_lock().is_err());
+        drop(one);
+        other.lock().unwrap();
+    }
 
     /// Three dictations in the database of `claude::meetings::tests::sample`
     pub async fn add_samples(data_dir: &Path) {
@@ -212,8 +231,10 @@ pub mod tests {
             prompt: None,
             segments: None,
             imported: false,
+            app_version: None,
         };
         let changed = Dictation {
+            app_version: Some("0.5.0".into()),
             result: Some("Can we move the meeting to Monday?".into()),
             prompt: Some(format!("Rewrite this. Copied text: {SECRET}")),
             ..dictation("changed", 20, "uh can we move the meeting to Friday no Monday", "Mail")
@@ -262,7 +283,9 @@ pub mod tests {
         add_samples(dir.path()).await;
         let json = serde_json::to_string(&all(dir.path()).await.unwrap()).unwrap();
         assert!(json.contains("Monday") && !json.contains(SECRET), "{json}");
-        assert!(!serde_json::to_string(&get(dir.path(), "changed").await.unwrap()).unwrap().contains(SECRET));
+        let changed = serde_json::to_value(get(dir.path(), "changed").await.unwrap()).unwrap();
+        assert!(!changed.to_string().contains(SECRET));
+        assert_eq!(changed["app_version"], "0.5.0");
     }
 
     #[test]

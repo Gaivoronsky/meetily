@@ -43,13 +43,13 @@ const asked = async () => {
 const answer = (value: unknown) => writeFileSync(join(folder, 'answer'), value === null ? '' : JSON.stringify(value));
 const calls = () => existsSync(join(folder, 'calls')) ? readFileSync(join(folder, 'calls'), 'utf8').split('\n').length - 1 : 0;
 
-type Session = { id: string; parentID?: string; location: { directory: string }; status: string };
+type Session = { id: string; parentID?: string; projectID?: string; location: { directory: string }; status: string };
 
 /** As much of a terminal of OpenCode as the plugin uses: https://opencode.ai/docs/build/plugins/cli/ */
 const openCode = async () => {
   const listeners = new Map<string, (event: any) => void>();
   const sent: unknown[][] = [];
-  const session = (id: string, parentID?: string): Session => ({ id, parentID, location: { directory: `/work/${id}` }, status: 'idle' });
+  const session = (id: string, parentID?: string): Session => ({ id, parentID, projectID: 'prj_1', location: { directory: `/work/${id}` }, status: 'idle' });
   const sessions = [session('main'), session('helper', 'main'), session('grandchild', 'helper'), session('elsewhere')];
   const messages: any[] = [
     { type: 'assistant', id: 'm1', content: [{ type: 'text', text: 'Before' }] },
@@ -116,6 +116,29 @@ test('a permission of OpenCode shows all of the tool, also of a helper, and is a
   tell('permission.asked', { ...request, id: 'per_3', source: { type: 'tool', messageID: 'm2', id: 't2' } });
   await Bun.sleep(150);
   expect(calls()).toBe(1);
+  stop();
+});
+
+test('what OpenCode would save for good reaches the card as it is, and "always" is its own word', async () => {
+  const { tell, sent, sessions, stop } = await openCode();
+  const request = { id: 'per_1', sessionID: 'main', action: 'shell', resources: ['git push'], save: ['git push *'], source: { type: 'tool', messageID: 'm2', id: 't1' } };
+  tell('permission.asked', request);
+  const input = await asked();
+  expect(input.permission_suggestions).toEqual([{ type: 'save', action: 'shell', resources: ['git push *'] }]);
+  expect(input.tool_input).toEqual({ command: 'git push', 'asks for': ['git push'] });
+  answer({ decision: 'always' });
+  await until(() => sent.length > 0);
+  expect(sent).toEqual([['permission', { sessionID: 'main', requestID: 'per_1', decision: 'always' }]]);
+  // Some it never saves, such as a command that it cannot read
+  rmSync(join(folder, 'answer'));
+  tell('permission.asked', { ...request, id: 'per_2', save: [] });
+  expect((await asked()).permission_suggestions).toBeUndefined();
+  // Older versions have one project for all folders without a repository, and the card could not say how far that goes
+  for (const projectID of ['global', undefined]) {
+    sessions[0].projectID = projectID;
+    tell('permission.asked', { ...request, id: `per_${projectID}` });
+    expect((await asked()).permission_suggestions).toBeUndefined();
+  }
   stop();
 });
 

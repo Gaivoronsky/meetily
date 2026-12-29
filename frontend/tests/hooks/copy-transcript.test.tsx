@@ -18,7 +18,7 @@ let transcripts: Array<Record<string, unknown>>;
 const invoke = mock(async (command: string, _args?: Record<string, string>): Promise<unknown> => {
   if (command === 'api_get_meeting_transcripts') return { transcripts, total_count: transcripts.length };
   if (command === 'get_meeting_speakers') return [{ key: 'spk_0', name: 'Anna', seconds: 5 }];
-  if (command === 'open_meeting_in' || command === 'share_meeting') return null;
+  if (['open_meeting_in', 'share_meeting', 'drag_meeting'].includes(command)) return null;
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
@@ -60,14 +60,16 @@ test('copied text says who is speaking', async () => {
   expect(await copiedLines()).toEqual(['[00:01] Anna: Shall we begin?', '[01:02] Speaker 2: Yes.']);
 });
 
-test('a program gets the same file as the sharing menu', async () => {
+test('a program and the mouse get the same file as the sharing menu', async () => {
   transcripts = [{ text: 'Shall we begin?', timestamp: '', audio_start_time: 1, speaker: 'spk_0' }];
   const { handleExport } = await open();
   await act(async () => { await handleExport('share_meeting'); });
   await act(async () => { await handleExport('open_meeting_in', 'com.example.editor'); });
-  const [shared, opened] = ['share_meeting', 'open_meeting_in'].map((wanted) => invoke.mock.calls.find(([command]) => command === wanted)![1]);
+  await act(async () => { await handleExport('drag_meeting'); });
+  const [shared, opened, dragged] = ['share_meeting', 'open_meeting_in', 'drag_meeting'].map((wanted) => invoke.mock.calls.find(([command]) => command === wanted)![1]);
   expect(shared!.text).toContain('Anna: Shall we begin?');
   expect(opened).toEqual({ ...shared, program: 'com.example.editor' });
+  expect(dragged).toEqual(shared);
 });
 
 test('text without speakers is copied as before', async () => {

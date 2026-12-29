@@ -4,16 +4,19 @@ import { useContext, useEffect, useState, useRef } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { toast } from "sonner"
 import { changeRecordingsFolder, FolderRow } from "@/components/Settings/FolderRow"
-import { CommandLineTool } from "@/components/Settings/CommandLineTool"
-import { ThemePicker } from "@/components/Settings/ThemePicker"
-import { SettingsGroup, SettingsLoading, SettingsRow } from "@/components/ui/settings-group"
+import { KeepDictationsRow } from "@/components/Settings/KeepDictationsRow"
+import { SettingsError, SettingsGroup, SettingsLoading, SettingsRow } from "@/components/ui/settings-group"
 import { Switch } from "@/components/ui/switch"
 import Analytics from "@/lib/analytics"
-import AnalyticsConsentSwitch from "./AnalyticsConsentSwitch"
+import AnalyticsConsentSwitch from "@/components/AnalyticsConsentSwitch"
 import { useConfig } from "@/contexts/ConfigContext"
 import { DictationContext } from "@/contexts/DictationContext"
+import { useCallSettings } from "@/hooks/useCallSettings"
+import { usePlatform } from "@/hooks/usePlatform"
+import { useRecordingPreferences } from "@/hooks/useRecordingPreferences"
 
-export function PreferenceSettings() {
+/** How the app itself behaves, and where its files are */
+export function ApplicationSettings() {
   const {
     notificationSettings,
     storageLocations,
@@ -24,8 +27,12 @@ export function PreferenceSettings() {
 
   // Its settings also say how the app shows itself on macOS
   const dictation = useContext(DictationContext);
+  const calls = useCallSettings();
+  const recording = useRecordingPreferences();
+  const isMac = usePlatform() === 'macos';
   const [isLoadRequested, setIsLoadRequested] = useState(false);
-  const isLoading = !isLoadRequested || isLoadingPreferences;
+  // All at once, so that no row moves another one away
+  const isLoading = !isLoadRequested || isLoadingPreferences || !(calls.settings || calls.error) || !(recording.preferences || recording.error);
   const hasTrackedViewRef = useRef(false);
   const notifications = notificationSettings?.notification_preferences;
 
@@ -94,7 +101,29 @@ export function PreferenceSettings() {
   return (
     <div className="space-y-5">
       <SettingsGroup>
-        <SettingsRow label="Theme" description="Auto follows the system"><ThemePicker /></SettingsRow>
+        {calls.settings ? (
+          <SettingsRow
+            htmlFor="open-at-login"
+            label="Open Meetily at login"
+            description="Starts in the background, with an icon in the menu bar."
+          >
+            <Switch
+              id="open-at-login"
+              checked={calls.settings.open_at_login}
+              onCheckedChange={(enabled) => calls.change('set_open_at_login', { enabled })}
+            />
+          </SettingsRow>
+        ) : (
+          <SettingsError message="Could not load whether Meetily opens at login" error={calls.error ?? ''} onRetry={calls.load} />
+        )}
+        {dictation?.overview?.supported && (
+          <SettingsRow htmlFor="shows-in-dock" label="Show in the Dock" description="Otherwise Meetily lives only in the menu bar.">
+            <Switch
+              id="shows-in-dock" checked={dictation.overview.settings.shows_in_dock}
+              onCheckedChange={(shows_in_dock) => dictation.changeSettings({ shows_in_dock })}
+            />
+          </SettingsRow>
+        )}
         <SettingsRow
           htmlFor="notifications"
           label="Notifications"
@@ -109,14 +138,24 @@ export function PreferenceSettings() {
             disabled={!notifications}
           />
         </SettingsRow>
-        {dictation?.overview?.supported && (
-          <SettingsRow htmlFor="shows-in-dock" label="Show in the Dock" description="Otherwise Meetily lives only in the menu bar.">
+        {isMac && (recording.preferences ? (
+          <SettingsRow
+            htmlFor="keep-screen-on"
+            label="Keep the screen on"
+            description="It does not turn off or lock itself during a recording, so that you can read along. Uses more battery. Without this only the Mac itself stays awake."
+          >
             <Switch
-              id="shows-in-dock" checked={dictation.overview.settings.shows_in_dock}
-              onCheckedChange={(shows_in_dock) => dictation.changeSettings({ shows_in_dock })}
+              id="keep-screen-on" aria-describedby="keep-screen-on-about" checked={recording.preferences.keep_screen_on ?? false}
+              onCheckedChange={(keep_screen_on) => recording.savePreferences({ ...recording.preferences!, keep_screen_on })}
             />
           </SettingsRow>
+        ) : (
+          <SettingsError message="Could not load the recording settings" error={recording.error ?? ''} onRetry={recording.loadPreferences} />
+        ))}
+        {dictation && !dictation.overview && dictation.error && (
+          <SettingsError message="Could not load the settings of dictation" error={dictation.error} onRetry={dictation.reload} />
         )}
+        {dictation?.overview?.supported && <KeepDictationsRow settings={dictation.overview.settings} onChange={dictation.changeSettings} />}
       </SettingsGroup>
 
       <SettingsGroup title="Files">
@@ -137,8 +176,6 @@ export function PreferenceSettings() {
           onOpen={() => handleOpenFolder('models')}
         />
       </SettingsGroup>
-
-      {dictation?.overview?.supported && <CommandLineTool />}
 
       <AnalyticsConsentSwitch />
     </div>

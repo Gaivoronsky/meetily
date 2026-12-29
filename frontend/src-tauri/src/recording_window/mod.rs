@@ -94,6 +94,11 @@ pub fn wants_live_text() -> bool {
     LIVE_TEXT.load(Ordering::Relaxed)
 }
 
+/// The choice of the settings, whatever the window can show now. Not if it cannot be read.
+pub fn has_live_text<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    settings::load(app).is_ok_and(|settings| settings.choices.live_text)
+}
+
 /// The user wants no window: macOS tells the notices.
 pub fn is_hidden() -> bool {
     HIDDEN.load(Ordering::Relaxed)

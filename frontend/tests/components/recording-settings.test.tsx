@@ -5,19 +5,32 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 const originals = await Promise.all([
   '@tauri-apps/api/core', '@tauri-apps/api/event', '@tauri-apps/plugin-store', '../../src/contexts/ConfigContext',
   '../../src/contexts/RecordingStateContext', '../../src/lib/analytics', '../../src/components/DeviceSelection',
-  '../../src/components/CallSettings', '../../src/components/CalendarSettings', '../../src/components/RecordingWindowSettings', '../../src/components/AudioBackendSelector', '../../src/hooks/usePlatform', 'sonner',
+  '../../src/components/CallSettings', '../../src/components/CalendarSettings', 'sonner',
 ].map(async (path) => [path, { ...await import(path) }] as const));
-afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
+// The lists clear their timers when another section opens
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+Object.defineProperty(globalThis, 'window', { configurable: true, value: { setTimeout, clearTimeout } });
+afterAll(() => {
+  for (const [path, exports] of originals) mock.module(path, () => exports);
+  if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow); else Reflect.deleteProperty(globalThis, 'window');
+});
 
 let stored: Record<string, unknown>;
 let failToSave: boolean;
 let failToLoad = false;
+let companyAfterRecording: string | null = null;
 /** Saving waits for this */
 let disk: Promise<void> = Promise.resolve();
+/** The next answer about what is stored waits for this */
+let reading: Promise<void> | null = null;
 const invoke = mock(async (command: string, args?: { preferences: Record<string, unknown> }): Promise<unknown> => {
   if (command === 'get_recording_preferences') {
     if (failToLoad) throw 'Store is unavailable';
-    return structuredClone(stored);
+    const answer = structuredClone(stored);
+    const wait = reading;
+    reading = null;
+    await wait;
+    return answer;
   }
   if (command === 'set_recording_preferences') {
     await disk;
@@ -39,22 +52,25 @@ mock.module('@tauri-apps/api/event', () => ({
 }));
 mock.module('@tauri-apps/plugin-store', () => ({ Store: { load: async () => ({ get: async () => true }) } }));
 mock.module('../../src/contexts/ConfigContext', () => ({
-  useConfig: () => ({ setSelectedDevices, identifySpeakersAfterRecording: true, setIdentifySpeakersAfterRecording: () => {} }),
+  useConfig: () => ({ setSelectedDevices, identifySpeakersAfterRecording: true, setIdentifySpeakersAfterRecording: () => {}, companyAfterRecording }),
 }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingState: () => ({ isRecording: false }) }));
 mock.module('../../src/lib/analytics', () => ({ default: { track: async () => {} } }));
 mock.module('../../src/components/DeviceSelection', () => ({ DeviceSelection }));
 mock.module('../../src/components/CallSettings', () => ({ CallSettings: () => null }));
 mock.module('../../src/components/CalendarSettings', () => ({ CalendarSettings: () => null }));
-mock.module('../../src/components/RecordingWindowSettings', () => ({ RecordingWindowSettings: () => null }));
-mock.module('../../src/components/AudioBackendSelector', () => ({ AudioBackendSelector: () => null }));
-let platform = 'macos';
-mock.module('../../src/hooks/usePlatform', () => ({ usePlatform: () => platform }));
 mock.module('sonner', () => ({ toast: { error: showError } }));
 const { RecordingSettings } = await import('../../src/components/RecordingSettings');
+const { RecordingDevices } = await import('../../src/components/Settings/RecordingDevices');
 
 let view: ReactTestRenderer;
 const checked = (id: string) => view.root.findByProps({ id, role: 'switch' }).props['aria-checked'];
+const chooseDevices = (micDevice: string | null) => act(async () => { view.root.findByType(DeviceSelection).props.onDeviceChange({ micDevice, systemDevice: null }); });
+/** Another section opens instead of this one */
+const open = async (section: React.ReactElement) => {
+  await act(async () => { view.unmount(); });
+  await act(async () => { view = create(section); });
+};
 const saveAudio = (enabled: boolean) => act(async () => { view.root.findByProps({ id: 'save-audio' }).props.onCheckedChange(enabled); });
 beforeEach(async () => {
   stored = {
@@ -75,6 +91,16 @@ test('without saved audio there are no speakers, and the other preferences stay'
   expect(JSON.stringify(view.toJSON())).not.toContain('/rec');
 });
 
+test('it is not said that all runs on this device if a company writes the words', async () => {
+  const about = () => JSON.stringify(view.root.findByProps({ id: 'identify-speakers-about' }).props.children);
+  expect(about()).toContain('Runs on this device');
+  companyAfterRecording = 'deepgram/nova-3';
+  await act(async () => { view = create(<RecordingSettings />); });
+  companyAfterRecording = null;
+  expect(about()).not.toContain('Runs on this device');
+  expect(about()).toContain('the company below writes the words');
+});
+
 test('the folder for recordings can be changed, and the choice is not set back by another switch', async () => {
   await act(async () => { view.root.findByProps({ 'aria-label': 'Change: Recordings folder' }).props.onClick(); });
   expect(invoke).toHaveBeenLastCalledWith('select_recording_folder');
@@ -86,20 +112,17 @@ test('the folder for recordings can be changed, and the choice is not set back b
   expect(stored).toMatchObject({ save_folder: '/other', auto_save: false });
 });
 
-test('the screen stays on only if the user wants it, and only macOS can do that', async () => {
-  expect(checked('keep-screen-on')).toBe(false);
-  await act(async () => { view.root.findByProps({ id: 'keep-screen-on' }).props.onCheckedChange(true); });
-  expect(stored).toMatchObject({ keep_screen_on: true, auto_save: true });
-  platform = 'linux';
-  await act(async () => { view = create(<RecordingSettings />); });
-  expect(view.root.findAllByProps({ id: 'keep-screen-on' })).toHaveLength(0);
-  platform = 'macos';
+test('the others are told apart only if the user wants it, also with settings of an older version', async () => {
+  expect(stored).not.toHaveProperty('tell_others_apart');
+  expect(checked('tell-others-apart')).toBe(false);
+  await act(async () => { view.root.findByProps({ id: 'tell-others-apart' }).props.onCheckedChange(true); });
+  expect(stored).toMatchObject({ tell_others_apart: true, preferred_mic_device: 'USB Mic' });
+  expect(checked('tell-others-apart')).toBe(true);
 });
 
 test('a new microphone is used by the next recording', async () => {
-  await act(async () => {
-    view.root.findByType(DeviceSelection).props.onDeviceChange({ micDevice: 'AirPods', systemDevice: null });
-  });
+  await open(<RecordingDevices />);
+  await chooseDevices('AirPods');
   expect(stored).toMatchObject({ preferred_mic_device: 'AirPods', device_selection_version: [1, 0] });
   expect(setSelectedDevices).toHaveBeenLastCalledWith({ micDevice: 'AirPods', systemDevice: null });
 });
@@ -108,28 +131,61 @@ test('after a failure the controls show what is stored', async () => {
   failToSave = true;
   await saveAudio(false);
   expect(checked('save-audio')).toBe(true);
-  await act(async () => {
-    view.root.findByType(DeviceSelection).props.onDeviceChange({ micDevice: 'AirPods', systemDevice: null });
-  });
+  await open(<RecordingDevices />);
+  await chooseDevices('AirPods');
   expect(setSelectedDevices).toHaveBeenLastCalledWith({ micDevice: 'USB Mic', systemDevice: null });
+  expect(view.root.findByType(DeviceSelection).props).toMatchObject({ selectedDevices: { micDevice: 'USB Mic' } });
   expect(showError).toHaveBeenCalledTimes(2);
 });
 
-test('choices made while another one is being saved are all kept', async () => {
+/** The first saving waits for the returned function */
+const slowDisk = () => {
   let finish = () => {};
   disk = new Promise((resolve) => { finish = resolve; });
+  return () => act(async () => { finish(); });
+};
+
+test('choices made while another one is being saved are all kept', async () => {
+  const finish = slowDisk();
   await saveAudio(false);
   // Not disabled, or it would lose the keyboard focus
   expect(view.root.findByProps({ id: 'save-audio', role: 'switch' }).props.disabled).toBeFalsy();
-  await act(async () => {
-    view.root.findByType(DeviceSelection).props.onDeviceChange({ micDevice: 'AirPods', systemDevice: null });
-  });
-  await act(async () => { finish(); });
-  expect(stored).toMatchObject({ auto_save: false, preferred_mic_device: 'AirPods' });
+  await act(async () => { view.root.findByProps({ id: 'tell-others-apart' }).props.onCheckedChange(true); });
+  await finish();
+  expect(stored).toMatchObject({ auto_save: false, tell_others_apart: true });
+  expect([checked('save-audio'), checked('tell-others-apart')]).toEqual([false, true]);
+});
+
+test('an answer from before a choice does not bring the old value back', async () => {
+  let answer = () => {};
+  reading = new Promise((resolve) => { answer = resolve; });
+  await act(async () => { events.get('recording-preferences-changed')!(); });
+  await saveAudio(false);
+  await act(async () => { answer(); });
   expect(checked('save-audio')).toBe(false);
-  expect(setSelectedDevices).toHaveBeenLastCalledWith({ micDevice: 'AirPods', systemDevice: null });
-  // The answer to the first choice does not bring the old microphone back
-  expect(setSelectedDevices).not.toHaveBeenCalledWith({ micDevice: 'USB Mic', systemDevice: null });
+  await act(async () => { view.root.findByProps({ id: 'tell-others-apart' }).props.onCheckedChange(true); });
+  expect(stored).toMatchObject({ auto_save: false, tell_others_apart: true });
+});
+
+test('microphones chosen one after another do not come back', async () => {
+  await open(<RecordingDevices />);
+  const finish = slowDisk();
+  await chooseDevices('Headset');
+  await chooseDevices('AirPods');
+  await finish();
+  expect(stored).toMatchObject({ preferred_mic_device: 'AirPods' });
+  // The answer to the first choice does not bring its microphone back
+  expect(setSelectedDevices.mock.calls.map(([devices]) => (devices as { micDevice: string }).micDevice)).toEqual(['Headset', 'AirPods', 'AirPods']);
+});
+
+test('the next section waits for a choice that is still being saved, and keeps it', async () => {
+  const finish = slowDisk();
+  await saveAudio(false);
+  await open(<RecordingDevices />);
+  expect(view.root.findAllByType(DeviceSelection)).toHaveLength(0);
+  await finish();
+  await chooseDevices('AirPods');
+  expect(stored).toMatchObject({ auto_save: false, preferred_mic_device: 'AirPods' });
 });
 
 test('preferences that could not be loaded are not shown as defaults and can be loaded again', async () => {
@@ -137,7 +193,10 @@ test('preferences that could not be loaded are not shown as defaults and can be 
   await act(async () => { view = create(<RecordingSettings />); });
   expect(JSON.stringify(view.toJSON())).toContain('Store is unavailable');
   expect(view.root.findAllByProps({ id: 'save-audio' })).toHaveLength(0);
+  await open(<RecordingDevices />);
+  expect(JSON.stringify(view.toJSON())).toContain('Store is unavailable');
   expect(view.root.findAllByType(DeviceSelection)).toHaveLength(0);
+  await open(<RecordingSettings />);
 
   failToLoad = false;
   const retry = view.root.findAll((node) => node.type === 'button' && node.props.children === 'Try again')[0];

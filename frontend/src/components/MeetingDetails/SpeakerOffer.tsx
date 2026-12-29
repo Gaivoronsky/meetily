@@ -24,12 +24,13 @@ interface SpeakerOfferProps {
  */
 export function SpeakerOffer({ meetingId, title, folderPath, isUseful }: SpeakerOfferProps) {
   const isNew = useSearchParams().get('source') === 'recording';
-  const { identifySpeakersAfterRecording, setIdentifySpeakersAfterRecording, transcriptModelConfig, selectedLanguage } = useConfig();
+  const { identifySpeakersAfterRecording, setIdentifySpeakersAfterRecording, companyAfterRecording, transcriptModelConfig, selectedLanguage } = useConfig();
   const queue = useSpeakerQueue();
   const isWaiting = useSpeakerJob(meetingId) !== null;
   const [isClosed, setIsClosed] = useState(() => localStorage.getItem(CLOSED_KEY) === 'true');
   const [hasSound, setHasSound] = useState(false);
-  const isWanted = isNew && isUseful && !isClosed && !isWaiting && !identifySpeakersAfterRecording && !!folderPath;
+  // It would replace the text that a company has written, and that was paid
+  const isWanted = isNew && isUseful && !isClosed && !isWaiting && !identifySpeakersAfterRecording && !companyAfterRecording && !!folderPath;
 
   useEffect(() => {
     if (!isWanted) return;

@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 /**
- * The microphone that the stars in the settings of dictation choose if none is chosen for recordings.
+ * The microphone that the stars in Settings > Sound choose if none is chosen for recordings.
  * Null: the one of the system.
  */
 export function usePreferredMicrophone(): string | null {

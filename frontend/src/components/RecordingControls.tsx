@@ -46,7 +46,7 @@ interface Failure {
 }
 
 function describeStartError(message: string): Failure {
-  if (message.startsWith('Your saved ') && message.includes('Choose a device in Recording Settings.')) {
+  if (message.startsWith('Your saved ') && message.includes('Choose a device in Settings > Sound.')) {
     return { title: 'Update the audio device selection', message };
   }
   if (message.includes('microphone') || message.includes('mic') || message.includes('input')) {

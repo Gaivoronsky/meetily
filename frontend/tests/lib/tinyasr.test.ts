@@ -41,6 +41,9 @@ describe('TinyASR languages', () => {
     expect(
       languageOptionsForModel({ provider: 'tinyasr', languages: ['fa'] }, all).map(({ code }) => code)
     ).toEqual(['auto', 'fa']);
+    const cohere = languageOptionsForModel({ provider: 'cohere' }, all).map(({ code }) => code);
+    expect(cohere).toHaveLength(15);
+    expect(cohere).not.toContain('auto-translate');
   });
 
   test('knows which preferences a pack can serve', () => {
@@ -78,6 +81,8 @@ describe('TinyASR languages', () => {
     expect(languageForModel('ru', { provider: 'company' })).toBe('ru');
     expect(languageForModel('ru', { provider: 'parakeet' })).toBe('auto');
     expect(languageForModel('ru,en', undefined)).toBe('ru,en');
+    const cohere = { provider: 'cohere' };
+    expect(['de', 'ru', 'de,en', 'auto-translate', 'auto'].map((code) => languageForModel(code, cohere))).toEqual(['de', 'auto', 'auto', 'auto', 'auto']);
   });
 
   test('the picker shows the selection and changes it', () => {

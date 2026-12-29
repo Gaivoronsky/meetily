@@ -3,11 +3,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { BuiltInModelManager } from '@/components/BuiltInModelManager';
+import { CohereModelManager } from '@/components/CohereModelManager';
 import { ownModel, useLanguageModels, useReceiver } from '@/components/Dictation/languageModel';
 import type { VoiceModels } from '@/components/Dictation/VoiceModel';
 import { ModelStar } from '@/components/ModelList';
 import { ParakeetModelManager } from '@/components/ParakeetModelManager';
 import { matchOption } from '@/components/SearchSelect';
+import { KeepModelRow } from '@/components/Settings/KeepModelRow';
 import { TinyAsrModelManager } from '@/components/TinyAsrModelManager';
 import type { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { ModelManager } from '@/components/WhisperModelManager';
@@ -120,6 +122,7 @@ export function ModelLibrary() {
             <ParakeetModelManager {...engine('parakeet')} />
             <ModelManager {...engine('localWhisper')} />
             <TinyAsrModelManager {...engine('tinyasr')} />
+            <CohereModelManager {...engine('cohere')} />
             <BuiltInModelManager
               selectedModel={isModelConfigSaved && modelConfig.provider === 'builtin-ai' ? modelConfig.model : ''} onModelSelect={summarize} isImmediate query={query}
             />
@@ -133,6 +136,7 @@ export function ModelLibrary() {
         <SettingsRow label="Models for summaries" description="Ollama, Claude, and companies with their keys are in the settings of summaries.">
           <Button variant="outline" onClick={() => openSettings('summary')}>Open</Button>
         </SettingsRow>
+        {hasModes && <KeepModelRow />}
         <SettingsRow htmlFor="models-in-sidebar" label="Show the models in the sidebar">
           <Switch id="models-in-sidebar" checked={isModelsInSidebar} onCheckedChange={setIsModelsInSidebar} />
         </SettingsRow>

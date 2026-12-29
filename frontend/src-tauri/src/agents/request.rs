@@ -10,6 +10,11 @@ use regex::{Captures, Regex};
 use serde_json::{json, Map, Value};
 use std::sync::LazyLock;
 
+/// As much of the rules as the user reads before a click
+const LONGEST_RULES: usize = 300;
+/// The card has no room for more lines
+const MOST_RULES: usize = 12;
+
 /// Claude Code cuts a longer context
 const LONGEST_CONTEXT: usize = 9_500;
 
@@ -78,7 +83,7 @@ pub enum Matter {
     /// Claude has finished. An answer goes on with the work.
     Finished { text: String },
     /// `updates` are what "Allow this session" would change, and `grants` the same in words. Each has the place where
-    /// Claude Code would keep it.
+    /// Claude Code would keep it. Of OpenCode it is only what its answer "always" would save, and there are no `grants`.
     Permission { tool: String, details: String, grants: Vec<String>, updates: Vec<Value> },
     /// `input` goes back with the answers
     Questions { questions: Vec<Question>, input: Value },
@@ -188,8 +193,11 @@ impl Input {
             ("PermissionRequest", Some(tool)) if tool == "AskUserQuestion" => None,
             ("PermissionRequest", Some(tool)) => {
                 let suggestions = self.permission_suggestions.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
-                // As much as the user reads before a click
-                let mut room = 300usize;
+                if agent == Agent::OpenCode {
+                    let updates = if saved_rules(&suggestions).is_some() { suggestions } else { Vec::new() };
+                    return Some(Matter::Permission { details: details(agent, &self.tool_input), tool, grants: Vec::new(), updates });
+                }
+                let mut room = LONGEST_RULES;
                 let fits = |update: Value| {
                     let words = in_words(&update)?.replace('\n', "⏎");
                     room = room.checked_sub(words.chars().count())?;
@@ -250,6 +258,23 @@ fn in_words(update: &Value) -> Option<String> {
     }
 }
 
+/// What OpenCode saves for its project if the answer is "always". That answer takes all of it or nothing, so there are no
+/// rules if one of them cannot be shown: `save` in `packages/schema/src/permission.ts` and `reply` in
+/// `packages/core/src/permission.ts` of <https://github.com/anomalyco/opencode>.
+fn saved_rules(suggestions: &[Value]) -> Option<Vec<String>> {
+    let [save] = suggestions else { return None };
+    // OpenCode reads a sign for anything also in the name, which would allow other tools
+    let action = save["action"].as_str().filter(|action| save["type"] == "save" && !action.trim().is_empty() && !action.contains(['*', '?']))?;
+    let rule = |resource: &Value| {
+        let resource = resource.as_str().filter(|resource| !resource.trim().is_empty())?;
+        let is_everything = resource.trim_matches(['*', ' ']).is_empty();
+        Some(if is_everything { format!("{} (everything with it)", visible_name(action)) } else { format!("{}: {}", visible_name(action), visible_name(resource)) })
+    };
+    let rules: Vec<String> = save["resources"].as_array()?.iter().map(rule).collect::<Option<_>>()?;
+    let length: usize = rules.iter().map(|rule| rule.chars().count()).sum();
+    (!rules.is_empty() && rules.len() <= MOST_RULES && length <= LONGEST_RULES).then_some(rules)
+}
+
 /// The rules that Claude Code itself would write into `.claude/settings.local.json` of the project if the user chose
 /// "don't ask again" there. Never a mode, a folder, or the settings for all projects.
 pub fn lasting(agent: Agent, updates: &[Value]) -> Vec<Value> {
@@ -266,8 +291,20 @@ pub fn lasting(agent: Agent, updates: &[Value]) -> Vec<Value> {
     updates.iter().filter(is_lasting).filter(|update| update["behavior"] == "allow").map(only_rule).collect()
 }
 
-/// Each rule as it stands in the file then
+/// What the card says above the rules: where they are kept, and how far they reach
+pub fn about_lasting_rules(agent: Agent) -> &'static str {
+    match agent {
+        // Copies of a repository with the same address are one project there: `packages/core/src/project.ts`
+        Agent::OpenCode => "“Always in this project” is saved by OpenCode, also for later sessions and other copies of the repository. * stands for anything, ? for any one sign:",
+        _ => "“Always in this project” adds to its .claude/settings.local.json:",
+    }
+}
+
+/// Each rule as it stands in the file then, or as OpenCode saves it
 pub fn lasting_rules(agent: Agent, updates: &[Value]) -> Vec<String> {
+    if agent == Agent::OpenCode {
+        return saved_rules(updates).unwrap_or_default();
+    }
     let rule = |rule: &Value| {
         let tool = visible_name(rule["toolName"].as_str().unwrap_or_default());
         match rule["ruleContent"].as_str() {
@@ -321,7 +358,7 @@ pub enum Decision {
     Allow,
     /// Also the next times in this session
     AllowForSession,
-    /// Also in later sessions of this project, by the rules that Claude Code has suggested for it
+    /// Also in later sessions of this project, by the rules that the agent itself has suggested for it
     AllowInProject,
     Deny,
     /// One for each question
@@ -333,6 +370,8 @@ fn output_for_plugin(matter: &Matter, decision: Decision) -> Option<Value> {
     match (matter, decision) {
         (Matter::Finished { .. }, Decision::Text(text)) => Some(json!({ "text": text })),
         (Matter::Permission { .. }, Decision::Allow) => Some(json!({ "decision": "once" })),
+        // The card has shown them
+        (Matter::Permission { updates, .. }, Decision::AllowInProject) if saved_rules(updates).is_some() => Some(json!({ "decision": "always" })),
         (Matter::Permission { .. }, Decision::Deny) => Some(json!({ "decision": "reject" })),
         (Matter::Permission { .. }, Decision::Text(text)) => Some(json!({ "decision": "reject", "message": refusal(&text) })),
         (Matter::Questions { questions, .. }, Decision::Answers(answers)) if answers.len() == questions.len() => Some(json!({ "answers": answers })),
@@ -699,6 +738,41 @@ mod tests {
     }
 
     #[test]
+    fn opencode_says_what_it_would_allow_for_good() {
+        let request = |agent, action: &str, resources: Value| {
+            let suggestions = json!([{ "type": "save", "action": action, "resources": resources }]);
+            matter_of(agent, json!({ "hook_event_name": "PermissionRequest", "tool_name": action, "tool_input": { "command": "git push" }, "permission_suggestions": suggestions })).unwrap()
+        };
+        let rules = |matter: &Matter| match matter {
+            Matter::Permission { updates, grants, .. } if grants.is_empty() => lasting_rules(Agent::OpenCode, updates),
+            other => panic!("{other:?}"),
+        };
+        let always = |matter: &Matter| output(Agent::OpenCode, matter, Decision::AllowInProject);
+        let push = request(Agent::OpenCode, "shell", json!(["git push *", "cd *"]));
+        assert_eq!((rules(&push), always(&push)), (vec!["shell: git push *".to_string(), "shell: cd *".into()], Some(json!({ "decision": "always" }))));
+        assert_eq!(output(Agent::OpenCode, &push, Decision::AllowForSession), None);
+        // Everything is said in words, and nothing hides in a rule
+        for all in ["*", "**", "* *"] {
+            assert_eq!(rules(&request(Agent::OpenCode, "edit", json!([all]))), ["edit (everything with it)"], "{all}");
+        }
+        assert_eq!(rules(&request(Agent::OpenCode, "shell", json!(["a\u{200b}\nb *"]))), ["shell: a\\u{200b}⏎b *"]);
+        // "Always" saves all of them, so one that nobody can read takes the button away
+        let long = "x".repeat(LONGEST_RULES);
+        for resources in [json!([]), json!(null), json!("*"), json!(["git push *", 5]), json!(["git push *", ""]), json!(["git push *", " "]), json!(["git push *", long]), json!(vec!["ls *"; MOST_RULES + 1])] {
+            let request = request(Agent::OpenCode, "shell", resources.clone());
+            assert!(rules(&request).is_empty() && always(&request).is_none(), "{resources}");
+        }
+        // Such a name would allow other tools too
+        for action in ["*", "she?l", ""] {
+            assert!(always(&request(Agent::OpenCode, action, json!(["git push *"]))).is_none(), "{action}");
+        }
+        // The others do not know this answer
+        for agent in [Agent::ClaudeCode, Agent::Codex, Agent::Pi] {
+            assert_eq!(output(agent, &request(agent, "shell", json!(["git push *"])), Decision::AllowInProject), None);
+        }
+    }
+
+    #[test]
     fn a_plugin_gets_short_answers() {
         let ask = |input: Value| matter_of(Agent::OpenCode, input).unwrap();
         let answer = |matter: &Matter, decision| output(Agent::OpenCode, matter, decision);
@@ -712,6 +786,7 @@ mod tests {
         assert!(words["decision"] == "reject" && words["message"].as_str().unwrap().ends_with("not today"));
         // There is no button for these
         assert_eq!((answer(&permission, Decision::AllowForSession), answer(&permission, Decision::AllowInProject)), (None, None));
+        assert!(matches!(&permission, Matter::Permission { updates, .. } if lasting_rules(Agent::OpenCode, updates).is_empty()));
         let question = ask(json!({ "hook_event_name": "PreToolUse", "tool_name": "question", "tool_input": { "questions": [{ "question": "Which?" }] } }));
         assert_eq!(answer(&question, Decision::Answers(vec!["Blue".into()])), Some(json!({ "answers": ["Blue"] })));
         let waits = matter_of(Agent::Pi, json!({ "hook_event_name": "Notification", "notification_type": "ui_prompt", "message": "Allow rm?" }));

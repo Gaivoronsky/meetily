@@ -87,8 +87,8 @@ impl Ahead {
     }
 }
 
-/// Whether a dictation in this mode can be written in parts. A company gets the sound only after the stop, speakers are
-/// found in the whole sound, and that of the Mac is added at the end.
+/// Whether a dictation in this mode can be written in parts. A company gets the sound in another way, see `stream`,
+/// speakers are found in the whole sound, and that of the Mac is added at the end.
 pub fn is_possible(mode: &Mode) -> bool {
     speech::is_local(mode) && !mode.speakers && !mode.system_sound
 }
@@ -166,7 +166,7 @@ struct Open {
 
 impl Open {
     fn new(rate: u32, earlier: Vec<f32>, care: Care) -> Self {
-        let fresh = Fresh { rate: rate as usize, samples: Vec::new(), known: 0 };
+        let fresh = Fresh::new(rate);
         let (speech, sentences) = (Speech::new(LONG_PAUSE_MS), Speech::new(PAUSE_MS));
         let peaks = speech::peaks(&earlier, SAMPLE_RATE);
         Self { earlier, fresh, sound: Vec::new(), before: 0, is_speech_before: false, peaks, speech, sentences, care }
@@ -174,7 +174,7 @@ impl Open {
 
     fn add(&mut self, samples: &[f32]) {
         self.peaks.extend(speech::peaks(samples, self.fresh.rate as u32));
-        self.fresh.samples.extend_from_slice(samples);
+        self.fresh.add(samples);
     }
 
     /// Takes everything up to the last good pause. Nothing if it is too early, or if nobody spoke before the pause.
@@ -184,7 +184,7 @@ impl Open {
             return Ok(Vec::new());
         }
         let mut fresh = std::mem::take(&mut self.earlier);
-        fresh.extend(self.fresh.take()?);
+        fresh.extend(self.fresh.take(1)?);
         self.sound.extend_from_slice(&fresh);
         let gain = speech::gain(self.peaks.clone());
         let fresh = speech::amplify(fresh, gain);
@@ -222,7 +222,7 @@ impl Open {
 }
 
 /// Where somebody speaks, from the start of the dictation
-struct Speech {
+pub struct Speech {
     pause_ms: u32,
     /// `None` before the first sound: most dictations are short
     vad: Option<ContinuousVadProcessor>,
@@ -231,11 +231,11 @@ struct Speech {
 }
 
 impl Speech {
-    fn new(pause_ms: u32) -> Self {
+    pub fn new(pause_ms: u32) -> Self {
         Self { pause_ms, vad: None, found: Vec::new() }
     }
 
-    fn follow(&mut self, sound: &[f32]) -> anyhow::Result<()> {
+    pub fn follow(&mut self, sound: &[f32]) -> anyhow::Result<()> {
         let vad = match &mut self.vad {
             Some(vad) => vad,
             None => {
@@ -249,14 +249,14 @@ impl Speech {
         Ok(())
     }
 
-    fn finish(&mut self) -> anyhow::Result<()> {
+    pub fn finish(&mut self) -> anyhow::Result<()> {
         let last = self.vad.as_mut().map(ContinuousVadProcessor::flush).transpose()?;
         self.found.extend(last.iter().flatten().map(|part| (part.start_timestamp_ms, part.end_timestamp_ms)));
         Ok(())
     }
 
     /// In seconds after this sample. What is still being said has no end.
-    fn after(&self, start: usize) -> Vec<(f64, f64)> {
+    pub fn after(&self, start: usize) -> Vec<(f64, f64)> {
         let now = self.vad.as_ref().and_then(ContinuousVadProcessor::speaking_since_ms).map(|since| (since, f64::INFINITY));
         let relative = |ms: f64| ms / 1000.0 - LEAD_SECONDS - seconds(start);
         let all = self.found.iter().copied().chain(now).map(|(begin, end)| (relative(begin), relative(end)));
@@ -266,7 +266,7 @@ impl Speech {
 
 /// What the device has sent since the last look. It is brought to `SAMPLE_RATE` part by part, but as well as at once: each
 /// part has a moment more at both sides, and begins where both rates have a sample.
-struct Fresh {
+pub struct Fresh {
     rate: usize,
     samples: Vec<f32>,
     /// How many of them are only the moment before the next part
@@ -274,23 +274,33 @@ struct Fresh {
 }
 
 impl Fresh {
+    pub fn new(rate: u32) -> Self {
+        Self { rate: rate as usize, samples: Vec::new(), known: 0 }
+    }
+
+    pub fn add(&mut self, samples: &[f32]) {
+        self.samples.extend_from_slice(samples);
+    }
+
     fn seconds(&self) -> f64 {
         (self.samples.len() - self.known) as f64 / self.rate as f64
     }
 
-    /// Only full seconds. The rest waits.
-    fn take(&mut self) -> anyhow::Result<Vec<f32>> {
-        let edge = self.rate / 5;
-        let ready = (self.samples.len() - self.known).saturating_sub(edge) / self.rate;
+    /// Only full seconds, or full `parts` of one: 1 or 10. The rest waits.
+    pub fn take(&mut self, parts: usize) -> anyhow::Result<Vec<f32>> {
+        // Some rates have no sample at every tenth of a second
+        let parts = if self.rate % parts == 0 { parts } else { 1 };
+        let (edge, step) = (self.rate / 5, self.rate / parts);
+        let ready = (self.samples.len() - self.known).saturating_sub(edge) / step;
         if ready == 0 {
             return Ok(Vec::new());
         }
-        let end = self.known + ready * self.rate;
+        let end = self.known + ready * step;
         let sound = resample(&self.samples[..end + edge], self.rate as u32, SAMPLE_RATE)?;
         let begin = self.known * RATE / self.rate;
-        self.samples.drain(..end - edge);
-        self.known = edge;
-        Ok(sound[begin..begin + ready * RATE].to_vec())
+        self.known = edge.min(end);
+        self.samples.drain(..end - self.known);
+        Ok(sound[begin..begin + ready * RATE / parts].to_vec())
     }
 }
 
@@ -318,7 +328,7 @@ fn quietest(pause: &[f32]) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Each word has its own length, by which it is known again. A cut or doubled one would have another.
@@ -327,7 +337,7 @@ mod tests {
     const WORDS: usize = 20;
 
     /// A vowel that the VAD notices at once: overtones of a voice that goes up and down, loud near the formants
-    fn word(number: usize) -> Vec<f32> {
+    pub fn word(number: usize) -> Vec<f32> {
         const VOWELS: [[f32; 3]; 5] =
             [[730.0, 1090.0, 2440.0], [270.0, 2290.0, 3010.0], [530.0, 1840.0, 2480.0], [570.0, 840.0, 2410.0], [300.0, 870.0, 2240.0]];
         let length = ((SHORTEST_WORD + number as f64 * STEP) * RATE as f64) as usize;
@@ -344,7 +354,7 @@ mod tests {
     }
 
     /// Sentences of some words with a pause after each of them, in seconds. Returns the sound and the numbers of its words.
-    fn speech(sentences: &[(usize, f64)]) -> (Vec<f32>, Vec<usize>) {
+    pub fn speech(sentences: &[(usize, f64)]) -> (Vec<f32>, Vec<usize>) {
         let words_of_voice: Vec<_> = (0..WORDS).map(word).collect();
         let (mut sound, mut said) = (vec![0.0; RATE / 2], Vec::new());
         for (words, pause) in sentences {
@@ -361,18 +371,21 @@ mod tests {
 
     /// Instead of a model
     fn hear(pieces: &[Piece]) -> Vec<usize> {
+        pieces.iter().flat_map(|piece| hear_sound(&piece.samples)).collect()
+    }
+
+    /// The same of a sound that is there at once
+    pub fn hear_sound(sound: &[f32]) -> Vec<usize> {
         let mut heard = Vec::new();
-        for piece in pieces {
-            // The tone is 0 for moments, but not for so long
-            let still = SAMPLE_RATE as usize / 50;
-            let loud: Vec<usize> = piece.samples.iter().enumerate().filter(|(_, sample)| sample.abs() > 0.01).map(|(at, _)| at).collect();
-            let Some(&(mut begin)) = loud.first() else { continue };
-            for (at, next) in loud.iter().zip(loud[1..].iter().chain([&usize::MAX])) {
-                if next - at > still {
-                    let length = (at - begin) as f64 / SAMPLE_RATE as f64;
-                    heard.push(((length - SHORTEST_WORD) / STEP).round() as usize);
-                    begin = *next;
-                }
+        // The tone is 0 for moments, but not for so long
+        let still = SAMPLE_RATE as usize / 50;
+        let loud: Vec<usize> = sound.iter().enumerate().filter(|(_, sample)| sample.abs() > 0.01).map(|(at, _)| at).collect();
+        let Some(&(mut begin)) = loud.first() else { return heard };
+        for (at, next) in loud.iter().zip(loud[1..].iter().chain([&usize::MAX])) {
+            if next - at > still {
+                let length = (at - begin) as f64 / SAMPLE_RATE as f64;
+                heard.push(((length - SHORTEST_WORD) / STEP).round() as usize);
+                begin = *next;
             }
         }
         heard
@@ -525,16 +538,18 @@ mod tests {
 
     #[test]
     fn a_sound_that_is_converted_in_parts_has_no_seams() {
-        for rate in [8_000, 24_000, 44_100, 48_000] {
+        for (rate, size) in [8_000, 24_000, 44_100, 48_000].into_iter().flat_map(|rate| [(rate, 1), (rate, 10)]) {
             let sound: Vec<f32> = (0..rate * 4 + 1234).map(|at| (at as f32 / rate as f32 * 2000.0).sin() * 0.5).collect();
-            let mut fresh = Fresh { rate, samples: Vec::new(), known: 0 };
+            let mut fresh = Fresh::new(rate as u32);
             let mut parts = Vec::new();
-            for part in sound.chunks(rate + rate / 3) {
-                fresh.samples.extend_from_slice(part);
-                parts.extend(fresh.take().unwrap());
+            for part in sound.chunks((rate + rate / 3) / size) {
+                fresh.add(part);
+                parts.extend(fresh.take(size).unwrap());
             }
             let whole = resample(&sound, rate as u32, SAMPLE_RATE).unwrap();
-            assert_eq!(parts.len(), 3 * RATE);
+            // The last moment waits for what comes after it
+            assert!(parts.len() >= 3 * RATE && parts.len() < whole.len(), "{rate}");
+            assert!(size == 1 || parts.len() >= 37 * RATE / 10);
             let worst = parts.iter().zip(&whole).map(|(one, other)| (one - other).abs()).fold(0.0, f32::max);
             assert!(worst < 0.001, "{rate}: {worst}");
         }

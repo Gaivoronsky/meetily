@@ -3,7 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
-import { importedInWords, type ImportedDictations } from '@/lib/dictation';
+import { importedInWords, type FoundDictations as Found, type ImportedDictations } from '@/lib/dictation';
+import { FoundDictations } from './FoundDictations';
 
 interface Script {
   path: string | null;
@@ -15,6 +16,8 @@ interface Script {
 export function OtherPrograms() {
   const [script, setScript] = useState<Script | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [found, setFound] = useState<Found | null>(null);
+  const [isAsking, setIsAsking] = useState(false);
   useEffect(() => {
     invoke<Script>('get_dictation_script').then(setScript).catch((error) => setScript({ path: null, problem: String(error) }));
   }, []);
@@ -27,16 +30,31 @@ export function OtherPrograms() {
       toast.error('The script was not changed', { description: String(error) });
     }
   };
-  const importOld = async (fromFolder: boolean) => {
+  const importing = async (step: () => Promise<void>) => {
     setIsImporting(true);
     try {
-      const count = await invoke<ImportedDictations | null>('import_dictations', { fromFolder });
-      if (count) toast.success(...importedInWords(count));
+      await step();
     } catch (error) {
+      setIsAsking(false);
       toast.error('Could not import the dictations', { description: String(error) });
     } finally {
       setIsImporting(false);
     }
+  };
+  /** Rust keeps the texts until the question is answered */
+  const readOld = (fromFolder: boolean) => importing(async () => {
+    const next = await invoke<Found | null>('read_old_dictations', { fromFolder });
+    if (next) setFound(next);
+    setIsAsking(next !== null);
+  });
+  const addFound = () => importing(async () => {
+    const count = await invoke<ImportedDictations>('import_dictations');
+    setIsAsking(false);
+    toast.success(...importedInWords(count));
+  });
+  const forgetFound = () => {
+    setIsAsking(false);
+    invoke('forget_old_dictations').catch((error) => console.error('Failed to forget the dictations of a file:', error));
   };
 
   return (
@@ -57,11 +75,12 @@ export function OtherPrograms() {
       </SettingsRow>
       <SettingsRow
         label="Import old dictations"
-        description="From a file with a line of JSON for each, or from the folder “recordings” of Superwhisper. Only the texts come, without the sound, and each only once."
+        description="From a file of another program: CSV, JSON or the database of Wispr Flow. Or from the folder “recordings” of Superwhisper. You see what is in it before anything is added. Only the texts come, without the sound, and each only once."
       >
-        <Button variant="outline" aria-label="Import a file" disabled={isImporting} onClick={() => importOld(false)}>File...</Button>
-        <Button variant="outline" aria-label="Import a folder" disabled={isImporting} onClick={() => importOld(true)}>Folder...</Button>
+        <Button variant="outline" aria-label="Import a file" disabled={isImporting} onClick={() => readOld(false)}>File...</Button>
+        <Button variant="outline" aria-label="Import a folder" disabled={isImporting} onClick={() => readOld(true)}>Folder...</Button>
       </SettingsRow>
+      <FoundDictations found={found} isOpen={isAsking} isBusy={isImporting} onAdd={addFound} onCancel={forgetFound} />
     </SettingsGroup>
   );
 }

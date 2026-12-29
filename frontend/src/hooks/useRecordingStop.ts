@@ -10,7 +10,8 @@ import { transcriptService } from '@/services/transcriptService';
 import { invoke } from '@tauri-apps/api/core';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
-import { speakerJobFor } from '@/lib/speakerQueue';
+import { takeCompany } from '@/lib/companyAfterRecording';
+import { speakerJobFor, withCompany } from '@/lib/speakerQueue';
 import Analytics from '@/lib/analytics';
 import { saveRecordingEvent } from '@/lib/calendarEvent';
 import { takeContinued } from '@/lib/continueMeeting';
@@ -80,12 +81,12 @@ export function useRecordingStop(
   const speakerQueue = useSpeakerQueue();
   const { identifySpeakersAfterRecording, transcriptModelConfig, selectedLanguage } = useConfig();
   // A ref, so that a changed setting does not replace the stop handler.
-  const identifySpeakersRef = useRef<(meetingId: string, title: string, folderPath: string) => Promise<void>>();
-  identifySpeakersRef.current = async (meetingId, title, folderPath) => {
-    if (!identifySpeakersAfterRecording) return;
+  const identifySpeakersRef = useRef<(meetingId: string, title: string, folderPath: string, company: string | null) => Promise<void>>();
+  identifySpeakersRef.current = async (meetingId, title, folderPath, company) => {
+    if (!identifySpeakersAfterRecording && !company) return;
     const { auto_save } = await invoke<{ auto_save: boolean }>('get_recording_preferences');
     const job = speakerJobFor({ meetingId, title, folderPath }, transcriptModelConfig, selectedLanguage);
-    if (auto_save && job) speakerQueue?.add(job);
+    if (auto_save && job) speakerQueue?.add(company ? withCompany(job, company, selectedLanguage, identifySpeakersAfterRecording) : job);
   };
 
   // Guard to prevent duplicate/concurrent stop calls (e.g., from UI and tray simultaneously)
@@ -370,10 +371,12 @@ export function useRecordingStop(
             setCurrentMeeting({ id: meetingId, title });
           }
 
+          const company = takeCompany(freshTranscripts);
           // Before the meeting page opens, so that an automatic summary waits for the speakers
           if (folder && freshTranscripts.length > 0) {
             try {
-              await identifySpeakersRef.current?.(meetingId, title, folder);
+              // Nobody has agreed to send the first part of a meeting that was continued
+              await identifySpeakersRef.current?.(meetingId, title, folder, isJoined ? null : company);
             } catch (error) {
               console.error('Failed to schedule speaker identification:', error);
             }

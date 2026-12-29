@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
-import type { DictationModes, DictationSettings, VocabularyEntry } from '@/lib/dictation';
+import type { ClaudeChange, DictationModes, DictationSettings, VocabularyEntry } from '@/lib/dictation';
 
 export interface DictationOverview {
   /** There is dictation only on macOS */
@@ -14,6 +14,8 @@ export interface DictationOverview {
   settings: DictationSettings;
   modes: DictationModes;
   vocabulary: VocabularyEntry[];
+  /** What Claude has changed in it, until the user has looked at it. The newest comes first */
+  claude_changes?: ClaudeChange[];
 }
 
 type Change = Partial<Pick<DictationOverview, 'settings' | 'modes' | 'vocabulary'>>;

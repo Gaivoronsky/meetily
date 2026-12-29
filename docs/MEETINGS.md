@@ -4,7 +4,7 @@ The **...** menu in the header of a finished meeting has what can be done with i
 
 ## Microphone
 
-A recording takes the microphone of **Settings > Recording**. If that is the one of the system, the stars in **Settings > Dictation > Microphones** count too (macOS): the first microphone with a star that is there is used, also after the current one was disconnected. One that is crossed out is not offered in the settings and the menu bar, and is used only if there is no other. The microphone of a closed Mac is off, so another one that is connected is used then. The start page, the menu bar and the settings show the name of the microphone that the stars choose.
+A recording takes the microphone of **Settings > Sound**. If that is the one of the system, the stars under **Microphones** there count too (macOS): the first microphone with a star that is there is used, also after the current one was disconnected. One that is crossed out is not offered in the settings and the menu bar, and is used only if there is no other. The microphone of a closed Mac is off, so another one that is connected is used then. The start page, the menu bar and the settings show the name of the microphone that the stars choose.
 
 **Test microphone** in the same settings, and at the first start of Meetily, shows the wave of the chosen microphone and says whether a voice is heard. At the first start it begins when you allow the microphone there. The microphone is on only during the test, which ends after a minute by itself. Nothing is recorded or kept. It tests one microphone at a time: opening all of them would switch Bluetooth headphones to the sound of a phone call.
 
@@ -22,7 +22,7 @@ If both were heard, as in a call, the file has a second track with the microphon
 
 ## Screen and sleep
 
-The Mac does not go to sleep by itself during a recording, except while it is paused. The screen can still turn off and lock itself; the recording goes on then. If you want to read along in a long meeting, turn on **Settings > Recording > Keep the screen on**. It is off by default because it uses more battery, and it also works for a recording that runs already. Closing the lid or choosing **Sleep** still interrupts a recording.
+The Mac does not go to sleep by itself during a recording, except while it is paused. The screen can still turn off and lock itself; the recording goes on then. If you want to read along in a long meeting, turn on **Settings > Application > Keep the screen on**. It is off by default because it uses more battery, and it also works for a recording that runs already. Closing the lid or choosing **Sleep** still interrupts a recording.
 
 ## Quit during a recording
 
@@ -38,7 +38,7 @@ If Meetily is ended in another way, it still puts the end of the sound into the 
 
 - First the new part is saved as a meeting of its own, and only then the two are joined. If that fails, for example because the old meeting was deleted meanwhile, both stay as they are, and a message says so.
 - The sound of the first part from before, and the folder of the new part, go to the Trash of macOS. On other systems they stay in their folders.
-- If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. Those with a name keep it, see [SPEAKERS.md](SPEAKERS.md).
+- If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. Those with a name keep it, see [SPEAKERS.md](SPEAKERS.md). The model on your computer writes the whole text then, also of a part that [a company](#let-a-company-write-every-meeting) has written.
 - Your notes of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar).
 - If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays. Without automatic summaries, **Settings > Summary > Write it again after a meeting is continued** does this only for meetings that have a summary. It is off by default: a model on the internet gets the whole meeting then without a click.
 - A summary that you have changed by hand is never replaced without a question. The page says then that it is about the first part only, and **Write it again** makes a new one. This is the same if both settings are off, or if the first summary was still being written.
@@ -55,10 +55,23 @@ If Meetily is ended in another way, it still puts the end of the sound into the 
 This is done on your computer, unless you choose a model of Deepgram, ElevenLabs, OpenAI or Groq in the window. They are in the list if there is a key of yours for the company. It is the same as for [dictation](DICTATION.md#voice-models), and is entered there, as the voice model of a mode.
 
 - **The sound of everybody in the meeting leaves your computer then**, not only yours, and goes to that company. The window names it before you start. You may have to ask the others first. The title, the names and your notes are not sent. What the company does with the sound is in its own terms. Deepgram would keep it and train its models with it, so Meetily asks for the opposite with every request. Deepgram can charge more for that.
-- It is only for this one meeting. The next time, the window has the model of your settings again, and there is no setting that sends every meeting. The live text, imports and **Identify speakers after recording** always stay on your computer.
+- It is only for this one meeting. The next time, the window has the model of your settings again. If a company is to write all of them, [choose that in the settings](#let-a-company-write-every-meeting). The live text and imports always stay on your computer.
 - Silence is left out, and the rest is sent in pieces of up to 10 minutes that end in a pause. OpenAI does not tell when the words were said, so it gets every remark alone, which takes longer.
 - Who has spoken is found on your computer, as always.
 - If the company is not reached, does not accept the key or does not know the language, the model that was chosen before writes the whole text on your computer, and a message says so. If that one cannot do it either, for example because it does not know the language, the old transcript stays.
+
+### Let a company write every meeting
+
+**Settings > Recording > After the recording, write it with** has **The model on this computer** at first: the text of the recording stays as it is. If you choose the model of a company there, the sound of every meeting is sent to it when the recording stops, with your key there, which costs you money. **This is the sound of everybody in every meeting, without another question.** What is said [above](#retranscribe-with-a-model-of-a-company) about companies is true here too.
+
+- The page of the meeting opens with the text of the recording and names the company. The sound is sent about ten seconds after the recording is saved, and until then nothing is sent if you select **Do not send**. **Cancel** also works later, but what the company has got by then is paid. In both cases the text of the recording stays.
+- Only recordings that begin after the choice are sent. If you change it during a recording, that one is not sent to anybody. If you go back to the model on this computer while a company is still writing, nothing more is sent.
+- Never sent are imported meetings, those that were recovered after a crash, and a meeting that you [continue](#continue-a-meeting): its first part can be older than the choice. **Retranscribe...** does that by hand. A meeting without words, or with less than five seconds of speech, is not sent either.
+- If the company fails or there is no key, the text of the recording stays, and a message says so. It is not tried again by itself.
+- If **Identify speakers after recording** is on, both are done in one go: who has spoken is found on your computer, and the company writes the words. If it fails, or you do not send the sound, the speakers are identified on your computer alone, as without a company.
+- An automatic summary waits for the text of the company.
+- A new recording interrupts the preparation, which begins again afterwards. When the first part of the sound has been sent, it goes on during the recording instead, so that nothing is paid twice.
+- What is not finished when you quit Meetily is not continued.
 
 ## Your notes
 
@@ -103,7 +116,9 @@ There is no sound, so only times and names that are in the file are known, and t
 
 **Open in** (macOS) has the programs that open Markdown files, the usual one first. The program gets a copy that cannot be changed, because it does not stay: to write in it, save it somewhere else.
 
-For **Share...** the file is written to the temporary folder of the user and replaced by the next one. The files of **Open in** are there too. When another one is opened, those that are older than a day are deleted.
+You can also drag a meeting into the Finder, a mail or a chat (macOS): by the dots next to its title, or by its row in a list of meetings. It becomes the same Markdown file, and you can change this one. A row gives the summary as it is saved.
+
+For **Share...** the file is written to the temporary folder of the user and replaced by the next one. The files of **Open in** and those that you drag are there too. Opening another one deletes the opened ones that are older than a day, and dragging another one those that were dragged.
 
 ## Code
 
@@ -114,6 +129,7 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Folder of the recordings, and what happens without it | `recording_folders` in [recording_preferences.rs](../frontend/src-tauri/src/audio/recording_preferences.rs), [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs) |
 | Mixed sound and second track | [tracks.rs](../frontend/src-tauri/src/audio/tracks.rs), [incremental_saver.rs](../frontend/src-tauri/src/audio/incremental_saver.rs) |
 | Retranscribing, also by a company | [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs), [cloud.rs](../frontend/src-tauri/src/dictation/cloud.rs), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
+| A company that writes every meeting | [companyAfterRecording.ts](../frontend/src/lib/companyAfterRecording.ts), [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), [MeetingWriterRow.tsx](../frontend/src/components/Settings/MeetingWriterRow.tsx), [SpeakerProgress.tsx](../frontend/src/components/MeetingDetails/SpeakerProgress.tsx) |
 | Staying awake | [awake.rs](../frontend/src-tauri/src/audio/awake.rs), [recording_manager.rs](../frontend/src-tauri/src/audio/recording_manager.rs) |
 | Quitting during a recording | [quit.rs](../frontend/src-tauri/src/quit.rs), [Quit.swift](../frontend/src-tauri/recording-window/Quit.swift), `keep_for_recovery` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs) |
 | Joining the sound, the text and the speakers | [join.rs](../frontend/src-tauri/src/audio/join.rs) |
@@ -125,4 +141,4 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Formats of sounds and videos | [constants.rs](../frontend/src-tauri/src/audio/constants.rs), [decoder.rs](../frontend/src-tauri/src/audio/decoder.rs) |
 | Import of a text | [text_import.rs](../frontend/src-tauri/src/text_import.rs) |
 | Filter | [search.ts](../frontend/src/components/Meetings/search.ts), [MeetingFilterMenu.tsx](../frontend/src/components/Meetings/MeetingFilterMenu.tsx) |
-| Markdown file, the sharing menu and **Open in** | [export.rs](../frontend/src-tauri/src/export.rs), [Share.swift](../frontend/src-tauri/recording-window/Share.swift), [Programs.swift](../frontend/src-tauri/recording-window/Programs.swift), [OpenIn.tsx](../frontend/src/components/MeetingDetails/OpenIn.tsx), [useCopyOperations.ts](../frontend/src/hooks/meeting-details/useCopyOperations.ts) |
+| Markdown file, the sharing menu, dragging and **Open in** | [export.rs](../frontend/src-tauri/src/export.rs), [meetingFile.ts](../frontend/src/lib/meetingFile.ts), [Share.swift](../frontend/src-tauri/recording-window/Share.swift), [Drag.swift](../frontend/src-tauri/recording-window/Drag.swift), [dragOut.ts](../frontend/src/lib/dragOut.ts), [Programs.swift](../frontend/src-tauri/recording-window/Programs.swift), [OpenIn.tsx](../frontend/src/components/MeetingDetails/OpenIn.tsx), [useCopyOperations.ts](../frontend/src/hooks/meeting-details/useCopyOperations.ts) |

@@ -90,7 +90,11 @@ export default {
       const about = { "asks for": request.resources, "said by a rule": request.message, "more about it": request.metadata }
       // A tool of somebody else can have a field with such a name, and nothing may hide it
       if (Object.keys(about).some((name) => name in input)) return waiting.delete(request.id)
-      ask(request.id, request.sessionID, { hook_event_name: "PermissionRequest", tool_name: request.action, tool_input: { ...input, ...about } },
+      // What OpenCode would save for its answer "always": https://opencode.ai/docs/permissions/#approvals. It saves it for
+      // the project, and until 2.4.2 all folders without a repository are one: then nobody could see what it allows.
+      const project = data.session.get(request.sessionID)?.projectID
+      const suggestions = request.save?.length && project && project !== "global" ? [{ type: "save", action: request.action, resources: request.save }] : undefined
+      ask(request.id, request.sessionID, { hook_event_name: "PermissionRequest", tool_name: request.action, tool_input: { ...input, ...about }, permission_suggestions: suggestions },
         ({ decision, message }) => client.permission.reply({ sessionID: request.sessionID, requestID: request.id, decision, message }))
     }
 

@@ -4,14 +4,14 @@ While Meetily records, a small window over all programs shows that the recording
 
 ## Use
 
-Choose the window in **Settings > Recording > Recording window**:
+Choose the window in **Settings > Appearance > Recording window**:
 
 | Setting | Meaning |
 | --- | --- |
 | **Style** | **Classic**, a window with the wave of the sound and buttons below it. **Mini**, a pill that grows under the pointer. **None**, see [below](#without-a-window) |
 | **Keep on screen** | The pill stays when nothing is recorded. Under the pointer it starts a recording or a [dictation](DICTATION.md), changes the mode of dictation, and opens the large window |
-| **Live text** | The last phrases instead of the wave. A click on the wave or the text switches between them. A mode of dictation can have [its own choice](DICTATION.md#modes). After a dictation also what [Claude writes](DICTATION.md#what-happens) |
-| **Start and stop from any app** | A keyboard shortcut, Option+Shift+R at first |
+| **Live text** | The last phrases instead of the wave. A click on the wave or the text switches between them. A mode of dictation can have [its own choice](DICTATION.md#modes). After a dictation also what [Claude writes](DICTATION.md#what-happens). In a mode with a voice model of Deepgram or ElevenLabs the company gets the sound [while you speak](DICTATION.md#while-you-still-speak) then |
+| **Start and stop from any app** | A keyboard shortcut in **Settings > Shortcuts**, Option+Shift+R at first |
 
 Drag the window to another place; it is remembered. A window that is dropped over the edge of the screen comes back. The arrows in the corner of the classic window and the context menu of the pill switch between the two styles. So does **Command+M** while the pointer is over the classic window; everywhere else these keys belong to the program in front. The menu also opens the settings, the dictations and the meetings.
 
@@ -34,7 +34,7 @@ With the style **None** nothing appears while you record or dictate. What a dict
 - macOS asks whether Meetily may send notifications when you choose **None**, or with the first notice.
 - If you do not allow them, or have switched their banners off, the large window tells the notices as with the other styles, so that you do not miss a text. Meetily cannot see whether a Focus of macOS holds a notification back. So a sound also tells that a text did not get to the cursor, if the sound effects are on.
 - The list of modes and the question before a long dictation is discarded still open the window, because they need an answer.
-- **Keep the window open** in the settings of dictation has no effect.
+- **Settings > Other > Keep the window open** has no effect.
 
 ### Discard a recording
 
@@ -75,7 +75,7 @@ Rust follows a recording by the events that the interface uses too, and starts a
 | `recording-cancelled` | The recording was discarded. Comes after `recording-started`, and without `recording-stopped` |
 | `recording-discarded` | Comes after `recording-cancelled`, when the files are put away. `trashed` is false if the folder could not be moved, and null without files |
 | `recording-storage-problem` | Why the sound is not saved as usual, or null when that is over |
-| `open-settings` | The payload is a section, `"recording"` for the window, `"dictation"` while it shows one, or `"transcription"` if there is no model for it. Without one the general settings open |
+| `open-settings` | The payload is a section of [sections.ts](../frontend/src/components/Settings/sections.ts): `"appearance"` for the window, `"shortcuts"` while it shows a dictation, or `"transcription"` if there is no model for it. Without one the first section opens |
 | `open-meetings`, `open-dictations` | Show the list of meetings or dictations |
 | `open-help` | Show the help page, for the menus. The payload `"report"` goes to its part for reports |
 
