@@ -7,11 +7,13 @@ use super::segments::{self, Segment};
 use super::settings::Settings;
 use super::vocabulary::Vocabulary;
 use super::{cloud, send, Message};
+use crate::api_keys;
 use crate::database::repositories::setting::SettingsRepository;
 use crate::state::AppState;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tauri::{command, AppHandle, Emitter, Manager, Runtime, State};
 
 /// Tells every open page to load the dictation state again
@@ -112,12 +114,18 @@ pub struct VoiceModels {
     models: Vec<cloud::Model>,
     /// Companies whose key is known. The keys never leave Rust.
     with_key: Vec<&'static str>,
+    keys: api_keys::Status,
 }
 
 /// The voice models of other companies
 #[command]
 pub async fn get_voice_models(state: State<'_, AppState>) -> Result<VoiceModels, String> {
-    Ok(VoiceModels { models: cloud::MODELS.to_vec(), with_key: cloud::providers_with_key(state.db_manager.pool()).await })
+    let pool = state.db_manager.pool();
+    let known = async { (api_keys::status(pool, false).await, cloud::providers_with_key(pool).await) };
+    // The list does not wait for the user if macOS asks something
+    let known = tokio::time::timeout(Duration::from_secs(2), known).await;
+    let (keys, with_key) = known.unwrap_or_else(|_| (api_keys::Status::asking(), Vec::new()));
+    Ok(VoiceModels { models: cloud::MODELS.to_vec(), with_key, keys })
 }
 
 /// An empty key forgets the one before.

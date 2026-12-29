@@ -1,5 +1,5 @@
 // A card at the upper right corner: a coding agent has finished, asks or needs a permission, and the user answers here.
-// An error that has stopped it is only told.
+// An error that has stopped it, and what it asks only in its own window, is only told.
 import AppKit
 import SwiftUI
 
@@ -37,6 +37,9 @@ struct AgentState: Decodable, Equatable {
 
   /// What the user decides about. Another one needs a new look.
   var subject: String { "\(id)/\(step)" }
+
+  /// Otherwise the card only tells something
+  var takesAnswer: Bool { kind != "failed" && kind != "waits" }
 }
 
 final class AgentModel: ObservableObject {
@@ -217,7 +220,7 @@ struct AgentView: View {
       if !state.text.isEmpty { text.padding(.top, 8) }
       if !state.options.isEmpty { options.padding(.horizontal, 8).padding(.top, 10) }
       if state.kind == "permission" { permission.padding(.horizontal, 12).padding(.top, 12) }
-      if state.kind == "failed" { place.padding(12) } else { bar.padding(8).padding(.top, 4) }
+      if state.takesAnswer { bar.padding(8).padding(.top, 4) } else { place.padding(12) }
     }
     .frame(width: AgentCard.width)
     .background {
@@ -265,6 +268,7 @@ struct AgentView: View {
     case "permission": "lock.shield"
     case "question": "questionmark.bubble"
     case "failed": "exclamationmark.triangle"
+    case "waits": "exclamationmark.bubble"
     default: "checkmark.circle"
     }
   }
@@ -279,7 +283,7 @@ struct AgentView: View {
       Group {
         if state.kind == "permission" {
           Text(state.text).font(.system(size: 12, design: .monospaced))
-        } else if state.kind == "failed" {
+        } else if !state.takesAnswer {
           Text(state.text).font(.system(size: 13))
         } else {
           Text(Self.markdown(state.text)).font(.system(size: 13))

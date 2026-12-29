@@ -204,9 +204,8 @@ function useDownloads() {
           downloadedMb: downloaded_mb,
           totalMb: getDownloadTotalMb(total_mb, model),
           speedMbps: speed_mbps,
-          status: status === 'completed' || progress >= 100
-            ? 'completed'
-            : status === 'cancelled' ? 'cancelled' : 'downloading',
+          // Not at 100%: the file is checked then, which can still be cancelled
+          status: status === 'completed' || status === 'cancelled' ? status : 'downloading',
         });
       }),
       listen<{ modelName: string; progress: number }>('ollama-model-download-progress', ({ payload }) => {

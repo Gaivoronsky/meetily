@@ -461,7 +461,7 @@ async fn parts(samples: Vec<f32>, times: &[f64], mode: &Mode) -> Vec<SoundPart> 
         return vec![whole(samples)];
     }
     let samples = Arc::new(samples);
-    let turns = match crate::diarization::find_speakers(samples.clone(), None, None, CancellationToken::new(), |_| {}).await {
+    let turns = match crate::diarization::find_speakers(samples.clone(), None, CancellationToken::new(), |_| {}).await {
         Ok(turns) => turns,
         Err(e) => {
             // The text is more important than who has said it

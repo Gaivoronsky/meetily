@@ -13,7 +13,7 @@ pub struct View {
     pub agent: &'static str,
     /// Which of several questions
     pub step: usize,
-    /// "finished", "permission", "question" or "failed"
+    /// "finished", "permission", "question", "failed" or "waits"
     pub kind: &'static str,
     pub title: String,
     pub folder: String,

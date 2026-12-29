@@ -18,7 +18,7 @@ If the folder is not there when a recording starts, for example on a disk that i
 
 `audio.mp4` in the folder of the meeting has your microphone and the sound of the computer mixed into one. That is what players play, in both ears.
 
-If both were heard, as in a call, the file has a second track with the microphone on the left and the computer on the right. Meetily uses it to [tell you from the others](SPEAKERS.md#you-and-the-others-in-a-call). Players do not play it by themselves; some of them, and programs for editing sound, let you choose it. It makes the recording of a call about a third larger, 115 instead of 86 MB for an hour. Whoever gets the file gets this track too, and can hear in it what you said while others were louder. Without a call the file has only the mixed sound, unless it was recovered after a crash.
+If both were heard, as in a call, the file has a second track with the microphone on the left and the computer on the right. Meetily uses it to [tell you from the others](SPEAKERS.md#you-and-the-others-in-a-call), and to write down both sides when you speak at the same time. Players do not play it by themselves; some of them, and programs for editing sound, let you choose it. It makes the recording of a call about a third larger, 115 instead of 86 MB for an hour. Whoever gets the file gets this track too, and can hear in it what you said while others were louder. Without a call the file has only the mixed sound, unless it was recovered after a crash.
 
 ## Screen and sleep
 
@@ -45,6 +45,20 @@ If Meetily is ended in another way, it still puts the end of the sound into the 
 - One part with sound and one without cannot be joined.
 - If only one part has the [second track](#sound-of-a-meeting), it is silent during the other part.
 - **Cancel** in the recording window discards only the new part.
+
+## Retranscribe
+
+**Retranscribe...** writes the text of a recording again, with another model or language, and **Identify speakers...** also finds who said what, see [SPEAKERS.md](SPEAKERS.md). The old transcript stays until the new one is complete, also after **Cancel** and if something fails. The text of a running recording comes from the mixed sound, where the louder one covers the other. If a call has the [second track](#sound-of-a-meeting), the new text comes from both sounds apart, so words that were talked over come back.
+
+### Retranscribe with a model of a company
+
+This is done on your computer, unless you choose a model of Deepgram, ElevenLabs, OpenAI or Groq in the window. They are in the list if there is a key of yours for the company. It is the same as for [dictation](DICTATION.md#voice-models), and is entered there, as the voice model of a mode.
+
+- **The sound of everybody in the meeting leaves your computer then**, not only yours, and goes to that company. The window names it before you start. You may have to ask the others first. The title, the names and your notes are not sent. What the company does with the sound is in its own terms. Deepgram would keep it and train its models with it, so Meetily asks for the opposite with every request. Deepgram can charge more for that.
+- It is only for this one meeting. The next time, the window has the model of your settings again, and there is no setting that sends every meeting. The live text, imports and **Identify speakers after recording** always stay on your computer.
+- Silence is left out, and the rest is sent in pieces of up to 10 minutes that end in a pause. OpenAI does not tell when the words were said, so it gets every remark alone, which takes longer.
+- Who has spoken is found on your computer, as always.
+- If the company is not reached, does not accept the key or does not know the language, the model that was chosen before writes the whole text on your computer, and a message says so. If that one cannot do it either, for example because it does not know the language, the old transcript stays.
 
 ## Your notes
 
@@ -97,6 +111,7 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Test of the microphone | [level_monitor.rs](../frontend/src-tauri/src/audio/level_monitor.rs), [MicrophoneTest.tsx](../frontend/src/components/MicrophoneTest.tsx) |
 | Folder of the recordings, and what happens without it | `recording_folders` in [recording_preferences.rs](../frontend/src-tauri/src/audio/recording_preferences.rs), [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs) |
 | Mixed sound and second track | [tracks.rs](../frontend/src-tauri/src/audio/tracks.rs), [incremental_saver.rs](../frontend/src-tauri/src/audio/incremental_saver.rs) |
+| Retranscribing, also by a company | [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs), [cloud.rs](../frontend/src-tauri/src/dictation/cloud.rs), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
 | Staying awake | [awake.rs](../frontend/src-tauri/src/audio/awake.rs), [recording_manager.rs](../frontend/src-tauri/src/audio/recording_manager.rs) |
 | Quitting during a recording | [quit.rs](../frontend/src-tauri/src/quit.rs), [Quit.swift](../frontend/src-tauri/recording-window/Quit.swift), `keep_for_recovery` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs) |
 | Joining the sound, the text and the speakers | [join.rs](../frontend/src-tauri/src/audio/join.rs) |

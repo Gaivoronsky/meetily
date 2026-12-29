@@ -1,5 +1,6 @@
 //! What the user chose for offers to record calls.
 
+use crate::settings_files;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -23,16 +24,12 @@ pub struct Settings {
 
 impl Settings {
     /// Off if nothing is saved.
-    pub fn load(data_dir: &Path) -> Self {
-        std::fs::read(data_dir.join(FILE))
-            .ok()
-            .and_then(|content| serde_json::from_slice(&content).ok())
-            .unwrap_or_default()
+    pub fn load(data_dir: &Path) -> anyhow::Result<Self> {
+        settings_files::load(&data_dir.join(FILE))
     }
 
     pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
-        std::fs::write(data_dir.join(FILE), serde_json::to_vec_pretty(self)?)?;
-        Ok(())
+        settings_files::save(&data_dir.join(FILE), self)
     }
 
     pub fn is_muted(&self, id: &str) -> bool {
@@ -53,16 +50,20 @@ mod tests {
     #[test]
     fn choices_are_kept() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(Settings::load(dir.path()), Settings::default());
+        assert_eq!(Settings::load(dir.path()).unwrap(), Settings::default());
         let mut settings = Settings { enabled: true, automatic: true, ..Default::default() };
         settings.mute("us.zoom.xos", "Zoom");
         settings.mute("us.zoom.xos", "Zoom");
         settings.save(dir.path()).unwrap();
-        let loaded = Settings::load(dir.path());
+        let loaded = Settings::load(dir.path()).unwrap();
         assert_eq!(loaded, settings);
         assert!(loaded.is_muted("us.zoom.xos") && loaded.muted.len() == 1);
         // Written before there was a choice
         std::fs::write(dir.path().join(FILE), r#"{"enabled": true, "muted": []}"#).unwrap();
-        assert_eq!(Settings::load(dir.path()), Settings { enabled: true, ..Default::default() });
+        assert_eq!(Settings::load(dir.path()).unwrap(), Settings { enabled: true, ..Default::default() });
+        // Nothing is recorded by itself then, and the muted apps can be found again
+        std::fs::write(dir.path().join(FILE), r#"{"enabled": true, "automatic": true, "mut"#).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap(), Settings::default());
+        assert!(dir.path().join(format!("{FILE}.damaged")).exists());
     }
 }

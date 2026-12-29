@@ -56,7 +56,7 @@ pub fn start(app: &AppHandle) {
         loop {
             tokio::time::sleep(LOOK).await;
             let Ok(dir) = app.path().app_data_dir() else { continue };
-            let settings = Settings::load(&dir);
+            let settings = Settings::load(&dir).unwrap_or_default();
             if !settings.is_on() || access(false).await != Access::Allowed {
                 known = (None, Vec::new());
                 KNOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();

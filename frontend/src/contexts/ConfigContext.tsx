@@ -6,6 +6,7 @@ import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { SelectedDevices } from '@/components/DeviceSelection';
 import { configService, ModelConfig } from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
+import { type ApiKeysStatus } from '@/lib/apiKeys';
 import { listen } from '@tauri-apps/api/event';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
@@ -94,6 +95,12 @@ interface ConfigContextType {
     openrouter: string | null;
   };
   updateProviderApiKey: (provider: string, apiKey: string | null) => void;
+  /** Null while macOS has no answer yet, so that a key that is not known does not look like none */
+  apiKeysStatus: ApiKeysStatus | null;
+  /** Lets macOS ask for the keys again */
+  askForApiKeys: () => Promise<void>;
+  /** After a key was saved somewhere else. This asks for nothing that was refused. */
+  refreshApiKeys: () => Promise<void>;
 
   // Preference settings (lazy loaded)
   notificationSettings: NotificationSettings | null;
@@ -138,6 +145,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     openai: null,
     openrouter: null,
   });
+  const [apiKeysStatus, setApiKeysStatus] = useState<ApiKeysStatus | null>(null);
 
   // Ollama models list and error state
   const [models, setModels] = useState<OllamaModel[]>([]);
@@ -214,7 +222,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       try {
         const config = await configService.getTranscriptConfig();
         if (config) {
-          console.log('[ConfigContext] Loaded saved transcript config:', config);
+          console.log('[ConfigContext] Loaded saved transcript config:', config.provider, config.model);
           setTranscriptModelConfig({
             provider: config.provider || 'parakeet',
             model: config.model || 'parakeet-tdt-0.6b-v3-int8',
@@ -241,13 +249,36 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     }
   }, []); 
 
-  // Load model configuration on mount
+  // Load model configuration on mount. The key of a custom server comes with it, so it is loaded again when the keys are
+  // known at last.
+  const needsServer = modelConfig.provider === 'custom-openai' && !modelConfig.customOpenAIEndpoint
+    && apiKeysStatus !== null && !apiKeysStatus.error;
+  const hasLoadedModelConfig = useRef(false);
   useEffect(() => {
+    if (hasLoadedModelConfig.current && !needsServer) return;
+    hasLoadedModelConfig.current = true;
     const fetchModelConfig = async () => {
       try {
         const data = await configService.getModelConfig();
         if (data && data.provider) {
+          // At once: the server below can wait for an answer to macOS, and until then this would look like another model
+          setModelConfig(prev => ({
+            ...prev,
+            provider: data.provider,
+            model: data.model || prev.model,
+            whisperModel: data.whisperModel || prev.whisperModel,
+            // A mode of dictation can use Ollama too
+            ollamaEndpoint: data.ollamaEndpoint,
+          }));
           setIsModelConfigSaved(true);
+
+          // Seed per-provider model cache from DB
+          if (data.model) {
+            const map = JSON.parse(localStorage.getItem('providerModelMap') || '{}');
+            map[data.provider] = data.model;
+            localStorage.setItem('providerModelMap', JSON.stringify(map));
+          }
+
           // If provider is custom-openai, fetch the additional config
           if (data.provider === 'custom-openai') {
             try {
@@ -259,13 +290,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
                   model: customConfig.model,
                 });
                 const resolvedModel = customConfig.model || data.model || '';
-                setModelConfig(prev => ({
+                // Not if the user has saved something else meanwhile
+                setModelConfig(prev => (prev.provider !== data.provider || prev.customOpenAIEndpoint ? prev : {
                   ...prev,
-                  provider: data.provider,
                   model: resolvedModel || prev.model,
-                  whisperModel: data.whisperModel || prev.whisperModel,
-                  // A mode of dictation can use Ollama too
-                  ollamaEndpoint: data.ollamaEndpoint,
                   customOpenAIEndpoint: customConfig.endpoint,
                   customOpenAIModel: customConfig.model,
                   customOpenAIApiKey: customConfig.apiKey,
@@ -280,28 +308,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
                   map[data.provider] = resolvedModel;
                   localStorage.setItem('providerModelMap', JSON.stringify(map));
                 }
-
-                return; // Early return
               }
             } catch (err) {
               console.error('[ConfigContext] Failed to fetch custom OpenAI config:', err);
             }
-          }
-
-          // For non-custom-openai providers, just set base config
-          setModelConfig(prev => ({
-            ...prev,
-            provider: data.provider,
-            model: data.model || prev.model,
-            whisperModel: data.whisperModel || prev.whisperModel,
-            ollamaEndpoint: data.ollamaEndpoint,
-          }));
-
-          // Seed per-provider model cache from DB
-          if (data.model) {
-            const map = JSON.parse(localStorage.getItem('providerModelMap') || '{}');
-            map[data.provider] = data.model;
-            localStorage.setItem('providerModelMap', JSON.stringify(map));
           }
         }
       } catch (error) {
@@ -311,41 +321,41 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       }
     };
     fetchModelConfig();
-  }, []);
+  }, [needsServer]);
 
   // Load all provider API keys on mount
-  useEffect(() => {
-    const loadAllApiKeys = async () => {
-      try {
-        const providers = ['claude', 'groq', 'openai', 'openrouter'];
-        const keys = await Promise.all(
-          providers.map(p =>
-            invoke<string>('api_get_api_key', { provider: p })
-              .catch(() => null) // Gracefully handle missing keys
-          )
-        );
+  const loadApiKeys = useCallback(async (again: boolean) => {
+    const status = await invoke<ApiKeysStatus>('check_api_keys', { again })
+      .catch((error): ApiKeysStatus => ({ place: 'keychain', error: String(error) }));
+    const providers = ['claude', 'groq', 'openai', 'openrouter'];
+    const keys = await Promise.all(
+      providers.map(p =>
+        invoke<string>('api_get_api_key', { provider: p })
+          .catch(() => null) // The status tells why
+      )
+    );
 
-        setProviderApiKeys({
-          claude: keys[0],
-          groq: keys[1],
-          openai: keys[2],
-          openrouter: keys[3],
-        });
-        console.log('[ConfigContext] Loaded provider API keys');
-      } catch (error) {
-        console.error('[ConfigContext] Failed to load provider API keys:', error);
-      }
-    };
-
-    loadAllApiKeys();
+    setProviderApiKeys({
+      claude: keys[0],
+      groq: keys[1],
+      openai: keys[2],
+      openrouter: keys[3],
+    });
+    setApiKeysStatus(status);
   }, []);
+  const refreshApiKeys = useCallback(() => loadApiKeys(false), [loadApiKeys]);
+  useEffect(() => { void refreshApiKeys(); }, [refreshApiKeys]);
+  const askForApiKeys = useCallback(async () => {
+    setApiKeysStatus(null);
+    await loadApiKeys(true);
+  }, [loadApiKeys]);
 
   // Listen for model config updates from other components
   useEffect(() => {
     const setupListener = async () => {
       const { listen } = await import('@tauri-apps/api/event');
       const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
-        console.log('[ConfigContext] Received model-config-updated event:', event.payload);
+        console.log('[ConfigContext] Received model-config-updated event:', event.payload.provider, event.payload.model);
         setModelConfig(event.payload);
         setIsModelConfigSaved(true);
 
@@ -353,6 +363,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         if (event.payload.apiKey && event.payload.provider !== 'custom-openai') {
           updateProviderApiKey(event.payload.provider, event.payload.apiKey);
         }
+        // To save a key, macOS had to let Meetily read the others too
+        void refreshApiKeys();
       });
       return unlisten;
     };
@@ -527,6 +539,9 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     setIdentifySpeakersAfterRecording,
     providerApiKeys,
     updateProviderApiKey,
+    apiKeysStatus,
+    askForApiKeys,
+    refreshApiKeys,
     transcriptModelConfig,
     setTranscriptModelConfig,
     selectedDevices,
@@ -555,6 +570,9 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     setIdentifySpeakersAfterRecording,
     providerApiKeys,
     updateProviderApiKey,
+    apiKeysStatus,
+    askForApiKeys,
+    refreshApiKeys,
     transcriptModelConfig,
     selectedDevices,
     selectedLanguage,

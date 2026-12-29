@@ -47,7 +47,9 @@ export function languageOptionsForModel(
   model: { provider: string; languages?: string[] } | undefined,
   all: LanguageOption[]
 ): LanguageOption[] {
-  return model?.provider === 'tinyasr' ? tinyAsrLanguageOptions(model.languages ?? []) : all;
+  if (model?.provider === 'tinyasr') return tinyAsrLanguageOptions(model.languages ?? []);
+  // The companies are not asked to translate
+  return model?.provider === 'company' ? all.filter(({ code }) => code !== 'auto-translate') : all;
 }
 
 /**
@@ -92,6 +94,7 @@ export function languageForModel(
       && supportsLanguage(model.languages ?? [], preference);
     return usable ? preference : 'auto';
   }
+  if (model.provider === 'company' && preference === 'auto-translate') return 'auto';
   // Other engines take a single language.
   return selectedLanguages(preference).length > 1 ? 'auto' : preference;
 }

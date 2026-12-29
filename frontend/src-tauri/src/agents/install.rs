@@ -1,4 +1,5 @@
 //! Adds the hooks to the settings of an agent, and takes them away again. Nothing else in the file changes.
+//! OpenCode and Pi have no such list. They load a small program from a file of its own, which is written here.
 
 use super::Agent;
 use anyhow::{bail, Context, Result};
@@ -10,13 +11,35 @@ const TIMEOUT: u32 = 30 * 60;
 
 /// Instead of `Stop`, if an error has ended the turn
 const FAILURE: &str = "StopFailure";
+/// The end of the name of the copy
+const COPY: &str = ".before-meetily";
+/// The line of a plugin that gets the hook
+const PLUGIN_COMMAND: &str = "const COMMAND = []";
 
 fn events(agent: Agent) -> &'static [(&'static str, Option<&'static str>)] {
     match agent {
         Agent::ClaudeCode => &[("Stop", None), ("PermissionRequest", None), ("PreToolUse", Some("AskUserQuestion")), (FAILURE, None)],
-        Agent::Codex => &[("Stop", None), ("PermissionRequest", None)],
-        Agent::Cursor => &[("stop", None)],
+        Agent::Codex => &[("Stop", None), ("PermissionRequest", None), ("PreToolUse", Some("request_user_input"))],
+        // Only the first one has the last message. Grok reads this file too, and would run it after every tool.
+        Agent::Cursor => &[("afterAgentResponse", Some("AgentResponse")), ("stop", None)],
+        Agent::Grok => &[("Stop", None), (FAILURE, None), ("Notification", Some("permission_prompt")), ("PreToolUse", Some("ask_user_question"))],
+        Agent::OpenCode | Agent::Pi => &[],
     }
+}
+
+/// The plugin of an agent that has no list of hooks, for the program at this place
+fn plugin(agent: Agent, program: &Path, data_dir: &Path) -> Option<String> {
+    let text = match agent {
+        Agent::OpenCode => include_str!("plugins/opencode.js"),
+        Agent::Pi => include_str!("plugins/pi.js"),
+        _ => return None,
+    };
+    Some(text.replacen(PLUGIN_COMMAND, &plugin_command(agent, program, data_dir), 1))
+}
+
+fn plugin_command(agent: Agent, program: &Path, data_dir: &Path) -> String {
+    let words = [&*program.to_string_lossy(), super::HOOK_FLAG, &*data_dir.to_string_lossy(), agent.id()];
+    format!("const COMMAND = {}", json!(words))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,15 +50,29 @@ pub enum Installed {
     Yes,
 }
 
-/// The file with the hooks, also where the user has moved it
-pub fn settings_file(agent: Agent) -> Option<PathBuf> {
-    let (variable, folder, file) = match agent {
-        Agent::ClaudeCode => ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"),
-        Agent::Codex => ("CODEX_HOME", ".codex", "hooks.json"),
-        Agent::Cursor => ("CURSOR_CONFIG_DIR", ".cursor", "hooks.json"),
+/// The folder with everything of the agent, also where the user has moved it
+pub fn folder(agent: Agent) -> Option<PathBuf> {
+    let (variable, folder) = match agent {
+        Agent::ClaudeCode => ("CLAUDE_CONFIG_DIR", ".claude"),
+        Agent::Codex => ("CODEX_HOME", ".codex"),
+        Agent::Cursor => ("CURSOR_CONFIG_DIR", ".cursor"),
+        Agent::Grok => ("GROK_HOME", ".grok"),
+        Agent::OpenCode => ("OPENCODE_CONFIG_DIR", ".config/opencode"),
+        Agent::Pi => ("PI_CODING_AGENT_DIR", ".pi/agent"),
     };
-    let folder = std::env::var_os(variable).map(PathBuf::from).or_else(|| Some(dirs::home_dir()?.join(folder)))?;
-    Some(folder.join(file))
+    std::env::var_os(variable).map(PathBuf::from).or_else(|| Some(dirs::home_dir()?.join(folder)))
+}
+
+/// The file with the hooks. The last three belong to Meetily alone.
+pub fn settings_file(agent: Agent) -> Option<PathBuf> {
+    let file = match agent {
+        Agent::ClaudeCode => "settings.json",
+        Agent::Codex | Agent::Cursor => "hooks.json",
+        Agent::Grok => "hooks/meetily.json",
+        Agent::OpenCode => "plugins/meetily/tui.js",
+        Agent::Pi => "extensions/meetily.js",
+    };
+    Some(folder(agent)?.join(file))
 }
 
 fn quote(text: &str) -> String {
@@ -48,12 +85,16 @@ fn command(program: &Path, data_dir: &Path, agent: Agent) -> String {
     format!("if [ -x {program} ]; then exec {program} {} {} {}; fi", super::HOOK_FLAG, quote(&data_dir.to_string_lossy()), agent.id())
 }
 
+/// Empty if there is no file
+fn read_text(file: &Path) -> Result<String> {
+    match std::fs::read_to_string(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        text => Ok(text?),
+    }
+}
+
 fn read(file: &Path) -> Result<Value> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
-        Err(e) => return Err(e.into()),
-    };
+    let text = read_text(file)?;
     if text.trim().is_empty() {
         return Ok(json!({}));
     }
@@ -65,17 +106,32 @@ fn read(file: &Path) -> Result<Value> {
 }
 
 fn write(file: &Path, settings: &Value) -> Result<()> {
+    write_text(file, &format!("{}\n", serde_json::to_string_pretty(settings)?))
+}
+
+fn write_text(file: &Path, text: &str) -> Result<()> {
     // The file can be a link into a folder with all the settings of the user
     let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     let folder = file.parent().context("The settings of the agent have no folder")?;
     std::fs::create_dir_all(folder)?;
     let mut new = tempfile::NamedTempFile::new_in(folder)?;
     use std::io::Write;
-    writeln!(new, "{}", serde_json::to_string_pretty(settings)?)?;
+    new.write_all(text.as_bytes())?;
     if let Ok(old) = std::fs::metadata(&file) {
         new.as_file().set_permissions(old.permissions())?;
     }
     new.persist(&file)?;
+    Ok(())
+}
+
+/// The file as it was before the hooks came, next to it
+fn keep_copy(file: &Path) -> Result<()> {
+    let mut name = file.file_name().context("The settings of the agent have no name")?.to_os_string();
+    name.push(COPY);
+    let copy = file.with_file_name(name);
+    // The one from the last time can be read-only, as the file was
+    let _ = std::fs::remove_file(&copy);
+    std::fs::copy(file, copy).context("The settings of the agent cannot be copied")?;
     Ok(())
 }
 
@@ -86,6 +142,15 @@ fn is_own(hook: &Value, data_dir: &Path) -> bool {
 
 /// Which hooks are there, for the program at this place
 pub fn installed(agent: Agent, file: &Path, program: &Path, data_dir: &Path) -> Result<Installed> {
+    if let Some(plugin) = plugin(agent, program, data_dir) {
+        let found = read_text(file)?;
+        return Ok(match found.contains(&plugin_command(agent, program, data_dir)) {
+            true if found == plugin => Installed::Yes,
+            // As another version has written it
+            true => Installed::Partly,
+            false => Installed::No,
+        });
+    }
     let settings = read(file)?;
     let command = command(program, data_dir, agent);
     // The first version had only Claude Code and did not name it
@@ -106,30 +171,48 @@ pub fn installed(agent: Agent, file: &Path, program: &Path, data_dir: &Path) -> 
     })
 }
 
+/// A hook as it stands in the list of its event
+fn group(agent: Agent, matcher: Option<&str>, command: &str) -> Value {
+    let mut group = match agent {
+        // Without a limit for answers one after another
+        Agent::Cursor => json!({ "command": command, "timeout": TIMEOUT, "loop_limit": null }),
+        _ => json!({ "hooks": [{ "type": "command", "command": command, "timeout": TIMEOUT }] }),
+    };
+    if let Some(matcher) = matcher {
+        group["matcher"] = json!(matcher);
+    }
+    group
+}
+
 /// `knows_failures`: an old version of the agent may refuse all its settings because of a hook that it does not know.
 pub fn install(agent: Agent, file: &Path, program: &Path, data_dir: &Path, knows_failures: bool) -> Result<()> {
     // macOS runs an app that was never moved out of its download from a place that changes every time
     if program.to_string_lossy().contains("/AppTranslocation/") {
         bail!("Move Meetily to the Applications folder first");
     }
+    if let Some(plugin) = plugin(agent, program, data_dir) {
+        let found = read_text(file)?;
+        if !found.is_empty() && !found.contains(super::HOOK_FLAG) {
+            bail!("There is another file in the place of the plugin");
+        }
+        return write_text(file, &plugin);
+    }
     let mut settings = read(file)?;
-    remove(&mut settings, data_dir);
+    let command = command(program, data_dir, agent);
+    let known = events(agent).iter().filter(|(event, _)| knows_failures || *event != FAILURE);
+    let wanted: Vec<(&str, Value)> = known.map(|(event, matcher)| (*event, group(agent, *matcher, &command))).collect();
+    let had_hooks = remove(&mut settings, data_dir, &wanted);
+    if !had_hooks && file.exists() {
+        keep_copy(file)?;
+    }
     if agent == Agent::Cursor && settings.get("version").is_none() {
         settings["version"] = json!(1);
     }
-    for (event, matcher) in events(agent).iter().filter(|(event, _)| knows_failures || *event != FAILURE) {
-        let command = command(program, data_dir, agent);
-        let mut group = match agent {
-            // Without a limit for answers one after another
-            Agent::Cursor => json!({ "command": command, "timeout": TIMEOUT, "loop_limit": null }),
-            _ => json!({ "hooks": [{ "type": "command", "command": command, "timeout": TIMEOUT }] }),
-        };
-        if let Some(matcher) = matcher {
-            group["matcher"] = json!(matcher);
-        }
+    for (event, group) in wanted {
         let groups = &mut settings["hooks"][event];
         match groups {
             Value::Null => *groups = json!([group]),
+            Value::Array(groups) if groups.contains(&group) => {}
             Value::Array(groups) => groups.push(group),
             _ => bail!("The hooks of the agent have an unknown form"),
         }
@@ -137,23 +220,46 @@ pub fn install(agent: Agent, file: &Path, program: &Path, data_dir: &Path, knows
     write(file, &settings)
 }
 
-pub fn uninstall(file: &Path, data_dir: &Path) -> Result<()> {
+pub fn uninstall(agent: Agent, file: &Path, data_dir: &Path) -> Result<()> {
+    if matches!(agent, Agent::OpenCode | Agent::Pi) {
+        // Written by the app with these data, wherever it was then
+        let own = json!([super::HOOK_FLAG, data_dir.to_string_lossy()]).to_string();
+        if read_text(file)?.contains(own.trim_matches(['[', ']'])) {
+            std::fs::remove_file(file)?;
+            // The folder of the plugin, if nothing else is in it
+            if let Some(folder) = file.parent().filter(|_| agent == Agent::OpenCode) {
+                let _ = std::fs::remove_dir(folder);
+            }
+        }
+        return Ok(());
+    }
     let mut settings = read(file)?;
-    if remove(&mut settings, data_dir) {
-        write(file, &settings)?;
+    if remove(&mut settings, data_dir, &[]) {
+        // Only this file was not there before the hooks
+        if agent == Agent::Grok && settings == json!({}) {
+            std::fs::remove_file(file)?;
+        } else {
+            write(file, &settings)?;
+        }
     }
     Ok(())
 }
 
 /// Also what an older place of the app has left. Returns whether there was something.
-fn remove(settings: &mut Value, data_dir: &Path) -> bool {
+/// `wanted` stays where it is: Codex trusts a hook by its place in the list, so a hook of the user that moves up is
+/// skipped until the user trusts it again (`hook_key` in <https://github.com/openai/codex/blob/main/codex-rs/hooks/src/lib.rs>).
+fn remove(settings: &mut Value, data_dir: &Path, wanted: &[(&str, Value)]) -> bool {
     let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else { return false };
-    let mut is_changed = false;
+    let mut is_found = false;
     let mut emptied = Vec::new();
     for (event, groups) in hooks.iter_mut() {
         let Some(groups) = groups.as_array_mut() else { continue };
         let mut is_touched = false;
         groups.retain_mut(|group| {
+            if wanted.iter().any(|(name, wanted)| name == event && wanted == group) {
+                is_found = true;
+                return true;
+            }
             if is_own(group, data_dir) {
                 is_touched = true;
                 return false;
@@ -165,7 +271,7 @@ fn remove(settings: &mut Value, data_dir: &Path) -> bool {
             is_touched |= has_removed;
             !(has_removed && list.is_empty())
         });
-        is_changed |= is_touched;
+        is_found |= is_touched;
         if is_touched && groups.is_empty() {
             emptied.push(event.clone());
         }
@@ -176,7 +282,7 @@ fn remove(settings: &mut Value, data_dir: &Path) -> bool {
     if !emptied.is_empty() && hooks.is_empty() {
         settings.as_object_mut().map(|settings| settings.shift_remove("hooks"));
     }
-    is_changed
+    is_found
 }
 
 #[cfg(test)]
@@ -230,7 +336,7 @@ mod tests {
         assert_eq!(installed(Agent::ClaudeCode, &file, program, data).unwrap(), Installed::Yes);
         // The app has moved
         assert_eq!(installed(Agent::ClaudeCode, &file, Path::new("/elsewhere"), data).unwrap(), Installed::No);
-        uninstall(&file, data).unwrap();
+        uninstall(Agent::ClaudeCode, &file, data).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
     }
 
@@ -246,7 +352,7 @@ mod tests {
         assert_eq!(installed(Agent::ClaudeCode, &file, program, data).unwrap(), Installed::Yes);
         let settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert!(events(Agent::ClaudeCode).iter().all(|(event, _)| settings["hooks"][event].as_array().unwrap().len() == 1));
-        uninstall(&file, data).unwrap();
+        uninstall(Agent::ClaudeCode, &file, data).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}\n");
     }
 
@@ -255,7 +361,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(".claude/settings.json");
         install(Agent::ClaudeCode, &file, Path::new(PROGRAM), Path::new(DATA), true).unwrap();
-        uninstall(&file, Path::new(DATA)).unwrap();
+        uninstall(Agent::ClaudeCode, &file, Path::new(DATA)).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}\n");
         for damaged in ["{ \"model\": ", "[]", "{ \"hooks\": 5 }"] {
             let (_dir, file) = check(damaged);
@@ -299,8 +405,132 @@ mod tests {
             let settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
             let command = if agent == Agent::Cursor { &settings["hooks"]["stop"][0] } else { &settings["hooks"]["Stop"][0]["hooks"][0] };
             assert!(command["command"].as_str().unwrap().ends_with(&format!("{}; fi", agent.id())));
-            uninstall(&file, data).unwrap();
+            // Nothing that the agent does without asking needs an answer
+            let hooks = settings["hooks"].as_object().unwrap();
+            assert!(hooks.keys().all(|event| !event.starts_with("before") && event != "preToolUse"));
+            assert!(hooks.get("PreToolUse").is_none_or(|groups| groups.as_array().unwrap().iter().all(|group| group["matcher"] == "request_user_input")));
+            uninstall(agent, &file, data).unwrap();
             assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn the_file_is_copied_before_the_first_change() {
+        let before = "{ \"env\": { \"A\": \"b\" } }";
+        let (dir, file) = check(before);
+        let copy = dir.path().join("settings.json.before-meetily");
+        let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
+        install(Agent::ClaudeCode, &file, program, data, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), before);
+        // The hooks are there already, so this is not the file of the user alone
+        install(Agent::ClaudeCode, &file, program, data, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), before);
+        // Another beginning has another copy
+        uninstall(Agent::ClaudeCode, &file, data).unwrap();
+        std::fs::write(&file, "{}").unwrap();
+        install(Agent::ClaudeCode, &file, program, data, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "{}");
+        // Nothing to copy, and nothing to change
+        let new = dir.path().join("hooks.json");
+        install(Agent::Codex, &new, program, data, true).unwrap();
+        assert!(!dir.path().join("hooks.json.before-meetily").exists());
+    }
+
+    #[test]
+    fn an_older_codex_and_cursor_are_offered_the_new_hooks() {
+        let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
+        for (agent, new) in [(Agent::Codex, "PreToolUse"), (Agent::Cursor, "afterAgentResponse")] {
+            let (_dir, file) = check("{}");
+            install(agent, &file, program, data, true).unwrap();
+            let mut settings = read(&file).unwrap();
+            let first = settings["hooks"].clone();
+            settings["hooks"].as_object_mut().unwrap().shift_remove(new);
+            write(&file, &settings).unwrap();
+            assert_eq!(installed(agent, &file, program, data).unwrap(), Installed::Partly);
+            install(agent, &file, program, data, true).unwrap();
+            assert_eq!(read(&file).unwrap()["hooks"], first);
+        }
+    }
+
+    #[test]
+    fn a_new_hook_moves_none_that_is_there() {
+        let (_dir, file) = check("{}");
+        let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
+        install(Agent::Codex, &file, program, data, true).unwrap();
+        // The user has added one behind it, before there was a hook for questions
+        let mut settings = read(&file).unwrap();
+        settings["hooks"]["Stop"].as_array_mut().unwrap().push(json!({ "hooks": [{ "type": "command", "command": "say done" }] }));
+        settings["hooks"].as_object_mut().unwrap().shift_remove("PreToolUse");
+        write(&file, &settings).unwrap();
+        install(Agent::Codex, &file, program, data, true).unwrap();
+        let hooks = &read(&file).unwrap()["hooks"];
+        assert_eq!(hooks["Stop"], settings["hooks"]["Stop"]);
+        assert_eq!((hooks["PermissionRequest"].as_array().unwrap().len(), hooks["PreToolUse"].as_array().unwrap().len()), (1, 1));
+        // Another place of the app is another hook
+        install(Agent::Codex, &file, Path::new("/elsewhere"), data, true).unwrap();
+        let hooks = &read(&file).unwrap()["hooks"];
+        assert_eq!((hooks["Stop"].as_array().unwrap().len(), hooks["PreToolUse"].as_array().unwrap().len()), (2, 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_read_only_can_be_copied_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, file) = check("{}");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
+        for _ in 0..2 {
+            install(Agent::ClaudeCode, &file, program, data, true).unwrap();
+            uninstall(Agent::ClaudeCode, &file, data).unwrap();
+        }
+        let copy = std::fs::metadata(dir.path().join("settings.json.before-meetily")).unwrap();
+        assert_eq!(copy.permissions().mode() & 0o777, 0o444);
+    }
+
+    #[test]
+    fn a_file_of_its_own_comes_and_goes() {
+        let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
+        for (agent, name) in [(Agent::Grok, "hooks/meetily.json"), (Agent::OpenCode, "plugins/meetily/tui.js"), (Agent::Pi, "extensions/meetily.js")] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join(name);
+            assert_eq!(installed(agent, &file, program, data).unwrap(), Installed::No);
+            install(agent, &file, program, data, true).unwrap();
+            install(agent, &file, program, data, true).unwrap();
+            assert_eq!(installed(agent, &file, program, data).unwrap(), Installed::Yes);
+            assert_eq!(installed(agent, &file, Path::new("/elsewhere"), data).unwrap(), Installed::No);
+            if agent == Agent::Grok {
+                // Grok would run them without a matcher for every notice and before every tool
+                let hooks = &read(&file).unwrap()["hooks"];
+                assert_eq!((&hooks["Notification"][0]["matcher"], &hooks["PreToolUse"][0]["matcher"]), (&json!("permission_prompt"), &json!("ask_user_question")));
+                assert_eq!(hooks.as_object().unwrap().len(), 4);
+            }
+            // An app with other data leaves it alone
+            uninstall(agent, &file, Path::new("/other")).unwrap();
+            assert!(file.exists());
+            uninstall(agent, &file, data).unwrap();
+            uninstall(agent, &file, data).unwrap();
+            assert!(!file.exists() && file.parent().unwrap().exists() != (agent == Agent::OpenCode));
+        }
+    }
+
+    #[test]
+    fn a_plugin_replaces_only_a_plugin_of_meetily() {
+        let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
+        for agent in [Agent::OpenCode, Agent::Pi] {
+            let (_dir, file) = check("export default () => {}");
+            assert!(install(agent, &file, program, data, true).is_err());
+            uninstall(agent, &file, data).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "export default () => {}");
+            std::fs::remove_file(&file).unwrap();
+            install(agent, &file, program, data, true).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            let command = format!(r#"const COMMAND = ["{PROGRAM}","--agent-hook","{DATA}","{}"]"#, agent.id());
+            assert!(text.contains(&command) && !text.contains(PLUGIN_COMMAND), "{text}");
+            // From an older version
+            std::fs::write(&file, format!("{command}\n")).unwrap();
+            assert_eq!(installed(agent, &file, program, data).unwrap(), Installed::Partly);
+            install(agent, &file, program, data, true).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         }
     }
 }

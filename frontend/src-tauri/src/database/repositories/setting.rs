@@ -1,3 +1,4 @@
+use crate::api_keys;
 use crate::database::models::{Setting, TranscriptSetting};
 use crate::summary::CustomOpenAIConfig;
 use sqlx::SqlitePool;
@@ -27,6 +28,7 @@ pub struct SettingsRepository;
 // Transcript providers: localWhisper, deepgram, elevenLabs, groq, openai
 // Summary providers: openai, claude, ollama, groq, added openrouter
 // NOTE: Handle data exclusion in the higher layer as this is database abstraction layer(using SELECT *)
+// On macOS the API keys are in the keychain, see `api_keys`. Then only keys that could not be moved yet are in the columns.
 
 impl SettingsRepository {
     pub async fn get_model_config(
@@ -93,6 +95,11 @@ impl SettingsRepository {
             }
         };
 
+        if let Some(vault) = api_keys::vault() {
+            vault.save(pool, &format!("settings.{api_key_column}"), api_key).await?;
+            return Ok(());
+        }
+
         let query = format!(
             r#"
             INSERT INTO settings (id, provider, model, whisperModel, "{}")
@@ -136,7 +143,7 @@ impl SettingsRepository {
             api_key_column
         );
         let api_key = sqlx::query_scalar(&query).fetch_optional(pool).await?;
-        Ok(api_key)
+        Ok(api_keys::or_from_vault(api_key, &format!("settings.{api_key_column}")).await?)
     }
 
     pub async fn get_transcript_config(
@@ -191,6 +198,11 @@ impl SettingsRepository {
             }
         };
 
+        if let Some(vault) = api_keys::vault() {
+            vault.save(pool, &format!("transcript_settings.{api_key_column}"), api_key).await?;
+            return Ok(());
+        }
+
         let query = format!(
             r#"
             INSERT INTO transcript_settings (id, provider, model, "{}")
@@ -228,7 +240,7 @@ impl SettingsRepository {
             api_key_column
         );
         let api_key = sqlx::query_scalar(&query).fetch_optional(pool).await?;
-        Ok(api_key)
+        Ok(api_keys::or_from_vault(api_key, &format!("transcript_settings.{api_key_column}")).await?)
     }
 
     pub async fn delete_api_key(
@@ -237,6 +249,9 @@ impl SettingsRepository {
     ) -> std::result::Result<(), sqlx::Error> {
         // Custom OpenAI uses JSON config - clear the entire config
         if provider == "custom-openai" {
+            if let (Some(vault), Ok(Some((config, _)))) = (api_keys::vault(), Self::stored_custom_openai_config(pool).await) {
+                vault.save_server(pool, &CustomOpenAIConfig { api_key: None, ..config }).await?;
+            }
             sqlx::query("UPDATE settings SET customOpenAIConfig = NULL WHERE id = '1'")
                 .execute(pool)
                 .await?;
@@ -256,6 +271,11 @@ impl SettingsRepository {
                 ))
             }
         };
+
+        if let Some(vault) = api_keys::vault() {
+            vault.save(pool, &format!("settings.{api_key_column}"), "").await?;
+            return Ok(());
+        }
 
         let query = format!(
             "UPDATE settings SET {} = NULL WHERE id = '1'",
@@ -277,6 +297,17 @@ impl SettingsRepository {
     pub async fn get_custom_openai_config(
         pool: &SqlitePool,
     ) -> std::result::Result<Option<CustomOpenAIConfig>, sqlx::Error> {
+        let Some((mut config, json)) = Self::stored_custom_openai_config(pool).await? else { return Ok(None) };
+        if let Some(name) = api_keys::server_in_keychain(&json) {
+            config.api_key = api_keys::or_from_vault(config.api_key, &name).await?;
+        }
+        Ok(Some(config))
+    }
+
+    /// As it is in the database, also as JSON
+    async fn stored_custom_openai_config(
+        pool: &SqlitePool,
+    ) -> std::result::Result<Option<(CustomOpenAIConfig, String)>, sqlx::Error> {
         use sqlx::Row;
 
         let row = sqlx::query(
@@ -301,7 +332,7 @@ impl SettingsRepository {
                             format!("Invalid JSON in customOpenAIConfig: {}", e).into()
                         ))?;
 
-                    Ok(Some(config))
+                    Ok(Some((config, json)))
                 } else {
                     Ok(None)
                 }
@@ -323,8 +354,21 @@ impl SettingsRepository {
         pool: &SqlitePool,
         config: &CustomOpenAIConfig,
     ) -> std::result::Result<(), sqlx::Error> {
+        match api_keys::vault() {
+            Some(vault) => Ok(vault.save_server(pool, config).await?),
+            None => Self::write_custom_openai_config(pool, config, false).await,
+        }
+    }
+
+    /// `is_key_in_keychain`: instead of the key, the JSON says so
+    pub(crate) async fn write_custom_openai_config(
+        pool: &SqlitePool,
+        config: &CustomOpenAIConfig,
+        is_key_in_keychain: bool,
+    ) -> std::result::Result<(), sqlx::Error> {
         // Serialize config to JSON
         let config_json = serde_json::to_string(config)
+            .and_then(|json| if is_key_in_keychain { api_keys::with_mark(&json) } else { Ok(json) })
             .map_err(|e| sqlx::Error::Protocol(
                 format!("Failed to serialize config to JSON: {}", e).into()
             ))?;

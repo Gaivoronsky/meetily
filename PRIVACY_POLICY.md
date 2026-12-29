@@ -9,8 +9,8 @@ Meetily is built on the principle that your meeting data should remain private a
 ## Data Processing Philosophy
 
 ### Local-First Processing
-- **Meeting transcription**: Processed entirely on your device using local Whisper models
-- **Audio recordings**: Never transmitted to external servers
+- **Meeting transcription**: Processed on your device using local models, unless you choose the voice model of a company for a finished meeting
+- **Audio recordings**: Never transmitted to external servers, except to a company that you choose for a meeting or for a dictation mode
 - **Meeting content**: Remains on your infrastructure
 - **AI summaries**: Generated locally or through your chosen LLM provider
 
@@ -71,6 +71,10 @@ If you choose to use external LLM providers:
 - **Anthropic Claude**: Subject to Anthropic's privacy policy
 - **Groq**: Subject to Groq's privacy policy
 - **Local Ollama**: Processed entirely on your device
+
+### Voice Models of Companies (Optional)
+If you choose one for a finished meeting, the sound of everybody in it is sent there with your own key. The sound of a dictation is sent if its mode uses one.
+- **Deepgram**, **ElevenLabs**, **OpenAI**, **Groq**: Subject to the privacy policy of the company
 
 ### Analytics Service (Optional)
 - **PostHog**: Used for usage analytics when enabled

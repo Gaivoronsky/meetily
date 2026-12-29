@@ -512,7 +512,7 @@ pub async fn api_process_transcript<R: Runtime>(
 
     let pool = state.db_manager.pool().clone();
     let (text, final_prompt) = crate::meeting_notes::add_to_request(&pool, &m_id, text, custom_prompt.unwrap_or_default()).await;
-    let names_recordings = app.path().app_data_dir().is_ok_and(|dir| crate::calendar::Settings::load(&dir).names_recordings);
+    let names_recordings = app.path().app_data_dir().is_ok_and(|dir| crate::calendar::Settings::load(&dir).is_ok_and(|settings| settings.names_recordings));
     let final_prompt = if names_recordings { crate::meeting_events::add_to_context(&pool, &m_id, final_prompt).await } else { final_prompt };
     let final_template_id = template_id.unwrap_or_else(|| "daily_standup".to_string());
 

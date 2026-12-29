@@ -36,6 +36,14 @@ pub struct RecordingPreferences {
     pub system_audio_backend: Option<String>,
 }
 
+/// The file of the store as a whole, see settings_files.rs
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Stored {
+    #[serde(rename = "preferences")]
+    _preferences: Option<RecordingPreferences>,
+}
+
 impl Default for RecordingPreferences {
     fn default() -> Self {
         Self {

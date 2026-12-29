@@ -9,6 +9,7 @@ pub mod commands;
 mod macos;
 
 use crate::meeting_events::Event;
+use crate::settings_files;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -50,12 +51,12 @@ impl Settings {
     }
 
     /// Off if nothing is saved.
-    pub fn load(data_dir: &Path) -> Self {
-        std::fs::read(data_dir.join(FILE)).ok().and_then(|content| serde_json::from_slice(&content).ok()).unwrap_or_default()
+    pub fn load(data_dir: &Path) -> anyhow::Result<Self> {
+        settings_files::load(&data_dir.join(FILE))
     }
 
     pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
-        Ok(std::fs::write(data_dir.join(FILE), serde_json::to_vec_pretty(self)?)?)
+        settings_files::save(&data_dir.join(FILE), self)
     }
 }
 
@@ -272,8 +273,11 @@ mod tests {
     fn a_file_from_before_leaves_the_names_off() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), r#"{"reminds": true, "shows_next": false}"#).unwrap();
-        let settings = Settings::load(dir.path());
+        let settings = Settings::load(dir.path()).unwrap();
         assert!(settings.reminds && !settings.names_recordings && settings.is_on() && !Settings::default().is_on());
+        // Off, until the user switches it on again
+        std::fs::write(dir.path().join(FILE), r#"{"reminds": true, "#).unwrap();
+        assert!(!Settings::load(dir.path()).unwrap().is_on());
         let old = r#"{"id": "1", "title": "a", "start": 0, "end": 1, "texts": []}"#;
         assert!(serde_json::from_str::<Meeting>(old).unwrap().people.is_empty());
     }

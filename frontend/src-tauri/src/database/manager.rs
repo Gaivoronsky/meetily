@@ -16,6 +16,7 @@ impl DatabaseManager {
             }
         }
 
+        let mut is_import = false;
         if !Path::new(tauri_db_path).exists() {
             if Path::new(backend_db_path).exists() {
                 log::info!(
@@ -24,6 +25,7 @@ impl DatabaseManager {
                     tauri_db_path
                 );
                 fs::copy(backend_db_path, tauri_db_path).map_err(|e| sqlx::Error::Io(e))?;
+                is_import = true;
             } else {
                 log::info!("Creating database at {}", tauri_db_path);
                 Sqlite::create_database(tauri_db_path).await?;
@@ -33,6 +35,9 @@ impl DatabaseManager {
         let pool = SqlitePool::connect(tauri_db_path).await?;
 
         sqlx::migrate!("./migrations").run(&pool).await?;
+        if is_import {
+            crate::api_keys::note_import(&pool).await?;
+        }
 
         Ok(DatabaseManager { pool })
     }
@@ -70,7 +75,7 @@ impl DatabaseManager {
         log::info!("Legacy backend DB path: {}", backend_db_path);
 
         // Try to open database with defensive WAL handling
-        match Self::new(&tauri_db_path, &backend_db_path).await {
+        let manager = match Self::new(&tauri_db_path, &backend_db_path).await {
             Ok(db_manager) => {
                 log::info!("Database opened successfully");
                 Ok(db_manager)
@@ -114,7 +119,10 @@ impl DatabaseManager {
                     Err(e)
                 }
             }
-        }
+        }?;
+        #[cfg(target_os = "macos")]
+        crate::api_keys::start(app_handle, manager.pool());
+        Ok(manager)
     }
 
     /// Check if this is the first launch (sqlite database doesn't exist yet)

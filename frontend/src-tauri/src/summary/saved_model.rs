@@ -22,7 +22,11 @@ pub async fn ask(
     message: &str,
     limit: Duration,
 ) -> Result<String, String> {
-    let database = |e: sqlx::Error| format!("The settings of the summary model cannot be read: {}", e);
+    let database = |e: sqlx::Error| match e {
+        // Of the keychain. It says what to do
+        sqlx::Error::InvalidArgument(reason) => reason,
+        e => format!("The settings of the summary model cannot be read: {}", e),
+    };
     let config = SettingsRepository::get_model_config(pool).await.map_err(database)?;
     let ollama_endpoint = config.as_ref().and_then(|config| config.ollama_endpoint.clone());
     let (provider_name, model) = match own {
@@ -140,6 +144,18 @@ mod tests {
         for status in [400, 401, 404] {
             assert!(ask_server(None, vec![(status, "no")]).await.0.is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn a_keychain_that_does_not_answer_is_not_a_missing_key() {
+        use crate::api_keys::{tests::{start_with, Memory}, Error};
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let store = Memory::default();
+        store.fail(0, Error::Refused);
+        let _app = start_with(&store);
+        let answer = ask(&pool, PathBuf::new(), Some(("groq", "llama")), "", "", PAUSES[0]).await;
+        assert_eq!(answer.unwrap_err(), Error::Refused.to_string());
     }
 
     #[tokio::test]

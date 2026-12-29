@@ -25,12 +25,13 @@ fn ask(data_dir: &Path, agent: Agent) -> Option<String> {
     }
     let mut stdin = String::new();
     std::io::stdin().take(LONGEST_INPUT).read_to_string(&mut stdin).ok()?;
-    let input: Input = serde_json::from_str(&stdin).ok()?;
-    let (cwd, session) = (input.folder(), input.session());
-    // The agent can work in another folder than the one of its project, and only Claude Code tells both
-    let own = std::env::var("CLAUDE_PROJECT_DIR").ok().filter(|project| agent == Agent::ClaudeCode && !project.is_empty());
+    let input = Input::read(&stdin)?;
+    let (cwd, session, turn) = (input.folder(), input.session(), input.generation_id.clone().unwrap_or_default());
+    // The agent can work in another folder than the one of its project, and only these two tell both
+    let tells_both = matches!(agent, Agent::ClaudeCode | Agent::Grok);
+    let own = std::env::var("CLAUDE_PROJECT_DIR").ok().filter(|project| tells_both && !project.is_empty());
     let project = own.unwrap_or_else(|| cwd.clone());
-    let matter = input.matter()?;
+    let matter = input.matter(agent)?;
     // Before the list of processes, which takes longer: usually the app is not open
     let mut app = UnixStream::connect(super::socket_path(data_dir)).ok()?;
     if !is_meetily(&app) {
@@ -41,10 +42,10 @@ fn ask(data_dir: &Path, agent: Agent) -> Option<String> {
     if ancestors.iter().any(|(_, command)| is_unattended(command)) {
         return None;
     }
-    let request = Request { agent, cwd, ancestors: ancestors.into_iter().map(|(pid, _)| pid).collect(), matter, session, project };
+    let request = Request { agent, cwd, ancestors: ancestors.into_iter().map(|(pid, _)| pid).collect(), matter, session, project, turn };
     writeln!(app, "{}", serde_json::to_string(&request).ok()?).ok()?;
-    // The agent takes no answer to an error, so it must not wait for one
-    if request.has_failed() {
+    // The agent takes no answer to an error, for example, so it must not wait for one
+    if !request.takes_answer() {
         return None;
     }
     app.set_read_timeout(Some(PATIENCE)).ok()?;
@@ -113,12 +114,13 @@ fn ancestors(processes: &[Process], pid: i32) -> Vec<(i32, String)> {
     found
 }
 
-/// `claude -p` or `codex exec`, whatever else stands there
+/// `claude -p` or `codex exec`, whatever else stands there. The plugins of OpenCode and Pi know it themselves.
 fn is_unattended(command: &str) -> bool {
     let mut words = command.split_whitespace();
     match words.next().and_then(|program| program.rsplit('/').next()) {
         Some("claude" | "cursor-agent") => words.any(|word| word == "-p" || word == "--print"),
         Some("codex") => words.any(|word| word == "exec" || word == "e" || word == "review"),
+        Some("grok") => words.any(|word| matches!(word.split('=').next(), Some("-p" | "--single" | "--prompt-json" | "--prompt-file"))),
         _ => false,
     }
 }
@@ -154,5 +156,6 @@ mod tests {
         assert!(!is_unattended("cp -p a b"));
         assert!(is_unattended("/opt/bin/codex exec fix") && !is_unattended("codex --model x") && is_unattended("cursor-agent -p fix"));
         assert!(!is_unattended("vim claude -p"));
+        assert!(is_unattended("grok -p hello") && is_unattended("/opt/bin/grok --prompt-file=a") && !is_unattended("grok --yolo"));
     }
 }

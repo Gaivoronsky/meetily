@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,18 @@ use super::models;
 // Sidecar State Management
 // ============================================================================
 
+/// How long an unused model stays in the memory
+static IDLE_TIMEOUT_SECS: AtomicU64 = AtomicU64::new(models::DEFAULT_IDLE_TIMEOUT_SECS);
+/// The shortest choice of the user is 10 seconds
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The choice of the user. It also counts for a model that is loaded already.
+pub fn set_idle_timeout(seconds: u64) {
+    IDLE_TIMEOUT_SECS.store(seconds, Ordering::Relaxed);
+}
+
 /// Sidecar process manager with keep-alive and health monitoring
+#[derive(Clone)]
 pub struct SidecarManager {
     /// Child process handle
     child_process: Arc<Mutex<Option<Child>>>,
@@ -50,8 +61,14 @@ pub struct SidecarManager {
     /// Current model path (if loaded)
     current_model_path: Arc<RwLock<Option<PathBuf>>>,
 
-    /// Idle timeout in seconds (configurable via env var)
-    idle_timeout_secs: u64,
+    /// The env var LLAMA_IDLE_TIMEOUT, which goes before the choice of the user
+    fixed_idle_timeout: Option<u64>,
+
+    /// Held while the helper starts or ends for want of work, so that no request gets one that is just ending
+    lifecycle: Arc<Mutex<()>>,
+
+    /// Number of the running helper. The loops of an earlier one end.
+    run: Arc<AtomicU64>,
 }
 
 /// RAII guard for tracking active requests
@@ -77,20 +94,12 @@ impl SidecarManager {
     /// Create a new sidecar manager
     pub fn new(_app_data_dir: PathBuf) -> Result<Self> {
         let helper_binary_path = Self::resolve_helper_binary()?;
-
-        // Get idle timeout from env var or use default
-        let idle_timeout_secs = std::env::var("LLAMA_IDLE_TIMEOUT")
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(models::DEFAULT_IDLE_TIMEOUT_SECS);
-
-        log::info!(
-            "SidecarManager initialized with idle timeout: {}s",
-            idle_timeout_secs
-        );
         log::info!("Helper binary path: {}", helper_binary_path.display());
+        Ok(Self::with_helper(helper_binary_path))
+    }
 
-        Ok(Self {
+    fn with_helper(helper_binary_path: PathBuf) -> Self {
+        Self {
             child_process: Arc::new(Mutex::new(None)),
             stdin_writer: Arc::new(Mutex::new(None)),
             stdout_reader: Arc::new(Mutex::new(None)),
@@ -100,8 +109,14 @@ impl SidecarManager {
             active_request_count: Arc::new(AtomicUsize::new(0)),
             helper_binary_path,
             current_model_path: Arc::new(RwLock::new(None)),
-            idle_timeout_secs,
-        })
+            fixed_idle_timeout: std::env::var("LLAMA_IDLE_TIMEOUT").ok().and_then(|s| s.parse().ok()),
+            lifecycle: Arc::new(Mutex::new(())),
+            run: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn idle_timeout_secs(&self) -> u64 {
+        self.fixed_idle_timeout.unwrap_or_else(|| IDLE_TIMEOUT_SECS.load(Ordering::Relaxed))
     }
 
     /// Resolve the path to llama-helper binary
@@ -261,6 +276,7 @@ impl SidecarManager {
 
     /// Ensure sidecar is running, spawn if needed
     pub async fn ensure_running(&self, model_path: PathBuf) -> Result<()> {
+        let _lifecycle = self.lifecycle.lock().await;
         // Check if already running with correct model
         {
             let current_model = self.current_model_path.read().await;
@@ -296,7 +312,8 @@ impl SidecarManager {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit()) // Log stderr to main process
-            .env("LLAMA_IDLE_TIMEOUT", self.idle_timeout_secs.to_string());
+            // The app ends the helper, see `end_if_unused`. The limit of the helper itself must not come first.
+            .env("LLAMA_IDLE_TIMEOUT", self.idle_timeout_secs().max(models::DEFAULT_IDLE_TIMEOUT_SECS).to_string());
 
         #[cfg(target_os = "windows")]
         {
@@ -342,8 +359,9 @@ impl SidecarManager {
         log::info!("Sidecar spawned successfully");
 
         // Start background tasks
-        self.start_health_check_loop();
-        self.start_idle_check_loop();
+        let run = self.run.fetch_add(1, Ordering::SeqCst) + 1;
+        self.start_health_check_loop(run);
+        self.start_idle_check_loop(run);
 
         Ok(())
     }
@@ -553,20 +571,35 @@ impl SidecarManager {
         last_activity.elapsed().as_secs()
     }
 
+    fn has_ended(&self, run: u64) -> bool {
+        self.should_shutdown.load(Ordering::SeqCst) || self.run.load(Ordering::SeqCst) != run
+    }
+
+    /// Gives the memory of the model back if nobody has asked it for some time. Returns whether the helper has ended.
+    async fn end_if_unused(&self) -> bool {
+        let _lifecycle = self.lifecycle.lock().await;
+
+        // Don't shutdown if we are busy
+        if self.active_request_count.load(Ordering::SeqCst) > 0 {
+            // Update activity to prevent timeout immediately after request finishes
+            self.update_activity().await;
+            return false;
+        }
+
+        let idle_secs = self.seconds_since_activity().await;
+        if idle_secs < self.idle_timeout_secs() {
+            return false;
+        }
+        log::info!("Sidecar idle for {}s (timeout: {}s), shutting down", idle_secs, self.idle_timeout_secs());
+        if let Err(e) = self.shutdown().await {
+            log::error!("Failed to shutdown idle sidecar: {}", e);
+        }
+        true
+    }
+
     /// Start health check loop (runs in background)
-    fn start_health_check_loop(&self) {
-        let manager = Self {
-            child_process: self.child_process.clone(),
-            stdin_writer: self.stdin_writer.clone(),
-            stdout_reader: self.stdout_reader.clone(),
-            last_activity: self.last_activity.clone(),
-            is_healthy: self.is_healthy.clone(),
-            should_shutdown: self.should_shutdown.clone(),
-            active_request_count: self.active_request_count.clone(),
-            helper_binary_path: self.helper_binary_path.clone(),
-            current_model_path: self.current_model_path.clone(),
-            idle_timeout_secs: self.idle_timeout_secs,
-        };
+    fn start_health_check_loop(&self, run: u64) {
+        let manager = self.clone();
 
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(30));
@@ -575,7 +608,7 @@ impl SidecarManager {
             loop {
                 interval.tick().await;
 
-                if manager.should_shutdown.load(Ordering::SeqCst) {
+                if manager.has_ended(run) {
                     log::debug!("Health check loop: shutdown flag set, exiting");
                     break;
                 }
@@ -602,53 +635,22 @@ impl SidecarManager {
     }
 
     /// Start idle check loop (runs in background)
-    fn start_idle_check_loop(&self) {
-        let manager = Self {
-            child_process: self.child_process.clone(),
-            stdin_writer: self.stdin_writer.clone(),
-            stdout_reader: self.stdout_reader.clone(),
-            last_activity: self.last_activity.clone(),
-            is_healthy: self.is_healthy.clone(),
-            should_shutdown: self.should_shutdown.clone(),
-            active_request_count: self.active_request_count.clone(),
-            helper_binary_path: self.helper_binary_path.clone(),
-            current_model_path: self.current_model_path.clone(),
-            idle_timeout_secs: self.idle_timeout_secs,
-        };
+    fn start_idle_check_loop(&self, run: u64) {
+        let manager = self.clone();
 
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(60));
+            let mut interval = tokio::time::interval(IDLE_CHECK_INTERVAL);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
             loop {
                 interval.tick().await;
 
-                if manager.should_shutdown.load(Ordering::SeqCst) {
+                if manager.has_ended(run) {
                     log::debug!("Idle check loop: shutdown flag set, exiting");
                     break;
                 }
 
-                // Don't shutdown if we are busy
-                if manager.active_request_count.load(Ordering::SeqCst) > 0 {
-                    // Update activity to prevent timeout immediately after request finishes
-                    manager.update_activity().await;
-                    continue;
-                }
-
-                let idle_secs = manager.seconds_since_activity().await;
-                log::debug!("Idle check: {}s since last activity", idle_secs);
-
-                if idle_secs > manager.idle_timeout_secs {
-                    log::info!(
-                        "Sidecar idle for {}s (timeout: {}s), shutting down",
-                        idle_secs,
-                        manager.idle_timeout_secs
-                    );
-
-                    if let Err(e) = manager.shutdown().await {
-                        log::error!("Failed to shutdown idle sidecar: {}", e);
-                    }
-
+                if manager.end_if_unused().await {
                     break;
                 }
             }
@@ -658,13 +660,42 @@ impl SidecarManager {
     }
 }
 
-impl Drop for SidecarManager {
-    fn drop(&mut self) {
-        // Set shutdown flag
-        self.should_shutdown.store(true, Ordering::SeqCst);
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
 
-        // Note: Actual cleanup happens in shutdown() method
-        // We can't do async work in Drop, so this is best-effort
-        log::debug!("SidecarManager dropped");
+    /// Answers as llama-helper does, without a model
+    fn helper(dir: &std::path::Path) -> SidecarManager {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("helper");
+        let script = "#!/bin/sh\nwhile read -r line; do\n  case \"$line\" in *shutdown*) exit 0;; *) echo '{\"type\":\"pong\"}';; esac\ndone\n";
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        SidecarManager { fixed_idle_timeout: None, ..SidecarManager::with_helper(path) }
+    }
+
+    #[tokio::test]
+    async fn the_model_goes_after_the_time_of_the_setting_and_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = helper(dir.path());
+        let model = dir.path().join("model.gguf");
+        let is_running = || async { manager.child_process.lock().await.is_some() };
+
+        manager.ensure_running(model.clone()).await.unwrap();
+        assert!(!manager.end_if_unused().await && is_running().await, "it was used just now");
+
+        set_idle_timeout(0);
+        let busy = RequestGuard::new(manager.active_request_count.clone());
+        assert!(!manager.end_if_unused().await && is_running().await, "somebody waits for its answer");
+        drop(busy);
+        assert!(manager.end_if_unused().await && !is_running().await);
+        set_idle_timeout(models::DEFAULT_IDLE_TIMEOUT_SECS);
+
+        manager.ensure_running(model).await.unwrap();
+        // The loops of the first helper must not end or ask the second one
+        assert!(manager.has_ended(1) && !manager.has_ended(2));
+        let answer = manager.send_request(r#"{"type":"ping"}"#.into(), Duration::from_secs(10)).await.unwrap();
+        assert!(answer.contains("pong"));
+        manager.shutdown().await.unwrap();
     }
 }

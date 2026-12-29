@@ -3,7 +3,8 @@
 //! - `diarizer` (with `segmentation`, `embedding`, `fbank`, `cluster`, `reconstruct`): audio to
 //!   speaker turns, ported from Meetily pull request 833 by Noah Passalacqua (MIT):
 //!   <https://github.com/Zackriya-Solutions/meetily/pull/833>
-//! - `user`: the user of a call, who needs no comparison of voices
+//! - `user`: both sides of a call, each in its own sound. The user needs no comparison of voices.
+//! - `echo`: the sound of the microphone without the others from loudspeakers
 //! - `assign`: speaker turns to words and speech segments
 //! - `models`: verified download of the two models
 //! - `commands`: names of the speakers in a meeting
@@ -14,6 +15,7 @@ pub mod assign;
 pub mod cluster;
 pub mod commands;
 pub mod diarizer;
+mod echo;
 pub mod embedding;
 pub mod fbank;
 pub mod models;
@@ -21,7 +23,6 @@ pub mod reconstruct;
 pub mod segmentation;
 pub mod user;
 
-use crate::audio::tracks::Tracks;
 use anyhow::{anyhow, Result};
 use diarizer::{DiarizeOptions, Diarizer};
 use std::sync::Arc;
@@ -49,11 +50,9 @@ pub enum Progress {
 }
 
 /// Find who speaks when in 16 kHz mono audio, downloading the models on first use.
-/// `tracks`: the two sounds of it, if they are known and only the user was at the microphone.
 /// `speaker_count`: the number of people if the user knows it.
 pub async fn find_speakers(
     samples: Arc<Vec<f32>>,
-    tracks: Option<Tracks>,
     speaker_count: Option<usize>,
     cancellation: CancellationToken,
     on_progress: impl Fn(Progress) + Send + Sync + 'static,
@@ -66,12 +65,9 @@ pub async fn find_speakers(
 
     tokio::task::spawn_blocking(move || {
         let mut report = |percent: u32| on_progress(Progress::Analyzing(percent.min(100) as u8));
-        let is_cancelled = || cancellation.is_cancelled();
+        let options = DiarizeOptions { num_speakers: speaker_count, ..Default::default() };
         let mut diarizer = Diarizer::load(&models_dir)?;
-        user::find_turns(&samples, tracks.as_ref(), speaker_count, &is_cancelled, |samples, count| {
-            let options = DiarizeOptions { num_speakers: count, ..Default::default() };
-            Ok(diarizer.diarize(samples, &options, &mut report, &is_cancelled)?.turns)
-        })
+        Ok(diarizer.diarize(&samples, &options, &mut report, &|| cancellation.is_cancelled())?.turns)
     })
     .await
     .map_err(|_| anyhow!("Speaker identification stopped unexpectedly"))?

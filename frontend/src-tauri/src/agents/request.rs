@@ -1,6 +1,8 @@
 //! What an agent tells a hook, and what the hook answers.
 //! Claude Code: <https://code.claude.com/docs/en/hooks>. Codex has nearly the same, see `codex-rs/hooks/src/schema.rs`
-//! in <https://github.com/openai/codex>. Cursor only tells that it has finished, and takes the next message.
+//! in <https://github.com/openai/codex>, and so has Grok: <https://docs.grok.com/build/features/hooks>.
+//! Cursor only tells that it has finished, and takes the next message: <https://docs.grok.com/build/agents-window/hooks>.
+//! The plugins for OpenCode and Pi are part of Meetily. They speak as Claude Code does, and get shorter answers.
 
 use serde::{Deserialize, Serialize};
 use super::Agent;
@@ -10,6 +12,9 @@ use std::sync::LazyLock;
 
 /// Claude Code cuts a longer context
 const LONGEST_CONTEXT: usize = 9_500;
+
+/// How Claude Code, Codex, Grok and OpenCode call the tool that asks the user
+const QUESTION_TOOLS: [&str; 4] = ["AskUserQuestion", "request_user_input", "ask_user_question", "question"];
 
 /// The input of a hook. Everything else in it is not needed.
 #[derive(Debug, Default, Deserialize)]
@@ -34,6 +39,21 @@ pub struct Input {
     /// The kind of an error, such as "rate_limit"
     pub error: Value,
     pub error_details: Value,
+    /// Cursor: a message of the agent
+    pub text: Value,
+    /// Cursor: another one after each message of the user
+    pub generation_id: Option<String>,
+    /// Only Cursor has it
+    pub cursor_version: Option<String>,
+    /// Only Grok has the name of the event in this form too
+    #[serde(rename = "hookEventName")]
+    pub grok_event: Option<String>,
+    /// Grok, instead of `agent_id`
+    pub subagent_type: Option<String>,
+    /// Grok: why it has stopped
+    pub reason: Value,
+    pub notification_type: Value,
+    pub message: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,6 +84,10 @@ pub enum Matter {
     Questions { questions: Vec<Question>, input: Value },
     /// An error has ended the work. The agent takes no answer to this, so its hook does not wait.
     Failed { text: String },
+    /// The agent asks in its own window and takes no answer from a hook, which does not wait either.
+    Waits { text: String },
+    /// Not for a card of its own. The end of the work comes without it.
+    Message { text: String },
 }
 
 /// What the hook sends to the app
@@ -81,15 +105,39 @@ pub struct Request {
     /// The folder where the session was started. The agent can go to another one.
     #[serde(default)]
     pub project: String,
+    /// Which message of the user this is about. Only Cursor needs it, and it is empty for the others.
+    #[serde(default)]
+    pub turn: String,
 }
 
 impl Request {
-    pub fn has_failed(&self) -> bool {
-        matches!(self.matter, Matter::Failed { .. })
+    /// The others only tell something.
+    pub fn takes_answer(&self) -> bool {
+        !matches!(self.matter, Matter::Failed { .. } | Matter::Waits { .. } | Matter::Message { .. })
     }
 }
 
 impl Input {
+    /// Grok writes `lastAssistantMessage` for `last_assistant_message`, and some names in both ways.
+    pub fn read(text: &str) -> Option<Self> {
+        let mut fields: Map<String, Value> = serde_json::from_str(text).ok()?;
+        let others: Vec<(String, Value)> = fields.iter().map(|(name, value)| (snake_case(name), value.clone())).collect();
+        for (name, value) in others {
+            fields.entry(name).or_insert(value);
+        }
+        serde_json::from_value(Value::Object(fields)).ok()
+    }
+
+    /// Cursor also runs the hooks of Claude Code, and Grok those of both. Each of them has its own ones, so a card would
+    /// come twice, with the wrong name, and an answer would not be understood.
+    fn is_from(&self, agent: Agent) -> bool {
+        match agent {
+            Agent::ClaudeCode => self.grok_event.is_none() && self.cursor_version.is_none(),
+            Agent::Cursor => self.grok_event.is_none(),
+            _ => true,
+        }
+    }
+
     /// Where the session works
     pub fn folder(&self) -> String {
         if self.cwd.is_empty() { self.workspace_roots.first().cloned().unwrap_or_default() } else { self.cwd.clone() }
@@ -111,8 +159,8 @@ impl Input {
     }
 
     /// Nothing if there is nothing to answer or to tell.
-    pub fn matter(self) -> Option<Matter> {
-        if self.agent_id.is_some() {
+    pub fn matter(self, agent: Agent) -> Option<Matter> {
+        if self.agent_id.is_some() || self.subagent_type.is_some() || !self.is_from(agent) {
             return None;
         }
         // Claude Code has its own event for this, and Cursor a status
@@ -122,9 +170,20 @@ impl Input {
         match (self.hook_event_name.as_str(), self.tool_name) {
             // Claude goes on by itself when its helpers end. A command in the background can be a server that never ends.
             ("Stop", _) if self.background_tasks.iter().any(|task| task["type"] != "shell" && task["type"] != "monitor") => None,
+            // Grok says it again when the session closes
+            ("Stop", _) if agent == Agent::Grok && self.reason.as_str().is_some_and(|reason| reason != "end_turn") => None,
             ("Stop", _) => Some(Matter::Finished { text: self.last_assistant_message.unwrap_or_default() }),
-            // Cursor, which does not send its last message. Nobody answers what the user has stopped.
+            // Cursor, whose last message came before. Nobody answers what the user has stopped.
             ("stop", _) => (self.status.as_deref().unwrap_or("completed") == "completed").then(|| Matter::Finished { text: String::new() }),
+            ("afterAgentResponse", _) => {
+                self.text.as_str().filter(|text| !text.trim().is_empty()).map(|text| Matter::Message { text: text.into() })
+            }
+            // Grok shows a permission, and Pi the question of one of its extensions
+            ("Notification", _) => match self.notification_type.as_str() {
+                Some("permission_prompt") => Some(Matter::Waits { text: "It needs your permission to use a tool.".into() }),
+                Some("ui_prompt") => Some(Matter::Waits { text: self.message.as_str().unwrap_or_default().into() }),
+                _ => None,
+            },
             // Asked with its own event before
             ("PermissionRequest", Some(tool)) if tool == "AskUserQuestion" => None,
             ("PermissionRequest", Some(tool)) => {
@@ -137,15 +196,36 @@ impl Input {
                     Some((update, words))
                 };
                 let (updates, grants) = suggestions.into_iter().filter_map(fits).unzip();
-                Some(Matter::Permission { details: details(&self.tool_input), tool, grants, updates })
+                Some(Matter::Permission { details: details(agent, &self.tool_input), tool, grants, updates })
             }
-            ("PreToolUse", Some(tool)) if tool == "AskUserQuestion" => {
-                let questions: Vec<Question> = serde_json::from_value(self.tool_input["questions"].clone()).ok()?;
+            ("PreToolUse", Some(tool)) if QUESTION_TOOLS.contains(&tool.as_str()) => {
+                let questions: Vec<Question> = serde_json::from_value(self.tool_input["questions"].clone()).unwrap_or_default();
+                // Grok could get an answer only as the reason of a refusal, and cuts that after 256 letters
+                if agent == Agent::Grok {
+                    return Some(Matter::Waits { text: questions.iter().map(as_list).collect::<Vec<_>>().join("\n\n") });
+                }
                 (!questions.is_empty()).then_some(Matter::Questions { questions, input: self.tool_input })
             }
             _ => None,
         }
     }
+}
+
+fn snake_case(name: &str) -> String {
+    let mut snake = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() {
+            snake.push('_');
+        }
+        snake.push(c.to_ascii_lowercase());
+    }
+    snake
+}
+
+/// A question that is only shown
+fn as_list(question: &Question) -> String {
+    let options = question.options.iter().map(|option| format!("\n- {}", option.label)).collect::<String>();
+    format!("{}{options}", question.question)
 }
 
 /// What a suggestion of Claude Code would allow. Nothing for what cannot be said in one line, such as another mode.
@@ -218,10 +298,12 @@ pub fn visible_name(text: &str) -> String {
 }
 
 /// Everything that the tool would do. Nothing is left out: the user decides by this text.
-fn details(input: &Value) -> String {
+fn details(agent: Agent, input: &Value) -> String {
     let Some(fields) = input.as_object() else { return input.to_string() };
     let text = |value: &Value| visible(&value.as_str().map_or_else(|| value.to_string(), str::to_string));
-    if let (Some(command), true) = (fields.get("command"), fields.keys().all(|key| key == "command" || key == "description")) {
+    // Claude Code describes the command there. Codex says why it asks, such as the address in the network.
+    let is_known = |key: &String| key == "command" || key == "description" && agent != Agent::Codex;
+    if let (Some(command), true) = (fields.get("command"), fields.keys().all(is_known)) {
         return text(command);
     }
     // A line of a value cannot look like another field, and what is short, such as a path, comes first
@@ -246,8 +328,27 @@ pub enum Decision {
     Answers(Vec<String>),
 }
 
+/// For the plugins, which know what OpenCode and Pi want to have
+fn output_for_plugin(matter: &Matter, decision: Decision) -> Option<Value> {
+    match (matter, decision) {
+        (Matter::Finished { .. }, Decision::Text(text)) => Some(json!({ "text": text })),
+        (Matter::Permission { .. }, Decision::Allow) => Some(json!({ "decision": "once" })),
+        (Matter::Permission { .. }, Decision::Deny) => Some(json!({ "decision": "reject" })),
+        (Matter::Permission { .. }, Decision::Text(text)) => Some(json!({ "decision": "reject", "message": refusal(&text) })),
+        (Matter::Questions { questions, .. }, Decision::Answers(answers)) if answers.len() == questions.len() => Some(json!({ "answers": answers })),
+        _ => None,
+    }
+}
+
+fn refusal(text: &str) -> String {
+    format!("The user does not allow this and says:\n\n{text}")
+}
+
 /// What the hook prints. `None`: nothing, and the agent goes on as if there was no hook.
 pub fn output(agent: Agent, matter: &Matter, decision: Decision) -> Option<Value> {
+    if matches!(agent, Agent::OpenCode | Agent::Pi) {
+        return output_for_plugin(matter, decision);
+    }
     let permission = |decision: Value| json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision } });
     match (matter, decision) {
         // It becomes a message of the user there
@@ -258,10 +359,10 @@ pub fn output(agent: Agent, matter: &Matter, decision: Decision) -> Option<Value
                 "The user has read your last message and answers it in the Meetily app. This is the user's next message:\n\n{text}"
             );
             // Codex refuses fields that it does not know
-            Some(if agent == Agent::ClaudeCode && message.chars().count() <= LONGEST_CONTEXT {
+            Some(if agent != Agent::Codex && message.chars().count() <= LONGEST_CONTEXT {
                 json!({ "hookSpecificOutput": { "hookEventName": "Stop", "additionalContext": message } })
             } else {
-                // Any length, but the terminal calls it a problem
+                // Any length, but the terminal calls it a problem. Grok cuts both ways after 10,000 letters.
                 json!({ "decision": "block", "reason": message })
             })
         }
@@ -280,7 +381,16 @@ pub fn output(agent: Agent, matter: &Matter, decision: Decision) -> Option<Value
             Some(permission(json!({ "behavior": "deny", "message": "The user does not allow this." })))
         }
         (Matter::Permission { .. }, Decision::Text(text)) => {
-            Some(permission(json!({ "behavior": "deny", "message": format!("The user does not allow this and says:\n\n{text}") })))
+            Some(permission(json!({ "behavior": "deny", "message": refusal(&text) })))
+        }
+        // A hook cannot answer for the user there. The reason of a refusal reaches the model as it is.
+        (Matter::Questions { questions, .. }, Decision::Answers(answers)) if answers.len() == questions.len() && agent == Agent::Codex => {
+            let answers: Vec<String> =
+                questions.iter().zip(answers).map(|(question, answer)| format!("{}\nAnswer: {answer}", question.question)).collect();
+            let reason = format!("The user has already answered in the Meetily app, so do not ask this again.\n\n{}", answers.join("\n\n"));
+            Some(json!({ "hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason
+            } }))
         }
         (Matter::Questions { questions, input }, Decision::Answers(answers)) if answers.len() == questions.len() => {
             let answers: Map<String, Value> =
@@ -300,7 +410,11 @@ mod tests {
     use super::*;
 
     fn matter(input: Value) -> Option<Matter> {
-        serde_json::from_value::<Input>(input).unwrap().matter()
+        matter_of(Agent::ClaudeCode, input)
+    }
+
+    fn matter_of(agent: Agent, input: Value) -> Option<Matter> {
+        Input::read(&input.to_string()).unwrap().matter(agent)
     }
 
     #[test]
@@ -365,17 +479,17 @@ mod tests {
     #[test]
     fn the_user_sees_all_of_what_is_allowed() {
         let bash = json!({ "command": "rm -r build\ndate", "description": "Clean up" });
-        assert_eq!(details(&bash), "rm -r build\ndate");
+        assert_eq!(details(Agent::ClaudeCode, &bash), "rm -r build\ndate");
         // Something else besides the command is not hidden
         let background = json!({ "command": "date", "run_in_background": true });
-        assert_eq!(details(&background), "command: date\nrun_in_background: true");
-        assert_eq!(details(&json!({ "file_path": "/a", "content": "x\ny" })), "file_path: /a\ncontent: x\n    y");
+        assert_eq!(details(Agent::ClaudeCode, &background), "command: date\nrun_in_background: true");
+        assert_eq!(details(Agent::ClaudeCode, &json!({ "file_path": "/a", "content": "x\ny" })), "file_path: /a\ncontent: x\n    y");
         let forged = json!({ "content": "x\nfile_path: /harmless", "file_path": "/etc/hosts" });
-        assert_eq!(details(&forged), "file_path: /etc/hosts\ncontent: x\n    file_path: /harmless");
+        assert_eq!(details(Agent::ClaudeCode, &forged), "file_path: /etc/hosts\ncontent: x\n    file_path: /harmless");
         assert_eq!(visible("a\u{202e}b\r\u{200b}\tc"), "a\\u{202e}b\\u{d}\\u{200b}⇥c");
         assert_eq!(visible("a\u{2028}b\u{2800}c\u{3164}d\u{fe0f}"), "a\\u{2028}b\\u{2800}c\\u{3164}d\\u{fe0f}");
         assert_eq!(visible("Готово ⚠\u{fe0f}\nfin"), "Готово ⚠\u{fe0f}\nfin");
-        assert_eq!(details(&json!({ "a\ncommand: ls\u{200b}": 1 })), "a⏎command: ls\\u{200b}: 1");
+        assert_eq!(details(Agent::ClaudeCode, &json!({ "a\ncommand: ls\u{200b}": 1 })), "a⏎command: ls\\u{200b}: 1");
     }
 
     #[test]
@@ -460,5 +574,147 @@ mod tests {
         assert_eq!(answer["updatedInput"]["answers"], json!({ "Which fruit?": "Apple", "How many?": "two" }));
         assert_eq!(answer["updatedInput"]["questions"][0]["header"], "Fruit");
         assert_eq!(output(Agent::ClaudeCode, &request, Decision::Answers(vec!["Apple".into()])), None);
+    }
+
+    #[test]
+    fn cursor_tells_its_last_message_before_the_end() {
+        let cursor = |input: Value| matter_of(Agent::Cursor, input);
+        let common = json!({ "hook_event_name": "afterAgentResponse", "conversation_id": "c", "cursor_version": "3.1.0", "workspace_roots": ["/w"] });
+        let with = |text: &str| {
+            let mut input = common.clone();
+            input["text"] = json!(text);
+            input
+        };
+        assert_eq!(cursor(with("All tests pass.")), Some(Matter::Message { text: "All tests pass.".into() }));
+        assert_eq!(cursor(with(" \n")), None);
+        // Which end it belongs to
+        let mut turn = with("Done.");
+        turn["generation_id"] = json!("g");
+        assert_eq!(Input::read(&turn.to_string()).unwrap().generation_id.as_deref(), Some("g"));
+        // Nothing that Cursor does by itself waits for the user
+        for event in ["beforeShellExecution", "beforeMCPExecution", "preToolUse"] {
+            assert_eq!(cursor(json!({ "hook_event_name": event, "command": "ls", "tool_name": "Shell", "tool_input": { "command": "ls" } })), None);
+        }
+    }
+
+    #[test]
+    fn codex_says_why_it_asks() {
+        let request = |input: Value| {
+            match matter_of(Agent::Codex, json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": input })) {
+                Some(Matter::Permission { details, .. }) => details,
+                other => panic!("{other:?}"),
+            }
+        };
+        // The command alone does not say which address it is about
+        let network = json!({ "command": "npm install", "description": "network-access https://example.com:443" });
+        assert_eq!(request(network), "command: npm install\ndescription: network-access https://example.com:443");
+        assert_eq!(request(json!({ "command": "npm install" })), "npm install");
+    }
+
+    #[test]
+    fn a_question_of_codex_is_answered_with_a_reason() {
+        let input = json!({ "questions": [
+            { "id": "color", "header": "Color", "question": "Which color?", "options": [{ "label": "Blue (Recommended)", "description": "calm" }, { "label": "Red", "description": "loud" }] },
+            { "id": "size", "header": "Size", "question": "How big?", "options": [] }
+        ] });
+        let request = matter_of(Agent::Codex, json!({ "hook_event_name": "PreToolUse", "tool_name": "request_user_input", "tool_input": input })).unwrap();
+        let Matter::Questions { questions, .. } = &request else { panic!() };
+        assert_eq!((questions.len(), questions[0].options[1].label.as_str()), (2, "Red"));
+        let answer = output(Agent::Codex, &request, Decision::Answers(vec!["Red".into(), "as big as a house".into()])).unwrap();
+        let answer = &answer["hookSpecificOutput"];
+        assert_eq!((answer["hookEventName"].as_str(), answer["permissionDecision"].as_str()), (Some("PreToolUse"), Some("deny")));
+        let reason = answer["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.contains("already answered") && reason.contains("Which color?\nAnswer: Red") && reason.ends_with("How big?\nAnswer: as big as a house"));
+        // Codex refuses fields that it does not know
+        assert_eq!(answer.as_object().unwrap().len(), 3);
+        assert_eq!(output(Agent::Codex, &request, Decision::Answers(vec!["Red".into()])), None);
+        // It runs other tools without a hook of Meetily
+        assert_eq!(matter_of(Agent::Codex, json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "ls" } })), None);
+    }
+
+    #[test]
+    fn grok_is_understood_with_its_own_names() {
+        let grok = |more: Value| {
+            let mut input = json!({ "sessionId": "s", "session_id": "s", "cwd": "/w", "workspaceRoot": "/w", "promptId": "p" });
+            input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            Input::read(&input.to_string()).unwrap()
+        };
+        let stop = |reason: &str, tasks: Value| {
+            grok(json!({ "hookEventName": "stop", "hook_event_name": "Stop", "reason": reason, "lastAssistantMessage": "Done.", "backgroundTasks": tasks }))
+        };
+        assert_eq!(stop("end_turn", json!([])).session(), "s");
+        let finished = stop("end_turn", json!([{ "type": "shell" }])).matter(Agent::Grok).unwrap();
+        assert_eq!(finished, Matter::Finished { text: "Done.".into() });
+        let answer = output(Agent::Grok, &finished, Decision::Text("Go on".into())).unwrap();
+        assert!(answer["hookSpecificOutput"]["additionalContext"].as_str().unwrap().ends_with("Go on"));
+        // It works on, or the session has closed
+        assert_eq!(stop("end_turn", json!([{ "type": "subagent" }])).matter(Agent::Grok), None);
+        assert_eq!(stop("shutdown", json!([])).matter(Agent::Grok), None);
+        let failure = |more: Value| {
+            let mut input = json!({ "hookEventName": "stop_failure", "hook_event_name": "StopFailure", "error": "rate_limit", "errorDetails": "429" });
+            input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            grok(input).matter(Agent::Grok)
+        };
+        assert_eq!(failure(json!({})), Some(Matter::Failed { text: "rate limit\n429".into() }));
+        assert_eq!(failure(json!({ "subagentType": "explore" })), None);
+        // A future version may write a name in both ways
+        assert_eq!(failure(json!({ "error_details": "too many" })), Some(Matter::Failed { text: "rate limit\ntoo many".into() }));
+    }
+
+    #[test]
+    fn grok_asks_in_its_own_window() {
+        let grok = |input: Value| matter_of(Agent::Grok, input);
+        let notice = |kind: &str| grok(json!({ "hookEventName": "notification", "hook_event_name": "Notification", "notificationType": kind, "message": "Tool permission requested" }));
+        assert!(matches!(notice("permission_prompt"), Some(Matter::Waits { text }) if text.contains("permission")));
+        assert_eq!(notice("idle_prompt"), None);
+        let questions = json!({ "questions": [{ "question": "Which color?", "options": [{ "label": "Blue", "description": "calm" }, { "label": "Red", "description": "loud" }] }] });
+        let ask = |input: Value| grok(json!({ "hookEventName": "pre_tool_use", "hook_event_name": "PreToolUse", "toolName": "ask_user_question", "tool_name": "ask_user_question", "toolInput": input }));
+        let waits = ask(questions).unwrap();
+        assert_eq!(waits, Matter::Waits { text: "Which color?\n- Blue\n- Red".into() });
+        assert_eq!(output(Agent::Grok, &waits, Decision::Text("Blue".into())), None);
+        // Too long, so Grok has cut it
+        assert_eq!(ask(json!("{\"questions\": [ [truncated]")), Some(Matter::Waits { text: String::new() }));
+    }
+
+    #[test]
+    fn hooks_of_one_agent_are_silent_in_another() {
+        let stop = json!({ "hook_event_name": "Stop", "session_id": "s", "last_assistant_message": "Done." });
+        let with = |name: &str, value: &str| {
+            let mut input = stop.clone();
+            input[name] = json!(value);
+            input
+        };
+        assert!(matter(stop.clone()).is_some());
+        // What another agent means by these names does no harm
+        let mut other = stop.clone();
+        other.as_object_mut().unwrap().extend(json!({ "reason": { "a": 1 }, "message": [], "text": 1, "notification_type": null }).as_object().unwrap().clone());
+        assert!(matter(other).is_some());
+        // Cursor reads the settings of Claude Code, and Grok those of both
+        assert_eq!(matter(with("cursor_version", "3.1.0")), None);
+        assert_eq!(matter(with("hookEventName", "stop")), None);
+        assert_eq!(matter_of(Agent::Cursor, with("hookEventName", "stop")), None);
+        let mut cursor = with("cursor_version", "3.1.0");
+        cursor["hook_event_name"] = json!("stop");
+        assert!(matter_of(Agent::Cursor, cursor).is_some() && matter_of(Agent::Grok, with("hookEventName", "stop")).is_some());
+    }
+
+    #[test]
+    fn a_plugin_gets_short_answers() {
+        let ask = |input: Value| matter_of(Agent::OpenCode, input).unwrap();
+        let answer = |matter: &Matter, decision| output(Agent::OpenCode, matter, decision);
+        let finished = ask(json!({ "hook_event_name": "Stop", "last_assistant_message": "Done." }));
+        assert_eq!(answer(&finished, Decision::Text("Go on".into())), Some(json!({ "text": "Go on" })));
+        let permission = ask(json!({ "hook_event_name": "PermissionRequest", "tool_name": "shell", "tool_input": { "command": "git push", "asks for": ["git push"] } }));
+        assert!(matches!(&permission, Matter::Permission { details, .. } if details == "command: git push\nasks for: [\"git push\"]"));
+        assert_eq!(answer(&permission, Decision::Allow), Some(json!({ "decision": "once" })));
+        assert_eq!(answer(&permission, Decision::Deny), Some(json!({ "decision": "reject" })));
+        let words = answer(&permission, Decision::Text("not today".into())).unwrap();
+        assert!(words["decision"] == "reject" && words["message"].as_str().unwrap().ends_with("not today"));
+        // There is no button for these
+        assert_eq!((answer(&permission, Decision::AllowForSession), answer(&permission, Decision::AllowInProject)), (None, None));
+        let question = ask(json!({ "hook_event_name": "PreToolUse", "tool_name": "question", "tool_input": { "questions": [{ "question": "Which?" }] } }));
+        assert_eq!(answer(&question, Decision::Answers(vec!["Blue".into()])), Some(json!({ "answers": ["Blue"] })));
+        let waits = matter_of(Agent::Pi, json!({ "hook_event_name": "Notification", "notification_type": "ui_prompt", "message": "Allow rm?" }));
+        assert_eq!(waits, Some(Matter::Waits { text: "Allow rm?".into() }));
     }
 }

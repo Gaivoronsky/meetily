@@ -1,5 +1,7 @@
 //! What the user allows Claude, shared by the app and the server.
 
+use crate::dictation::store;
+use crate::settings_files;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -18,13 +20,18 @@ pub struct Access {
 }
 
 impl Access {
+    /// For the server and the command line, which only read. Nothing is allowed if the file cannot be read.
     pub fn load(data_dir: &Path) -> Self {
-        std::fs::read(data_dir.join(FILE)).ok().and_then(|content| serde_json::from_slice(&content).ok()).unwrap_or_default()
+        store::load(&data_dir.join(FILE)).ok().flatten().unwrap_or_default()
+    }
+
+    /// For the app, which also puts a damaged file aside and tells it
+    pub fn open(data_dir: &Path) -> anyhow::Result<Self> {
+        settings_files::load(&data_dir.join(FILE))
     }
 
     pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
-        std::fs::write(data_dir.join(FILE), serde_json::to_vec(self)?)?;
-        Ok(())
+        settings_files::save(&data_dir.join(FILE), self)
     }
 }
 
@@ -40,8 +47,11 @@ mod tests {
         let allowed = Access { dictations: true, ..Default::default() };
         allowed.save(dir.path()).unwrap();
         assert_eq!(Access::load(dir.path()), allowed);
-        std::fs::write(dir.path().join(FILE), "damaged").unwrap();
+        std::fs::write(dir.path().join(FILE), r#"{"enabled":true,"dictat"#).unwrap();
         assert_eq!(Access::load(dir.path()), Access::default());
+        assert!(dir.path().join(FILE).exists(), "the server leaves it to the app");
+        assert_eq!(Access::open(dir.path()).unwrap(), Access::default());
+        assert!(dir.path().join(format!("{FILE}.damaged")).exists());
     }
 
     #[test]

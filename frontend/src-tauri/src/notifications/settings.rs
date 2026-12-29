@@ -1,3 +1,4 @@
+use crate::settings_files;
 use serde::{Deserialize, Serialize};
 use anyhow::{Result, anyhow};
 use log::info as log_info;
@@ -6,6 +7,7 @@ use tauri::{AppHandle, Runtime};
 use dirs;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NotificationSettings {
     /// Enable recording lifecycle notifications (start/stop/pause/resume)
     pub recording_notifications: bool,
@@ -36,6 +38,7 @@ pub struct NotificationSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NotificationPreferences {
     /// Show recording started notifications
     pub show_recording_started: bool,
@@ -128,22 +131,12 @@ impl<R: Runtime> ConsentManager<R> {
 
     /// Load notification settings from disk
     pub async fn load_settings(&self) -> Result<NotificationSettings> {
-        if !self.settings_path.exists() {
-            log_info!("No notification settings file found, using defaults");
-            return Ok(NotificationSettings::default());
-        }
-
-        let content = tokio::fs::read_to_string(&self.settings_path).await?;
-        let settings: NotificationSettings = serde_json::from_str(&content)?;
-
-        log_info!("Loaded notification settings from disk");
-        Ok(settings)
+        settings_files::load(&self.settings_path)
     }
 
     /// Save notification settings to disk
     pub async fn save_settings(&self, settings: &NotificationSettings) -> Result<()> {
-        let content = serde_json::to_string_pretty(settings)?;
-        tokio::fs::write(&self.settings_path, content).await?;
+        settings_files::save(&self.settings_path, settings)?;
 
         log_info!("Saved notification settings to disk");
         Ok(())
@@ -167,7 +160,7 @@ impl<R: Runtime> ConsentManager<R> {
 
     /// Set user consent for notifications
     pub async fn set_consent(&self, consent: bool) -> Result<()> {
-        let mut settings = self.load_settings().await.unwrap_or_default();
+        let mut settings = self.load_settings().await?;
         settings.consent_given = consent;
         self.save_settings(&settings).await?;
 
@@ -177,7 +170,7 @@ impl<R: Runtime> ConsentManager<R> {
 
     /// Set system permission status
     pub async fn set_system_permission(&self, granted: bool) -> Result<()> {
-        let mut settings = self.load_settings().await.unwrap_or_default();
+        let mut settings = self.load_settings().await?;
         settings.system_permission_granted = granted;
         self.save_settings(&settings).await?;
 
@@ -187,7 +180,7 @@ impl<R: Runtime> ConsentManager<R> {
 
     /// Update specific notification preferences
     pub async fn update_preferences(&self, preferences: NotificationPreferences) -> Result<()> {
-        let mut settings = self.load_settings().await.unwrap_or_default();
+        let mut settings = self.load_settings().await?;
         settings.notification_preferences = preferences;
         self.save_settings(&settings).await?;
 
@@ -197,7 +190,7 @@ impl<R: Runtime> ConsentManager<R> {
 
     /// Enable or disable Do Not Disturb mode
     pub async fn set_dnd_mode(&self, enabled: bool) -> Result<()> {
-        let mut settings = self.load_settings().await.unwrap_or_default();
+        let mut settings = self.load_settings().await?;
         settings.manual_dnd_mode = enabled;
         self.save_settings(&settings).await?;
 
@@ -232,7 +225,7 @@ impl<R: Runtime> ConsentManager<R> {
 
     /// Get settings with migration if needed
     pub async fn get_settings_with_migration(&self) -> Result<NotificationSettings> {
-        let settings = self.load_settings().await.unwrap_or_default();
+        let settings = self.load_settings().await?;
 
         // Perform any necessary migrations here
         // For example, if we add new settings in the future
@@ -273,5 +266,20 @@ pub fn merge_with_defaults(partial: NotificationSettings) -> NotificationSetting
         consent_given: partial.consent_given,
         manual_dnd_mode: partial.manual_dnd_mode,
         notification_preferences: partial.notification_preferences,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_without_a_newer_setting_is_not_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notifications.json");
+        std::fs::write(&path, r#"{ "notification_sound": false, "notification_preferences": { "show_system_errors": false } }"#).unwrap();
+        let settings: NotificationSettings = settings_files::load(&path).unwrap();
+        assert!(path.exists() && !settings.notification_sound && settings.recording_notifications);
+        assert!(!settings.notification_preferences.show_system_errors && settings.notification_preferences.show_meeting_reminders);
     }
 }

@@ -66,13 +66,13 @@ A privacy-first AI meeting assistant that captures, transcribes, and summarizes 
 
 ## Introduction
 
-Meetily is a privacy-first AI meeting assistant that runs entirely on your local machine. It captures your meetings, transcribes them in real-time, and generates summaries with a local model by default. Audio and transcription never leave your device. If you choose a cloud AI provider for summaries, only the transcript text is sent to it. This makes it the perfect solution for professionals and enterprises who need to maintain complete control over their sensitive information.
+Meetily is a privacy-first AI meeting assistant that runs entirely on your local machine. It captures your meetings, transcribes them in real-time, and generates summaries with a local model by default. Audio and transcription stay on your device, unless you choose the voice model of a company for a dictation mode or for a finished meeting. If you choose a cloud AI provider for summaries, only the transcript text is sent to it. This makes it the perfect solution for professionals and enterprises who need to maintain complete control over their sensitive information.
 
 ## Why Meetily?
 
 While there are many meeting transcription tools available, this solution stands out by offering:
 
-- **Privacy First:** All processing happens locally on your device.
+- **Privacy First:** Everything is processed locally on your device, unless you choose a cloud service.
 - **Cost-Effective:** Uses open-source AI models instead of expensive APIs.
 - **Flexible:** Works offline and supports multiple meeting platforms.
 - **Customizable:** Self-host and modify for your specific needs.
@@ -97,7 +97,7 @@ Whether you're a defense consultant, enterprise executive, legal professional, o
 
 ## Features
 
-- **Local First:** All processing is done on your machine. No data ever leaves your computer.
+- **Local First:** Everything is processed on your machine. Meetings only leave your computer if you choose a cloud service.
 - **Real-time Transcription:** Get a live transcript of your meeting as it happens.
 - **AI-Powered Summaries:** Generate summaries of your meetings using powerful language models.
 - **Multi-Platform:** Native apps for Windows and macOS (Apple Silicon). On Linux, build from source.
@@ -161,7 +161,7 @@ Transcribe meetings entirely on your device using **Whisper** or **Parakeet** mo
 
 ### 📥 Import & Retranscribe `Beta`
 
-Import existing audio files to generate transcripts, or retranscribe any recorded meeting with a different model or language, all processed locally.
+Import existing audio files to generate transcripts, or retranscribe any recorded meeting with a different model or language. This happens on your device, unless you [choose a company](docs/MEETINGS.md#retranscribe-with-a-model-of-a-company) for a meeting.
 
 > Contributed by [Jeremi Joslin](https://github.com/jeremi), improved by [Vishnu P S](https://github.com/p-s-vishnu) and [Mohammed Safvan](https://github.com/mohammedsafvan)
 
@@ -183,7 +183,7 @@ Generate meeting summaries with your choice of AI provider. **Ollama** (local) i
 
 ### 🔒 Privacy-First Design
 
-All data stays on your machine. Transcription models, recordings, and transcripts are stored locally.
+Transcription models, recordings, and transcripts are stored on your machine. Nothing of a meeting is sent anywhere, unless you choose a cloud service.
 
 <p align="center">
     <img src="docs/settings.png" width="650" style="border-radius: 10px;" alt="Local Transcription and storage" />

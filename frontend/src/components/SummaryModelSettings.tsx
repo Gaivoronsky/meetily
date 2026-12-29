@@ -10,6 +10,7 @@ import { SummaryTemplateSettings } from '@/components/SummaryTemplateSettings';
 import { SettingsGroup, SettingsRow } from './ui/settings-group';
 import { Switch } from './ui/switch';
 import { useConfig } from '@/contexts/ConfigContext';
+import { errorText } from '@/lib/utils';
 
 interface SummaryModelSettingsProps {
   refetchTrigger?: number; // Change this to trigger refetch
@@ -120,7 +121,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       toast.success('Model settings saved successfully');
     } catch (error) {
       console.error('Error saving model config:', error);
-      toast.error('Failed to save model settings');
+      toast.error('Failed to save model settings', { description: errorText(error) });
     }
   };
 

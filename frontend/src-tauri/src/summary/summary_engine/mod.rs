@@ -25,3 +25,4 @@ pub use commands::{
 };
 pub use model_manager::{ModelInfo, ModelStatus};
 pub use models::{get_available_models, get_default_model, get_model_by_name, ModelDef};
+pub use sidecar::set_idle_timeout;

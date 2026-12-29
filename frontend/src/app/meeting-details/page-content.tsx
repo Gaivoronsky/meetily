@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import Analytics from '@/lib/analytics';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
+import { errorText } from '@/lib/utils';
 import { MeetingActions } from '@/components/MeetingDetails/MeetingActions';
 import { MeetingHeader } from '@/components/MeetingDetails/MeetingHeader';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
@@ -141,7 +142,7 @@ export default function PageContent({
       toast.success('Model settings saved successfully');
     } catch (error) {
       console.error('Failed to save model config:', error);
-      toast.error('Failed to save model settings');
+      toast.error('Failed to save model settings', { description: errorText(error) });
     }
   };
 

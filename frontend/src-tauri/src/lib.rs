@@ -45,6 +45,7 @@ pub mod meeting_notes;
 pub mod text_import;
 pub mod analytics;
 pub mod api;
+pub mod api_keys;
 pub mod audio;
 pub mod call_detection;
 pub mod dictation;
@@ -65,10 +66,12 @@ pub mod meeting_cards;
 pub mod meeting_chat;
 #[cfg(target_os = "macos")]
 mod links;
+pub mod model_files;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod tinyasr_engine;
 pub mod diarization;
+pub mod settings_files;
 pub mod state;
 pub mod summary;
 pub mod tray;
@@ -625,6 +628,7 @@ pub fn run() {
             }
 
             log::info!("Starting application...");
+            settings_files::start(_app.handle());
 
             #[cfg(target_os = "windows")]
             match _app.path().resolve(
@@ -869,6 +873,7 @@ pub fn run() {
             meeting_chat::stop_meeting_chat,
             meeting_chat::clear_meeting_chat,
             claude::commands::set_claude_access,
+            settings_files::take_damaged_settings,
             claude::commands::connect_claude_desktop,
             call_detection::commands::get_call_settings,
             call_detection::commands::set_call_offers,
@@ -971,6 +976,7 @@ pub fn run() {
             api::api_get_model_config,
             api::api_save_model_config,
             api::api_get_api_key,
+            api_keys::commands::check_api_keys,
             // api::api_get_auto_generate_setting,
             // api::api_save_auto_generate_setting,
             api::api_get_transcript_config,

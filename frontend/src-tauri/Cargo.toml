@@ -190,6 +190,9 @@ core-graphics = "0.23"
 cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av"] }
 dasp = "0.11.0"
 futures-channel = "0.3.31"
+# API keys in the keychain. The same versions as those of other crates here
+security-framework = { version = "=3.7.0", default-features = false }
+core-foundation = "=0.10.1"
 
 # PERFORMANCE: Enable Metal GPU + CoreML acceleration automatically on macOS
 # CoreML provides additional acceleration for Apple Silicon chips

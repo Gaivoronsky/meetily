@@ -3,16 +3,23 @@ import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const core = { ...await import('@tauri-apps/api/core') };
-afterAll(() => { mock.module('@tauri-apps/api/core', () => core); });
+const context = { ...await import('../../src/contexts/ConfigContext') };
+afterAll(() => {
+  mock.module('@tauri-apps/api/core', () => core);
+  mock.module('../../src/contexts/ConfigContext', () => context);
+});
 
 const downloaded = { status: 'Available', size_mb: 1 };
 const answers: Record<string, unknown> = {
-  get_voice_models: { models: [{ id: 'deepgram/nova-3', company: 'Deepgram', name: 'Nova-3' }], with_key: [] },
+  get_voice_models: { models: [{ id: 'deepgram/nova-3', company: 'Deepgram', name: 'Nova-3' }], with_key: [], keys: { place: 'keychain', error: null } },
   whisper_get_available_models: [{ name: 'small', ...downloaded }, { name: 'large-v3', size_mb: 1, status: 'Missing' }],
   parakeet_get_available_models: [{ name: 'parakeet-tdt-0.6b-v3-int8', ...downloaded }],
   tinyasr_get_available_models: [{ name: 'en-ru-uk', title: 'English, Russian, Ukrainian', languages: ['en'], ...downloaded }],
 };
 mock.module('@tauri-apps/api/core', () => ({ ...core, invoke: async (command: string) => answers[command] }));
+const askForApiKeys = mock(async () => {});
+const refreshApiKeys = mock(async () => {});
+mock.module('../../src/contexts/ConfigContext', () => ({ ...context, useConfig: () => ({ askForApiKeys, refreshApiKeys }) }));
 const { VoiceModelRows } = await import('../../src/components/Dictation/VoiceModel');
 const { Select, SelectContent, SelectItem } = await import('../../src/components/ui/select');
 
@@ -55,4 +62,28 @@ test('an own model on this Mac needs no key, and says when it is gone', async ()
   await act(async () => { view.unmount(); });
   await show('deepgram/nova-3');
   expect(text()).toContain('Key for Deepgram');
+});
+
+test('it says where a key is, and why one is not known', async () => {
+  const models = answers.get_voice_models as Record<string, unknown>;
+  answers.get_voice_models = { ...models, with_key: ['deepgram'] };
+  await show('deepgram/nova-3');
+  expect(text()).toContain('Kept in the macOS keychain.');
+  await act(async () => { view.unmount(); });
+
+  answers.get_voice_models = { ...models, keys: { place: 'keychain', error: 'Not allowed.' } };
+  await show('deepgram/nova-3');
+  expect(text()).toContain('The API keys could not be read');
+  expect(text()).toContain('Not allowed.');
+  // Not an empty field
+  expect(text()).not.toContain('Key for Deepgram');
+  answers.get_voice_models = { ...models, with_key: ['deepgram'] };
+  await act(async () => { view.root.findAllByType('button').find(({ props }) => props.children === 'Try again')!.props.onClick(); });
+  // The language model below and Settings > Summary know it then too
+  expect(askForApiKeys).toHaveBeenCalledTimes(1);
+  expect(text()).toContain('Key for Deepgram');
+  expect(refreshApiKeys).not.toHaveBeenCalled();
+  await act(async () => { view.root.findAllByType('button').find(({ props }) => props.children === 'Remove')!.props.onClick(); });
+  expect(refreshApiKeys).toHaveBeenCalledTimes(1);
+  answers.get_voice_models = models;
 });

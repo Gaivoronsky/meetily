@@ -34,6 +34,14 @@ pub struct ContinuousVadProcessor {
 
 impl ContinuousVadProcessor {
     pub fn new(input_sample_rate: u32, redemption_time_ms: u32) -> Result<Self> {
+        // CRITICAL FIX: Increased min_speech_time to prevent tiny 40ms fragments
+        // Previous: 100ms allowed too-short segments that Whisper rejects
+        // New: 250ms ensures segments are substantial enough for Whisper (>100ms requirement)
+        Self::with_shortest(input_sample_rate, redemption_time_ms, 250)
+    }
+
+    /// `shortest_ms`: a voice counts if it is heard so long without a break
+    pub fn with_shortest(input_sample_rate: u32, redemption_time_ms: u32, shortest_ms: u64) -> Result<Self> {
         crate::ensure_onnx_runtime_available()?;
 
         // Use STRICT settings to prevent silence from reaching Whisper
@@ -55,13 +63,10 @@ impl ContinuousVadProcessor {
         config.pre_speech_pad = Duration::from_millis(300);   // Pre-speech padding for context
         config.post_speech_pad = Duration::from_millis(400);  // Increased: more context at end
 
-        // CRITICAL FIX: Increased min_speech_time to prevent tiny 40ms fragments
-        // Previous: 100ms allowed too-short segments that Whisper rejects
-        // New: 250ms ensures segments are substantial enough for Whisper (>100ms requirement)
-        config.min_speech_time = Duration::from_millis(250);  // Prevent tiny fragments
+        config.min_speech_time = Duration::from_millis(shortest_ms);
 
         debug!("Creating VAD session with: sample_rate={}Hz, redemption={}ms, min_speech={}ms, input_rate={}Hz",
-               VAD_SAMPLE_RATE, redemption_time_ms, 250, input_sample_rate);
+               VAD_SAMPLE_RATE, redemption_time_ms, shortest_ms, input_sample_rate);
 
         let session = VadSession::new(config)
             .map_err(|e| anyhow!("Failed to create VAD session: {:?}", e))?;

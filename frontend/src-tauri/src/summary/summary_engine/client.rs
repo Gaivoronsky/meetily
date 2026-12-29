@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::models;
 use super::sidecar::SidecarManager;
+use crate::model_files::missing_end;
 
 // ============================================================================
 // Request/Response Types
@@ -245,7 +246,9 @@ pub async fn generate_with_builtin(
     match response {
         Response::Response { text, error } => {
             if let Some(err_msg) = error {
-                Err(anyhow!("Generation failed: {}", err_msg))
+                let cannot_load = err_msg.starts_with("Failed to load model");
+                let reason = cannot_load.then(|| missing_end(&model_path, model_def.published)).flatten();
+                Err(anyhow!("Generation failed: {}", reason.unwrap_or(err_msg)))
             } else {
                 log::info!("Generation completed: {} chars", text.len());
                 Ok(text)

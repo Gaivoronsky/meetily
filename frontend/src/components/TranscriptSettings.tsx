@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
-import { SettingsGroup, SettingsRow } from './ui/settings-group';
+import { SettingsError, SettingsGroup, SettingsRow } from './ui/settings-group';
 import { useConfig } from '@/contexts/ConfigContext';
+import { keysPlace } from '@/lib/apiKeys';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { ApiKeyInput } from './ApiKeyInput';
 import { LanguageSelection } from './LanguageSelection';
@@ -33,8 +34,9 @@ export interface TranscriptSettingsProps {
 export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelConfig, onModelSelect }: TranscriptSettingsProps) {
     const [apiKey, setApiKey] = useState<string | null>(transcriptModelConfig.apiKey || null);
     const [isApiKeyLocked, setIsApiKeyLocked] = useState<boolean>(true);
+    const [apiKeyError, setApiKeyError] = useState<string | null>(null);
     const [uiProvider, setUiProvider] = useState<TranscriptModelProps['provider']>(transcriptModelConfig.provider);
-    const { selectedLanguage } = useConfig();
+    const { selectedLanguage, apiKeysStatus, askForApiKeys } = useConfig();
     const { isRecording } = useRecordingState();
 
     // Sync uiProvider when backend config changes (e.g., after model selection or initial load)
@@ -45,6 +47,8 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
     useEffect(() => {
         if (isLocal(transcriptModelConfig.provider)) {
             setApiKey(null);
+        } else {
+            fetchApiKey(transcriptModelConfig.provider);
         }
     }, [transcriptModelConfig.provider]);
 
@@ -52,9 +56,11 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
         try {
             const data = await invoke('api_get_transcript_api_key', { provider }) as string;
             setApiKey(data || '');
+            setApiKeyError(null);
         } catch (err) {
             console.error('Error fetching API key:', err);
             setApiKey(null);
+            setApiKeyError(String(err));
         }
     };
     const modelOptions = {
@@ -176,8 +182,11 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     </SettingsRow>
                 )}
 
-                {requiresApiKey && (
-                    <SettingsRow label="API key" htmlFor="transcription-api-key">
+                {requiresApiKey && apiKeyError && (
+                    <SettingsError message="The API key could not be read" error={apiKeyError} onRetry={() => askForApiKeys().then(() => fetchApiKey(uiProvider))} />
+                )}
+                {requiresApiKey && !apiKeyError && (
+                    <SettingsRow label="API key" htmlFor="transcription-api-key" description={apiKey && apiKeysStatus && keysPlace(apiKeysStatus)}>
                         <ApiKeyInput
                             id="transcription-api-key"
                             value={apiKey || ''}

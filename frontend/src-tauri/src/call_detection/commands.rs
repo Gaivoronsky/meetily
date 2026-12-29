@@ -2,7 +2,7 @@
 
 use super::settings::{MutedApp, Settings};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{command, AppHandle, Manager, Runtime};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -19,16 +19,20 @@ pub(super) fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String
     app.path().app_data_dir().map_err(|e| format!("Application data is unavailable: {}", e))
 }
 
+fn load(data_dir: &Path) -> Result<Settings, String> {
+    Settings::load(data_dir).map_err(|e| format!("Failed to read the settings: {}", e))
+}
+
 fn change<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
     let data_dir = data_dir(app)?;
-    let mut settings = Settings::load(&data_dir);
+    let mut settings = load(&data_dir)?;
     change(&mut settings);
     settings.save(&data_dir).map_err(|e| format!("Failed to save the setting: {}", e))
 }
 
 #[command]
 pub async fn get_call_settings<R: Runtime>(app: AppHandle<R>) -> Result<CallSettings, String> {
-    let settings = Settings::load(&data_dir(&app)?);
+    let settings = load(&data_dir(&app)?)?;
     Ok(CallSettings {
         supported: super::is_supported(),
         enabled: settings.enabled,

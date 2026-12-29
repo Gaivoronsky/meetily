@@ -115,6 +115,18 @@ test('hooks that are new can be added', async () => {
   expect(text()).not.toContain('are missing');
 });
 
+test('every agent that is there says what it can do and what an older version lacks', async () => {
+  const agent = (id: string, more = {}) => ({ id, name: `Agent ${id}`, found: true, connected: true, outdated: false, file: `~/.${id}`, problem: null, ...more });
+  agents = [claudeCode, agent('codex', { outdated: true }), agent('cursor', { outdated: true }), agent('grok'), agent('opencode', { outdated: true }), agent('pi', { found: false, connected: false })];
+  await act(async () => { globalThis.window.dispatchEvent(new Event('focus')); });
+  for (const id of ['codex', 'cursor', 'grok', 'opencode']) expect(view.root.findByProps({ id: `agent-${id}`, role: 'switch' }).props['aria-checked']).toBe(true);
+  expect(view.root.findAllByProps({ id: 'agent-pi' })).toHaveLength(0);
+  expect(text()).toContain('the card only says so');
+  expect(text()).toContain('you cannot answer its questions here');
+  expect(text()).toContain('does not show its last message');
+  expect(text()).toContain('They are from another version of Meetily.');
+});
+
 test('a project that became silent on the card can show its cards again', async () => {
   agents = [{ ...claudeCode, outdated: false }];
   silent = [{ path: '/home/me/work', name: '~/work' }];

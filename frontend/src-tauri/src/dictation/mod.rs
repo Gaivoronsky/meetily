@@ -7,7 +7,7 @@ mod around;
 pub(crate) mod capture;
 mod categories;
 pub mod cli;
-mod cloud;
+pub(crate) mod cloud;
 pub mod commands;
 #[cfg(target_os = "macos")]
 mod controller;

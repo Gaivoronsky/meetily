@@ -19,6 +19,8 @@ const FINISHED_WAITS: Duration = Duration::from_secs(5 * 60);
 const WRITE_LIMIT: Duration = Duration::from_secs(5);
 /// A request is a line of JSON, and a tool can write a whole file
 const LONGEST_REQUEST: u64 = 32 * 1024 * 1024;
+/// Sessions of Cursor that work at the same time
+const MOST_MESSAGES: usize = 20;
 
 struct Waiting {
     id: u64,
@@ -46,11 +48,13 @@ struct Desk {
     shortcut: Option<String>,
     /// Sessions that show no card until Meetily ends
     silent: Vec<String>,
+    /// The last message of each session of Cursor, which its hook for the end does not have: session, turn and text
+    messages: Vec<(String, String, String)>,
 }
 
 impl Desk {
     const fn new() -> Self {
-        Self { waiting: Vec::new(), front: 0, answering: None, spoken: Vec::new(), outbox: Vec::new(), shortcut: None, silent: Vec::new() }
+        Self { waiting: Vec::new(), front: 0, answering: None, spoken: Vec::new(), outbox: Vec::new(), shortcut: None, silent: Vec::new(), messages: Vec::new() }
     }
 }
 
@@ -88,18 +92,22 @@ fn attend(hook: UnixStream) -> anyhow::Result<()> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let request: Request = serde_json::from_str(&line)?;
-    // In tmux, for example, nobody can tell when the user looks at the session, and it would stand still
-    let Some(program) = card::program_of(&request.ancestors) else { return Ok(()) };
     if DATA_DIR.get().is_some_and(|data_dir| silence::is_silent(data_dir, &request.project)) {
         return Ok(());
     }
+    if let Matter::Message { text } = request.matter {
+        change(|desk| desk.keep_message(request.session, request.turn, text));
+        return Ok(());
+    }
+    // In tmux, for example, nobody can tell when the user looks at the session, and it would stand still
+    let Some(program) = card::program_of(&request.ancestors) else { return Ok(()) };
     if matches!(request.matter, Matter::Finished { .. }) {
         hook.set_read_timeout(Some(FINISHED_WAITS))?;
     }
-    let has_failed = request.has_failed();
+    let takes_answer = request.takes_answer();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     change(|desk| desk.open(id, request, program, hook));
-    if has_failed {
+    if !takes_answer {
         // Its hook does not wait, so nothing else would end the card
         while let Some(rest) = change(|desk| desk.rest(id)) {
             std::thread::sleep(rest);
@@ -201,22 +209,48 @@ pub fn answer(ticket: u64, text: &str) -> bool {
 }
 
 impl Desk {
-    fn open(&mut self, id: u64, request: Request, program: String, hook: UnixStream) {
+    fn open(&mut self, id: u64, mut request: Request, program: String, hook: UnixStream) {
         // The session goes on, so its error is over
-        self.leave_all(|other| other.has_failed() && !other.session.is_empty() && other.session == request.session);
+        self.leave_all(|other| !other.takes_answer() && !other.session.is_empty() && other.session == request.session);
+        if let Matter::Finished { text } = &mut request.matter {
+            let known = self.messages.iter().position(|(session, ..)| *session == request.session).map(|index| self.messages.remove(index));
+            // One from an earlier turn, whose end got no card, is not what it has said now
+            if let Some((_, _, known)) = known.filter(|(_, turn, _)| text.is_empty() && *turn == request.turn) {
+                *text = known;
+            }
+        }
         // The user looks at the session, where Claude Code asks itself, or wants to hear nothing of it
         if request.ancestors.contains(&self.front) || self.silent.contains(&request.session) {
             let _ = hook.shutdown(std::net::Shutdown::Both);
             return;
         }
         // Errors come last: nobody waits for an answer to them
-        let first_error = self.waiting.iter().position(|waiting| waiting.request.has_failed());
-        let place = first_error.filter(|_| !request.has_failed()).unwrap_or(self.waiting.len());
+        let first_error = self.waiting.iter().position(|waiting| !waiting.request.takes_answer());
+        let place = first_error.filter(|_| request.takes_answer()).unwrap_or(self.waiting.len());
         self.waiting.insert(place, Waiting { id, shown: None, request, program, hook, answers: Vec::new() });
         // The error that was on the card appears again later
         if let (0, Some(error)) = (place, self.waiting.get_mut(1)) {
             error.shown = None;
         }
+    }
+
+    fn keep_message(&mut self, session: String, turn: String, text: String) {
+        if session.is_empty() {
+            return;
+        }
+        // The hook for the end can be faster
+        let is_its_end = |request: &Request| {
+            request.session == session && request.turn == turn && matches!(&request.matter, Matter::Finished { text } if text.is_empty())
+        };
+        if let Some(waiting) = self.waiting.iter_mut().find(|waiting| is_its_end(&waiting.request)) {
+            waiting.request.matter = Matter::Finished { text };
+            return;
+        }
+        self.messages.retain(|(other, ..)| *other != session);
+        if self.messages.len() >= MOST_MESSAGES {
+            self.messages.remove(0);
+        }
+        self.messages.push((session, turn, text));
     }
 
     /// How long an error is still told. Behind other cards nobody sees it, so its time begins when it appears.
@@ -228,7 +262,7 @@ impl Desk {
 
     /// Not a card that only tells something
     fn takes_answers(&self) -> bool {
-        self.waiting.first().is_some_and(|waiting| !waiting.request.has_failed())
+        self.waiting.first().is_some_and(|waiting| waiting.request.takes_answer())
     }
 
     fn begin(&mut self, id: Option<u64>) -> Option<u64> {
@@ -364,6 +398,12 @@ impl Desk {
                 view.title = format!("{agent} has stopped with an error");
                 view.text = visible(text);
             }
+            Matter::Waits { text } => {
+                view.kind = "waits";
+                view.title = format!("{agent} waits for you");
+                view.text = visible(text);
+            }
+            Matter::Message { .. } => return None,
             Matter::Permission { tool, details, grants, updates } => {
                 view.kind = "permission";
                 view.title = format!("{agent} wants to use {}", visible_name(tool));
@@ -401,9 +441,13 @@ mod tests {
     }
 
     fn open_in(desk: &mut Desk, id: u64, matter: Matter, session: &str, project: &str) -> UnixStream {
+        open_turn(desk, id, matter, session, project, "")
+    }
+
+    fn open_turn(desk: &mut Desk, id: u64, matter: Matter, session: &str, project: &str, turn: &str) -> UnixStream {
         let (hook, app) = UnixStream::pair().unwrap();
-        let (session, project) = (session.into(), project.into());
-        let request = Request { agent: Agent::ClaudeCode, cwd: "/work/site".into(), ancestors: vec![700, 500], matter, session, project };
+        let (session, project, turn) = (session.into(), project.into(), turn.into());
+        let request = Request { agent: Agent::ClaudeCode, cwd: "/work/site".into(), ancestors: vec![700, 500], matter, session, project, turn };
         desk.open(id, request, "com.example.terminal".into(), app);
         hook
     }
@@ -519,6 +563,56 @@ mod tests {
         // Nobody knows whose these are
         let _unknown = (open_in(&mut desk, 4, failed(), "", ""), open_in(&mut desk, 5, failed(), "", ""));
         assert_eq!(desk.waiting.len(), 4);
+    }
+
+    #[test]
+    fn an_agent_that_asks_in_its_own_window_is_only_told() {
+        let mut desk = Desk::new();
+        let _hook = open(&mut desk, 1, Matter::Waits { text: "Which color?\n- Blue".into() });
+        let view = desk.view().unwrap();
+        assert_eq!((view.kind, view.title.as_str(), view.text.as_str()), ("waits", "Claude Code waits for you", "Which color?\n- Blue"));
+        desk.waiting[0].shown = Some(Instant::now() - TOO_NEW);
+        assert!(!desk.takes_answers() && desk.begin(Some(1)).is_none());
+        // Answered there
+        let _next = open(&mut desk, 2, finished());
+        assert_eq!(desk.waiting.iter().map(|waiting| waiting.id).collect::<Vec<_>>(), [2]);
+    }
+
+    #[test]
+    fn the_last_message_can_come_before_or_after_the_end() {
+        let ended = || Matter::Finished { text: String::new() };
+        let mut desk = Desk::new();
+        let keep = |desk: &mut Desk, session: &str, text: &str| desk.keep_message(session.into(), String::new(), text.into());
+        keep(&mut desk, "s1", "First");
+        keep(&mut desk, "s1", "Done.");
+        keep(&mut desk, "s2", "Other");
+        let _first = open(&mut desk, 1, ended());
+        assert_eq!(desk.view().unwrap().text, "Done.");
+        desk.leave(1);
+        // It was for that end only
+        let _second = open(&mut desk, 2, ended());
+        assert_eq!(desk.view().unwrap().text, "");
+        keep(&mut desk, "s1", "Late");
+        assert_eq!(desk.view().unwrap().text, "Late");
+        assert_eq!(desk.messages, [("s2".to_string(), String::new(), "Other".to_string())]);
+        // Those that never end are not kept for ever, and nobody knows whose this is
+        (0..50).for_each(|index| keep(&mut desk, &format!("a{index}"), "x"));
+        keep(&mut desk, "", "x");
+        assert_eq!((desk.messages.len(), desk.messages[0].0.as_str()), (MOST_MESSAGES, "a30"));
+    }
+
+    #[test]
+    fn a_message_of_an_earlier_turn_is_not_the_last_one() {
+        let ended = || Matter::Finished { text: String::new() };
+        let mut desk = Desk::new();
+        // The user looked at the session or had stopped it, so this one was never shown
+        desk.keep_message("s1".into(), "t1".into(), "Before".into());
+        let _hook = open_turn(&mut desk, 1, ended(), "s1", "/work", "t2");
+        assert_eq!(desk.view().unwrap().text, "");
+        desk.keep_message("s1".into(), "t1".into(), "Before".into());
+        assert_eq!(desk.view().unwrap().text, "");
+        desk.keep_message("s1".into(), "t2".into(), "Now".into());
+        assert_eq!(desk.view().unwrap().text, "Now");
     }
 
     #[test]

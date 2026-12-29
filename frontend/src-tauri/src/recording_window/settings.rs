@@ -1,5 +1,6 @@
 //! What the user chose for the recording window.
 
+use crate::settings_files;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Mutex;
@@ -60,16 +61,12 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn load(data_dir: &Path) -> Self {
-        std::fs::read(data_dir.join(FILE))
-            .ok()
-            .and_then(|content| serde_json::from_slice(&content).ok())
-            .unwrap_or_default()
+    pub fn load(data_dir: &Path) -> anyhow::Result<Self> {
+        settings_files::load(&data_dir.join(FILE))
     }
 
     pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
-        std::fs::write(data_dir.join(FILE), serde_json::to_vec_pretty(self)?)?;
-        Ok(())
+        settings_files::save(&data_dir.join(FILE), self)
     }
 
     pub fn moved(&mut self, style: Style, position: Position) {
@@ -83,7 +80,7 @@ impl Settings {
 
 pub(super) fn load<R: Runtime>(app: &AppHandle<R>) -> Result<Settings, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| format!("Application data is unavailable: {}", e))?;
-    Ok(Settings::load(&data_dir))
+    Settings::load(&data_dir).map_err(|e| format!("Failed to read the settings: {}", e))
 }
 
 /// Change the saved settings and tell the window.
@@ -92,7 +89,7 @@ pub(super) fn change<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut Se
     static CHANGING: Mutex<()> = Mutex::new(());
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     let data_dir = app.path().app_data_dir().map_err(|e| format!("Application data is unavailable: {}", e))?;
-    let mut settings = Settings::load(&data_dir);
+    let mut settings = Settings::load(&data_dir).map_err(|e| format!("Failed to read the settings: {}", e))?;
     change(&mut settings);
     settings.save(&data_dir).map_err(|e| format!("Failed to save the setting: {}", e))?;
     super::send(super::Message::Settings(settings.clone()));
@@ -106,14 +103,14 @@ mod tests {
     #[test]
     fn choices_are_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let mut settings = Settings::load(dir.path());
+        let mut settings = Settings::load(dir.path()).unwrap();
         assert_eq!(settings, Settings::default());
         settings.choices.style = Style::Mini;
         settings.choices.shortcut = None;
         settings.moved(Style::Mini, Position { x: 0.5, y: 0.95 });
         settings.moved(Style::None, Position { x: 0.1, y: 0.1 });
         settings.save(dir.path()).unwrap();
-        assert_eq!(Settings::load(dir.path()), settings);
+        assert_eq!(Settings::load(dir.path()).unwrap(), settings);
         assert_eq!(settings.classic_position, None);
     }
 
@@ -122,12 +119,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let load = |content: &str| {
             std::fs::write(dir.path().join(FILE), content).unwrap();
-            Settings::load(dir.path())
+            Settings::load(dir.path()).unwrap()
         };
         let older = load(r#"{ "style": "none", "classic_position": { "x": 0.5, "y": 0.1 }, "gone": 1 }"#);
         assert_eq!(older.choices, Choices { style: Style::None, ..Default::default() });
         assert_eq!(older.classic_position, Some(Position { x: 0.5, y: 0.1 }));
-        assert_eq!(load(r#"{ "style": "mi"#), Settings::default());
-        assert_eq!(load(""), Settings::default());
+    }
+
+    #[test]
+    fn a_move_of_the_window_does_not_end_a_damaged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let cut = r#"{ "style": "none", "shortcut": "alt+KeyW", "temp"#;
+        std::fs::write(dir.path().join(FILE), cut).unwrap();
+        let mut settings = Settings::load(dir.path()).unwrap();
+        assert_eq!(settings, Settings::default());
+        settings.moved(Style::Classic, Position { x: 0.5, y: 0.1 });
+        settings.save(dir.path()).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap(), settings);
+        assert_eq!(std::fs::read_to_string(dir.path().join(format!("{FILE}.damaged"))).unwrap(), cut);
     }
 }

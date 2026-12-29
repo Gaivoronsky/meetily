@@ -1,4 +1,5 @@
-//! Voice models of other companies, with the user's own key. Only for modes that ask for one: it gets the sound.
+//! Voice models of other companies, with the user's own key: they get the sound. Only for modes of the dictation that ask
+//! for one, and for a finished meeting if the user chooses one for it.
 
 use super::capture::SAMPLE_RATE;
 use super::modes::{BRITISH, TRADITIONAL};
@@ -7,8 +8,10 @@ use crate::database::repositories::setting::SettingsRepository;
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::Serialize;
+use serde_json::Value;
 use sqlx::SqlitePool;
 use std::time::Duration;
+use tinyasr::Word;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Model {
@@ -20,8 +23,9 @@ pub struct Model {
     address: &'static str,
 }
 
-pub const MODELS: [Model; 5] = [
+pub const MODELS: [Model; 6] = [
     Model { id: "deepgram/nova-3", company: "Deepgram", name: "Nova-3", address: "https://api.deepgram.com/v1/listen" },
+    Model { id: "deepgram/nova-3-medical", company: "Deepgram", name: "Nova-3 Medical", address: "https://api.deepgram.com/v1/listen" },
     Model { id: "elevenLabs/scribe_v3", company: "ElevenLabs", name: "Scribe v3", address: "https://api.elevenlabs.io/v1/speech-to-text" },
     Model { id: "openai/gpt-transcribe", company: "OpenAI", name: "GPT Transcribe", address: "https://api.openai.com/v1/audio/transcriptions" },
     Model { id: "groq/whisper-large-v3-turbo", company: "Groq", name: "Whisper v3 Turbo", address: "https://api.groq.com/openai/v1/audio/transcriptions" },
@@ -32,6 +36,8 @@ pub const MODELS: [Model; 5] = [
 pub const LONGEST_PIECE: usize = 10 * 60 * SAMPLE_RATE as usize;
 /// More would make other words worse
 const MOST_WORDS: usize = 50;
+/// The medical model knows English, or all of these at once
+const OF_MEDICAL: [&str; 9] = ["de", "es", "fr", "hi", "it", "ja", "nl", "pt", "ru"];
 /// An answer usually takes one or two seconds
 const SLOW_AFTER: Duration = Duration::from_secs(6);
 const PAUSES: [Duration; 2] = [Duration::from_millis(800), Duration::from_millis(2500)];
@@ -52,32 +58,109 @@ impl Model {
     pub fn is_whisper(&self) -> bool {
         self.model().starts_with("whisper")
     }
+
+    /// Whether it tells when the words were said
+    pub fn tells_times(&self) -> bool {
+        self.provider() != "openai"
+    }
+}
+
+/// What is asked for besides the sound
+#[derive(Clone, Copy, Default)]
+struct Wanted<'a> {
+    language: Option<&'a str>,
+    words: &'a [String],
+    /// With the times of the words, and nobody waits for it in the window of the dictation
+    is_meeting: bool,
 }
 
 /// Which companies have a key. The keys themselves stay here.
 pub async fn providers_with_key(pool: &SqlitePool) -> Vec<&'static str> {
     let mut found = Vec::new();
     for model in MODELS {
-        if !found.contains(&model.provider()) && has_key(pool, model).await {
+        if !found.contains(&model.provider()) && matches!(stored_key(pool, model).await, Ok(Some(_))) {
             found.push(model.provider());
         }
     }
     found
 }
 
+/// Also if the keychain does not answer, or not at once: a dictation does not wait for it to begin. `transcribe` tells
+/// why there is no text then.
 pub async fn has_key(pool: &SqlitePool, model: Model) -> bool {
-    key(pool, model).await.is_ok()
+    !matches!(tokio::time::timeout(Duration::from_millis(500), stored_key(pool, model)).await, Ok(Ok(None)))
+}
+
+async fn stored_key(pool: &SqlitePool, model: Model) -> Result<Option<String>, String> {
+    let key = SettingsRepository::get_transcript_api_key(pool, model.provider()).await.map_err(|e| e.to_string())?;
+    Ok(key.filter(|key| !key.trim().is_empty()))
 }
 
 async fn key(pool: &SqlitePool, model: Model) -> Result<String, String> {
-    let key = SettingsRepository::get_transcript_api_key(pool, model.provider()).await.map_err(|e| e.to_string())?;
-    key.filter(|key| !key.trim().is_empty()).ok_or_else(|| format!("There is no key for {}.", model.company))
+    stored_key(pool, model).await?.ok_or_else(|| format!("There is no key for {}.", model.company))
 }
 
 /// `samples` at `SAMPLE_RATE`. `words` are spellings that may occur.
 pub async fn transcribe(pool: &SqlitePool, model: Model, samples: &[f32], language: Option<&str>, words: &[String]) -> Result<String, String> {
     let key = key(pool, model).await?;
-    send(model, model.address, key.trim(), super::wav(samples), language, words).await
+    let answer = send(model, model.address, key.trim(), super::wav(samples), Wanted { language, words, is_meeting: false }).await?;
+    text_of(&answer).map(str::to_string).ok_or_else(|| format!("{} sent no text.", model.company))
+}
+
+/// A part of a meeting. Its words have the seconds from the start of `samples`; without times it is one long word.
+pub async fn transcribe_meeting(pool: &SqlitePool, model: Model, samples: &[f32], language: Option<&str>) -> Result<Vec<Word>, String> {
+    let key = key(pool, model).await?;
+    let answer = send(model, model.address, key.trim(), super::wav(samples), Wanted { language, is_meeting: true, ..Default::default() }).await?;
+    words_of(model, &answer, samples.len() as f32 / SAMPLE_RATE as f32)
+}
+
+fn words_of(model: Model, answer: &Value, seconds: f32) -> Result<Vec<Word>, String> {
+    let text = text_of(answer).ok_or_else(|| format!("{} sent no text.", model.company))?.trim();
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !model.tells_times() {
+        return Ok(vec![Word { text: text.to_string(), start: 0.0, end: seconds, join: false }]);
+    }
+    let words = with_times(text, &times_of(answer));
+    if words.is_empty() { Err(format!("{} did not say when the words were said.", model.company)) } else { Ok(words) }
+}
+
+fn text_of(answer: &Value) -> Option<&str> {
+    answer.pointer("/results/channels/0/alternatives/0/transcript").or_else(|| answer.get("text"))?.as_str()
+}
+
+/// The words that a company tells, and the seconds where each begins and ends
+fn times_of(answer: &Value) -> Vec<(&str, f32, f32)> {
+    let words = answer.pointer("/results/channels/0/alternatives/0/words").or_else(|| answer.get("words")).and_then(Value::as_array);
+    fn told(word: &Value) -> Option<(&str, f32, f32)> {
+        let text = ["punctuated_word", "text", "word"].iter().find_map(|name| word.get(*name)?.as_str())?;
+        Some((text.trim(), word.get("start")?.as_f64()? as f32, word.get("end")?.as_f64()? as f32))
+    }
+    words.into_iter().flatten().filter_map(told).filter(|(text, ..)| !text.is_empty()).collect()
+}
+
+/// The text with its own punctuation, in words with times. Some companies tell the times of the bare words only.
+fn with_times(text: &str, told: &[(&str, f32, f32)]) -> Vec<Word> {
+    /// A word that is written in another way in the text belongs to the one before. The next ones are not far.
+    const NEAR: usize = 60;
+    let mut begins: Vec<(usize, f32, f32)> = Vec::new();
+    let mut from = 0;
+    for &(word, start, end) in told {
+        let Some(at) = text[from..].find(word).filter(|at| *at <= NEAR) else { continue };
+        // With a quotation mark before it
+        let begin = text[from..from + at].char_indices().rfind(|(_, c)| c.is_whitespace()).map_or(at, |(space, c)| space + c.len_utf8());
+        begins.push((if begins.is_empty() { 0 } else { from + begin }, start, end));
+        from += at + word.len();
+    }
+    let ends = begins.iter().skip(1).map(|(begin, ..)| *begin).chain([text.len()]);
+    let word = |(&(begin, start, end), next): (&(usize, f32, f32), usize)| Word {
+        text: text[begin..next].trim().to_string(),
+        start,
+        end,
+        join: begin > 0 && !text[..begin].ends_with(char::is_whitespace),
+    };
+    begins.iter().zip(ends).map(word).collect()
 }
 
 async fn telling_if_slow<T>(company: &'static str, after: Duration, work: impl std::future::Future<Output = T>) -> T {
@@ -96,16 +179,19 @@ async fn telling_if_slow<T>(company: &'static str, after: Duration, work: impl s
 }
 
 /// Some failures pass by themselves.
-async fn send(model: Model, address: &str, key: &str, wav: Vec<u8>, language: Option<&str>, words: &[String]) -> Result<String, String> {
+async fn send(model: Model, address: &str, key: &str, wav: Vec<u8>, wanted: Wanted<'_>) -> Result<Value, String> {
     let seconds = wav.len() as u64 / (2 * SAMPLE_RATE as u64);
     let client = Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(20 + seconds / 4)).build().map_err(|e| e.to_string())?;
     let mut pauses = PAUSES.into_iter();
     loop {
-        let (reason, can_pass) = match telling_if_slow(model.company, SLOW_AFTER, request(&client, model, address, key, wav.clone(), language, words).send()).await {
+        let asked = request(&client, model, address, key, wav.clone(), wanted).send();
+        let answer = if wanted.is_meeting { asked.await } else { telling_if_slow(model.company, SLOW_AFTER, asked).await };
+        let (reason, can_pass) = match answer {
             Ok(answer) if answer.status().is_success() => {
-                let answer: serde_json::Value = answer.json().await.map_err(|e| e.without_url().to_string())?;
-                let text = answer.pointer("/results/channels/0/alternatives/0/transcript").or_else(|| answer.get("text"));
-                return text.and_then(|text| text.as_str()).map(str::to_string).ok_or_else(|| format!("{} sent no text.", model.company));
+                return answer.json().await.map_err(|e| {
+                    log::warn!("{}: {}", model.company, e.without_url());
+                    format!("{} sent no answer that can be read.", model.company)
+                });
             }
             Ok(answer) => {
                 let status = answer.status();
@@ -131,7 +217,8 @@ async fn send(model: Model, address: &str, key: &str, wav: Vec<u8>, language: Op
     }
 }
 
-fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>, language: Option<&str>, words: &[String]) -> RequestBuilder {
+fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>, wanted: Wanted) -> RequestBuilder {
+    let Wanted { language, words, is_meeting } = wanted;
     // They refuse a request with other letters in a word
     let words = words.iter().map(|word| word.trim()).filter(|word| {
         !word.is_empty() && word.chars().count() <= 50 && !word.contains(['<', '>', '{', '}', '[', ']', '\\', '\r', '\n'])
@@ -143,8 +230,14 @@ fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>
     match model.provider() {
         // https://developers.deepgram.com/docs/pre-recorded-audio
         "deepgram" => {
+            // It detects no language, but knows several at once
+            let is_multilingual = language.as_deref().is_none_or(|language| OF_MEDICAL.contains(&language));
+            let language = if model.model() == "nova-3-medical" && is_multilingual { Some("multi".to_string()) } else { language };
             let mut query = vec![("model", model.model().to_string()), ("smart_format", "true".into())];
             query.push(language.map_or(("detect_language", "true".into()), |language| ("language", language)));
+            // Otherwise the company keeps the sound and trains its models with it. In a meeting it has the voices of others.
+            // https://developers.deepgram.com/trust-security/your-data
+            query.push(("mip_opt_out", "true".into()));
             query.extend(words.into_iter().map(|word| ("keyterm", word)));
             client.post(address).header("Authorization", format!("Token {key}")).header("Content-Type", "audio/wav").query(&query).body(wav)
         }
@@ -166,6 +259,7 @@ fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>
             let form = Form::new().text("model", model.model()).text("temperature", "0").part("file", file());
             let form = language.into_iter().fold(form, |form, language| form.text("language", language));
             let form = prompt.into_iter().fold(form, |form, prompt| form.text("prompt", prompt));
+            let form = if is_meeting { form.text("response_format", "verbose_json").text("timestamp_granularities[]", "word") } else { form };
             client.post(address).bearer_auth(key).multipart(form)
         }
     }
@@ -199,7 +293,33 @@ pub fn single_language(language: Option<&str>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api_keys::{tests::{start_with, Memory}, Error};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn a_keychain_that_does_not_answer_is_not_a_missing_key() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let store = Memory::default();
+        let app = start_with(&store);
+        assert!(!has_key(&pool, MODELS[0]).await);
+        assert_eq!(transcribe(&pool, MODELS[0], &[], None, &[]).await.unwrap_err(), "There is no key for Deepgram.");
+
+        drop(app);
+        store.fail(0, Error::Refused);
+        let app = start_with(&store);
+        assert!(has_key(&pool, MODELS[0]).await);
+        assert!(providers_with_key(&pool).await.is_empty());
+        assert_eq!(transcribe(&pool, MODELS[0], &[], None, &[]).await.unwrap_err(), Error::Refused.to_string());
+
+        // A dictation begins while macOS still asks
+        drop(app);
+        let (_answer, question) = std::sync::mpsc::channel();
+        store.item().question = Some(question);
+        let _app = start_with(&store);
+        let begun = std::time::Instant::now();
+        assert!(has_key(&pool, MODELS[0]).await && begun.elapsed() < Duration::from_secs(3));
+    }
 
     /// Answers one request after another, and returns what it was asked
     async fn server(answers: Vec<(u16, &'static str)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
@@ -233,8 +353,17 @@ mod tests {
     async fn ask(id: &str, answers: Vec<(u16, &'static str)>, language: Option<&str>) -> (Result<String, String>, Vec<String>) {
         let (address, asked) = server(answers).await;
         let words = ["Priya".to_string(), "bad\nword".to_string(), "São Paulo".to_string()];
-        let answer = send(Model::find(id).unwrap(), &address, "secret", vec![1, 2, 3], language, &words).await;
-        (answer, asked.await.unwrap())
+        let answer = send(Model::find(id).unwrap(), &address, "secret", vec![1, 2, 3], Wanted { language, words: &words, is_meeting: false }).await;
+        (answer.map(|answer| text_of(&answer).unwrap_or("no text").to_string()), asked.await.unwrap())
+    }
+
+    /// The words of a meeting with their times, and what was asked
+    async fn ask_meeting(id: &str, answer: &'static str) -> (Result<Vec<(String, f32, f32)>, String>, String) {
+        let (address, asked) = server(vec![(200, answer)]).await;
+        let model = Model::find(id).unwrap();
+        let answer = send(model, &address, "secret", vec![1, 2, 3], Wanted { is_meeting: true, ..Default::default() }).await.unwrap();
+        let words = words_of(model, &answer, 9.0).map(|words| words.into_iter().map(|word| (word.text, word.start, word.end)).collect());
+        (words, asked.await.unwrap().remove(0))
     }
 
     #[tokio::test]
@@ -256,7 +385,7 @@ mod tests {
         let (answer, asked) = ask("deepgram/nova-3", vec![(200, deepgram)], None).await;
         assert_eq!(answer.unwrap(), "Hello.");
         let first = asked[0].lines().next().unwrap();
-        assert_eq!(first, "POST /listen?model=nova-3&smart_format=true&detect_language=true&keyterm=Priya&keyterm=S%C3%A3o+Paulo HTTP/1.1");
+        assert_eq!(first, "POST /listen?model=nova-3&smart_format=true&detect_language=true&mip_opt_out=true&keyterm=Priya&keyterm=S%C3%A3o+Paulo HTTP/1.1");
         assert!(asked[0].contains("authorization: Token secret"));
 
         let text = r#"{"text":"Hello."}"#;
@@ -278,14 +407,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_medical_model_knows_english_or_several_languages_at_once() {
+        // It refuses what it does not know, and a model on this computer writes the text
+        for (language, asked_for) in [(Some("en"), "en"), (Some("ru"), "multi"), (None, "multi"), (Some("uk"), "uk")] {
+            let (_, asked) = ask("deepgram/nova-3-medical", vec![(200, "{}")], language).await;
+            let first = asked[0].lines().next().unwrap();
+            assert_eq!(first, format!("POST /listen?model=nova-3-medical&smart_format=true&language={asked_for}&mip_opt_out=true&keyterm=Priya&keyterm=S%C3%A3o+Paulo HTTP/1.1"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_words_of_a_meeting_have_times() {
+        let said = |words: &[(&str, f32, f32)]| Ok(words.iter().map(|(text, start, end)| (text.to_string(), *start, *end)).collect::<Vec<_>>());
+        let deepgram = r#"{"results":{"channels":[{"alternatives":[{"transcript":"Twenty pages, please.","words":[
+            {"word":"twenty","punctuated_word":"Twenty","start":0.5,"end":1.0},{"word":"pages","punctuated_word":"pages,","start":1.0,"end":1.5},
+            {"word":"please","punctuated_word":"please.","start":2.0,"end":2.5}]}]}]}}"#;
+        let (words, asked) = ask_meeting("deepgram/nova-3", deepgram).await;
+        assert_eq!(words, said(&[("Twenty", 0.5, 1.0), ("pages,", 1.0, 1.5), ("please.", 2.0, 2.5)]));
+        assert!(asked.starts_with("POST /listen?model=nova-3&smart_format=true&detect_language=true&mip_opt_out=true HTTP/1.1"));
+
+        let elevenlabs = r#"{"text":"Yes, sure.","words":[{"text":"Yes,","type":"word","start":0.5,"end":1.0},
+            {"text":" ","type":"spacing","start":1.0,"end":1.5},{"text":"sure.","type":"word","start":1.5,"end":2.0}]}"#;
+        assert_eq!(ask_meeting("elevenLabs/scribe_v3", elevenlabs).await.0, said(&[("Yes,", 0.5, 1.0), ("sure.", 1.5, 2.0)]));
+
+        // Bare words, and one that is written in another way in the text
+        let groq = r#"{"text":" He said: \"Go 20 miles.\" Then—he left.","words":[{"word":"He","start":0.5,"end":1.0},{"word":"said","start":1.0,"end":1.5},
+            {"word":"Go","start":2.0,"end":2.5},{"word":"twenty","start":2.5,"end":3.0},{"word":"miles","start":3.0,"end":3.5},
+            {"word":"Then","start":4.0,"end":4.5},{"word":"he","start":4.5,"end":5.0},{"word":"left","start":5.0,"end":5.5}]}"#;
+        let (words, asked) = ask_meeting("groq/whisper-large-v3", groq).await;
+        assert_eq!(words, said(&[
+            ("He", 0.5, 1.0), ("said:", 1.0, 1.5), ("\"Go 20", 2.0, 2.5), ("miles.\"", 3.0, 3.5), ("Then—", 4.0, 4.5), ("he", 4.5, 5.0), ("left.", 5.0, 5.5),
+        ]));
+        for part in ["name=\"response_format\"\r\n\r\nverbose_json", "name=\"timestamp_granularities[]\"\r\n\r\nword"] {
+            assert!(asked.contains(part), "{part}");
+        }
+
+        // This one tells no times, so it gets each remark alone
+        let (words, asked) = ask_meeting("openai/gpt-transcribe", r#"{"text":"Yes, sure."}"#).await;
+        assert_eq!(words, said(&[("Yes, sure.", 0.0, 9.0)]));
+        assert!(!asked.contains("response_format"));
+        assert_eq!(ask_meeting("groq/whisper-large-v3", r#"{"text":" "}"#).await.0, said(&[]));
+        assert_eq!(ask_meeting("groq/whisper-large-v3", r#"{"text":"Yes."}"#).await.0.unwrap_err(), "Groq did not say when the words were said.");
+        assert_eq!(ask_meeting("groq/whisper-large-v3", "{}").await.0.unwrap_err(), "Groq sent no text.");
+    }
+
+    #[test]
+    fn a_text_without_spaces_stays_so() {
+        let words = with_times("你好。再见 now", &[("你", 0.0, 0.5), ("好", 0.5, 1.0), ("再见", 1.5, 2.0), ("now", 2.0, 2.5)]);
+        assert_eq!(crate::tinyasr_engine::engine::join_words(words.iter()), "你好。再见 now");
+        // Nothing is lost if hardly any word is found again
+        let words = with_times("One 2 three", &[("eins", 0.0, 0.5), ("2", 0.5, 1.0)]);
+        assert_eq!(words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["One 2 three"]);
+    }
+
+    #[tokio::test]
     async fn only_what_can_pass_is_tried_again() {
         let text = r#"{"text":"Hello."}"#;
         let (answer, asked) = ask("openai/gpt-transcribe", vec![(503, ""), (200, text)], None).await;
         assert_eq!((answer.unwrap().as_str(), asked.len()), ("Hello.", 2));
         let (answer, _) = ask("openai/gpt-transcribe", vec![(401, "")], None).await;
         assert_eq!(answer.unwrap_err(), "OpenAI does not accept the key.");
-        let (answer, _) = ask("openai/gpt-transcribe", vec![(200, "{}")], None).await;
-        assert_eq!(answer.unwrap_err(), "OpenAI sent no text.");
+        // As in the note about a meeting, before another sentence
+        let (answer, _) = ask("openai/gpt-transcribe", vec![(200, "<html>")], None).await;
+        assert_eq!(answer.unwrap_err(), "OpenAI sent no answer that can be read.");
     }
 
     #[test]

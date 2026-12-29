@@ -46,7 +46,7 @@ fn claude_code_command(server_command: &[String]) -> String {
 pub async fn get_claude_access<R: Runtime>(app: AppHandle<R>) -> Result<ClaudeAccess, String> {
     let data_dir = data_dir(&app)?;
     Ok(ClaudeAccess {
-        access: Access::load(&data_dir),
+        access: Access::open(&data_dir).map_err(|e| format!("Failed to read the settings: {}", e))?,
         has_dictation: cfg!(target_os = "macos"),
         claude_code_command: claude_code_command(&server_command(&data_dir)?),
     })

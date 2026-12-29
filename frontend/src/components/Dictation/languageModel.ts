@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { CLAUDE_CODE_MODELS, claudeModelName } from '@/components/ClaudeCodeStatus';
 import { CLAUDE_FALLBACK_MODELS, GROQ_FALLBACK_MODELS, MODEL_LIST_COMMANDS, OPENAI_FALLBACK_MODELS } from '@/components/ModelSettingsModal';
 import { useConfig } from '@/contexts/ConfigContext';
+import { WAITING_FOR_KEYS } from '@/lib/apiKeys';
 import { BuiltInAIAPI, isModelAvailable } from '@/lib/builtin-ai';
 import { SUMMARY_MODEL, type DictationMode } from '@/lib/dictation';
 import { configService } from '@/services/configService';
@@ -51,13 +52,15 @@ export function useLanguageModelName(): (languageModel: string) => string {
 
 /** Where the words go, for every model but those of Claude Code */
 export function useLanguageModelAbout(): (mode: DictationMode) => string {
-  const { modelConfig, isModelConfigSaved, providerApiKeys } = useConfig();
+  const { modelConfig, isModelConfigSaved, providerApiKeys, apiKeysStatus } = useConfig();
   const name = useLanguageModelName()(SUMMARY_MODEL);
   return ({ context, language_model }) => {
     const own = ownModel(language_model);
     if (!own && !isModelConfigSaved) return 'Choose a model in Settings > Summary first.';
     const provider = own?.provider ?? modelConfig.provider;
     if (own && KEY_PROVIDERS.includes(provider as KeyProvider) && !providerApiKeys[provider as KeyProvider]?.trim()) {
+      if (!apiKeysStatus) return WAITING_FOR_KEYS;
+      if (apiKeysStatus.error) return 'The API keys could not be read, so the text stays as it was said. Settings > Summary tells why.';
       return `There is no key for ${PROVIDERS[provider]}, so the text stays as it was said. Keys are in Settings > Summary.`;
     }
     const server = provider === 'builtin-ai' ? null

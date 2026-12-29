@@ -16,7 +16,7 @@ pub struct CalendarSettings {
 
 #[command]
 pub async fn get_calendar_settings<R: Runtime>(app: AppHandle<R>) -> Result<CalendarSettings, String> {
-    let settings = Settings::load(&app.path().app_data_dir().map_err(|e| e.to_string())?);
+    let settings = Settings::load(&app.path().app_data_dir().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     let denied = super::macos::access(false).await == super::macos::Access::Denied;
     #[cfg(not(target_os = "macos"))]
@@ -39,7 +39,7 @@ pub async fn set_calendar_settings<R: Runtime>(app: AppHandle<R>, settings: Sett
 /// The event that the recording which has just begun belongs to, if the user wants its title and names.
 #[command]
 pub async fn calendar_event_for_recording<R: Runtime>(app: AppHandle<R>) -> Result<Option<Event>, String> {
-    let settings = Settings::load(&app.path().app_data_dir().map_err(|e| e.to_string())?);
+    let settings = Settings::load(&app.path().app_data_dir().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
     // Also taken if it is not wanted, so that it does not count for a later recording
     Ok(super::event_for_recording(now).filter(|_| settings.names_recordings))

@@ -99,6 +99,25 @@ test('a failed summary model is told in a message, because its list is over the 
   expect(error.mock.calls[0]).toMatchObject(['Could not download gemma3:1b', { description: 'Storage error - Check available disk space' }]);
 });
 
+test('a wrong checksum is told as the backend says it', async () => {
+  const problem = 'ggml-tiny.bin did not match its published checksum and was deleted. Please try again.';
+  await emit('model-download-progress', { modelName: 'tiny', progress: 100 });
+  await emit('model-download-error', { modelName: 'tiny', error: problem });
+  expect(text()).toContain(problem);
+});
+
+test('a summary model is downloaded only after its check, and can be cancelled until then', async () => {
+  const progress = (status: string) => emit('builtin-ai-download-progress', { model: 'gemma3:1b', progress: 100, status });
+  await progress('downloading');
+  expect(text()).not.toContain('Downloaded');
+  await click('Cancel the download of gemma3:1b');
+  expect(invoke.mock.calls[0]).toEqual(['builtin_ai_cancel_download', { modelName: 'gemma3:1b' }]);
+  await progress('cancelled');
+  expect(text()).toContain('Cancelled');
+  await progress('completed');
+  expect(text()).toContain('Downloaded');
+});
+
 test('Ollama cannot cancel', async () => {
   await emit('ollama-model-download-progress', { modelName: 'llama', progress: 5 });
   expect(view.root.findAll((node) => node.type === 'button').map(({ props }) => props.children)).toEqual(['Hide']);

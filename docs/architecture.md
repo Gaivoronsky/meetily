@@ -37,7 +37,7 @@ graph TD
 *   **Tauri Core:** The heart of the application, responsible for managing the window, handling events, and exposing the Rust core to the frontend.
 *   **Audio Engine:** Captures audio from the microphone and system, processes it, and prepares it for transcription.
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper, Parakeet or TinyASR) to transcribe the captured audio. It can be accelerated with a GPU.
-*   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries.
+*   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries. On macOS the API keys are not in it but in the [login keychain](DICTATION.md#api-keys).
 *   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
 
 ## Frontend and Native Communication
@@ -77,4 +77,16 @@ Each engine holds one model at a time. Meetings use the one of the transcription
 
 Local speech recognition is implemented through the Whisper, Parakeet and [TinyASR](TINYASR.md) providers under [audio/transcription/](../frontend/src-tauri/src/audio/transcription/). Whisper model discovery, downloads, loading, and cached context are managed by [whisper_engine.rs](../frontend/src-tauri/src/whisper_engine/whisper_engine.rs).
 
+The files of Whisper and of the built-in language models come from pinned Hugging Face revisions. A download has the name `<file>.part` until its size and SHA-256 are those that Hugging Face publishes, so the app can be closed at any time. A wrong file is deleted, and the message names it. A model that was there before, or that the user has put there, is not checked: it works as it is, and nothing deletes it by itself. See [model_files.rs](../frontend/src-tauri/src/model_files.rs), with the checksums in [config.rs](../frontend/src-tauri/src/config.rs) and [models.rs](../frontend/src-tauri/src/summary/summary_engine/models.rs).
+
+The built-in language model runs in the helper process `llama-helper`. The app ends it when nobody has used it for the time of **Keep the model ready** in the settings of dictation, 5 minutes at first, see [sidecar.rs](../frontend/src-tauri/src/summary/summary_engine/sidecar.rs).
+
 Model directories and acceleration behavior depend on application configuration and the compiled backend. Use the current initialization and loading code as the source of truth rather than hardcoding storage paths or assuming runtime GPU fallback. See the [build instructions](BUILDING.md) and [GPU acceleration guide](GPU_ACCELERATION.md) for platform setup.
+
+## Settings Files
+
+Most settings are small JSON files in the data folder. Those that Rust writes itself go to a temporary file first, so a crash leaves the old one whole. `tauri-plugin-store` writes its files directly.
+
+A damaged file gets another name beside the new one, such as `calendar.json.damaged`, the defaults are used, and Meetily says once which settings that are and where the old file is. With the defaults Claude may read nothing, the calendar is not read, and no call is recorded by itself. The audio of recordings is saved again, also if that was switched off. If the disk does not give a file of Rust at the moment, it is left alone, and nothing is saved over it. The files of the plugin are looked at before it reads them, because it begins empty and writes over a damaged file. If the disk does not give one of these at the moment, the plugin still writes over it. See [settings_files.rs](../frontend/src-tauri/src/settings_files.rs).
+
+The settings, modes and vocabulary of dictation are not replaced by defaults. Nothing is saved over a damaged one, and the page of the dictations says so until it is repaired, see [store.rs](../frontend/src-tauri/src/dictation/store.rs). Without them no link controls it, and without the file of the script none runs.

@@ -5,13 +5,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SettingsError, SettingsRow } from '@/components/ui/settings-group';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useTranscriptionModels } from '@/hooks/useTranscriptionModels';
+import { keysPlace, keysProblem, type ApiKeysStatus } from '@/lib/apiKeys';
 import { localModelName, voiceCompany } from '@/lib/dictation';
 
 interface VoiceModels {
   models: Array<{ id: string; company: string; name: string }>;
   /** The companies whose key is stored, as the first part of the ID */
   with_key: string[];
+  keys: ApiKeysStatus;
 }
 
 interface VoiceModelRowsProps {
@@ -23,6 +26,8 @@ interface VoiceModelRowsProps {
 export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
   const [known, setKnown] = useState<VoiceModels | null>(null);
   const { availableModels, fetchModels } = useTranscriptionModels(undefined);
+  // The other settings show the same keys: all of them are in one item
+  const { askForApiKeys, refreshApiKeys } = useConfig();
   const [isLocalKnown, setIsLocalKnown] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [key, setKey] = useState('');
@@ -64,6 +69,7 @@ export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
     } catch (reason) {
       toast.error('Could not save the key', { description: String(reason) });
     }
+    void refreshApiKeys();
     await load();
   };
   const stop = () => {
@@ -100,7 +106,9 @@ export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
         </Select>
       </SettingsRow>
       {error !== null && <SettingsError message="The voice models could not be loaded" error={error} onRetry={load} />}
-      {company && known && (!hasKey || isChanging ? (
+      {company && known?.keys.error && <SettingsError message={keysProblem(known.keys)} error={known.keys.error} onRetry={() => askForApiKeys().then(load)} />}
+      {/* Without an answer of the keychain, a field for a new key would look as if there was none */}
+      {company && known && (hasKey || !known.keys.error) && (!hasKey || isChanging ? (
         <form
           onSubmit={(event) => { event.preventDefault(); if (key.trim()) void store(key); }}
           // The dialog or the page would take it too
@@ -113,7 +121,7 @@ export function VoiceModelRows({ value, onChange }: VoiceModelRowsProps) {
           </SettingsRow>
         </form>
       ) : (
-        <SettingsRow label={`Key for ${company}`} description="Saved on this Mac.">
+        <SettingsRow label={`Key for ${company}`} description={`${keysPlace(known.keys)}.`}>
           <Button variant="ghost" onClick={() => store('')}>Remove</Button>
           <Button ref={change} variant="outline" onClick={() => { setIsChanging(true); focusNext.current = 'field'; }}>Change</Button>
         </SettingsRow>

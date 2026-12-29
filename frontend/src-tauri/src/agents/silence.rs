@@ -1,6 +1,6 @@
 //! Projects whose agents show no card. Sessions are silent only until Meetily ends, see desk.rs.
 
-use crate::dictation::store;
+use crate::settings_files;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -15,7 +15,7 @@ struct Choices {
 }
 
 fn load(data_dir: &Path) -> Result<Choices> {
-    Ok(store::load(&data_dir.join(FILE))?.unwrap_or_default())
+    settings_files::load(&data_dir.join(FILE))
 }
 
 pub fn projects(data_dir: &Path) -> Result<Vec<String>> {
@@ -33,7 +33,7 @@ pub fn set(data_dir: &Path, project: &str, is_silent: bool) -> Result<()> {
     if is_silent {
         choices.silent_projects.push(project.to_string());
     }
-    store::save(&data_dir.join(FILE), &choices)
+    settings_files::save(&data_dir.join(FILE), &choices)
 }
 
 #[cfg(test)]
@@ -51,8 +51,10 @@ mod tests {
         assert!(is_silent(dir.path(), "/work") && !is_silent(dir.path(), "/work/site"));
         set(dir.path(), "/work", false).unwrap();
         assert!(!is_silent(dir.path(), "/work"));
-        // A damaged file is not overwritten
+        // A damaged file is kept, and does not stand in the way
         std::fs::write(dir.path().join(FILE), "{").unwrap();
-        assert!(!is_silent(dir.path(), "/work") && set(dir.path(), "/work", true).is_err());
+        assert!(!is_silent(dir.path(), "/work"));
+        set(dir.path(), "/work", true).unwrap();
+        assert!(is_silent(dir.path(), "/work") && dir.path().join(format!("{FILE}.damaged")).exists());
     }
 }

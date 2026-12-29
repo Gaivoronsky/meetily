@@ -367,6 +367,7 @@ impl Controller {
         }
         crate::agents::set_shortcut(self.settings.answer.clone());
         KEEP_MODEL_SECONDS.store(self.settings.keep_model_seconds, Ordering::Relaxed);
+        crate::summary::summary_engine::set_idle_timeout(self.settings.keep_model_seconds);
         macos::watch_copies(self.modes.modes.iter().any(|mode| mode.context.copied_text && prompt::needs_model(mode)));
         crate::tray::let_click_dictate(&self.app, self.settings.menu_bar_dictates);
         crate::tray::show_in_dock(&self.app, self.settings.shows_in_dock);

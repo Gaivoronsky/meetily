@@ -25,9 +25,8 @@ impl<R: Runtime> NotificationManager<R> {
         let system_handler = Arc::new(SystemNotificationHandler::new(app_handle.clone()));
         let consent_manager = Arc::new(ConsentManager::new(app_handle.clone())?);
 
-        // Load initial settings
-        let settings = consent_manager.get_settings_with_migration().await
-            .unwrap_or_else(|_| NotificationSettings::default());
+        // Load initial settings. Not the defaults after an error: the next change would write them over the file
+        let settings = consent_manager.get_settings_with_migration().await?;
 
         let manager = Self {
             app_handle,

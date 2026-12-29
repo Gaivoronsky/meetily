@@ -18,12 +18,13 @@ import {
 import { SettingsGroup, SettingsRow } from '../ui/settings-group';
 import { Switch } from '../ui/switch';
 import { JobError, JobProgress } from '../shared/JobState';
-import { LanguageRow, ModelRow } from '../shared/TranscriptionOptions';
+import { LanguageRow, ModelRow, modelTitle } from '../shared/TranscriptionOptions';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
-import { languageForModel } from '@/lib/tinyasr';
+import { voiceCompany } from '@/lib/dictation';
+import { languageForModel, supportsLanguage } from '@/lib/tinyasr';
 import { cn } from '@/lib/utils';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import Analytics from '@/lib/analytics';
@@ -52,6 +53,14 @@ interface RetranscriptionResult {
   segments_count: number;
   duration_seconds: number;
   language: string | null;
+  /** Why not the chosen company but a model on this computer has written the text */
+  note?: string | null;
+}
+
+interface VoiceModels {
+  models: Array<{ id: string; company: string; name: string }>;
+  /** The companies whose key is stored, as the first part of the ID */
+  with_key: string[];
 }
 
 interface RetranscriptionError {
@@ -77,6 +86,10 @@ export function RetranscribeDialog({
   /** The recording of a call has the microphone and the others apart, see src-tauri/src/audio/tracks.rs */
   const [isCall, setIsCall] = useState(false);
   const [isUserAlone, setIsUserAlone] = useState(true);
+  /** Models of companies whose key is stored. Never chosen by itself: they get the sound of everybody in the meeting. */
+  const [companyModels, setCompanyModels] = useState<ModelOption[]>([]);
+  /** Writes the text if the company fails */
+  const [localModel, setLocalModel] = useState<ModelOption>();
 
   // Use centralized model fetching hook
   const {
@@ -104,9 +117,18 @@ export function RetranscribeDialog({
     if (colonIndex === -1) return undefined;
     const provider = selectedModelKey.slice(0, colonIndex);
     const name = selectedModelKey.slice(colonIndex + 1);
-    return availableModels.find(m => m.provider === provider && m.name === name);
-  }, [selectedModelKey, availableModels]);
+    return [...availableModels, ...companyModels].find(m => m.provider === provider && m.name === name);
+  }, [selectedModelKey, availableModels, companyModels]);
   const isParakeetModel = selectedModelDetails?.provider === 'parakeet';
+  const company = selectedModelDetails?.provider === 'company'
+    ? voiceCompany({ voice_model: selectedModelDetails.name }) : null;
+  /** TinyASR knows only some languages, and does not guess in the others */
+  const canStepIn = localModel && (!localModel.languages || supportsLanguage(localModel.languages, selectedLang));
+
+  const selectModel = (key: string) => {
+    if (!company) setLocalModel(selectedModelDetails);
+    setSelectedModelKey(key);
+  };
 
   useEffect(() => {
     const usableLang = languageForModel(selectedLang, selectedModelDetails);
@@ -120,6 +142,8 @@ export function RetranscribeDialog({
     prevOpenRef.current = open;
 
     if (open && !wasOpen) {
+      // The company was chosen for that one time
+      setSelectedModelKey('');
       resetSelection();
       setIsProcessing(false);
       setProgress(null);
@@ -131,6 +155,11 @@ export function RetranscribeDialog({
 
       // Fetch available models using centralized hook
       fetchModels();
+      invoke<VoiceModels>('get_voice_models')
+        .then(({ models, with_key }) => setCompanyModels(models
+          .filter(({ id }) => with_key.includes(id.split('/')[0]))
+          .map(({ id, company, name }) => ({ provider: 'company', name: id, displayName: `${company} ${name}`, size_mb: null }))))
+        .catch((err) => console.error('Failed to load the voice models of companies:', err));
     }
   }, [open, withSpeakers, selectedLanguage, transcriptModelConfig, fetchModels]);
 
@@ -179,7 +208,11 @@ export function RetranscribeDialog({
             });
 
             setIsProcessing(false);
-            toast.success('The new transcript is ready');
+            if (event.payload.note) {
+              toast.warning('The new transcript is ready', { description: event.payload.note, duration: 15_000 });
+            } else {
+              toast.success('The new transcript is ready');
+            }
             onCompleteRef.current?.();
             onOpenChangeRef.current(false);
           }
@@ -230,6 +263,8 @@ export function RetranscribeDialog({
     setError(null);
     setProgress(null);
 
+    // On this computer
+    const writer = company ? localModel : selectedModelDetails;
     try {
       const languageToSend = isParakeetModel ? null : selectedLang === 'auto' ? null : selectedLang;
       await Analytics.track('enhance_transcript_started', {
@@ -242,8 +277,9 @@ export function RetranscribeDialog({
         meetingId,
         meetingFolderPath,
         language: languageToSend,
-        model: selectedModelDetails?.name || null,
-        provider: selectedModelDetails?.provider || null,
+        model: writer?.name || null,
+        provider: writer?.provider || null,
+        companyModel: company ? selectedModelDetails?.name : null,
         identifySpeakers,
         speakerCount: identifySpeakers && speakerCount !== 'auto' ? Number(speakerCount) : null,
         isUserAlone,
@@ -354,10 +390,23 @@ export function RetranscribeDialog({
               <LanguageRow model={selectedModelDetails} value={selectedLang} onChange={setSelectedLang} />
               <ModelRow
                 models={availableModels}
+                companyModels={companyModels}
                 value={selectedModelKey}
-                onChange={setSelectedModelKey}
+                onChange={selectModel}
                 isLoading={loadingModels}
               />
+              {company && (
+                // Not a label of the button: a click on the text would send the sound
+                <SettingsRow
+                  label={<span id="company-gets">{`The sound of everybody in this meeting is sent to ${company}`}</span>}
+                  description={
+                    <span id="company-about">
+                      {`It leaves this computer, and your key there pays for it. Names, notes and the title are not sent. If ${company} fails, ${
+                        canStepIn ? `${modelTitle(localModel)} writes the text on this computer.` : 'the current transcript stays.'}`}
+                    </span>
+                  }
+                />
+              )}
             </SettingsGroup>
           )}
         </div>
@@ -380,7 +429,14 @@ export function RetranscribeDialog({
           ) : (
             <>
               <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button onClick={handleStartRetranscription} disabled={!meetingFolderPath}>Start</Button>
+              <Button
+                id="start-retranscription"
+                aria-describedby={company ? 'company-gets company-about' : undefined}
+                onClick={handleStartRetranscription}
+                disabled={!meetingFolderPath || loadingModels}
+              >
+                {company ? `Send to ${company}` : 'Start'}
+              </Button>
             </>
           )}
         </DialogFooter>

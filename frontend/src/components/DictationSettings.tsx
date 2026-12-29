@@ -203,7 +203,7 @@ export function DictationSettings() {
         <SettingsRow htmlFor="allow-links" label="Let links control dictation" description="For launchers, scripts and the command line: meetily://record. Web pages can open links too.">
           <Switch id="allow-links" checked={settings.allow_links} onCheckedChange={(allow_links) => changeSettings({ allow_links })} />
         </SettingsRow>
-        <SettingsRow htmlFor="keep-model" label="Keep the model ready" description="A loaded model answers faster, and needs memory.">
+        <SettingsRow htmlFor="keep-model" label="Keep the model ready" description="The voice model and the built-in language model, which writes summaries too. A loaded model answers faster, and needs memory.">
           <Select value={String(settings.keep_model_seconds)} onValueChange={(seconds) => changeSettings({ keep_model_seconds: Number(seconds) })}>
             <SelectTrigger id="keep-model" className="w-48"><SelectValue /></SelectTrigger>
             <SelectContent>{KEEP_MODEL.map(([seconds, name]) => <SelectItem key={seconds} value={seconds}>{name}</SelectItem>)}</SelectContent>

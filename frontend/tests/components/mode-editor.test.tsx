@@ -16,6 +16,7 @@ afterAll(() => { for (const [path, exports] of [...originals, ...originalParts])
 let provider = 'localWhisper';
 const NO_KEYS = { claude: null, groq: null, openai: null, openrouter: null };
 let keys: Record<string, string | null> = NO_KEYS;
+let apiKeysStatus: { place: string; error: string | null } | null = { place: 'keychain', error: null };
 let modelConfig: Record<string, unknown> = { provider: 'builtin-ai', model: 'gemma3:1b' };
 const lists: Record<string, unknown> = {
   builtin_ai_list_models: [{ name: 'gemma3:1b', status: { type: 'available' } }, { name: 'gemma3:4b', status: { type: 'not_downloaded' } }],
@@ -24,7 +25,7 @@ const lists: Record<string, unknown> = {
 const asked: string[] = [];
 mock.module(paths[0], () => ({
   ...originals[0][1],
-  useConfig: () => ({ isModelConfigSaved: true, modelConfig, modelOptions: { ollama: ['llama3.2'] }, providerApiKeys: keys, transcriptModelConfig: { provider, model: 'large-v3' } }),
+  useConfig: () => ({ isModelConfigSaved: true, modelConfig, modelOptions: { ollama: ['llama3.2'] }, providerApiKeys: keys, apiKeysStatus, transcriptModelConfig: { provider, model: 'large-v3' } }),
 }));
 mock.module(paths[1], () => ({ ...originals[1][1], useShortcutOwner: () => () => null }));
 mock.module(paths[2], () => ({ ...originals[2][1], invoke: async (command: string) => { asked.push(command); return lists[command] ?? []; } }));
@@ -50,6 +51,7 @@ afterEach(async () => {
   await act(async () => { view.unmount(); });
   provider = 'localWhisper';
   keys = NO_KEYS;
+  apiKeysStatus = { place: 'keychain', error: null };
   modelConfig = { provider: 'builtin-ai', model: 'gemma3:1b' };
   asked.length = 0;
   if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
@@ -126,6 +128,10 @@ test('it says where the words go, and when there is no key', async () => {
   expect(await said('ollama/llama3.2')).toContain('Your words and the context are sent to studio.local.');
   expect(await said('custom-openai/any')).toContain('sent to your custom server.');
   expect(await said('openai/gpt-4o')).toContain('There is no key for OpenAI');
+  apiKeysStatus = { place: 'keychain', error: 'Not allowed.' };
+  expect(await said('openai/gpt-4o')).toContain('The API keys could not be read');
+  apiKeysStatus = null;
+  expect(await said('openai/gpt-4o')).toContain('Waiting for the macOS keychain');
   expect(await said('summary')).toContain('Built-in AI: gemma3:1b. Runs on this computer. Change it in Settings > Summary.');
   await show(newMode('message', 'id'));
 });

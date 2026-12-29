@@ -299,7 +299,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
             totalMb: total_mb ?? 0,
             speedMbps: speed_mbps ?? 0,
           });
-          if (status === 'completed' || progress >= 100) {
+          // Not at 100%: the file is checked then, and can be refused
+          if (status === 'completed') {
             setSummaryModelDownloaded(true);
           }
         }

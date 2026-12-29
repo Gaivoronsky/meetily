@@ -17,6 +17,14 @@ pub struct OnboardingStatus {
     pub last_updated: String,
 }
 
+/// The file of the store as a whole, see settings_files.rs
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Stored {
+    #[serde(rename = "status")]
+    _status: Option<OnboardingStatus>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct ModelStatus {
     pub parakeet: String,  // "downloaded" | "not_downloaded" | "downloading"

@@ -14,7 +14,7 @@ pub struct AgentStatus {
     /// It is on this computer
     found: bool,
     connected: bool,
-    /// The hooks are from an older version of Meetily, and some are missing
+    /// The hooks are from another version of Meetily, and something is missing
     outdated: bool,
     /// The settings that are changed
     file: String,
@@ -60,8 +60,8 @@ pub async fn get_agent_status<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Agent
             name: agent.name(),
             found: match agent {
                 Agent::ClaudeCode => claude_code::find_program().is_some(),
-                // They make this folder at their first start
-                Agent::Codex | Agent::Cursor => file.parent().is_some_and(|folder| folder.is_dir()),
+                // The others make their folder at the first start
+                _ => install::folder(agent).is_some_and(|folder| folder.is_dir()),
             },
             connected: installed.as_ref().is_ok_and(|installed| *installed != Installed::No),
             outdated: installed.as_ref().is_ok_and(|installed| *installed == Installed::Partly),
@@ -77,7 +77,7 @@ pub async fn get_agent_status<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Agent
 pub async fn set_agent_connected<R: Runtime>(app: AppHandle<R>, agent: Agent, connected: bool) -> Result<(), String> {
     let (data_dir, (file, program)) = (data_dir(&app)?, places(agent)?);
     if !connected {
-        return install::uninstall(&file, &data_dir).map_err(|e| format!("{:#}", e));
+        return install::uninstall(agent, &file, &data_dir).map_err(|e| format!("{:#}", e));
     }
     let knows_failures = agent != Agent::ClaudeCode || claude_code::version().await.is_some_and(|version| knows_failures(&version));
     install::install(agent, &file, &program, &data_dir, knows_failures).map_err(|e| format!("{:#}", e))

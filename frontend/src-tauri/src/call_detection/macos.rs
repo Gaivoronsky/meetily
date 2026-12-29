@@ -168,7 +168,7 @@ pub fn start(app: &AppHandle) {
         loop {
             tokio::time::sleep(INTERVAL).await;
             let Ok(data_dir) = data_dir(&app) else { continue };
-            let settings = Settings::load(&data_dir);
+            let settings = Settings::load(&data_dir).unwrap_or_default();
             let running = last_recording();
             let is_own = with_own(|own| own.is(running));
             if !settings.enabled && !is_own {

@@ -1,9 +1,12 @@
 // Retranscription module - allows re-processing stored audio with different settings
 
 use crate::audio::decoder::decode_audio_file;
-use crate::audio::vad::get_speech_chunks_with_progress;
+use crate::audio::vad::{get_speech_chunks_with_progress, SpeechSegment};
 use crate::database::repositories::speaker::SpeakersRepository;
-use crate::diarization::{assign, find_speakers, user::USER, Progress, Turn};
+use crate::diarization::user::{Call, USER};
+use crate::diarization::{assign, find_speakers, Progress, Turn};
+use crate::dictation::cloud;
+use crate::dictation::text::without_inventions;
 use crate::tinyasr_engine::engine::join_words;
 use super::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse, create_transcript_segments, split_segment_at_silence, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
@@ -94,6 +97,13 @@ pub struct SpeakerRequest {
     pub is_user_alone: bool,
 }
 
+/// A stretch of speech, and who speaks when in the sound that it comes from
+#[derive(Clone)]
+struct Part {
+    speech: SpeechSegment,
+    turns: Arc<[Turn]>,
+}
+
 /// A transcribed stretch of speech.
 struct TranscribedText {
     text: String,
@@ -109,6 +119,9 @@ pub struct RetranscriptionResult {
     pub segments_count: usize,
     pub duration_seconds: f64,
     pub language: Option<String>,
+    /// Why the company that was chosen has not written the text
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// Error during retranscription
@@ -129,6 +142,7 @@ pub fn cancel_retranscription() {
 }
 
 /// Start retranscription of a meeting's audio
+/// `company`: gets the sound of this meeting. If it fails, `provider` and `model` on this computer write the text.
 pub async fn start_retranscription<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
@@ -136,6 +150,7 @@ pub async fn start_retranscription<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    company: Option<cloud::Model>,
     speakers: Option<SpeakerRequest>,
 ) -> Result<RetranscriptionResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
@@ -146,7 +161,7 @@ pub async fn start_retranscription<R: Runtime>(
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
 
     let batch_engine = BatchEngine::from_provider(provider.as_deref());
-    let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider, speakers).await;
+    let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider, company, speakers).await;
 
     // Unload the engine after the batch job (success, failure, or cancellation)
     super::common::unload_engine_after_batch(batch_engine).await;
@@ -162,7 +177,8 @@ pub async fn start_retranscription<R: Runtime>(
                     "meeting_id": res.meeting_id,
                     "segments_count": res.segments_count,
                     "duration_seconds": res.duration_seconds,
-                    "language": res.language
+                    "language": res.language,
+                    "note": res.note
                 }),
             );
         }
@@ -220,6 +236,7 @@ async fn run_retranscription<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    company: Option<cloud::Model>,
     speakers: Option<SpeakerRequest>,
 ) -> Result<RetranscriptionResult> {
     let folder_path = PathBuf::from(&meeting_folder_path);
@@ -270,9 +287,17 @@ async fn run_retranscription<R: Runtime>(
     .map_err(|e| anyhow!("Resample task panicked: {}", e))?;
     info!("Converted to 16kHz mono format: {} samples", audio_samples.len());
     let audio_samples = Arc::new(audio_samples);
-    let samples_for_speakers = speakers.map(|request| (request, audio_samples.clone()));
 
     emit_progress(&app, &meeting_id, "vad", 20, "Detecting speech segments...");
+
+    // In a call each side is written down from its own sound: in the mix the louder one covers the other
+    let can_be_call = speakers.is_none_or(|request| request.is_user_alone && request.count != Some(1));
+    let mut call = if can_be_call { find_call(&app, &meeting_id, &folder_path, &audio_path, audio_samples.clone()).await? } else { None };
+    let to_compare = speakers.map(|request| match &mut call {
+        // Nobody has to look for the user of a call
+        Some(call) => (Arc::new(std::mem::take(&mut call.system)), request.count.map(|count| count - 1)),
+        None => (audio_samples.clone(), request.count),
+    });
 
     // Check for cancellation
     if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
@@ -285,29 +310,35 @@ async fn run_retranscription<R: Runtime>(
     let app_for_vad = app.clone();
     let meeting_id_for_vad = meeting_id.clone();
 
-    let mut speech_segments = tokio::task::spawn_blocking(move || {
-        get_speech_chunks_with_progress(
-            &audio_samples,
-            VAD_REDEMPTION_TIME_MS,
-            |vad_progress, segments_found| {
-                // Map VAD progress (0-100) to overall progress (20-25)
-                let overall_progress = 20 + (vad_progress as f32 * 0.05) as u32;
-                emit_progress(
-                    &app_for_vad,
-                    &meeting_id_for_vad,
-                    "vad",
-                    overall_progress,
-                    &format!("Detecting speech segments... {}% ({} found)", vad_progress, segments_found),
-                );
+    let speech_segments = if let Some(call) = &mut call {
+        // An hour is 230 MB
+        drop(audio_samples);
+        std::mem::take(&mut call.others)
+    } else {
+        tokio::task::spawn_blocking(move || {
+            get_speech_chunks_with_progress(
+                &audio_samples,
+                VAD_REDEMPTION_TIME_MS,
+                |vad_progress, segments_found| {
+                    // Map VAD progress (0-100) to overall progress (20-25)
+                    let overall_progress = 20 + (vad_progress as f32 * 0.05) as u32;
+                    emit_progress(
+                        &app_for_vad,
+                        &meeting_id_for_vad,
+                        "vad",
+                        overall_progress,
+                        &format!("Detecting speech segments... {}% ({} found)", vad_progress, segments_found),
+                    );
 
-                // Return false to cancel if cancellation requested
-                !RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst)
-            },
-        )
-    })
-    .await
-    .map_err(|e| anyhow!("VAD task panicked: {}", e))?
-    .map_err(|e| anyhow!("VAD processing failed: {}", e))?;
+                    // Return false to cancel if cancellation requested
+                    !RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst)
+                },
+            )
+        })
+        .await
+        .map_err(|e| anyhow!("VAD task panicked: {}", e))?
+        .map_err(|e| anyhow!("VAD processing failed: {}", e))?
+    };
 
     let total_segments = speech_segments.len();
     info!("VAD detected {} speech segments (redemption_time={}ms)", total_segments, VAD_REDEMPTION_TIME_MS);
@@ -343,33 +374,74 @@ async fn run_retranscription<R: Runtime>(
         return Err(anyhow!("No speech detected in audio file"));
     }
 
-    let turns = match samples_for_speakers {
-        Some((request, samples)) => {
-            let tracks = if request.is_user_alone { read_tracks(folder_path.clone(), audio_path.clone()).await } else { None };
-            identify_speakers(&app, &meeting_id, samples, tracks, request).await?
-        }
+    let turns = match to_compare {
+        Some((samples, count)) => identify_speakers(&app, &meeting_id, samples, count).await?,
         None => Vec::new(),
     };
-    // TinyASR reports word times, so its text is split between speakers after transcription.
-    // For the other engines the audio is cut where the speaker changes.
-    if !turns.is_empty() && batch_engine != BatchEngine::TinyAsr {
-        speech_segments = assign::split_segments_at_turns(speech_segments, &turns, 16_000);
+    let transcribing_from = if speakers.is_none() { 25 } else { SPEAKERS_FOUND_PERCENT };
+
+    let user_turns = speakers.map(|_| Turn { start_s: 0.0, end_s: f64::INFINITY, key: USER.to_string() });
+    let user_segments = call.map(|call| call.user).unwrap_or_default();
+    let mut parts = parts_of(user_segments, user_turns.into_iter().collect());
+    parts.extend(parts_of(speech_segments, turns.into()));
+    parts.sort_by(|a, b| a.speech.start_timestamp_ms.total_cmp(&b.speech.start_timestamp_ms));
+
+    let mut note = None;
+    let mut texts = Vec::new();
+    if let Some(model) = company {
+        match transcribe_by(&app, &meeting_id, model, language.as_deref(), parts.clone(), transcribing_from).await {
+            Ok(written) => texts = written,
+            Err(e) if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) => return Err(e),
+            Err(e) => {
+                warn!("{} A model on this computer transcribes the meeting instead", e);
+                note = Some(e.to_string());
+            }
+        }
+    }
+    if company.is_none() || note.is_some() {
+        let written = transcribe_here(&app, &meeting_id, batch_engine, model, language.as_deref(), parts, transcribing_from).await;
+        texts = written.map_err(|e| note.iter().fold(e, |e, note| anyhow!("{note} {e}")))?;
+    }
+    // If both sides of a call speak at once, a part can end after the next one has begun
+    texts.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
+    let note = note.map(|note| format!("{note} A model on this computer has written the text."));
+
+    // Check for cancellation
+    if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
+        return Err(anyhow!("Retranscription cancelled"));
     }
 
-    let transcribing_from = if turns.is_empty() { 25 } else { SPEAKERS_FOUND_PERCENT };
-    emit_progress(&app, &meeting_id, "transcribing", transcribing_from, "Loading transcription engine...");
+    let result = RetranscriptionResult { meeting_id, segments_count: texts.len(), duration_seconds, language, note };
+    save_transcripts(&app, &folder_path, &audio_path, &result, speakers, texts).await?;
+    Ok(result)
+}
+
+/// Transcribe with an engine on this computer
+async fn transcribe_here<R: Runtime>(
+    app: &AppHandle<R>,
+    meeting_id: &str,
+    batch_engine: BatchEngine,
+    model: Option<String>,
+    language: Option<&str>,
+    parts: Vec<Part>,
+    transcribing_from: u32,
+) -> Result<Vec<TranscribedText>> {
+    // TinyASR reports word times, so its text is split between speakers after transcription.
+    // For the other engines the audio is cut where the speaker changes.
+    let parts = if batch_engine == BatchEngine::TinyAsr { parts } else { cut_at_changes(parts) };
+    emit_progress(app, meeting_id, "transcribing", transcribing_from, "Loading transcription engine...");
 
     // Initialize the appropriate engine once (not per-segment)
     // Not while a dictation loads its own model, and from now on none of them replaces this one
     let lifecycle = acquire_engine_lifecycle_lock().await;
     let _in_use = EngineInUse::mark(batch_engine);
     let whisper_engine = if batch_engine == BatchEngine::Whisper {
-        Some(get_or_init_whisper(&app, model.as_deref()).await?)
+        Some(get_or_init_whisper(app, model.as_deref()).await?)
     } else {
         None
     };
     let parakeet_engine = if batch_engine == BatchEngine::Parakeet {
-        Some(get_or_init_parakeet(&app, model.as_deref()).await?)
+        Some(get_or_init_parakeet(app, model.as_deref()).await?)
     } else {
         None
     };
@@ -377,7 +449,7 @@ async fn run_retranscription<R: Runtime>(
         Some(
             crate::tinyasr_engine::commands::start_session(
                 model.as_deref().unwrap_or_default(),
-                language.as_deref(),
+                language,
             )
             .await
             .map_err(|e| anyhow!(e))?,
@@ -387,28 +459,7 @@ async fn run_retranscription<R: Runtime>(
     };
     drop(lifecycle);
 
-    // Split very long segments at silence boundaries for better transcription quality.
-    // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
-    // for the lowest-energy window near the target split point and cut there.
-    const MAX_SEGMENT_SAMPLES: usize = 25 * 16000; // 25 seconds at 16kHz
-
-    let mut processable_segments: Vec<crate::audio::vad::SpeechSegment> = Vec::new();
-    for segment in &speech_segments {
-        if segment.samples.len() > MAX_SEGMENT_SAMPLES {
-            debug!(
-                "Splitting large segment ({:.0}ms, {} samples) at silence boundaries",
-                segment.end_timestamp_ms - segment.start_timestamp_ms,
-                segment.samples.len()
-            );
-
-            let sub_segments = split_segment_at_silence(segment, MAX_SEGMENT_SAMPLES);
-            debug!("Split into {} sub-segments", sub_segments.len());
-            processable_segments.extend(sub_segments);
-        } else {
-            processable_segments.push(segment.clone());
-        }
-    }
-
+    let processable_segments = without_long_parts(parts);
     let processable_count = processable_segments.len();
     info!("Processing {} segments (after splitting)", processable_count);
 
@@ -416,7 +467,7 @@ async fn run_retranscription<R: Runtime>(
     let mut all_transcripts: Vec<TranscribedText> = Vec::new();
     let mut total_confidence = 0.0f32;
 
-    for (i, segment) in processable_segments.iter().enumerate() {
+    for (i, Part { speech: segment, turns }) in processable_segments.iter().enumerate() {
         // Check for cancellation before each segment
         if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
             return Err(anyhow!("Retranscription cancelled"));
@@ -427,8 +478,8 @@ async fn run_retranscription<R: Runtime>(
             + ((i as f32 / processable_count as f32) * (80 - transcribing_from) as f32) as u32;
         let segment_duration_sec = (segment.end_timestamp_ms - segment.start_timestamp_ms) / 1000.0;
         emit_progress(
-            &app,
-            &meeting_id,
+            app,
+            meeting_id,
             "transcribing",
             progress,
             &format!(
@@ -448,11 +499,11 @@ async fn run_retranscription<R: Runtime>(
         // Transcribe this segment
         let (text, conf) = if let Some(session) = &tinyasr_session {
             let words = session
-                .transcribe_words(segment.samples.clone(), language.as_deref())
+                .transcribe_words(segment.samples.clone(), language)
                 .await
                 .map_err(|e| anyhow!("TinyASR transcription failed on segment {}: {}", i, e))?;
             if !turns.is_empty() {
-                for remark in remarks_of(&words, segment.start_timestamp_ms, &turns) {
+                for remark in remarks_of(&words, segment.start_timestamp_ms, turns) {
                     all_transcripts.push(remark);
                     total_confidence += 0.9;
                 }
@@ -468,7 +519,7 @@ async fn run_retranscription<R: Runtime>(
         } else {
             let engine = whisper_engine.as_ref().unwrap();
             let (text, conf, _) = engine
-                .transcribe_audio_with_confidence(segment.samples.clone(), language.clone())
+                .transcribe_audio_with_confidence(segment.samples.clone(), language.map(str::to_string))
                 .await
                 .map_err(|e| anyhow!("Whisper transcription failed on segment {}: {}", i, e))?;
             (text, conf)
@@ -483,7 +534,7 @@ async fn run_retranscription<R: Runtime>(
                 if trimmed.len() > 80 { let mut end = 80; while !trimmed.is_char_boundary(end) { end -= 1; } &trimmed[..end] } else { trimmed }
             );
             let (start_ms, end_ms) = (segment.start_timestamp_ms, segment.end_timestamp_ms);
-            let speaker = assign::speaker_at(start_ms / 1000.0, end_ms / 1000.0, &turns);
+            let speaker = assign::speaker_at(start_ms / 1000.0, end_ms / 1000.0, turns);
             all_transcripts.push(TranscribedText {
                 text,
                 start_ms,
@@ -508,12 +559,20 @@ async fn run_retranscription<R: Runtime>(
         transcribed_count, processable_count, avg_confidence
     );
 
-    // Check for cancellation
-    if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
-        return Err(anyhow!("Retranscription cancelled"));
-    }
+    Ok(all_transcripts)
+}
 
-    emit_progress(&app, &meeting_id, "saving", 80, "Saving transcripts...");
+/// Replace the transcript of the meeting. Until here it is the old one.
+async fn save_transcripts<R: Runtime>(
+    app: &AppHandle<R>,
+    folder_path: &Path,
+    audio_path: &Path,
+    result: &RetranscriptionResult,
+    speakers: Option<SpeakerRequest>,
+    all_transcripts: Vec<TranscribedText>,
+) -> Result<()> {
+    let meeting_id = &result.meeting_id;
+    emit_progress(app, meeting_id, "saving", 80, "Saving transcripts...");
 
     // Create transcript segments with proper timestamps from VAD
     let timed_texts: Vec<(String, f64, f64)> =
@@ -536,7 +595,7 @@ async fn run_retranscription<R: Runtime>(
     let pool = app_state.db_manager.pool();
     let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
     // Not in the transaction: one that begins with reading fails if someone else writes before it does
-    let mut spoken_before = SpeakersRepository::spoken(&mut conn, &meeting_id)
+    let mut spoken_before = SpeakersRepository::spoken(&mut conn, meeting_id)
         .await
         .map_err(|e| anyhow!("Failed to read the speakers: {}", e))?;
     if speakers.is_some_and(|request| !request.is_user_alone) {
@@ -547,7 +606,7 @@ async fn run_retranscription<R: Runtime>(
         .map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
 
     sqlx::query("DELETE FROM transcripts WHERE meeting_id = ?")
-        .bind(&meeting_id)
+        .bind(meeting_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| anyhow!("Failed to delete existing transcripts: {}", e))?;
@@ -558,7 +617,7 @@ async fn run_retranscription<R: Runtime>(
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(&segment.id)
-        .bind(&meeting_id)
+        .bind(meeting_id)
         .bind(&segment.text)
         .bind(&segment.timestamp)
         .bind(segment.audio_start_time)
@@ -569,11 +628,11 @@ async fn run_retranscription<R: Runtime>(
         .await
         .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;
     }
-    SpeakersRepository::carry_names(&mut tx, &meeting_id, &spoken_before)
+    SpeakersRepository::carry_names(&mut tx, meeting_id, &spoken_before)
         .await
         .map_err(|e| anyhow!("Failed to keep the speaker names: {}", e))?;
     if let Some(user) = user {
-        SpeakersRepository::name_user(&mut tx, &meeting_id, &user)
+        SpeakersRepository::name_user(&mut tx, meeting_id, &user)
             .await
             .map_err(|e| anyhow!("Failed to name the user: {}", e))?;
     }
@@ -588,10 +647,10 @@ async fn run_retranscription<R: Runtime>(
     );
 
     // Write updated transcripts.json and metadata.json to the meeting folder
-    emit_progress(&app, &meeting_id, "saving", 90, "Writing transcript files...");
+    emit_progress(app, meeting_id, "saving", 90, "Writing transcript files...");
 
-    let meeting_speakers = SpeakersRepository::list(pool, &meeting_id).await.unwrap_or_default();
-    if let Err(e) = write_transcripts_json(&folder_path, &segments, &meeting_speakers) {
+    let meeting_speakers = SpeakersRepository::list(pool, meeting_id).await.unwrap_or_default();
+    if let Err(e) = write_transcripts_json(folder_path, &segments, &meeting_speakers) {
         warn!("Failed to write transcripts.json: {}", e);
     }
 
@@ -603,22 +662,17 @@ async fn run_retranscription<R: Runtime>(
         .to_string();
 
     if let Err(e) = write_retranscription_metadata(
-        &folder_path,
-        &meeting_id,
-        duration_seconds,
+        folder_path,
+        meeting_id,
+        result.duration_seconds,
         &audio_filename,
     ) {
         warn!("Failed to update metadata.json: {}", e);
     }
 
-    emit_progress(&app, &meeting_id, "complete", 100, "Retranscription complete");
+    emit_progress(app, meeting_id, "complete", 100, "Retranscription complete");
 
-    Ok(RetranscriptionResult {
-        meeting_id,
-        segments_count: segments.len(),
-        duration_seconds,
-        language,
-    })
+    Ok(())
 }
 
 /// Overall progress when the speakers are known and transcription starts.
@@ -640,27 +694,160 @@ async fn read_tracks(folder: PathBuf, path: PathBuf) -> Option<Tracks> {
     })
 }
 
+/// Both sides of a call in their own sounds, or nothing if the file or the meeting has only the mix
+async fn find_call<R: Runtime>(app: &AppHandle<R>, meeting_id: &str, folder: &Path, path: &Path, mix: Arc<Vec<f32>>) -> Result<Option<Call>> {
+    let Some(tracks) = read_tracks(folder.to_path_buf(), path.to_path_buf()).await else { return Ok(None) };
+    emit_progress(app, meeting_id, "vad", 22, "Listening to both sides of the call...");
+    let find = move || Call::find(&mix, tracks, &|| RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst));
+    let call = tokio::task::spawn_blocking(find).await.map_err(|e| anyhow!("The task for both sides of the call panicked: {}", e))?;
+    if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
+        return Err(anyhow!("Retranscription cancelled"));
+    }
+    Ok(call.unwrap_or_else(|e| {
+        warn!("The mixed sound is used, because the sides of the call were not found: {}", e);
+        None
+    }))
+}
+
+fn parts_of(speech: Vec<SpeechSegment>, turns: Arc<[Turn]>) -> Vec<Part> {
+    speech.into_iter().map(|speech| Part { speech, turns: turns.clone() }).collect()
+}
+
+/// Cut where the speaker changes
+fn cut_at_changes(parts: Vec<Part>) -> Vec<Part> {
+    let cut = |part: Part| parts_of(assign::split_segments_at_turns(vec![part.speech], &part.turns, 16_000), part.turns);
+    parts.into_iter().flat_map(cut).collect()
+}
+
+/// Split very long segments at silence boundaries for better transcription quality.
+/// Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
+/// for the lowest-energy window near the target split point and cut there.
+fn without_long_parts(parts: Vec<Part>) -> Vec<Part> {
+    const MAX_SEGMENT_SAMPLES: usize = 25 * 16000; // 25 seconds at 16kHz
+    let split = |part: Part| parts_of(split_segment_at_silence(&part.speech, MAX_SEGMENT_SAMPLES), part.turns);
+    parts.into_iter().flat_map(split).collect()
+}
+
+async fn until_cancelled() {
+    while !RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+/// What a company gets at once: several parts with a short pause between them
+#[derive(Default)]
+struct Piece {
+    samples: Vec<f32>,
+    parts: Vec<PartOfPiece>,
+}
+
+struct PartOfPiece {
+    /// Seconds from the start of the piece
+    begins: f64,
+    /// In the recording
+    start_ms: f64,
+    turns: Arc<[Turn]>,
+}
+
+fn pieces_of(parts: Vec<Part>, longest: usize) -> Vec<Piece> {
+    const PAUSE: usize = 16_000 / 2;
+    let mut pieces: Vec<Piece> = Vec::new();
+    for Part { speech, turns } in parts {
+        if pieces.last().is_none_or(|piece| piece.samples.len() + PAUSE + speech.samples.len() > longest) {
+            pieces.push(Piece::default());
+        } else if let Some(piece) = pieces.last_mut() {
+            piece.samples.resize(piece.samples.len() + PAUSE, 0.0);
+        }
+        if let Some(piece) = pieces.last_mut() {
+            let begins = piece.samples.len() as f64 / 16_000.0;
+            piece.samples.extend(speech.samples);
+            piece.parts.push(PartOfPiece { begins, start_ms: speech.start_timestamp_ms, turns });
+        }
+    }
+    pieces
+}
+
+/// The words of a piece go back to the parts where they were said.
+fn texts_of(piece: &Piece, words: &[tinyasr::Word]) -> Vec<TranscribedText> {
+    let part_of = |word: &tinyasr::Word| {
+        let middle = (word.start + word.end) as f64 / 2.0;
+        piece.parts.partition_point(|part| part.begins <= middle).saturating_sub(1)
+    };
+    let texts = piece.parts.iter().enumerate().flat_map(|(index, part)| {
+        let begins = part.begins as f32;
+        let here = words.iter().filter(|word| part_of(word) == index);
+        let words: Vec<_> = here.map(|word| tinyasr::Word { start: word.start - begins, end: word.end - begins, ..word.clone() }).collect();
+        remarks_of(&words, part.start_ms, &part.turns)
+    });
+    texts.collect()
+}
+
+/// Send the sound to a company. Only here does the sound of a meeting leave this computer.
+async fn transcribe_by<R: Runtime>(
+    app: &AppHandle<R>,
+    meeting_id: &str,
+    model: cloud::Model,
+    language: Option<&str>,
+    parts: Vec<Part>,
+    transcribing_from: u32,
+) -> Result<Vec<TranscribedText>> {
+    let state = app.try_state::<AppState>().ok_or_else(|| anyhow!("App state not available"))?;
+    // Without the times of the words each remark is sent alone
+    let pieces = if model.tells_times() {
+        pieces_of(without_long_parts(parts), cloud::LONGEST_PIECE)
+    } else {
+        pieces_of(without_long_parts(cut_at_changes(parts)), 0)
+    };
+    let ask = |i: usize| {
+        let progress = transcribing_from + i as u32 * (80 - transcribing_from) / pieces.len() as u32;
+        let message = format!("{} transcribes part {} of {}...", model.company, i + 1, pieces.len());
+        emit_progress(app, meeting_id, "transcribing", progress, &message);
+        cloud::transcribe_meeting(state.db_manager.pool(), model, &pieces[i].samples, cloud::single_language(language))
+    };
+    tokio::select! {
+        texts = write_down(model, &pieces, ask) => texts,
+        // Also while the company thinks
+        _ = until_cancelled() => Err(anyhow!("Retranscription cancelled")),
+    }
+}
+
+/// `ask` gets the words of one piece. Without all of them there is no text at all.
+async fn write_down<F>(model: cloud::Model, pieces: &[Piece], ask: impl Fn(usize) -> F) -> Result<Vec<TranscribedText>>
+where
+    F: std::future::Future<Output = Result<Vec<tinyasr::Word>, String>>,
+{
+    let mut texts = Vec::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        texts.extend(texts_of(piece, &ask(i).await.map_err(|e| anyhow!(e))?));
+    }
+    if model.is_whisper() {
+        texts.iter_mut().for_each(|text| text.text = without_inventions(&text.text));
+    }
+    texts.retain(|text| !text.text.trim().is_empty());
+    if texts.is_empty() {
+        return Err(anyhow!("{} has heard no words.", model.company));
+    }
+    Ok(texts)
+}
+
 /// Find who speaks when in the recording. Takes the 25-45% range of the progress.
 async fn identify_speakers<R: Runtime>(
     app: &AppHandle<R>,
     meeting_id: &str,
     samples: Arc<Vec<f32>>,
-    tracks: Option<Tracks>,
-    request: SpeakerRequest,
+    count: Option<usize>,
 ) -> Result<Vec<Turn>> {
     let cancellation = tokio_util::sync::CancellationToken::new();
     let watcher = tokio::spawn({
         let cancellation = cancellation.clone();
         async move {
-            while !RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            }
+            until_cancelled().await;
             cancellation.cancel();
         }
     });
 
     let (progress_app, progress_meeting) = (app.clone(), meeting_id.to_string());
-    let result = find_speakers(samples, tracks, request.count, cancellation, move |progress| {
+    let result = find_speakers(samples, count, cancellation, move |progress| {
         let (percent, message) = match progress {
             Progress::Downloading(percent) => (25, format!("Downloading speaker models... {}%", percent)),
             Progress::Analyzing(percent) => (
@@ -991,6 +1178,7 @@ pub async fn start_retranscription_command<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    company_model: Option<String>,
     identify_speakers: Option<bool>,
     speaker_count: Option<usize>,
     is_user_alone: Option<bool>,
@@ -999,6 +1187,9 @@ pub async fn start_retranscription_command<R: Runtime>(
         count: speaker_count.filter(|count| (1..=20).contains(count)),
         is_user_alone: is_user_alone.unwrap_or(true),
     });
+
+    // Never another one than the user has agreed to
+    let company = company_model.map(|id| cloud::Model::find(&id).ok_or_else(|| format!("There is no voice model {}.", id))).transpose()?;
 
     // Check if retranscription is already in progress (guard will be acquired in start_retranscription)
     if RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst) {
@@ -1017,6 +1208,7 @@ pub async fn start_retranscription_command<R: Runtime>(
             language,
             model,
             provider,
+            company,
             speakers,
         )
         .await;
@@ -1236,6 +1428,103 @@ mod tests {
         // Non-audio formats
         assert!(!AUDIO_EXTENSIONS.contains(&"txt"));
         assert!(!AUDIO_EXTENSIONS.contains(&"pdf"));
+    }
+
+    /// `seconds` of a sound whose samples all have this value
+    fn part(start_s: f64, seconds: f64, value: f32, turns: &Arc<[Turn]>) -> Part {
+        let samples = vec![value; (seconds * 16_000.0) as usize];
+        let (start_timestamp_ms, end_timestamp_ms) = (start_s * 1000.0, (start_s + seconds) * 1000.0);
+        Part { speech: SpeechSegment { samples, start_timestamp_ms, end_timestamp_ms, confidence: 0.9 }, turns: turns.clone() }
+    }
+
+    fn turns(turns: &[(f64, f64, &str)]) -> Arc<[Turn]> {
+        turns.iter().map(|&(start_s, end_s, key)| Turn { start_s, end_s, key: key.into() }).collect()
+    }
+
+    fn word(text: &str, start: f32, end: f32) -> tinyasr::Word {
+        tinyasr::Word { text: text.into(), start, end, join: false }
+    }
+
+    fn told(texts: &[TranscribedText]) -> Vec<(&str, f64, &str)> {
+        texts.iter().map(|text| (text.speaker.as_deref().unwrap_or_default(), text.start_ms, text.text.as_str())).collect()
+    }
+
+    /// The user from 20 to 24 seconds, while one of two others speaks from 18 to 26
+    fn talked_over() -> Vec<Part> {
+        let (user, others) = (turns(&[(0.0, f64::INFINITY, USER)]), turns(&[(10.0, 14.0, "spk_0"), (18.0, 22.0, "spk_0"), (22.0, 26.0, "spk_1")]));
+        vec![part(10.0, 4.0, 0.1, &others), part(18.0, 8.0, 0.2, &others), part(20.0, 4.0, 0.3, &user)]
+    }
+
+    #[tokio::test]
+    async fn the_words_of_a_company_go_back_to_who_said_them() {
+        let nova = cloud::Model::find("deepgram/nova-3").unwrap();
+        // All at once, with half a second between the parts
+        let pieces = pieces_of(talked_over(), cloud::LONGEST_PIECE);
+        assert_eq!(pieces.iter().map(|piece| piece.samples.len()).collect::<Vec<_>>(), [17 * 16_000]);
+        assert_eq!(pieces[0].parts.iter().map(|part| part.begins).collect::<Vec<_>>(), [0.0, 4.5, 13.0]);
+        assert_eq!([4.2, 5.0, 12.8, 14.0].map(|second| pieces[0].samples[(second * 16_000.0) as usize]), [0.0, 0.2, 0.0, 0.3]);
+        let words = [word("Hello.", 1.0, 2.0), word("Who", 5.5, 6.0), word("comes?", 6.0, 7.0), word("Anna.", 9.5, 10.0), word("Me", 13.0, 13.5), word("too.", 14.0, 14.5)];
+        let texts = write_down(nova, &pieces, |_| async { Ok(words.to_vec()) }).await.unwrap();
+        assert_eq!(told(&texts), [("spk_0", 11_000.0, "Hello."), ("spk_0", 19_000.0, "Who comes?"), ("spk_1", 23_000.0, "Anna."), (USER, 20_000.0, "Me too.")]);
+
+        // This one tells no times. So it gets every remark alone.
+        let pieces = pieces_of(cut_at_changes(talked_over()), 0);
+        assert_eq!(pieces.iter().map(|piece| piece.samples.len() / 16_000).collect::<Vec<_>>(), [4, 4, 4, 4]);
+        let model = cloud::Model::find("openai/gpt-transcribe").unwrap();
+        let texts = write_down(model, &pieces, |i| async move { Ok(vec![word(["One.", "Two.", "Three.", ""][i], 0.0, 4.0)]) }).await.unwrap();
+        assert_eq!(told(&texts), [("spk_0", 10_000.0, "One."), ("spk_0", 18_000.0, "Two."), ("spk_1", 22_000.0, "Three.")]);
+    }
+
+    #[tokio::test]
+    async fn a_company_writes_everything_or_nothing() {
+        let groq = cloud::Model::find("groq/whisper-large-v3").unwrap();
+        let pieces = pieces_of(talked_over(), 9 * 16_000);
+        assert_eq!(pieces.len(), 3);
+        let failing = |i: usize| async move { if i == 2 { Err("Groq was not reached.".to_string()) } else { Ok(vec![word("Hello.", 1.0, 2.0)]) } };
+        assert_eq!(write_down(groq, &pieces, failing).await.err().unwrap().to_string(), "Groq was not reached.");
+        // A transcript is not replaced with nothing
+        for words in [vec![], vec![word("Thank you for watching!", 1.0, 2.0)]] {
+            let error = write_down(groq, &pieces, |_| async { Ok(words.clone()) }).await.err().unwrap();
+            assert_eq!(error.to_string(), "Groq has heard no words.");
+        }
+    }
+
+    #[test]
+    fn long_parts_keep_their_speakers() {
+        let long = part(5.0, 60.0, 0.0, &turns(&[(5.0, 65.0, "spk_0")]));
+        let parts = without_long_parts(vec![long]);
+        assert!(parts.len() >= 3 && parts.iter().all(|part| part.turns.len() == 1 && part.speech.samples.len() <= 28 * 16_000));
+        assert_eq!(parts.iter().map(|part| part.speech.samples.len()).sum::<usize>(), 60 * 16_000);
+    }
+
+    /// Needs the files of `tinyasr_engine::engine::tests::transcribes_real_speech`, see docs/TINYASR.md
+    #[tokio::test]
+    #[ignore = "needs downloaded models and speech samples"]
+    async fn both_sides_are_written_down_when_they_speak_at_once() {
+        let dir = PathBuf::from(std::env::var("TINYASR_TEST_DIR").expect("TINYASR_TEST_DIR"));
+        let sound = |name: &str| -> Vec<f32> {
+            std::fs::read(dir.join(name)).unwrap().chunks_exact(4).map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap())).collect()
+        };
+        // Eight seconds in which the others speak alone, and then the user at the same time
+        let (user, others) = (sound("en.f32"), sound("ru.f32"));
+        let others: Vec<f32> = [&others[..], &vec![0.0; 16_000][..], &others[..], &vec![0.0; 16_000][..]].concat();
+        let begin = others.len() / 2;
+        let session = crate::tinyasr_engine::engine::TinyAsrEngine::new(dir).unwrap().start_session("en-ru-uk").await.unwrap();
+        for echo in [0.0, 0.5] {
+            // From the loudspeakers, a tenth of a second later
+            let heard = |i: usize| if i >= 1600 { others[i - 1600] * echo } else { 0.0 };
+            let microphone: Vec<f32> = (0..others.len()).map(|i| heard(i) + i.checked_sub(begin).and_then(|i| user.get(i)).unwrap_or(&0.0)).collect();
+            let mix: Vec<f32> = microphone.iter().zip(&others).map(|(a, b)| (a + b).clamp(-1.0, 1.0)).collect();
+            let call = Call::find(&mix, Tracks { microphone, system: others.clone() }, &|| false).unwrap().expect("a call");
+            for (speech, wanted, count) in [(call.user, "next quarter", 1), (call.others, "следующий квартал", 2)] {
+                let mut text = String::new();
+                for part in speech {
+                    text += &session.transcribe(part.samples, Some("ru,en")).await.unwrap();
+                }
+                assert_eq!(text.matches(wanted).count(), count, "{echo}: {text}");
+                assert!(!text.contains(if count == 1 { "квартал" } else { "quarter" }), "{echo}: {text}");
+            }
+        }
     }
 
     #[tokio::test]

@@ -14,7 +14,7 @@ mod desk;
 mod hook;
 mod install;
 mod request;
-mod silence;
+pub(crate) mod silence;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -30,16 +30,23 @@ pub enum Agent {
     ClaudeCode,
     Codex,
     Cursor,
+    Grok,
+    #[serde(rename = "opencode")]
+    OpenCode,
+    Pi,
 }
 
 impl Agent {
-    pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Cursor];
+    pub const ALL: [Self; 6] = [Self::ClaudeCode, Self::Codex, Self::Cursor, Self::Grok, Self::OpenCode, Self::Pi];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
             Self::Cursor => "Cursor",
+            Self::Grok => "Grok",
+            Self::OpenCode => "OpenCode",
+            Self::Pi => "Pi",
         }
     }
 
@@ -49,6 +56,9 @@ impl Agent {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::Cursor => "cursor",
+            Self::Grok => "grok",
+            Self::OpenCode => "opencode",
+            Self::Pi => "pi",
         }
     }
 
@@ -102,4 +112,18 @@ fn user_temp_dir() -> PathBuf {
         }
     }
     std::env::temp_dir()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_has_one_name_for_programs() {
+        for agent in Agent::ALL {
+            assert_eq!(serde_json::to_value(agent).unwrap(), agent.id());
+            assert_eq!(Agent::find(agent.id()), Some(agent));
+        }
+        assert_eq!(Agent::find("somebody"), None);
+    }
 }

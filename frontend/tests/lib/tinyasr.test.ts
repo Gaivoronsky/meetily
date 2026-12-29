@@ -36,6 +36,8 @@ describe('TinyASR languages', () => {
     const all = [{ code: 'auto', name: 'Auto' }, { code: 'auto-translate', name: 'Translate' }];
     expect(languageOptionsForModel({ provider: 'whisper' }, all)).toBe(all);
     expect(languageOptionsForModel(undefined, all)).toBe(all);
+    // A company is not asked to translate
+    expect(languageOptionsForModel({ provider: 'company' }, all)).toEqual([all[0]]);
     expect(
       languageOptionsForModel({ provider: 'tinyasr', languages: ['fa'] }, all).map(({ code }) => code)
     ).toEqual(['auto', 'fa']);
@@ -72,6 +74,8 @@ describe('TinyASR languages', () => {
     expect(languageForModel('ru,en', { provider: 'whisper' })).toBe('auto');
     expect(languageForModel('mk', { provider: 'whisper' })).toBe('mk');
     expect(languageForModel('auto-translate', { provider: 'whisper' })).toBe('auto-translate');
+    expect(languageForModel('auto-translate', { provider: 'company' })).toBe('auto');
+    expect(languageForModel('ru', { provider: 'company' })).toBe('ru');
     expect(languageForModel('ru', { provider: 'parakeet' })).toBe('auto');
     expect(languageForModel('ru,en', undefined)).toBe('ru,en');
   });

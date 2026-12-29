@@ -65,3 +65,5 @@ Then, from `frontend/src-tauri`:
 ```bash
 TINYASR_TEST_DIR=/tmp/tinyasr cargo test --lib tinyasr -- --ignored
 ```
+
+With `both_sides` instead of `tinyasr` the English and the Russian voice speak at the same time, as the two sides of a call.

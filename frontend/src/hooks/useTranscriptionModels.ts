@@ -9,10 +9,12 @@ export interface RawModelInfo {
 }
 
 export interface ModelOption {
-  provider: 'whisper' | 'parakeet' | 'tinyasr';
+  /** 'company': a voice model that gets the sound, with the user's own key */
+  provider: 'whisper' | 'parakeet' | 'tinyasr' | 'company';
   name: string;
   displayName: string;
-  size_mb: number;
+  /** Null for the model of a company */
+  size_mb: number | null;
   /** Set for engines whose models support only some languages */
   languages?: string[];
 }

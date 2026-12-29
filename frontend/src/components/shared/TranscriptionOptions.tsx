@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Loader2 } from 'lucide-react';
 import { TinyAsrLanguagePicker } from '@/components/TinyAsrLanguagePicker';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SettingsBlock, SettingsRow } from '@/components/ui/settings-group';
 import { LANGUAGES } from '@/constants/languages';
 import type { ModelOption } from '@/hooks/useTranscriptionModels';
@@ -43,16 +43,21 @@ export function LanguageRow({ model, value, onChange }: LanguageRowProps) {
   );
 }
 
+/** The name may start with an emoji */
+export const modelTitle = ({ displayName }: ModelOption) => displayName.replace(/^\P{L}+/u, '');
+
 interface ModelRowProps {
   models: ModelOption[];
+  /** Those of companies, which get the sound */
+  companyModels?: ModelOption[];
   /** "provider:name" */
   value: string;
   onChange: (value: string) => void;
   isLoading: boolean;
 }
 
-export function ModelRow({ models, value, onChange, isLoading }: ModelRowProps) {
-  if (models.length === 0) {
+export function ModelRow({ models, companyModels = [], value, onChange, isLoading }: ModelRowProps) {
+  if (models.length + companyModels.length === 0) {
     return isLoading ? (
       <SettingsRow label="Model">
         <span className="flex items-center gap-2 text-sm text-ink-muted">
@@ -61,6 +66,11 @@ export function ModelRow({ models, value, onChange, isLoading }: ModelRowProps) 
       </SettingsRow>
     ) : null;
   }
+  const choice = (model: ModelOption) => (
+    <SelectItem key={`${model.provider}:${model.name}`} value={`${model.provider}:${model.name}`}>
+      {modelTitle(model)}{model.size_mb !== null && ` (${Math.round(model.size_mb)} MB)`}
+    </SelectItem>
+  );
   return (
     <SettingsRow label="Model">
       <Select value={value} onValueChange={onChange} disabled={isLoading}>
@@ -68,12 +78,18 @@ export function ModelRow({ models, value, onChange, isLoading }: ModelRowProps) 
           <SelectValue placeholder="Select model" />
         </SelectTrigger>
         <SelectContent>
-          {models.map(({ provider, name, displayName, size_mb }) => (
-            <SelectItem key={`${provider}:${name}`} value={`${provider}:${name}`}>
-              {/* The name may start with an emoji */}
-              {displayName.replace(/^\P{L}+/u, '')} ({Math.round(size_mb)} MB)
-            </SelectItem>
-          ))}
+          {models.length > 0 && (
+            <SelectGroup>
+              {companyModels.length > 0 && <SelectLabel>On this computer</SelectLabel>}
+              {models.map(choice)}
+            </SelectGroup>
+          )}
+          {companyModels.length > 0 && (
+            <SelectGroup>
+              <SelectLabel>Sends the sound, with your own key</SelectLabel>
+              {companyModels.map(choice)}
+            </SelectGroup>
+          )}
         </SelectContent>
       </Select>
     </SettingsRow>

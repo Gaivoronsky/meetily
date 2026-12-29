@@ -7,8 +7,9 @@ import { BuiltInModelManager } from '@/components/BuiltInModelManager';
 import { ModelList, ModelRow } from '@/components/ModelList';
 import { SearchSelect } from '@/components/SearchSelect';
 import { Input } from '@/components/ui/input';
-import { SettingsBlock, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
+import { SettingsBlock, SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { useConfig } from '@/contexts/ConfigContext';
+import { keysPlace, keysProblem, WAITING_FOR_KEYS } from '@/lib/apiKeys';
 import {
   Select,
   SelectContent,
@@ -133,7 +134,7 @@ export function ModelSettingsModal({
   useEffect(() => {
     setModelConfig(savedConfig);
   }, [savedConfig]);
-  const providerApiKeys = configContext?.providerApiKeys;
+  const { providerApiKeys, apiKeysStatus, askForApiKeys } = configContext ?? {};
 
   const [models, setModels] = useState<OllamaModel[]>([]);
   const [error, setError] = useState<string>('');
@@ -160,6 +161,7 @@ export function ModelSettingsModal({
   const [customTopP, setCustomTopP] = useState<string>(modelConfig.topP?.toString() || '');
   const [isCustomOpenAIAdvancedOpen, setIsCustomOpenAIAdvancedOpen] = useState<boolean>(false);
   const [isTestingConnection, setIsTestingConnection] = useState<boolean>(false);
+  const [loadedServer, setLoadedServer] = useState<{ hasKey: boolean } | null>(null);
 
   // Models that OpenAI, Claude and Groq list for the API key
   const [listedModels, setListedModels] = useState<Partial<Record<ModelConfig['provider'], string[]>>>({});
@@ -234,8 +236,15 @@ export function ModelSettingsModal({
     !customOpenAIModel.trim()
   );
 
+  // An empty field would look as if there was no key, and a new one would replace a key that nobody has seen
+  const hasKey = modelConfig.provider !== 'custom-openai' ? !!providerApiKeys?.[modelConfig.provider as keyof typeof providerApiKeys]?.trim()
+    : savedConfig.customOpenAIEndpoint ? !!savedConfig.customOpenAIApiKey : !!loadedServer?.hasKey;
+  const isKeyKnown = modelConfig.provider === 'custom-openai' ? !!loadedServer || !!savedConfig.customOpenAIEndpoint : !requiresApiKey || hasKey;
+  const isKeyHidden = !isKeyKnown && (!apiKeysStatus || apiKeysStatus.error !== null);
+
   // What has to be done before the form can be saved
-  const missing = requiresApiKey && !apiKey?.trim() ? 'Enter the API key first'
+  const missing = isKeyHidden ? (apiKeysStatus ? 'The API keys are not known' : 'Waiting for the keychain')
+    : requiresApiKey && !apiKey?.trim() ? 'Enter the API key first'
     : ollamaEndpointChanged ? 'Fetch the models of the new endpoint first'
       : isCustomOpenAIInvalid ? 'Enter the endpoint and the model name first'
         : null;
@@ -518,14 +527,15 @@ export function ModelSettingsModal({
         });
       } catch (err) {
         console.error('Failed to save custom OpenAI config:', err);
-        toast.error('Failed to save custom OpenAI configuration');
+        toast.error('Failed to save custom OpenAI configuration', { description: errorText(err) });
         return;
       }
     }
 
     const updatedConfig = {
       ...modelConfig,
-      apiKey: typeof apiKey === 'string' ? apiKey.trim() || null : null,
+      // Not the key of a provider that was shown before
+      apiKey: requiresApiKey && typeof apiKey === 'string' ? apiKey.trim() || null : null,
       ollamaEndpoint: modelConfig.provider === 'ollama'
         ? (ollamaEndpoint.trim() || null)
         : (modelConfig.ollamaEndpoint || null),
@@ -658,6 +668,29 @@ export function ModelSettingsModal({
     );
   });
 
+  const loadCustomServer = () => {
+    invoke<any>('api_get_custom_openai_config').then((config) => {
+      setLoadedServer({ hasKey: !!config?.apiKey });
+      if (config) {
+        setCustomOpenAIEndpoint(config.endpoint || '');
+        setCustomOpenAIModel(config.model || '');
+        setCustomOpenAIApiKey(config.apiKey || '');
+        setCustomMaxTokens(config.maxTokens?.toString() || '');
+        setCustomTemperature(config.temperature?.toString() || '');
+        setCustomTopP(config.topP?.toString() || '');
+      }
+    }).catch((err) => {
+      console.error('Failed to load custom OpenAI config:', err);
+    });
+  };
+
+  // It could not be loaded while its key was not known
+  const wasKeyHidden = useRef(isKeyHidden);
+  useEffect(() => {
+    if (wasKeyHidden.current && !isKeyHidden && modelConfig.provider === 'custom-openai') loadCustomServer();
+    wasKeyHidden.current = isKeyHidden;
+  }, [isKeyHidden, modelConfig.provider]);
+
   const changeProvider = (provider: ModelConfig['provider']) => {
     // Clear error state when switching providers
     setError('');
@@ -687,20 +720,7 @@ export function ModelSettingsModal({
     // API key is now synced automatically via useEffect watching providerApiKeys
 
     // Load custom OpenAI config when selected
-    if (provider === 'custom-openai') {
-      invoke<any>('api_get_custom_openai_config').then((config) => {
-        if (config) {
-          setCustomOpenAIEndpoint(config.endpoint || '');
-          setCustomOpenAIModel(config.model || '');
-          setCustomOpenAIApiKey(config.apiKey || '');
-          setCustomMaxTokens(config.maxTokens?.toString() || '');
-          setCustomTemperature(config.temperature?.toString() || '');
-          setCustomTopP(config.topP?.toString() || '');
-        }
-      }).catch((err) => {
-        console.error('Failed to load custom OpenAI config:', err);
-      });
-    }
+    if (provider === 'custom-openai') loadCustomServer();
   };
 
   const isLoadingModels =
@@ -778,8 +798,13 @@ export function ModelSettingsModal({
             <SettingsBlock><ClaudeCodeStatus /></SettingsBlock>
           )}
 
-          {requiresApiKey && (
-            <SettingsRow label="API key" htmlFor="summary-api-key">
+          {apiKeysStatus?.error && askForApiKeys && (
+            <SettingsError message={keysProblem(apiKeysStatus)} error={apiKeysStatus.error} onRetry={askForApiKeys} />
+          )}
+          {isKeyHidden && !apiKeysStatus && <SettingsRow label="API key" description={WAITING_FOR_KEYS} />}
+
+          {requiresApiKey && !isKeyHidden && (
+            <SettingsRow label="API key" htmlFor="summary-api-key" description={apiKeysStatus ? keysPlace(apiKeysStatus, hasKey) : WAITING_FOR_KEYS}>
               <ApiKeyInput
                 id="summary-api-key"
                 value={apiKey || ''}
@@ -790,7 +815,7 @@ export function ModelSettingsModal({
             </SettingsRow>
           )}
 
-          {modelConfig.provider === 'custom-openai' && (
+          {modelConfig.provider === 'custom-openai' && !isKeyHidden && (
             <>
               <SettingsRow
                 label="Endpoint URL"
@@ -814,7 +839,7 @@ export function ModelSettingsModal({
                   className="w-56"
                 />
               </SettingsRow>
-              <SettingsRow label="API key" htmlFor="custom-api-key" description="Only if the server needs it">
+              <SettingsRow label="API key" htmlFor="custom-api-key" description={`Only if the server needs it.${apiKeysStatus ? ` ${keysPlace(apiKeysStatus, hasKey)}.` : ''}`}>
                 <Input
                   id="custom-api-key"
                   type="password"

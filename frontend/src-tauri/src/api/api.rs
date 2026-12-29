@@ -510,26 +510,14 @@ pub async fn api_get_model_config<R: Runtime>(
                 config.whisper_model,
                 config.ollama_endpoint.is_some()
             );
-            match SettingsRepository::get_api_key(pool, &config.provider).await {
-                Ok(api_key) => {
-                    log_info!("Successfully retrieved model config and API key.");
-                    Ok(Some(ModelConfig {
-                        provider: config.provider,
-                        model: config.model,
-                        whisper_model: config.whisper_model,
-                        api_key,
-                        ollama_endpoint: config.ollama_endpoint,
-                    }))
-                }
-                Err(e) => {
-                    log_error!(
-                        "Failed to get API key for provider {}: {}",
-                        &config.provider,
-                        e
-                    );
-                    Err(e.to_string())
-                }
-            }
+            Ok(Some(ModelConfig {
+                provider: config.provider,
+                model: config.model,
+                whisper_model: config.whisper_model,
+                // Recordings need the config too and must not wait for the keychain. See `api_get_api_key`
+                api_key: None,
+                ollama_endpoint: config.ollama_endpoint,
+            }))
         }
         Ok(None) => {
             log_warn!("⚠️ No model config found in database - database may be empty or settings table not initialized");
@@ -562,6 +550,18 @@ pub async fn api_save_model_config<R: Runtime>(
     );
     let pool = state.db_manager.pool();
 
+    // The key first: if the keychain refuses it, the model stays the one before.
+    // Skip API key saving for custom-openai provider (it uses customOpenAIConfig JSON instead)
+    if let Some(key) = api_key {
+        if !key.is_empty() && provider != "custom-openai" {
+            log_info!("🔑 API key provided, saving...");
+            if let Err(e) = SettingsRepository::save_api_key(pool, &provider, &key).await {
+                log_error!("❌ Failed to save API key: {}", e);
+                return Err(e.to_string());
+            }
+        }
+    }
+
     if let Err(e) = SettingsRepository::save_model_config(
         pool,
         &provider,
@@ -573,17 +573,6 @@ pub async fn api_save_model_config<R: Runtime>(
     {
         log_error!("❌ Failed to save model config to database: {}", e);
         return Err(e.to_string());
-    }
-
-    // Skip API key saving for custom-openai provider (it uses customOpenAIConfig JSON instead)
-    if let Some(key) = api_key {
-        if !key.is_empty() && provider != "custom-openai" {
-            log_info!("🔑 API key provided, saving...");
-            if let Err(e) = SettingsRepository::save_api_key(pool, &provider, &key).await {
-                log_error!("❌ Failed to save API key: {}", e);
-                return Err(e.to_string());
-            }
-        }
     }
 
     // Trigger graceful shutdown of built-in AI sidecar if it's running
@@ -641,24 +630,12 @@ pub async fn api_get_transcript_config<R: Runtime>(
                 &config.provider,
                 &config.model
             );
-            match SettingsRepository::get_transcript_api_key(pool, &config.provider).await {
-                Ok(api_key) => {
-                    log_info!("Successfully retrieved transcript config and API key.");
-                    Ok(Some(TranscriptConfig {
-                        provider: config.provider,
-                        model: config.model,
-                        api_key,
-                    }))
-                }
-                Err(e) => {
-                    log_error!(
-                        "Failed to get transcript API key for provider {}: {}",
-                        &config.provider,
-                        e
-                    );
-                    Err(e.to_string())
-                }
-            }
+            Ok(Some(TranscriptConfig {
+                provider: config.provider,
+                model: config.model,
+                // As in `api_get_model_config`. See `api_get_transcript_api_key`
+                api_key: None,
+            }))
         }
         Ok(None) => {
             log_info!("No transcript config found, returning default.");
@@ -691,11 +668,7 @@ pub async fn api_save_transcript_config<R: Runtime>(
     );
     let pool = state.db_manager.pool();
 
-    if let Err(e) = SettingsRepository::save_transcript_config(pool, &provider, &model).await {
-        log_error!("Failed to save transcript config: {}", e);
-        return Err(e.to_string());
-    }
-
+    // The key first, as in `api_save_model_config`
     if let Some(key) = api_key {
         if !key.is_empty() {
             log_info!("API key provided, saving for transcript provider...");
@@ -705,6 +678,11 @@ pub async fn api_save_transcript_config<R: Runtime>(
                 return Err(e.to_string());
             }
         }
+    }
+
+    if let Err(e) = SettingsRepository::save_transcript_config(pool, &provider, &model).await {
+        log_error!("Failed to save transcript config: {}", e);
+        return Err(e.to_string());
     }
 
     log_info!("Successfully saved transcript configuration.");

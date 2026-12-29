@@ -10,12 +10,12 @@ import { DictationContext } from '@/contexts/DictationContext';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
 
 interface AgentStatus {
-  id: 'claude-code' | 'codex' | 'cursor';
+  id: 'claude-code' | 'codex' | 'cursor' | 'grok' | 'opencode' | 'pi';
   name: string;
   /** It is on this computer */
   found: boolean;
   connected: boolean;
-  /** The hooks are from an older version of Meetily, and some are missing */
+  /** The hooks are from another version of Meetily, and something is missing */
   outdated: boolean;
   /** The settings that are changed */
   file: string;
@@ -28,8 +28,18 @@ interface SilentProject { path: string; name: string }
 
 const ABOUT: Record<AgentStatus['id'], string> = {
   'claude-code': 'Tells when it has finished, asks, needs a permission or stops with an error. Also in sessions that are open now.',
-  codex: 'Tells when it has finished or needs a permission. Codex asks you once to trust the hooks: /hooks.',
+  codex: 'Tells when it has finished, asks or needs a permission. Codex asks you to trust each new hook: /hooks.',
   cursor: 'Tells when it has finished or stops with an error. Your answer is the next message.',
+  grok: 'Tells when it has finished or stops with an error, and your answer goes on with the work. When it asks or needs a permission, the card only says so. In sessions that you start from now on.',
+  opencode: 'Tells when it has finished, asks, needs a permission or stops with an error. For the terminal of OpenCode 2, after a restart.',
+  pi: 'Tells when it has finished or stops with an error. Your answer is the next message. In sessions that you start from now on.',
+};
+
+/** What an agent with hooks of an older version does not do */
+const MISSING: Partial<Record<AgentStatus['id'], string>> = {
+  'claude-code': 'Without them you are not told, for example, that it has stopped with an error. If this does not go away, update the agent first.',
+  codex: 'Without them you cannot answer its questions here. Codex asks you to trust the new ones: /hooks.',
+  cursor: 'Without them the card does not show its last message.',
 };
 
 /** Answers to coding agents by voice, see src-tauri/src/agents. */
@@ -83,7 +93,7 @@ export function AgentSettings() {
     <SettingsGroup
       title="Answer coding agents by voice"
       description="When an agent waits for you while you are in another program, a card appears. Answer it by voice, or type."
-      footer={shown.length > 0 && 'A switch adds hooks to the file of that agent and takes them away again. While the card is open, the agent waits. It goes on in its own window as soon as you return there. In tmux and over SSH the card does not appear.'}
+      footer={shown.length > 0 && 'A switch adds hooks to the file of that agent, or a file of its own, and takes them away again. A file that is there already is copied first. While the card is open, the agent waits. It goes on in its own window as soon as you return there. In tmux and over SSH the card does not appear.'}
     >
       {error !== null && <SettingsError message="The settings of the agents cannot be read" error={error} onRetry={load} />}
       {shown.map((agent) => (agent.problem ? (
@@ -94,7 +104,7 @@ export function AgentSettings() {
         </SettingsRow>
       )))}
       {shown.filter(({ outdated }) => outdated).map((agent) => (
-        <SettingsRow key={agent.id} label={`Some hooks of ${agent.name} are missing`} description="Without them you are not told, for example, that it has stopped with an error. If this does not go away, update the agent first.">
+        <SettingsRow key={agent.id} label={`Some hooks of ${agent.name} are missing`} description={MISSING[agent.id] ?? 'They are from another version of Meetily.'}>
           <Button variant="outline" onClick={() => connect(agent, true)}>Add them</Button>
         </SettingsRow>
       ))}

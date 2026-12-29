@@ -2,7 +2,7 @@
 //!
 //! The first track of the file is what everybody hears: both sounds mixed into one channel, as it always was. The
 //! second track has the microphone on the left and the computer on the right. Players leave it alone, because it is
-//! not enabled. Here it tells the user from the others, see `diarization::user`.
+//! not enabled. Here it tells the user from the others and has the words of both, see `diarization::user`.
 //!
 //! Both tracks are encoded from the same samples and in pieces of the same length, so a moment has the same place in
 //! both. A file has the second track only if both sounds were heard. Where it is silent although the mix is not,

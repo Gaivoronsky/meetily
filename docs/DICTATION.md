@@ -102,16 +102,18 @@ While a meeting is recorded or a file is imported, its model stays. If the mode 
 
 | Company | Model | Gets the vocabulary |
 | --- | --- | --- |
-| Deepgram | Nova-3 | yes |
+| Deepgram | Nova-3, Nova-3 Medical | yes |
 | ElevenLabs | Scribe v3 | no, it costs extra there |
 | OpenAI | GPT Transcribe | yes |
 | Groq | Whisper v3, Whisper v3 Turbo | yes |
 
-A mode that uses one sends the sound of its dictations to that company, with the key from your account there. Silence at the start and the end is cut off before, and long pauses are shortened. Without a voice nothing is sent. If the company needs more than 6 seconds for the answer, the window says that the connection is slow. After three failures, or without a key, the model on this Mac writes the text, and the history says so. The live text in the window always comes from this Mac.
+A mode that uses one sends the sound of its dictations to that company, with the key from your account there. Silence at the start and the end is cut off before, and long pauses are shortened. Without a voice nothing is sent. Meetily asks Deepgram not to keep the sound and not to train with it, for which Deepgram can charge more. If the company needs more than 6 seconds for the answer, the window says that the connection is slow. After three failures, or without a key, the model on this Mac writes the text, and the history says so. The live text in the window always comes from this Mac.
 
-The keys are in the database of the app, as those for summaries. The interface only learns whether there is one.
+The [keys](#api-keys) are in the macOS keychain, as those for summaries. Of a key for a voice model the interface only learns whether there is one.
 
-If a company does not know the language of the mode, the model on this Mac writes the text too, if it knows the language.
+If a company does not know the language of the mode, the model on this Mac writes the text too, if it knows the language. Nova-3 Medical knows English, and Dutch, French, German, Hindi, Italian, Japanese, Portuguese, Russian and Spanish.
+
+The same models can [transcribe a finished meeting](MEETINGS.md#retranscribe-with-a-model-of-a-company), if you choose one for it.
 
 ## Language models
 
@@ -122,6 +124,29 @@ Every mode that rewrites the text has one of these:
 - Any other model of the providers there, only for this mode: what is downloaded for Built-in AI or Ollama, the custom server, and the models of OpenAI, Anthropic, Groq and OpenRouter if there is a key. Keys and addresses are those of Settings > Summary. A key stays there when you go back to another provider. The companies are asked for their models when you open the list.
 
 The settings of the mode say where your words go. If the connection breaks or a server has too much to do, it is asked up to two times more within the minute. Built-in AI writes one text at a time, so a dictation waits for a summary that is being written.
+
+**Keep the model ready** in the settings of dictation says how long a model on this computer stays in the memory after its last use, from 10 seconds to 1 hour: the voice model, and that of Built-in AI, also after a summary. The next text comes later if the model has to be loaded again. Ollama and a custom server have times of their own.
+
+## API keys
+
+All keys, those for voice models and those of Settings > Summary, are in one item of the login keychain with the name “Meetily API keys”. Only Meetily may read it without a question. Its service is the identifier of the app, so a build with another identifier has an item of its own.
+
+- **Questions of macOS**: usually there are none. macOS can ask once after an update, if it takes the new version for another app. That is so for builds that are not signed by a developer team of Apple. “Always Allow” ends it. Without any key nothing is asked.
+- **After a refusal**, or with a locked keychain, Meetily says that it does not know the keys, not that there are none. “Try again” in Settings > Summary, or a key that you save, lets macOS ask again. Until then nothing asks. While a question is open, dictations and summaries wait for the answer, but not after its first 20 seconds. Then the model on this Mac writes the dictation. If the language model needs the key, the text stays as it was said.
+- **A new key** that the keychain does not take is not stored anywhere, and Meetily says so.
+- **The custom server**: its key is kept together with its address, and no other address gets it. A server without a key works without the keychain.
+- **To remove all keys at once**, quit Meetily first, then delete “Meetily API keys” in the app Keychain Access. Until it quits, Meetily uses the keys that it has read. If you delete only the data folder or the app, the keys stay in the keychain.
+
+### Keys of earlier versions
+
+Earlier versions had the keys as plain text in the database. At its first start, this one writes them into the keychain, reads them back, and only then removes them from the database. Then it cleans the file once, also if there is no key any more, so that no old copy stays in a free page of it. If something fails, the keys stay in the database and work as before, the settings say so, and the next start tries it again.
+
+- **An older version of the app** does not find the keys any more. If you go back to one, enter them there again. The next start of a newer version moves them too, and they replace those in the keychain. A custom server that you save there without its key has none afterwards. This version cleans a file only once and after it has moved a key, so a key that you enter and remove again in the older version can leave traces in the file.
+- **An old copy of the database** that you put back has its old keys, and at the next start they replace the newer ones in the keychain too. Only if Meetily makes its database from `meeting_minutes.db`, the file of the first versions, a key that is already in the keychain stays.
+- **Copies that were made before**, such as those of Time Machine, still have the keys as plain text. The same is true for a database of the first versions that you have imported: Meetily does not change the file that you chose. From its own copy, `meeting_minutes.db` in the data folder, it removes each key for which the keychain has one, and leaves the meetings as they are. If somebody else can have such a copy, make new keys at the companies and delete the old ones there.
+- **On another Mac**, a copy of the data folder comes without the keys. Enter them there again.
+
+On Windows and Linux the keys stay in the database as plain text, and the settings say so. The command `meetily` and the server for Claude need no keys and never touch the keychain.
 
 ## Vocabulary
 
@@ -247,6 +272,7 @@ macOS does not tell other programs whether something plays, but it tells which p
 - A program that is not known counts as one for code if it calls itself a tool for developers, runs scripts or opens SSH connections.
 - If you go to another program while a text is inserted, the rest of it stays on the clipboard, and Return is not pressed. A text that is typed key by key can lose up to 20 letters to the other program at this moment. The rest on the clipboard begins with them.
 - Pictures of the screen are taken only of what was drawn on, and only with the switch on.
+- The [API keys](#api-keys) are in the macOS keychain, not in a file of Meetily. They are not written to the logs.
 - Password fields are never read. While any program hides the keyboard from the others, as for a password, Meetily reads nothing from any field. Then it knows neither the text before the cursor nor the selection. The text around the cursor is read only for modes in which it is switched on.
 - Text on the clipboard that is older than 15 seconds at the start is not used. macOS does not tell when something was copied. So if a mode uses copied text, Meetily looks every two seconds whether the clipboard has changed, but not at what is there. Its own texts do not count.
 - After an insertion into a program that does not tell its text, Meetily notices the next key or button of the mouse, but not which one it was, and then stops listening.
@@ -268,6 +294,7 @@ In the data folder of the app: `dictation.json` (settings), `dictation-modes.jso
 | Links | [links.rs](../frontend/src-tauri/src/links.rs) |
 | Start, stop, keys, notices | [controller.rs](../frontend/src-tauri/src/dictation/controller.rs) |
 | Transcription, Claude, insertion | [process.rs](../frontend/src-tauri/src/dictation/process.rs), [speech.rs](../frontend/src-tauri/src/dictation/speech.rs), [ahead.rs](../frontend/src-tauri/src/dictation/ahead.rs), [cloud.rs](../frontend/src-tauri/src/dictation/cloud.rs), [segments.rs](../frontend/src-tauri/src/dictation/segments.rs), [progress.rs](../frontend/src-tauri/src/dictation/progress.rs), [prompt.rs](../frontend/src-tauri/src/dictation/prompt.rs), [around.rs](../frontend/src-tauri/src/dictation/around.rs), [text.rs](../frontend/src-tauri/src/dictation/text.rs), [vocabulary.rs](../frontend/src-tauri/src/dictation/vocabulary.rs) |
+| API keys | [api_keys/](../frontend/src-tauri/src/api_keys/), used by [setting.rs](../frontend/src-tauri/src/database/repositories/setting.rs) |
 | Microphones | [microphones.rs](../frontend/src-tauri/src/dictation/microphones.rs), [capture.rs](../frontend/src-tauri/src/dictation/capture.rs) |
 | Script after a dictation | [script.rs](../frontend/src-tauri/src/dictation/script.rs) |
 | Import of old dictations | [import.rs](../frontend/src-tauri/src/dictation/import.rs) |
