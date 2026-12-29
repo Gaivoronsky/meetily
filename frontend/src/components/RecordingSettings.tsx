@@ -6,13 +6,14 @@ import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
 import { CalendarSettings } from '@/components/CalendarSettings';
 import { CallSettings } from '@/components/CallSettings';
 import { RecordingWindowSettings } from '@/components/RecordingWindowSettings';
-import { FolderRow } from '@/components/Settings/FolderRow';
+import { changeRecordingsFolder, FolderRow } from '@/components/Settings/FolderRow';
 import { SettingsError, SettingsGroup, SettingsLoading, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { usePlatform } from '@/hooks/usePlatform';
 
 export interface RecordingPreferences {
   device_selection_version: [number, number];
@@ -21,6 +22,7 @@ export interface RecordingPreferences {
   file_format: string;
   preferred_mic_device: string | null;
   preferred_system_device: string | null;
+  keep_screen_on: boolean;
 }
 
 export function RecordingSettings() {
@@ -29,6 +31,7 @@ export function RecordingSettings() {
   const lastSave = useRef<Promise<void>>(Promise.resolve());
   const [showRecordingNotification, setShowRecordingNotification] = useState(true);
   const { isRecording } = useRecordingState();
+  const isMac = usePlatform() === 'macos';
   const {
     setSelectedDevices,
     identifySpeakersAfterRecording,
@@ -193,7 +196,10 @@ export function RecordingSettings() {
         )}
         {preferences?.auto_save && (
           <>
-            <FolderRow label="Recordings folder" path={preferences.save_folder || 'Default folder'} onOpen={handleOpenFolder} />
+            <FolderRow
+              label="Recordings folder" note="For new meetings. The others stay where they are."
+              path={preferences.save_folder || 'Default folder'} onOpen={handleOpenFolder} onChange={changeRecordingsFolder}
+            />
             <SettingsRow label="File format">
               <span className="text-sm text-ink-muted">{preferences.file_format.toUpperCase()}</span>
             </SettingsRow>
@@ -213,6 +219,18 @@ export function RecordingSettings() {
               checked={preferences.auto_save && identifySpeakersAfterRecording}
               onCheckedChange={setIdentifySpeakersAfterRecording}
               disabled={!preferences.auto_save}
+            />
+          </SettingsRow>
+        )}
+        {preferences && isMac && (
+          <SettingsRow
+            htmlFor="keep-screen-on"
+            label="Keep the screen on"
+            description="It does not turn off or lock itself during a recording, so that you can read along. Uses more battery. Without this only the Mac itself stays awake."
+          >
+            <Switch
+              id="keep-screen-on" aria-describedby="keep-screen-on-about" checked={preferences.keep_screen_on ?? false}
+              onCheckedChange={(keep_screen_on) => savePreferences({ ...preferences, keep_screen_on })}
             />
           </SettingsRow>
         )}

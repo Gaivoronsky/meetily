@@ -1,4 +1,5 @@
 // A card at the upper right corner: a coding agent has finished, asks or needs a permission, and the user answers here.
+// An error that has stopped it is only told.
 import AppKit
 import SwiftUI
 
@@ -15,6 +16,12 @@ struct AgentState: Decodable, Equatable {
   var kind = ""
   var title = ""
   var folder = ""
+  /// The bundle identifier of the program with the session
+  var program = ""
+  /// This session can be silent
+  var hasSession = false
+  /// The folder where the session was started, or empty
+  var project = ""
   var text = ""
   var options: [Choice] = []
   /// More than one option can be chosen
@@ -61,11 +68,33 @@ final class AgentModel: ObservableObject {
   private var isSettled: Bool { ProcessInfo.processInfo.systemUptime - since >= Self.tooNew }
 
   /// For a button: only for what the user saw when the mouse went down
-  func click(_ type: String, _ values: [String: Any] = [:]) {
+  func click(_ type: String, _ values: [String: Any] = [:]) { ifMeant { send(type, values) } }
+
+  private func ifMeant(_ action: () -> Void) {
     defer { pressed = nil }
     // VoiceOver presses without a mouse
     let isMeant = pressed == state.subject || pressed == nil && NSWorkspace.shared.isVoiceOverEnabled
-    if isMeant && isSettled { send(type, values) }
+    if isMeant && isSettled { action() }
+  }
+
+  /// The one with the session, if it still runs
+  var program: NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: state.program).first }
+
+  /// The card goes when the program is in front.
+  func openProgram() {
+    ifMeant {
+      // Its own `activate` works only while Meetily is in front
+      guard let place = program?.bundleURL else { return }
+      NSWorkspace.shared.openApplication(at: place, configuration: NSWorkspace.OpenConfiguration())
+    }
+  }
+
+  /// What should show no card any more
+  func showMenu() {
+    let menu = NSMenu()
+    if state.hasSession { menu.addItem(MenuItem("No cards from this session") { [weak self] in self?.click("silenceSession") }) }
+    if !state.project.isEmpty { menu.addItem(MenuItem("No cards from \(state.project)") { [weak self] in self?.click("silenceProject") }) }
+    menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
   }
 
   func submit() {
@@ -157,6 +186,7 @@ final class AgentCard {
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     panel.isReleasedWhenClosed = false
     panel.hidesOnDeactivate = false
+    panel.allowsToolTipsWhenApplicationIsInactive = true
     panel.canHide = false
     panel.isOpaque = false
     panel.backgroundColor = .clear
@@ -185,7 +215,7 @@ struct AgentView: View {
       if !state.text.isEmpty { text.padding(.top, 8) }
       if !state.options.isEmpty { options.padding(.horizontal, 8).padding(.top, 10) }
       if state.kind == "permission" { permission.padding(.horizontal, 12).padding(.top, 12) }
-      bar.padding(8).padding(.top, 4)
+      if state.kind == "failed" { place.padding(12) } else { bar.padding(8).padding(.top, 4) }
     }
     .frame(width: AgentCard.width)
     .background {
@@ -209,7 +239,7 @@ struct AgentView: View {
 
   private var header: some View {
     HStack(spacing: 10) {
-      Image(systemName: state.kind == "permission" ? "lock.shield" : state.kind == "question" ? "questionmark.bubble" : "checkmark.circle")
+      Image(systemName: icon)
         .font(.system(size: 17)).foregroundStyle(state.agent == "Claude Code" ? Color(red: 0.85, green: 0.47, blue: 0.34) : .white.opacity(0.85)).frame(width: 22)
         .contentTransition(.opacity)
       VStack(alignment: .leading, spacing: 1) {
@@ -221,8 +251,25 @@ struct AgentView: View {
         .font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
       }
       Spacer(minLength: 0)
-      CloseButton { model.click("close") }
+      HStack(spacing: 0) {
+        if state.hasSession || !state.project.isEmpty { HeaderButton(icon: "ellipsis", name: "More") { model.showMenu() } }
+        HeaderButton(icon: "xmark", name: "Close") { model.click("close") }
+      }
     }
+  }
+
+  private var icon: String {
+    switch state.kind {
+    case "permission": "lock.shield"
+    case "question": "questionmark.bubble"
+    case "failed": "exclamationmark.triangle"
+    default: "checkmark.circle"
+    }
+  }
+
+  /// Instead of an answer, which the agent would not take
+  @ViewBuilder private var place: some View {
+    if let name = model.program?.localizedName { WideButton(title: "Open \(name)") { model.openProgram() } }
   }
 
   private var text: some View {
@@ -230,6 +277,8 @@ struct AgentView: View {
       Group {
         if state.kind == "permission" {
           Text(state.text).font(.system(size: 12, design: .monospaced))
+        } else if state.kind == "failed" {
+          Text(state.text).font(.system(size: 13))
         } else {
           Text(Self.markdown(state.text)).font(.system(size: 13))
         }
@@ -427,16 +476,18 @@ private struct IconButton: View {
   }
 }
 
-private struct CloseButton: View {
+private struct HeaderButton: View {
+  let icon: String
+  let name: String
   let action: () -> Void
   @State private var isHovered = false
 
   var body: some View {
     Button(action: action) {
-      Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(isHovered ? 0.9 : 0.45))
+      Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(isHovered ? 0.9 : 0.45))
         .frame(width: 24, height: 24).contentShape(Rectangle())
     }
-    .buttonStyle(.plain).help("Close").accessibilityLabel("Close")
+    .buttonStyle(.plain).help(name).accessibilityLabel(name)
     .onPointer { isHovered = $0 }
   }
 }

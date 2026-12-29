@@ -11,6 +11,8 @@ export function useDictations(query: string) {
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [limit, setLimit] = useState(PAGE);
+  /** Percent of what is being written, by ID */
+  const [progress, setProgress] = useState<Record<string, number | undefined>>({});
   const request = useRef(0);
 
   const reload = useCallback(async () => {
@@ -32,8 +34,15 @@ export function useDictations(query: string) {
     return () => { void listening.then((stop) => stop()); };
   }, [reload]);
 
+  useEffect(() => {
+    const listening = listen<{ id: string; percent: number | null }>('dictation-progress', ({ payload: { id, percent } }) => {
+      setProgress((last) => ({ ...last, [id]: percent ?? undefined }));
+    });
+    return () => { void listening.then((stop) => stop()); };
+  }, []);
+
   return {
-    dictations, error, reload,
+    dictations, error, reload, progress,
     /** Null if everything is shown */
     showMore: hasMore ? () => setLimit((shown) => shown + PAGE) : null,
   };

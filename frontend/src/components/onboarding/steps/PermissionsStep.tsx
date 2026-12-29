@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Mic, Volume2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { MicrophoneTest } from '@/components/MicrophoneTest';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 import { cn } from '@/lib/utils';
 import { MainButton, OnboardingContainer } from '../OnboardingContainer';
@@ -109,6 +110,7 @@ export function PermissionsStep() {
         description="Records your voice."
         {...row('microphone')}
       />
+      {permissions.microphone === 'authorized' && <div className="pb-3 pl-10"><MicrophoneTest device={null} /></div>}
       <PermissionRow
         icon={Volume2}
         title="System audio"

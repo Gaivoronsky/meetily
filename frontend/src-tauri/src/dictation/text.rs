@@ -57,32 +57,39 @@ fn lower_first(text: &str) -> String {
     }
 }
 
-/// Sounds that are no words. "Um" is one in German and Portuguese.
-static FILLER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:u+h+m*|um|umm+|e+rm+|э{2,}м*|э+м+)\b").expect("a valid pattern"));
+/// Sounds that are no words. "Um" is one in German and Portuguese, and "mm" is also a measure.
+static FILLER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:u+h+m*|um|umm+|e+rm+|h+m{2,}|m{2,}|э+(?:-э+)+м*|м+(?:-м+)+|э{2,}м*|э+м+|х+м{2,}|м{2,})\b").expect("a valid pattern")
+});
 
-/// Whether words of English stand there, and none of the languages in which "um" is a word
-fn is_english(text: &str) -> bool {
-    const ENGLISH: [&str; 24] = [
+/// How many different words of English stand there, or none if one is of a language in which "um" is a word
+fn english_words(text: &str) -> Option<usize> {
+    const ENGLISH: [&str; 27] = [
         "the", "and", "is", "are", "of", "that", "it", "we", "you", "this", "have", "with", "for", "but", "not", "what", "my", "your", "they",
-        "there", "be", "to", "i", "i'm",
+        "there", "be", "to", "i", "i'm", "yes", "think", "can",
     ];
-    const OTHERS: [&str; 26] = [
-        "und", "ich", "nicht", "der", "das", "ist", "zu", "wir", "es", "sie", "mit", "den", "auf", "dich", "dann", "ein", "que", "não", "uma",
-        "dois", "por", "para", "com", "os", "é", "eu",
+    const OTHERS: [&str; 47] = [
+        "und", "ich", "nicht", "der", "das", "ist", "zu", "wir", "es", "sie", "mit", "den", "auf", "dich", "dann", "ein", "von", "für", "bei",
+        "auch", "noch", "uhr", "geht", "dem", "sich", "sind", "aber", "wie", "mich", "kann", "bitte", "que", "não", "uma", "dois", "por", "para",
+        "com", "os", "é", "eu", "se", "em", "foi", "tem", "mais", "ser",
     ];
     let text = text.to_lowercase();
-    let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|word| !word.is_empty());
-    let has = |list: &[&str]| words.clone().any(|word| list.contains(&word));
-    let is_english = has(&ENGLISH) && !has(&OTHERS);
-    words.next().is_some() && is_english
+    let words: std::collections::HashSet<&str> = text.split(|c: char| !c.is_alphanumeric() && c != '\'').collect();
+    let count = |list: &[&str]| list.iter().filter(|word| words.contains(*word)).count();
+    (count(&OTHERS) == 0).then(|| count(&ENGLISH))
 }
 
-/// Without "uh", "эээ" and the like
-pub fn without_fillers(text: &str) -> String {
-    let has_um = is_english(text);
+/// Without "uh", "эээ" and the like. `language` is what the voice model was told, if it was.
+pub fn without_fillers(text: &str, language: Option<&str>) -> String {
+    let is_told = language == Some("en");
+    // There "um" is a word, also next to names and terms in English
+    let english = if matches!(language, Some("de" | "pt")) { None } else { english_words(text) };
+    // One word can be there by chance
+    let (may_be_english, is_english) = (english.is_some_and(|count| count > 0 || is_told), english.is_some_and(|count| count > 1 || is_told));
     let mut kept = String::with_capacity(text.len());
     let mut from = 0;
     let mut starts_sentence = false;
+    let is_start = |written: &str| written.is_empty() || written.ends_with(['.', '!', '?', '…', '\n']);
     let keep = |kept: &mut String, part: &str, starts_sentence: bool| {
         let part = if starts_sentence { upper_first(part) } else { part.to_string() };
         // The comma before the sound has nothing to divide any more
@@ -95,14 +102,21 @@ pub fn without_fillers(text: &str) -> String {
         let (before, after) = (&text[..found.start()], &text[found.end()..]);
         let is_part = before.ends_with(['-', '\'', '’', '.']) || after.starts_with(['-', '\'', '’']);
         let is_name = found.as_str().chars().all(char::is_uppercase);
-        // In English a comma follows it
-        let is_word = found.as_str().eq_ignore_ascii_case("um") && !(has_um && (after.starts_with([',', '…']) || after.starts_with("...")));
+        let has_pause = after.starts_with([',', '…']) || after.starts_with("...");
+        let begins = is_start(before.trim_end_matches([' ', '\t']));
+        // "Meeting um 5"
+        let is_time = after.trim_start().starts_with(|c: char| c.is_ascii_digit());
+        let is_word = match found.as_str().to_lowercase().as_str() {
+            // With a capital in the middle it is a name, unless a comma follows it
+            "um" => !(may_be_english && has_pause || is_english && !is_time && (begins || found.as_str().starts_with('u'))),
+            "mm" | "мм" => !(begins && (has_pause || after.starts_with('.'))),
+            _ => false,
+        };
         if is_part || is_name || is_word {
             continue;
         }
         keep(&mut kept, &text[from..found.start()], starts_sentence);
-        let written = kept.trim_end();
-        starts_sentence = written.is_empty() || written.ends_with(['.', '!', '?', '…', '\n']);
+        starts_sentence = is_start(kept.trim_end());
         let marks: &[char] = if starts_sentence { &[',', '.', '…', ' '] } else { &[',', '…', ' '] };
         let rest = after.strip_prefix("...").unwrap_or(after).trim_start_matches(marks);
         from = text.len() - rest.len();
@@ -114,7 +128,7 @@ pub fn without_fillers(text: &str) -> String {
     kept.trim().to_string()
 }
 
-fn upper_first(text: &str) -> String {
+pub fn upper_first(text: &str) -> String {
     let mut letters = text.chars();
     letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }
@@ -139,6 +153,74 @@ pub fn without_inventions(text: &str) -> String {
     real.collect::<Vec<_>>().join(" ")
 }
 
+/// Without a `word` that a language model has put between two words which were said one after the other. If something was
+/// misheard there, the two would not be neighbours.
+pub fn without_added(answer: &str, said: &str, word: &str) -> String {
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}]+").expect("a valid pattern"));
+    let neighbours = |text: &str, pair: (&str, &str)| {
+        let words: Vec<String> = WORDS.find_iter(text).map(|word| word.as_str().to_lowercase()).collect();
+        words.windows(2).filter(|two| (two[0].as_str(), two[1].as_str()) == pair).count()
+    };
+    let mut kept = answer.to_string();
+    let mut from = 0;
+    while let Some(start) = kept[from..].find(word).map(|at| from + at).filter(|_| !word.is_empty()) {
+        let end = start + word.len();
+        from = end;
+        let (before, after) = (&kept[..start], &kept[end..]);
+        if !before.ends_with(' ') || !after.starts_with(' ') {
+            continue;
+        }
+        let last = before.trim_end().rsplit(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_lowercase();
+        let next = after.trim_start().split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_lowercase();
+        let pair = (last.as_str(), next.as_str());
+        if !last.is_empty() && !next.is_empty() && neighbours(said, pair) > neighbours(&kept, pair) {
+            kept.replace_range(start..end + 1, "");
+            from = start;
+        }
+    }
+    kept
+}
+
+/// The text of a language model without what small ones write around it: a first line such as "Here is the text:",
+/// marks of the request, and quotation marks around the whole. What was already `given`, or what own `instructions` ask
+/// for, belongs to the text.
+pub fn without_wrapping(answer: &str, given: &str, instructions: &str) -> String {
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?(?:dictation|selected_text)(?: [0-9a-f]+)?>").expect("a valid pattern"));
+    /// It tells that a text follows
+    static ANNOUNCEMENT: LazyLock<String> = LazyLock::new(|| {
+        const HERE: &str = r"(?:here is|here['’]s|вот|ось|hier ist|voici|aquí está|aquí tienes|aqui está|ecco)";
+        const DONE: &str = r"(?:the |your )?(?:corrected|cleaned|cleaned[- ]up|finished|final|polished|revised|edited|rewritten)|исправленный|исправленное|готовый|готовое";
+        const TEXT: &str = r"(text|version|message|e-?mail|note|dictation|transcript|transcription|текст|вариант|версия|сообщение|письмо|заметка|nachricht|fassung|texte|texto|versión|versão|mensaje|mensagem|testo|messaggio)";
+        format!(r"(?:{HERE}\b[^\n:]{{0,60}}?|{DONE}) {TEXT}\b")
+    });
+    /// Such a line, which ends with a colon
+    static INTRODUCTION: LazyLock<Regex> = LazyLock::new(|| {
+        const START: &str = r"(?:(?:sure|certainly|of course|okay|конечно|хорошо|gerne|natürlich|bien sûr|claro)[,.!]?\s+)?";
+        Regex::new(&format!(r"(?i)^{START}{}[^\n:]{{0,40}}:[ \t]*\n+", *ANNOUNCEMENT)).expect("a valid pattern")
+    });
+    /// Said in any language, because own instructions can translate it
+    static SAID: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\b{}", *ANNOUNCEMENT)).expect("a valid pattern"));
+    /// "Quote" in the languages that are dictated most: then the marks were asked for
+    const QUOTE: [&str; 10] = ["quot", "кавыч", "лапк", "zitat", "anführ", "guillemet", "comilla", "aspas", "virgolett", "cudzys"];
+    const PAIRS: [(char, char); 5] = [('"', '"'), ('“', '”'), ('«', '»'), ('„', '“'), ('„', '”')];
+
+    let (given, instructions) = (given.to_lowercase(), instructions.to_lowercase());
+    let mut text = if MARKS.is_match(&given) || MARKS.is_match(&instructions) { answer.trim().to_string() } else { MARKS.replace_all(answer, "").trim().to_string() };
+    // Instructions often speak of "the text" without wanting this line
+    let is_wanted = |line: &str, noun: &str| {
+        given.contains(&noun.to_lowercase()) || SAID.is_match(&given) || instructions.contains(line.trim().trim_end_matches(':').to_lowercase().as_str())
+    };
+    if let Some(found) = INTRODUCTION.captures(&text).filter(|found| !is_wanted(&found[0], &found[1])) {
+        text = text[found[0].len()..].trim_start().to_string();
+    }
+    let has_quotes = |text: &str| QUOTE.iter().any(|word| text.contains(word)) || text.contains(|c| PAIRS.iter().any(|(start, end)| c == *start || c == *end));
+    let inside = PAIRS.iter().find_map(|(start, end)| {
+        let inside = text.strip_prefix(*start)?.strip_suffix(*end)?;
+        (!inside.contains([*start, *end])).then(|| inside.trim().to_string())
+    });
+    inside.filter(|_| !has_quotes(&given) && !has_quotes(&instructions)).unwrap_or(text)
+}
+
 /// Without control characters, which a terminal would obey
 pub fn printable(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
@@ -156,6 +238,26 @@ pub fn count_words(text: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_word_between_neighbours_is_added() {
+        let without = |answer: &str, said: &str| without_added(answer, said, "Kubernetes");
+        assert_eq!(without("Send us the Kubernetes contract.", "send us the contract"), "Send us the contract.");
+        assert_eq!(without("Kubernetes a Kubernetes b, a Kubernetes b.", "a b a b"), "Kubernetes a b, a b.");
+        assert_eq!(without("Привет, это Kubernetes новый план.", "привет это новый план"), "Привет, это новый план.");
+        for (answer, said) in [
+            // Misheard, also where the neighbours stand together somewhere else
+            ("Move the Kubernetes cluster.", "move the cube are netties cluster"),
+            ("Move the Kubernetes cluster, the cluster.", "move the cube netties cluster the cluster"),
+            // Not between two words
+            ("Kubernetes runs.", "runs"),
+            ("It runs Kubernetes.", "it runs"),
+            ("the (Kubernetes) contract", "the contract"),
+        ] {
+            assert_eq!(without(answer, said), answer);
+        }
+        assert_eq!(without_added("a b", "a b", ""), "a b");
+    }
 
     #[test]
     fn text_continues_what_is_there() {
@@ -217,10 +319,34 @@ mod tests {
             ("Schau dich um, dann komm.", "Schau dich um, dann komm."),
             ("The UM, in Michigan.", "The UM, in Michigan."),
             ("Uh.", ""),
+            ("So um I think we should go.", "So I think we should go."),
+            ("Um, yes.", "Yes."),
+            ("Um I think you can do it.", "I think you can do it."),
+            ("Hmm, let me see. Mmm, yes.", "Let me see. Yes."),
+            ("Mm, that is good.", "That is good."),
+            ("Ммм, давайте. Хмм, э-э, да.", "Давайте. Да."),
+            ("Это э-э-э важно.", "Это важно."),
+            // A measure, a yes and a no, names, and a German sentence with a word that is English too
+            ("It is 5 mm, or 35 mm wide.", "It is 5 mm, or 35 mm wide."),
+            ("Толщина 10 мм, не больше.", "Толщина 10 мм, не больше."),
+            ("Mm-hmm, that is it.", "Mm-hmm, that is it."),
+            ("I think Professor Um is there.", "I think Professor Um is there."),
+            ("An HMM is a model of the text.", "An HMM is a model of the text."),
+            ("Wer hat um Hilfe gebeten? Yes!", "Wer hat um Hilfe gebeten? Yes!"),
+            ("Se for um problema, ligue.", "Se for um problema, ligue."),
+            ("Só preciso de um for loop.", "Só preciso de um for loop."),
+            ("Geht um State of the Art.", "Geht um State of the Art."),
+            ("Meeting um 5 with the team.", "Meeting um 5 with the team."),
             ("Nothing here.", "Nothing here."),
         ] {
-            assert_eq!(without_fillers(said), written, "{said}");
+            assert_eq!(without_fillers(said, None), written, "{said}");
         }
+        // The voice model was told that it is English
+        assert_eq!(without_fillers("Go um home.", Some("en")), "Go home.");
+        assert_eq!(without_fillers("Go um home.", None), "Go um home.");
+        assert_eq!(without_fillers("Er kam, um zu helfen.", Some("en")), "Er kam, um zu helfen.");
+        // Or that it is not
+        assert_eq!(without_fillers("Preciso de um update of the app.", Some("pt")), "Preciso de um update of the app.");
     }
 
     #[test]
@@ -229,6 +355,39 @@ mod tests {
         assert_eq!(without_inventions("Субтитры сделал DimaTorzok"), "");
         assert_eq!(without_inventions("Привет, давай созвонимся завтра в три часа. Субтитры создавал DimaTorzok"), "Привет, давай созвонимся завтра в три часа.");
         assert_eq!(without_inventions("Tell them thanks for watching the kids."), "Tell them thanks for watching the kids.");
+    }
+
+    #[test]
+    fn only_the_text_of_an_answer_is_used() {
+        for (answer, given, text) in [
+            ("Here is the corrected text:\n\nHello, Anna.", "hello anna", "Hello, Anna."),
+            ("Sure! Here's the message:\nHello.", "hello", "Hello."),
+            ("Corrected version:\nHello.", "hello", "Hello."),
+            ("Вот исправленный текст:\nПривет.", "привет", "Привет."),
+            ("\"Hello, Anna.\"", "hello anna", "Hello, Anna."),
+            ("«Привет.»", "привет", "Привет."),
+            ("<dictation 7f>\nHello.\n</dictation 7f>", "hello", "Hello."),
+            ("Here is the text:\n“Hello.”", "hello", "Hello."),
+            // What was said, and what is no introduction
+            ("Here is the message for Anna:\nCome home.", "here's the message for anna come home", "Here is the message for Anna:\nCome home."),
+            ("Here is what we need:\nMilk and eggs.", "this is what we need milk and eggs", "Here is what we need:\nMilk and eggs."),
+            ("Here is the text: hello.", "hello", "Here is the text: hello."),
+            ("Вот что нужно:\nМолоко.", "вот что нужно молоко", "Вот что нужно:\nМолоко."),
+            ("\"Hello.\"", "quote hello end of quote", "\"Hello.\""),
+            ("«Привет.»", "открой кавычки привет закрой кавычки", "«Привет.»"),
+            ("\"Yes\" is not \"no\"", "yes is not no", "\"Yes\" is not \"no\""),
+            ("The tag <dictation> is new.", "the tag <dictation> is new", "The tag <dictation> is new."),
+            // Own instructions can translate what was said
+            ("Here is the message for Anna:\nCome home.", "вот сообщение для анны приходи домой", "Here is the message for Anna:\nCome home."),
+            ("Here is the e-mail for Anna:\nCome home.", "here is the email for anna come home", "Here is the e-mail for Anna:\nCome home."),
+            ("Here is the text:\nCome home.", "вот что, приходи домой", "Come home."),
+        ] {
+            assert_eq!(without_wrapping(answer, given, ""), text, "{answer}");
+        }
+        let answer = "Here is the text:\n\"Hello.\"";
+        assert_eq!(without_wrapping(answer, "hello", "Translate the text into English."), "Hello.");
+        assert_eq!(without_wrapping(answer, "hello", "Begin with: Here is the text"), "Here is the text:\n\"Hello.\"");
+        assert_eq!(without_wrapping(answer, "hello", "Put the text into quotation marks."), "\"Hello.\"");
     }
 
     #[test]

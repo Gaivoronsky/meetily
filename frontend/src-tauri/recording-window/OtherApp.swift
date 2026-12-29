@@ -435,6 +435,12 @@ public func dictationCopiedText() -> UnsafeMutablePointer<CChar>? {
   DispatchQueue.main.sync { Clipboard.copiedText().flatMap { strdup($0) } }
 }
 
+/// Not on the main thread. Another number after every copy, without a look at what was copied
+@_cdecl("dictation_copy_count")
+public func dictationCopyCount() -> Int32 {
+  DispatchQueue.main.sync { Int32(truncatingIfNeeded: NSPasteboard.general.changeCount) }
+}
+
 /// Whether the user holds Shift now, and nothing with it: that would be a shortcut
 @_cdecl("dictation_is_shift_down")
 public func dictationIsShiftDown() -> Bool {

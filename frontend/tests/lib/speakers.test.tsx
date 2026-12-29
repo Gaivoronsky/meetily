@@ -8,7 +8,7 @@ afterAll(() => { mock.module('@tauri-apps/api/core', () => originalCore); });
 const invoke = mock(async (_command: string, _args?: unknown): Promise<unknown> => []);
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
 
-const { speakerColor, speakerName, speakersOf, textWithSpeaker } = await import('../../src/lib/speakers');
+const { LIVE_SPEAKERS, liveSpeakers, speakerColor, speakerName, speakersOf, textWithSpeaker } = await import('../../src/lib/speakers');
 const { SpeakerEditor } = await import('../../src/components/MeetingDetails/SpeakerBar');
 const { useMeetingSpeakers } = await import('../../src/hooks/useMeetingSpeakers');
 
@@ -49,6 +49,22 @@ describe('speaker names', () => {
 
     invoke.mockImplementation(async () => { throw new Error('Database unavailable'); });
     expect(await speakersOf('m', [{ speaker: 'spk_0' }])).toEqual([]);
+  });
+});
+
+describe('sides of a running recording', () => {
+  const names = (...sources: Array<string | undefined>) => (
+    liveSpeakers(sources.map((source) => ({ source }))).map((key) => key && speakerName(key, LIVE_SPEAKERS))
+  );
+
+  test('are told apart as soon as the computer has played a voice', () => {
+    expect(names('microphone', 'system', 'both', 'microphone')).toEqual(['You', 'Others', 'You and others', 'You']);
+    // Everybody in a room speaks into the same microphone
+    expect(names('microphone', 'microphone')).toEqual([undefined, undefined]);
+  });
+
+  test('stay open when nobody knows', () => {
+    expect(names('system', 'Audio', undefined)).toEqual(['Others', undefined, undefined]);
   });
 });
 

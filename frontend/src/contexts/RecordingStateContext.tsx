@@ -52,6 +52,8 @@ interface RecordingStateContextType extends RecordingState {
   isStartingRecording: boolean;
 }
 
+const STORAGE_MESSAGE = 'recording-storage';
+
 const RecordingStateContext = createContext<RecordingStateContextType | null>(null);
 
 export const useRecordingState = () => {
@@ -279,6 +281,15 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
       else toast.info(payload.message, { duration: 6000 });
     }).then(fn => { if (cancelled) fn(); else unlisten = fn; }).catch(console.error);
     return () => { cancelled = true; unlisten?.(); };
+  }, []);
+
+  // It stays until the user has read it: a meeting without its sound cannot be recorded again
+  useEffect(() => {
+    const listening = recordingService.onStorageProblem((problem) => {
+      if (problem) toast.warning(problem, { id: STORAGE_MESSAGE, duration: Infinity });
+      else toast.dismiss(STORAGE_MESSAGE);
+    });
+    return () => { void listening.then((stop) => stop()); };
   }, []);
 
   /**

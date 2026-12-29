@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use anyhow::Result;
 use log::{debug, error, info, warn};
@@ -7,6 +8,7 @@ use std::time::Duration;
 #[cfg(target_os = "macos")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+use super::awake::Awake;
 use super::devices::AudioDevice;
 
 use super::recording_state::{RecordingState, AudioChunk};
@@ -191,6 +193,9 @@ pub struct RecordingManager {
     recording_saver: RecordingSaver,
     device_monitor: Option<AudioDeviceMonitor>,
     device_event_receiver: Option<mpsc::UnboundedReceiver<DeviceEvent>>,
+    /// Not while the recording is paused
+    awake: Mutex<Option<Awake>>,
+    keeps_screen_on: AtomicBool,
 }
 
 // SAFETY: RecordingManager contains types that we've marked as Send
@@ -211,7 +216,22 @@ impl RecordingManager {
             recording_saver: RecordingSaver::new(),
             device_monitor: Some(device_monitor),
             device_event_receiver: Some(device_event_receiver),
+            awake: Mutex::new(None),
+            keeps_screen_on: AtomicBool::new(false),
         }
+    }
+
+    /// Whether the screen stays on during this recording. The computer itself stays awake in any case.
+    pub fn keep_screen_on(&self, is_wanted: bool) {
+        self.keeps_screen_on.store(is_wanted, Ordering::SeqCst);
+        if self.is_active() {
+            self.stay_awake(true);
+        }
+    }
+
+    fn stay_awake(&self, is_awake: bool) {
+        let awake = is_awake.then(|| Awake::new("Recording a meeting", self.keeps_screen_on.load(Ordering::SeqCst)));
+        *self.awake.lock().unwrap_or_else(|e| e.into_inner()) = awake;
     }
 
     // Remove app handle storage for now - will be passed directly when saving
@@ -306,6 +326,7 @@ impl RecordingManager {
             }
         }
 
+        self.stay_awake(true);
         info!("Recording manager started successfully with {} active streams",
                self.stream_manager.active_stream_count());
 
@@ -351,6 +372,7 @@ impl RecordingManager {
     /// Stop streams and force immediate pipeline flush to process all accumulated audio
     pub async fn stop_streams_and_force_flush(&mut self) -> Result<()> {
         info!("🚀 Stopping recording streams with IMMEDIATE pipeline flush");
+        self.stay_awake(false);
 
         // CRITICAL: Stop device monitor FIRST to prevent continuous WASAPI polling on Windows
         // This fixes the slow shutdown issue where device enumeration runs for 90+ seconds
@@ -406,7 +428,8 @@ impl RecordingManager {
             }
             Err(e) => {
                 error!("Failed to save recording: {}", e);
-                // Don't fail the stop operation if saving fails
+                // Don't fail the stop operation if saving fails, but the user has to see the message about it
+                crate::quit::stay_open();
             }
         }
 
@@ -418,6 +441,11 @@ impl RecordingManager {
     /// Returns whether that worked, or `None` without files.
     pub async fn discard_files(&mut self) -> Option<bool> {
         self.recording_saver.discard().await
+    }
+
+    /// Leave the files of an interrupted recording for its recovery. Works also when the manager is gone.
+    pub fn keep_files(&self) -> impl std::future::Future<Output = ()> {
+        self.recording_saver.keep()
     }
 
     /// Stop recording and save audio (legacy method)
@@ -476,13 +504,17 @@ impl RecordingManager {
     /// Pause the current recording session
     pub fn pause_recording(&self) -> Result<()> {
         info!("Pausing recording");
-        self.state.pause_recording()
+        self.state.pause_recording()?;
+        self.stay_awake(false);
+        Ok(())
     }
 
     /// Resume the current recording session
     pub fn resume_recording(&self) -> Result<()> {
         info!("Resuming recording");
-        self.state.resume_recording()
+        self.state.resume_recording()?;
+        self.stay_awake(true);
+        Ok(())
     }
 
     /// Check if recording is currently paused
@@ -546,6 +578,16 @@ impl RecordingManager {
     /// Set the meeting name for this recording session
     pub fn set_meeting_name(&mut self, name: Option<String>) {
         self.recording_saver.set_meeting_name(name);
+    }
+
+    /// Where the folder of the meeting can be, the best place first
+    pub fn set_folders(&mut self, folders: Vec<std::path::PathBuf>) {
+        self.recording_saver.set_folders(folders);
+    }
+
+    /// Hears when the sound cannot be saved as it should be, and `None` when that is over
+    pub fn on_storage_problem(&self, listener: impl Fn(Option<&str>) + Send + Sync + 'static) {
+        self.recording_saver.on_storage_problem(listener);
     }
 
     /// Add a structured transcript segment to be saved later
@@ -680,6 +722,28 @@ impl Drop for RecordingManager {
     }
 }
 
+#[cfg(test)]
+mod awake_tests {
+    use super::*;
+
+    #[test]
+    fn a_paused_recording_lets_the_computer_sleep() {
+        let manager = RecordingManager::new();
+        let is_awake = || manager.awake.lock().unwrap().is_some();
+        manager.keep_screen_on(true);
+        assert!(!is_awake());
+        manager.state.start_recording().unwrap();
+        manager.stay_awake(true);
+        manager.pause_recording().unwrap();
+        // The setting is changed during the pause
+        manager.keep_screen_on(false);
+        assert!(!is_awake());
+        manager.resume_recording().unwrap();
+        assert!(is_awake());
+        assert!(manager.resume_recording().is_err() && is_awake());
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod wake_tests {
     use super::*;
@@ -717,7 +781,7 @@ mod linux_shutdown_tests {
                 assert!(both.0.load(Ordering::Acquire) && both.1.load(Ordering::Acquire));
                 assert!(state.is_recording());
                 state.send_audio_chunk(AudioChunk { data: vec![1.0], sample_rate: 48000,
-                    timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone }).unwrap();
+                    timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone, source: None }).unwrap();
             });
             let stream = test_stream(if microphone { "mic" } else { "system" }, finish, task);
             if microphone { manager.stream_manager.set_mic_stream(stream); }

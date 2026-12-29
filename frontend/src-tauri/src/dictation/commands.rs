@@ -258,6 +258,18 @@ pub async fn get_dictation_pictures<R: Runtime>(app: AppHandle<R>, id: String) -
     read.await.map_err(message)
 }
 
+/// Selects its file in the Finder, from where it can be dragged into any program. `number` is from 1.
+#[command]
+pub async fn show_dictation_picture<R: Runtime>(app: AppHandle<R>, id: String, number: usize) -> Result<(), String> {
+    check_id(&id)?;
+    let path = pictures::path(&data_dir(&app)?, &id, number);
+    if !path.is_file() {
+        return Err("This picture is gone.".to_string());
+    }
+    let status = tokio::process::Command::new("/usr/bin/open").arg("-R").arg(path).status().await.map_err(message)?;
+    if status.success() { Ok(()) } else { Err("The Finder did not open.".to_string()) }
+}
+
 /// macOS asks the user itself, but only once. After that its settings page is the way.
 #[command]
 pub async fn ask_for_drawing_permission() -> bool {

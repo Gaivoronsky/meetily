@@ -49,12 +49,12 @@ impl Period {
         Ok(Self { from: day(from)?, to: day(to)? })
     }
 
-    fn contains(&self, meeting: &Meeting) -> bool {
+    pub fn contains(&self, time: Option<DateTime<Local>>) -> bool {
         if self.from.is_none() && self.to.is_none() {
             return true;
         }
-        meeting.started.is_some_and(|started| {
-            let day = started.date_naive();
+        time.is_some_and(|time| {
+            let day = time.date_naive();
             self.from.map_or(true, |from| day >= from) && self.to.map_or(true, |to| day <= to)
         })
     }
@@ -122,7 +122,7 @@ pub async fn list(connection: &mut SqliteConnection, period: Period) -> Result<V
             title,
             seconds,
         })
-        .filter(|meeting| period.contains(meeting))
+        .filter(|meeting| period.contains(meeting.started))
         .collect();
     meetings.sort_by(|a, b| b.started.cmp(&a.started));
     Ok(meetings)

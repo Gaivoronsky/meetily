@@ -32,7 +32,7 @@
   "bundle": {
     "fileAssociations": [
       {
-        "ext": ["mp3", "m4a", "wav", "flac", "ogg", "aac", "mp4", "mkv", "webm"],
+        "ext": ["mp3", "m4a", "m4b", "wav", "flac", "ogg", "oga", "opus", "aac", "mp4", "mov", "mkv", "webm", "aiff", "aif", "wma"],
         "name": "Sound or video",
         "role": "Viewer",
         "rank": "Alternate"

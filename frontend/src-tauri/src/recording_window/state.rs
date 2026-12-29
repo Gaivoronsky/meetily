@@ -51,6 +51,8 @@ pub enum Event {
     Resumed,
     /// The sound has ended, but the recording waits for a stop
     CaptureEnded(String),
+    /// The sound cannot be saved as it should be, or that is over
+    StorageProblem(Option<String>),
     CancelRequested,
     Cancelled,
     CancelFailed,
@@ -185,6 +187,11 @@ impl WindowState {
                     self.message = Some(reason);
                 }
             }
+            Event::StorageProblem(problem) => {
+                if has_recording {
+                    self.message = problem;
+                }
+            }
             Event::CancelRequested => {
                 self.next_wanted = false;
                 if !self.cancelled && (has_recording || self.phase == Phase::Starting) {
@@ -300,6 +307,20 @@ mod tests {
         assert_eq!((clock.wait(80), clock.state.message()), (Phase::Processing, Some("Saving")));
         assert_eq!(clock.on(Event::Saving(Saving::Idle, None)).0, Phase::Idle);
         assert_eq!(clock.state.deadline(), None);
+    }
+
+    #[test]
+    fn a_recording_says_that_its_sound_is_not_saved() {
+        let problem = |text: Option<&str>| Event::StorageProblem(text.map(String::from));
+        let mut clock = Clock::after(&[Event::Starting, Event::Started, problem(Some("Disk full"))]);
+        clock.on(Event::Paused);
+        assert_eq!((clock.on(Event::Resumed).0, clock.state.message()), (Phase::Recording, Some("Disk full")));
+        clock.on(problem(None));
+        assert_eq!(clock.state.message(), None);
+        // After the stop the interface tells it
+        clock.on(Event::Stopping);
+        clock.on(problem(Some("Not complete")));
+        assert_eq!(clock.state.message(), None);
     }
 
     #[test]

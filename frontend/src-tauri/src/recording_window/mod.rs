@@ -49,7 +49,10 @@ pub struct DictationView {
     pub message: Option<String>,
     /// `message` is the text of a dictation, and nothing has failed
     pub is_text: bool,
+    /// The message says that a text is there
+    pub is_done: bool,
     pub started: std::time::Instant,
+    /// Ends the dictation, and its text is written
     pub shortcut: Option<String>,
     /// Works in every program
     pub cancel: Option<String>,
@@ -57,6 +60,11 @@ pub struct DictationView {
     pub mode: String,
     /// The mode that is marked in the open list, while the keys for it are held
     pub choosing: Option<String>,
+    /// See `protocol::View`, also for the next ones
+    pub is_list_open: bool,
+    pub place: Option<String>,
+    pub captured: Vec<protocol::Captured>,
+    pub progress: Option<u8>,
 }
 
 static LIVE_TEXT: AtomicBool = AtomicBool::new(false);

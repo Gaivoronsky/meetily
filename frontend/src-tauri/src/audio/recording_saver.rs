@@ -22,6 +22,9 @@ pub struct TranscriptSegment {
     pub display_time: String,   // Formatted time for display like "[02:15]"
     pub confidence: f32,
     pub sequence_id: u64,
+    /// See `TranscriptUpdate`. Only for the interface, never in a file.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
 
 /// Meeting metadata structure
@@ -46,6 +49,48 @@ pub struct DeviceInfo {
     pub system_audio: Option<String>,
 }
 
+const DISK_PROBLEM: &str = "The sound cannot be saved now. Is the disk full?";
+/// The reason is in the log: FFmpeg writes whole pages
+const NOT_COMPLETE: &str = "The sound of this recording is not complete.";
+
+type ProblemListener = Box<dyn Fn(Option<&str>) + Send + Sync>;
+
+/// Why the sound of the recording does not reach its folder. Shared with the task that writes it.
+#[derive(Default)]
+struct Storage {
+    problem: Mutex<Option<String>>,
+    listener: Mutex<Option<ProblemListener>>,
+}
+
+impl Storage {
+    /// Tells only what is new. `None`: there is no problem any more.
+    fn set(&self, problem: Option<String>) {
+        let mut known = self.problem.lock().unwrap_or_else(|e| e.into_inner());
+        if *known == problem {
+            return;
+        }
+        *known = problem;
+        if let Some(listener) = self.listener.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            listener(known.as_deref());
+        }
+    }
+
+    /// Everything is on the disk after all. That it is in another folder stays true.
+    fn end_disk_problem(&self) {
+        if self.problem.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(DISK_PROBLEM) {
+            self.set(None);
+        }
+    }
+
+    fn listen(&self, listener: ProblemListener) {
+        let known = self.problem.lock().unwrap_or_else(|e| e.into_inner());
+        if known.is_some() {
+            listener(known.as_deref());
+        }
+        *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener);
+    }
+}
+
 /// New recording saver using incremental saving strategy
 pub struct RecordingSaver {
     incremental_saver: Option<Arc<AsyncMutex<IncrementalAudioSaver>>>,
@@ -54,6 +99,9 @@ pub struct RecordingSaver {
     metadata: Option<MeetingMetadata>,
     transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
     is_saving: Arc<Mutex<bool>>,
+    /// Where the folder of the meeting can be, the best place first
+    folders: Vec<PathBuf>,
+    storage: Arc<Storage>,
 }
 
 impl RecordingSaver {
@@ -65,7 +113,19 @@ impl RecordingSaver {
             metadata: None,
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
             is_saving: Arc::new(Mutex::new(false)),
+            folders: vec![super::recording_preferences::get_default_recordings_folder()],
+            storage: Arc::default(),
         }
+    }
+
+    /// Where the folder of the meeting can be, the best place first
+    pub fn set_folders(&mut self, folders: Vec<PathBuf>) {
+        self.folders = folders;
+    }
+
+    /// Hears when the sound cannot be saved as it should be, and `None` when that is over. At once if it is so already.
+    pub fn on_storage_problem(&self, listener: impl Fn(Option<&str>) + Send + Sync + 'static) {
+        self.storage.listen(Box::new(listener));
     }
 
     /// Set the meeting name for this recording session
@@ -127,6 +187,7 @@ impl RecordingSaver {
             display_time: "[00:00]".to_string(),
             confidence: 1.0,
             sequence_id: 0,
+            source: String::new(),
         };
         self.add_transcript_segment(segment);
     }
@@ -153,7 +214,8 @@ impl RecordingSaver {
                     Ok(()) => info!("Successfully initialized meeting folder with checkpoints"),
                     Err(_) => {
                         error!("Failed to initialize recording storage");
-                        // Continue anyway - will use fallback flat structure
+                        // The text of the meeting does not need the folder, so the recording goes on
+                        self.storage.set(Some("The sound is not saved: no folder for it can be created".to_string()));
                     }
                 }
             }
@@ -173,10 +235,12 @@ impl RecordingSaver {
         // Start accumulation task
         let is_saving_clone = self.is_saving.clone();
         let incremental_saver_arc = self.incremental_saver.clone();
+        let storage = self.storage.clone();
         let save_audio = auto_save;
 
         tokio::spawn(async move {
             info!("Recording saver accumulation task started (save_audio: {})", save_audio);
+            let mut has_failed = false;
 
             while let Some(chunk) = receiver.recv().await {
                 // Check if we should continue
@@ -195,8 +259,14 @@ impl RecordingSaver {
                     // Add chunk to incremental saver
                     if let Some(saver_arc) = &incremental_saver_arc {
                         let mut saver_guard = saver_arc.lock().await;
+                        let checkpoints = saver_guard.get_checkpoint_count();
                         if saver_guard.add_chunk(chunk).is_err() {
                             error!("Failed to add chunk to incremental saver");
+                            has_failed = true;
+                            storage.set(Some(DISK_PROBLEM.to_string()));
+                        } else if has_failed && saver_guard.get_checkpoint_count() > checkpoints {
+                            has_failed = false;
+                            storage.set(None);
                         }
                     } else {
                         error!("Incremental saver not available while accumulating");
@@ -216,17 +286,35 @@ impl RecordingSaver {
         }
     }
 
+    /// Create the meeting folder in the first place that takes it, and tell if that is not the right one.
+    fn initialize_meeting_folder(&mut self, meeting_name: &str, create_checkpoints: bool) -> Result<()> {
+        let mut result = Err(anyhow::anyhow!("There is no place for recordings"));
+        for (index, base_folder) in self.folders.clone().iter().enumerate() {
+            result = self.initialize_meeting_folder_in(base_folder, meeting_name, create_checkpoints);
+            match &result {
+                Ok(()) if index > 0 => {
+                    self.storage.set(Some(format!("Your recordings folder is not available. Saved in {}", base_folder.display())));
+                }
+                Ok(()) => {}
+                Err(e) => {
+                    warn!("The folder of the meeting cannot be created in place {}: {}", index + 1, e);
+                    continue;
+                }
+            }
+            break;
+        }
+        result
+    }
+
     /// Initialize meeting folder structure and metadata
     ///
     /// # Arguments
+    /// * `base_folder` - Folder of all recordings
     /// * `meeting_name` - Name of the meeting
     /// * `create_checkpoints` - Whether to create .checkpoints/ directory and IncrementalAudioSaver
-    fn initialize_meeting_folder(&mut self, meeting_name: &str, create_checkpoints: bool) -> Result<()> {
-        // Load preferences to get base recordings folder
-        let base_folder = super::recording_preferences::get_default_recordings_folder();
-
+    fn initialize_meeting_folder_in(&mut self, base_folder: &PathBuf, meeting_name: &str, create_checkpoints: bool) -> Result<()> {
         // Create meeting folder structure (with or without .checkpoints/ subdirectory)
-        let meeting_folder = create_meeting_folder(&base_folder, meeting_name, create_checkpoints)?;
+        let meeting_folder = create_meeting_folder(base_folder, meeting_name, create_checkpoints)?;
 
         // Only initialize incremental saver if checkpoints are needed (auto_save is true)
         if create_checkpoints {
@@ -279,12 +367,15 @@ impl RecordingSaver {
     /// Write transcripts.json to disk (atomic write with temp file and validation)
     fn write_transcripts_json(&self, folder: &PathBuf) -> Result<()> {
         // Clone segments to avoid holding lock during I/O
-        let segments_clone = if let Ok(segments) = self.transcript_segments.lock() {
+        let mut segments_clone = if let Ok(segments) = self.transcript_segments.lock() {
             segments.clone()
         } else {
             error!("Failed to lock transcript segments for writing");
             return Err(anyhow::anyhow!("Failed to lock transcript segments"));
         };
+
+        // A guess for the running recording. In a file it would look like a speaker.
+        segments_clone.iter_mut().for_each(|segment| segment.source.clear());
 
         info!("Writing {} transcript segments to JSON", segments_clone.len());
 
@@ -353,9 +444,14 @@ impl RecordingSaver {
         app: &AppHandle<R>,
         recording_duration: Option<f64>
     ) -> Result<Option<String>, String> {
-        let Some(final_audio_path) = self.finish_files(recording_duration).await? else {
+        let finished = self.finish_files(recording_duration).await;
+        if finished.is_err() {
+            self.storage.set(Some(NOT_COMPLETE.to_string()));
+        }
+        let Some(final_audio_path) = finished? else {
             return Ok(None);
         };
+        self.storage.end_disk_problem();
 
         // Emit save event with audio and transcript paths
         let save_event = serde_json::json!({
@@ -377,6 +473,20 @@ impl RecordingSaver {
         }
 
         Ok(Some(final_audio_path.to_string_lossy().to_string()))
+    }
+
+    /// Write what is only in the memory into a checkpoint. The checkpoints stay, because a recovery joins them.
+    pub fn keep(&self) -> impl std::future::Future<Output = ()> {
+        let saver = self.incremental_saver.clone();
+        async move {
+            // Give time for final chunks
+            tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+            if let Some(saver) = saver {
+                if let Err(e) = saver.lock().await.save_rest() {
+                    error!("The end of the interrupted recording is lost: {}", e);
+                }
+            }
+        }
     }
 
     /// Finish the files of a discarded recording and move its folder to the Trash.
@@ -528,6 +638,76 @@ impl Default for RecordingSaver {
 }
 
 #[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    /// A saver for these places, and what it tells
+    fn saver(folders: Vec<PathBuf>) -> (RecordingSaver, Arc<Mutex<Vec<Option<String>>>>) {
+        let mut saver = RecordingSaver::new();
+        saver.set_folders(folders);
+        saver.set_meeting_name(Some("Talk".into()));
+        (saver, Arc::default())
+    }
+
+    fn listen(saver: &RecordingSaver, told: &Arc<Mutex<Vec<Option<String>>>>) {
+        let told = told.clone();
+        saver.on_storage_problem(move |problem| told.lock().unwrap().push(problem.map(str::to_string)));
+    }
+
+    #[tokio::test]
+    async fn a_recording_goes_to_the_next_place_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the folder should be
+        let (blocked, second) = (dir.path().join("blocked"), dir.path().join("second"));
+        std::fs::write(&blocked, "").unwrap();
+        let (mut saver, told) = saver(vec![blocked, second.clone()]);
+        let (sender, receiver) = mpsc::unbounded_channel();
+        saver.start_accumulation(true, receiver);
+        // The interface listens only after the start
+        listen(&saver, &told);
+        assert!(saver.get_meeting_folder().unwrap().starts_with(&second));
+        assert!(told.lock().unwrap()[0].as_ref().unwrap().contains("second"));
+
+        let chunk = AudioChunk {
+            data: vec![0.1; 48000], sample_rate: 48000, timestamp: 0.0, chunk_id: 0,
+            device_type: super::super::recording_state::DeviceType::Microphone, source: None,
+        };
+        sender.send(chunk).unwrap();
+        drop(sender);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(saver.finish_files(None).await.unwrap().unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn sound_without_a_place_is_not_lost_silently() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked");
+        std::fs::write(&blocked, "").unwrap();
+        let (mut saver, told) = saver(vec![blocked]);
+        saver.start_accumulation(true, mpsc::unbounded_channel().1);
+        listen(&saver, &told);
+        assert!(saver.get_meeting_folder().is_none());
+        assert!(told.lock().unwrap()[0].as_ref().unwrap().contains("not saved"));
+    }
+
+    #[test]
+    fn a_problem_is_told_once_and_its_end_too() {
+        let (saver, told) = saver(Vec::new());
+        listen(&saver, &told);
+        for problem in [None, Some(DISK_PROBLEM), Some(DISK_PROBLEM), None, None] {
+            saver.storage.set(problem.map(str::to_string));
+        }
+        assert_eq!(*told.lock().unwrap(), [Some(DISK_PROBLEM.to_string()), None]);
+        // The end of the recording was saved
+        saver.storage.set(Some(DISK_PROBLEM.to_string()));
+        saver.storage.end_disk_problem();
+        saver.storage.set(Some("Saved in another folder".to_string()));
+        saver.storage.end_disk_problem();
+        assert_eq!(told.lock().unwrap()[3..], [None, Some("Saved in another folder".to_string())]);
+    }
+}
+
+#[cfg(test)]
 mod discard_tests {
     use super::*;
 
@@ -541,6 +721,43 @@ mod discard_tests {
     async fn without_audio_there_is_nothing_to_finish() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(saver_with_folder(dir.path()).finish_files(None).await, Ok(None));
+    }
+
+    #[test]
+    fn a_reloaded_page_gets_the_sources_of_phrases_but_no_file_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let saver = saver_with_folder(dir.path());
+        saver.add_transcript_segment(TranscriptSegment {
+            id: "seg_1".into(), text: "Hello".into(), audio_start_time: 0.0, audio_end_time: 1.0, duration: 1.0,
+            display_time: "10:00:00".into(), confidence: 1.0, sequence_id: 1, source: "system".into(),
+        });
+        assert_eq!(saver.get_transcript_segments()[0].source, "system");
+        let file = std::fs::read_to_string(dir.path().join("transcripts.json")).unwrap();
+        assert!(file.contains("Hello") && !file.contains("source"));
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_recording_can_be_recovered_to_its_end() {
+        use super::super::incremental_saver::recover_audio_from_checkpoints;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".checkpoints")).unwrap();
+        let mut saver = saver_with_folder(dir.path());
+        let audio = IncrementalAudioSaver::new(dir.path().to_path_buf(), 48000).unwrap();
+        saver.incremental_saver = Some(Arc::new(AsyncMutex::new(audio)));
+        // Shorter than the time between two checkpoints
+        let chunk = AudioChunk {
+            data: (0..48000 * 7).map(|i| (i as f32 * 0.05).sin() * 0.3).collect(), sample_rate: 48000, timestamp: 0.0, chunk_id: 0,
+            device_type: super::super::recording_state::DeviceType::Microphone, source: None,
+        };
+        saver.incremental_saver.as_ref().unwrap().lock().await.add_chunk(chunk).unwrap();
+        let kept = saver.keep();
+        // A device that does not stop can still hold the rest of the recording
+        drop(saver);
+        kept.await;
+        let folder = dir.path().to_string_lossy().to_string();
+        assert_eq!(recover_audio_from_checkpoints(folder, 48000).await.unwrap().status, "success");
+        let sound = crate::audio::decoder::decode_audio_file(&dir.path().join("audio.mp4")).unwrap();
+        assert!((sound.duration_seconds - 7.0).abs() < 0.2, "{}", sound.duration_seconds);
     }
 
     #[cfg(target_os = "macos")]

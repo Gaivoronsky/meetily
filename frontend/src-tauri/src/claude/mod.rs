@@ -1,14 +1,14 @@
-//! Lets Claude read the recorded meetings.
+//! Lets Claude read the recorded meetings and, if the user wants it, the dictations and the vocabulary.
 //!
 //! `meetily --mcp <data directory>` runs a Model Context Protocol server on stdin and stdout
 //! instead of the app. Claude starts it when it needs it; the app does not have to be open.
-//! The server only reads, and only while the user allows it in the settings.
+//! The server does only what the user allows in the settings, and changes nothing but the vocabulary.
 
 pub mod access;
 pub mod commands;
 mod extension;
 pub(crate) mod meetings;
-mod search;
+pub(crate) mod search;
 mod server;
 
 use std::path::Path;

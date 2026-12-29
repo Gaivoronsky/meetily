@@ -3,7 +3,7 @@
 import { useContext, useEffect, useState, useRef } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { toast } from "sonner"
-import { FolderRow } from "@/components/Settings/FolderRow"
+import { changeRecordingsFolder, FolderRow } from "@/components/Settings/FolderRow"
 import { CommandLineTool } from "@/components/Settings/CommandLineTool"
 import { ThemePicker } from "@/components/Settings/ThemePicker"
 import { SettingsGroup, SettingsLoading, SettingsRow } from "@/components/ui/settings-group"
@@ -124,6 +124,7 @@ export function PreferenceSettings() {
           label="Recordings"
           path={storageLocations?.recordings ?? unknownPath}
           onOpen={() => handleOpenFolder('recordings')}
+          onChange={changeRecordingsFolder}
         />
         <FolderRow
           label="Meetings and transcripts"

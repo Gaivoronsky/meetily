@@ -150,6 +150,18 @@ struct Action: View {
   }
 }
 
+/// How much of a long dictation is written down
+struct Percent: View {
+  let value: Int
+
+  var body: some View {
+    Text("\(value)%").monospacedDigit()
+      .contentTransition(isMotionReduced ? .identity : .numericText(value: Double(value)))
+      .animation(.easeOut(duration: 0.3), value: value)
+      .accessibilityLabel("\(value)% is written down")
+  }
+}
+
 func clock(_ seconds: Double) -> String {
   let all = Int(max(0, seconds))
   let (hours, minutes, rest) = (all / 3600, all / 60 % 60, all % 60)

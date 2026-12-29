@@ -254,6 +254,11 @@ impl Capture {
         self.sound.lock().unwrap_or_else(|e| e.into_inner()).samples.len() as f64 / self.rate as f64
     }
 
+    /// What has come after the first `known` samples, at the rate of the device
+    pub fn since(&self, known: usize) -> Vec<f32> {
+        self.sound.lock().unwrap_or_else(|e| e.into_inner()).samples.get(known..).unwrap_or_default().to_vec()
+    }
+
     /// `None` if the disk does not take it: the dictation goes on without a copy.
     pub fn keep_safe(&self, folder: &Path) -> Option<SafeCopy> {
         let path = folder.join(format!("{UNFINISHED}{}.wav", uuid::Uuid::new_v4()));
@@ -373,6 +378,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sound = Arc::new(Mutex::new(Sound { samples: vec![0.5; 800], is_closed: false }));
         let capture = Capture { id: 1, sound: sound.clone(), rate: 8000, stop: None, thread: None };
+        assert_eq!((capture.since(799).len(), capture.since(800).len()), (1, 0));
         let copy = capture.keep_safe(dir.path()).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         sound.lock().unwrap().samples.extend(vec![-0.5; 800]);

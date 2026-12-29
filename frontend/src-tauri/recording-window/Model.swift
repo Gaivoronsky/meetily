@@ -22,6 +22,14 @@ struct Place: Decodable, Equatable {
 
 enum Kind: String, Decodable { case meeting, dictation }
 
+/// What the language model gets besides the words of a dictation
+enum Captured: String, Decodable {
+  case selected, copied
+
+  var icon: String { self == .selected ? "text.cursor" : "doc.on.clipboard" }
+  var name: String { self == .selected ? "The language model gets the selected text" : "The language model gets the copied text" }
+}
+
 struct WindowState: Decodable, Equatable {
   /// A dictation has modes where a meeting has templates
   var kind = Kind.meeting
@@ -51,8 +59,18 @@ struct WindowState: Decodable, Equatable {
   var template = ""
   /// The list is open, and this one is marked, because the keys for the next one are held
   var choosing: String?
+  /// The list is open, because the user has asked for it at the pill
+  var isListOpen = false
+  /// The program or the site where a dictation began, if its mode looks at it
+  var place: String?
+  var captured: [Captured] = []
+  /// How much of a long dictation is written down, in percent
+  var progress: Int?
   var classicPosition: Place?
   var miniPosition: Place?
+
+  /// Rust has opened the list, and only Rust closes it
+  var isListFromRust: Bool { choosing != nil || isListOpen }
 }
 
 final class Model: ObservableObject {
@@ -86,7 +104,7 @@ final class Model: ObservableObject {
     startedAt = Date().addingTimeInterval(-next.elapsed)
     startedUptime = uptime - next.elapsed
     let isNewPhase = next.phase != state.phase
-    let wasChoosing = state.choosing != nil
+    let hadList = state.isListFromRust
     if next.kind != state.kind {
       // The question was about the other one
       isAskingToDiscard = false
@@ -96,7 +114,7 @@ final class Model: ObservableObject {
     state = next
     if !isRunning { isAskingToDiscard = false }
     if isNewPhase && (next.phase == .processing || next.phase == .failed) { isChoosingTemplate = false }
-    if next.choosing != nil { isChoosingTemplate = true } else if wasChoosing { isChoosingTemplate = false }
+    if next.isListFromRust { isChoosingTemplate = true } else if hadList { isChoosingTemplate = false }
     if next.phase != .recording { sound.show([]) }
   }
 
@@ -117,7 +135,7 @@ final class Model: ObservableObject {
   func cancel() {
     if isAskingToDiscard {
       isAskingToDiscard = false
-    } else if state.choosing != nil {
+    } else if state.isListFromRust {
       // The list goes when Rust says so: until then the window has nothing else to show
       send("stopChoosing")
     } else if isChoosingTemplate {
@@ -157,11 +175,11 @@ final class Model: ObservableObject {
   /// Return, or the number of a line
   func chooseMarked(_ number: Int? = nil) {
     let template = number.map { $0 < state.templates.count ? state.templates[$0] : nil } ?? state.templates.first { $0.id == markedTemplate }
-    if let template { choose(template) } else if number == nil { isChoosingTemplate = false }
+    if let template { choose(template) } else if number == nil { cancel() }
   }
 
   func choose(_ template: Template) {
-    if state.choosing == nil {
+    if !state.isListFromRust {
       state.template = template.id
       isChoosingTemplate = false
     }

@@ -8,13 +8,24 @@ import { Switch } from '@/components/ui/switch';
 import { AgentSettings } from '@/components/AgentSettings';
 import { ClaudeSummarySettings } from '@/components/ClaudeSummarySettings';
 
-interface ClaudeAccess {
+/** What Claude may use, see src-tauri/src/claude/access.rs */
+interface Allowed {
+  /** To read the meetings */
   enabled: boolean;
+  /** To read the dictations */
+  dictations: boolean;
+  /** To read and change the words of dictation */
+  vocabulary: boolean;
+}
+
+interface ClaudeAccess extends Allowed {
+  /** There is dictation only on macOS */
+  has_dictation: boolean;
   /** Adds Meetily to Claude Code when run in a terminal */
   claude_code_command: string;
 }
 
-/** Lets Claude read the meetings, see src-tauri/src/claude. */
+/** Lets Claude read meetings and dictations, see src-tauri/src/claude. */
 export function ClaudeSettings() {
   const [access, setAccess] = useState<ClaudeAccess | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,12 +38,16 @@ export function ClaudeSettings() {
   }, []);
   useEffect(load, [load]);
 
-  const setEnabled = async (enabled: boolean) => {
+  const allow = async (choice: Partial<Allowed>) => {
+    const next = { ...access!, ...choice };
+    // At once: all three are saved together, so the next switch must know about this one
+    setAccess(next);
+    const { enabled, dictations, vocabulary } = next;
     try {
-      await invoke('set_claude_access', { enabled });
-      setAccess((current) => current && { ...current, enabled });
+      await invoke('set_claude_access', { access: { enabled, dictations, vocabulary } });
     } catch (error) {
       toast.error('Could not change the setting', { description: String(error) });
+      load();
     }
   };
 
@@ -54,6 +69,7 @@ export function ClaudeSettings() {
     }
   };
 
+  const isAnyAllowed = access && (access.enabled || access.dictations || access.vocabulary);
   return (
     <div className="space-y-5">
       <ClaudeSummarySettings title="Summaries and chat" />
@@ -62,8 +78,8 @@ export function ClaudeSettings() {
       {(access || error) && (
         <SettingsGroup
           title="Claude apps"
-          description="Ask Claude about your meetings in its own app."
-          footer={access?.enabled
+          description="Ask Claude about your meetings and dictations in its own app."
+          footer={isAnyAllowed
             && 'Meetily does not have to be open. If you move or rename the app, connect it again.'}
         >
           {error && (
@@ -75,10 +91,28 @@ export function ClaudeSettings() {
               label="Let Claude read meetings"
               description="Claude can list, search and read all meetings on this computer, but cannot change or delete them. The parts it reads are sent to Anthropic with your conversation."
             >
-              <Switch id="claude-access" aria-describedby="claude-access-about" checked={access.enabled} onCheckedChange={setEnabled} />
+              <Switch id="claude-access" aria-describedby="claude-access-about" checked={access.enabled} onCheckedChange={(enabled) => allow({ enabled })} />
             </SettingsRow>
           )}
-          {access?.enabled && (
+          {access?.has_dictation && (
+            <>
+              <SettingsRow
+                htmlFor="claude-dictations"
+                label="Let Claude read dictations"
+                description="Everything you have dictated into other programs, also messages and mails. The parts it reads are sent to Anthropic. What you had copied or selected is left out, unless it became a part of your text."
+              >
+                <Switch id="claude-dictations" aria-describedby="claude-dictations-about" checked={access.dictations} onCheckedChange={(dictations) => allow({ dictations })} />
+              </SettingsRow>
+              <SettingsRow
+                htmlFor="claude-vocabulary"
+                label="Let Claude change the vocabulary"
+                description="Claude can read the vocabulary, also what is written instead of a word, such as your address. It can add and remove how words and names are spelled, but no replacements."
+              >
+                <Switch id="claude-vocabulary" aria-describedby="claude-vocabulary-about" checked={access.vocabulary} onCheckedChange={(vocabulary) => allow({ vocabulary })} />
+              </SettingsRow>
+            </>
+          )}
+          {access && isAnyAllowed && (
             <>
               <SettingsRow
                 label="Claude Desktop"

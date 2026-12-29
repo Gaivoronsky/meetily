@@ -5,7 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 const originals = await Promise.all([
   '@tauri-apps/api/core', '@tauri-apps/api/event', '@tauri-apps/plugin-store', '../../src/contexts/ConfigContext',
   '../../src/contexts/RecordingStateContext', '../../src/lib/analytics', '../../src/components/DeviceSelection',
-  '../../src/components/CallSettings', '../../src/components/CalendarSettings', '../../src/components/RecordingWindowSettings', '../../src/components/AudioBackendSelector', 'sonner',
+  '../../src/components/CallSettings', '../../src/components/CalendarSettings', '../../src/components/RecordingWindowSettings', '../../src/components/AudioBackendSelector', '../../src/hooks/usePlatform', 'sonner',
 ].map(async (path) => [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
@@ -48,6 +48,8 @@ mock.module('../../src/components/CallSettings', () => ({ CallSettings: () => nu
 mock.module('../../src/components/CalendarSettings', () => ({ CalendarSettings: () => null }));
 mock.module('../../src/components/RecordingWindowSettings', () => ({ RecordingWindowSettings: () => null }));
 mock.module('../../src/components/AudioBackendSelector', () => ({ AudioBackendSelector: () => null }));
+let platform = 'macos';
+mock.module('../../src/hooks/usePlatform', () => ({ usePlatform: () => platform }));
 mock.module('sonner', () => ({ toast: { error: showError } }));
 const { RecordingSettings } = await import('../../src/components/RecordingSettings');
 
@@ -71,6 +73,27 @@ test('without saved audio there are no speakers, and the other preferences stay'
   expect(stored).toMatchObject({ auto_save: false, preferred_mic_device: 'USB Mic', system_audio_backend: 'coreaudio' });
   expect(checked('identify-speakers')).toBe(false);
   expect(JSON.stringify(view.toJSON())).not.toContain('/rec');
+});
+
+test('the folder for recordings can be changed, and the choice is not set back by another switch', async () => {
+  await act(async () => { view.root.findByProps({ 'aria-label': 'Change: Recordings folder' }).props.onClick(); });
+  expect(invoke).toHaveBeenLastCalledWith('select_recording_folder');
+  // As Rust does after the choice
+  stored = { ...stored, save_folder: '/other' };
+  await act(async () => { events.get('recording-preferences-changed')!(); });
+  expect(JSON.stringify(view.toJSON())).toContain('/other');
+  await saveAudio(false);
+  expect(stored).toMatchObject({ save_folder: '/other', auto_save: false });
+});
+
+test('the screen stays on only if the user wants it, and only macOS can do that', async () => {
+  expect(checked('keep-screen-on')).toBe(false);
+  await act(async () => { view.root.findByProps({ id: 'keep-screen-on' }).props.onCheckedChange(true); });
+  expect(stored).toMatchObject({ keep_screen_on: true, auto_save: true });
+  platform = 'linux';
+  await act(async () => { view = create(<RecordingSettings />); });
+  expect(view.root.findAllByProps({ id: 'keep-screen-on' })).toHaveLength(0);
+  platform = 'macos';
 });
 
 test('a new microphone is used by the next recording', async () => {

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { addEntries, newMode, readVocabularyCsv, replaceMode, siteHost, timeAgo, withPreset } from '../src/lib/dictation';
+import { addEntries, newMode, readVocabularyCsv, replaceEntry, replaceMode, segmentAt, siteHost, timeAgo, withPreset } from '../src/lib/dictation';
+import { LANGUAGES, withSpellings } from '../src/lib/languages';
 
 test('addresses become hosts', () => {
   expect(siteHost('https://Mail.Google.com/mail/u/0/#inbox')).toBe('mail.google.com');
@@ -45,6 +46,21 @@ test('words are added once and first', () => {
   expect(addEntries(entries, added)).toEqual([{ word: 'New', replacement: null }, ...entries]);
 });
 
+test('a changed entry keeps its place', () => {
+  const plain = (word: string) => ({ word, replacement: null });
+  const entries = [plain('a'), plain('b'), plain('c')];
+  expect(replaceEntry(entries, 'b', { word: 'B', replacement: 'x\ny' })).toEqual([plain('a'), { word: 'B', replacement: 'x\ny' }, plain('c')]);
+  // Removed meanwhile, or the new word is there already
+  expect(replaceEntry(entries, 'gone', plain('d'))).toEqual([plain('d'), ...entries]);
+  expect(replaceEntry(entries, 'a', plain('C'))).toEqual([plain('C'), plain('b')]);
+});
+
+test('spellings of a language stand after it', () => {
+  const codes = (languages: string[]) => withSpellings(languages.map((code) => ({ code, name: code }))).map(({ code }) => code);
+  expect(codes(['en', 'ru', 'zh'])).toEqual(['en', 'en-GB', 'ru', 'zh', 'zh-Hant']);
+  expect(new Set(LANGUAGES.map(({ code }) => code)).size).toBe(LANGUAGES.length);
+});
+
 test('time since a dictation', () => {
   const now = new Date('2026-12-29T12:00:00Z');
   const ago = (iso: string) => timeAgo(new Date(iso), now);
@@ -56,4 +72,10 @@ test('a program belongs to one mode', () => {
   const mail = { ...newMode('mail', 'mail'), apps: ['com.apple.mail', 'x'], sites: ['mail.google.com'] };
   const note = { ...newMode('note', 'note'), apps: ['com.apple.mail'], sites: ['mail.google.com'] };
   expect(replaceMode([mail, newMode('note', 'note')], note)).toEqual([{ ...mail, apps: ['x'], sites: [] }, note]);
+});
+
+test('the sentence at a second', () => {
+  const segments = [{ start: 0.4 }, { start: 3 }, { start: 7.5 }];
+  expect([0, 0.4, 2.9, 3, 6, 100].map((second) => segmentAt(segments, second))).toEqual([-1, 0, 0, 1, 1, 2]);
+  expect(segmentAt([], 1)).toBe(-1);
 });

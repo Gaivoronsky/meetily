@@ -2,6 +2,7 @@ import { type RefObject, useEffect, useMemo, useRef } from 'react';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useTranscripts } from '@/contexts/TranscriptContext';
+import { LIVE_SPEAKERS, liveSpeakers } from '@/lib/speakers';
 import { cn } from '@/lib/utils';
 
 /**
@@ -74,16 +75,17 @@ export function TranscriptPanel({ isProcessing, isStopping, isLive }: Transcript
   useFollowEnd(panelRef, isLive && hasView);
 
   // Convert transcripts to segments for virtualized view
-  const segments = useMemo(() =>
-    transcripts.map(t => ({
+  const segments = useMemo(() => {
+    const speakers = liveSpeakers(transcripts);
+    return transcripts.map((t, index) => ({
       id: t.id,
       timestamp: t.audio_start_time ?? 0,
       endTime: t.audio_end_time,
       text: t.text,
       confidence: t.confidence,
-    })),
-    [transcripts]
-  );
+      speaker: speakers[index],
+    }));
+  }, [transcripts]);
 
   return (
     <div
@@ -96,6 +98,7 @@ export function TranscriptPanel({ isProcessing, isStopping, isLive }: Transcript
       {hasView && (
         <VirtualizedTranscriptView
           segments={segments}
+          speakers={LIVE_SPEAKERS}
           isRecording={isRecording}
           isPaused={isPaused}
           isProcessing={isProcessing}

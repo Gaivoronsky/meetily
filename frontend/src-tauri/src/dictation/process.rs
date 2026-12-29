@@ -4,10 +4,11 @@ use super::history::{self, audio_path, Dictation};
 use super::macos::{self, Ending, Field, Pasted, Target};
 use super::modes::{Mode, SUMMARY_MODEL};
 use super::pictures::{self, Part, Shot};
+use super::progress::Progress;
 use super::prompt::{self, Context};
 use super::segments::{self, Segment};
 use super::settings::Settings;
-use super::vocabulary::Vocabulary;
+use super::vocabulary::{self, Miss, Vocabulary};
 use super::capture::{Recorded, SafeCopy};
 use super::categories::{self, Category};
 use super::{capture, modes, speech, text, Outcome, IN_BACKGROUND};
@@ -46,6 +47,16 @@ pub struct Job {
     pub reply_to: Option<u64>,
     /// What was drawn on meanwhile
     pub shots: Vec<Shot>,
+}
+
+/// Who gets a text
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Receiver {
+    /// The program in front. Its window can be looked at.
+    Program,
+    Agent,
+    /// Only the history, and nobody waits at the window
+    History,
 }
 
 /// How it ended, and the text
@@ -189,17 +200,20 @@ async fn process(app: &AppHandle, job: Job, done: &mut String) -> Result<Outcome
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let Kept { mut dictation, samples, .. } = job.saved.await.map_err(|e| e.to_string())??;
     // Nobody reads an answer to Claude Code before it is sent, so nothing from the screen may change it
-    let is_seen = job.reply_to.is_none();
+    let receiver = if job.reply_to.is_none() { Receiver::Program } else { Receiver::Agent };
     let context = Context {
         application: None,
         selected_text: job.target.selected_text.filter(|_| job.mode.context.selected_text),
-        copied_text: job.copied_text.filter(|_| is_seen && job.mode.context.copied_text),
+        copied_text: job.copied_text.filter(|_| receiver == Receiver::Program && job.mode.context.copied_text),
     };
     let times = pictures::keep(&data_dir, &dictation.id, &shots).unwrap_or_else(|e| {
         log::error!("The pictures of a dictation are lost: {}", e);
         Vec::new()
     });
-    let written = write(app, &data_dir, &mut dictation, samples, &times, &job.mode, context, is_seen).await;
+    let written = write(app, &data_dir, &mut dictation, samples, &times, &job.mode, context, receiver).await;
+    if written.is_ok() && dictation.is_by_mistake() && forget(app, &data_dir, &dictation.id).await {
+        return Ok(Outcome::NoSpeech);
+    }
     // Before the paste: whatever happens there, the text is in the history
     if !save(app, &dictation).await {
         // Deleted while it was waiting: its pictures came after that
@@ -229,7 +243,7 @@ pub async fn file(app: &AppHandle, path: PathBuf, mode: Mode) -> Outcome {
     let written = async {
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         let Kept { mut dictation, samples, .. } = keep_file(app.clone(), path, mode.name.clone()).await?;
-        let written = write(app, &data_dir, &mut dictation, samples, &[], &mode, Context::default(), false).await;
+        let written = write(app, &data_dir, &mut dictation, samples, &[], &mode, Context::default(), Receiver::History).await;
         save(app, &dictation).await;
         written
     };
@@ -257,7 +271,7 @@ pub async fn again(app: &AppHandle, id: &str, mode: Mode) -> Result<Dictation, S
     .map_err(|_| "The sound of this dictation is gone.")?;
     IN_BACKGROUND.fetch_add(1, Ordering::Relaxed);
     let times = pictures::times(&data_dir, id);
-    let written = write(app, &data_dir, &mut dictation, samples, &times, &mode, Context::default(), false).await;
+    let written = write(app, &data_dir, &mut dictation, samples, &times, &mode, Context::default(), Receiver::History).await;
     IN_BACKGROUND.fetch_sub(1, Ordering::Relaxed);
     // A failure leaves the old text as it was. A voice model that was replaced by another one is none.
     written?;
@@ -279,13 +293,14 @@ async fn write(
     times: &[f64],
     mode: &Mode,
     mut context: Context,
-    is_live: bool,
+    receiver: Receiver,
 ) -> Result<(), String> {
     let vocabulary = Vocabulary::load(data_dir).unwrap_or_else(|e| {
         log::error!("The vocabulary is not readable: {}", e);
         Vocabulary::default()
     });
     let begun = Instant::now();
+    let progress = progress(app, &dictation.id, samples.len() as f64 / capture::SAMPLE_RATE as f64, receiver);
     let words: Vec<String> = vocabulary.spellings().into_iter().map(str::to_string).collect();
     let parts = parts(samples, times, mode).await;
     let count = parts.len();
@@ -294,15 +309,19 @@ async fn write(
     let mut voice = mode.clone();
     for (index, part) in parts.into_iter().enumerate() {
         let length = part.samples.len() as f64 / capture::SAMPLE_RATE as f64;
-        let written = speech::write_down(app, part.samples, &voice, &words).await.inspect_err(|e| dictation.error = Some(e.clone()))?;
+        if let Some(progress) = &progress {
+            progress.begin_part(start);
+        }
+        let written = speech::write_down(app, part.samples, &voice, &words, progress.as_deref()).await.inspect_err(|e| dictation.error = Some(e.clone()))?;
+        let misses = without_real_words(vocabulary.near_misses(&written.text), &written.text).await;
         segments.extend(written.segments.into_iter().map(|segment| Segment {
             start: segment.start + start,
             end: segment.end + start,
-            text: vocabulary.replace(&segment.text),
+            text: vocabulary.replace(&vocabulary::correct(&segment.text, &misses)),
             speaker: part.speaker.clone(),
         }));
         start += length;
-        texts.push(written.text);
+        texts.push(vocabulary::correct(&written.text, &misses));
         if written.note.is_some() {
             // The company would be waited for again with every part
             voice.voice_model = None;
@@ -313,6 +332,8 @@ async fn write(
             texts.push(pictures::mark(index + 1));
         }
     }
+    // A language model does not tell how far it is
+    drop(progress);
     texts.retain(|text| !text.is_empty());
     let has_speakers = segments.iter().any(|segment| segment.speaker.is_some());
     dictation.raw_text = if has_speakers { segments::transcript(&segments) } else { vocabulary.replace(&texts.join(" ")) };
@@ -323,7 +344,7 @@ async fn write(
     (dictation.language_model, dictation.prompt) = (None, None);
     if prompt::needs_model(mode) && !pictures::without_marks(&dictation.raw_text).is_empty() {
         let begun = Instant::now();
-        if is_live && mode.context.application {
+        if receiver == Receiver::Program && mode.context.application {
             context.application = Some(describe(&macos::target_with(1500).await));
         }
         let mark = uuid::Uuid::new_v4().simple().to_string();
@@ -337,15 +358,37 @@ async fn write(
         };
         dictation.language_model = Some(mode.language_model.clone());
         dictation.prompt = Some(format!("{instructions}\n\n{message}"));
-        match answer {
-            Ok(text) if !text.trim().is_empty() => dictation.result = Some(vocabulary.replace(&text::printable(&text))),
-            Ok(_) => dictation.error = Some("The language model returned nothing.".into()),
+        match answer.and_then(|answer| prompt::finished(mode, &answer, &dictation.raw_text, &context, &vocabulary.spellings())) {
+            Ok(text) => dictation.result = Some(vocabulary.replace(&text)),
             Err(e) => dictation.error = Some(e),
         }
         dictation.language_ms = Some(begun.elapsed().as_millis() as i64);
     }
     dictation.words = text::count_words(&pictures::without_marks(dictation.result.as_deref().unwrap_or(&dictation.raw_text)));
     Ok(())
+}
+
+/// How much of a long sound is written down, for the history and, if somebody waits there, for the window
+fn progress(app: &AppHandle, id: &str, seconds: f64, receiver: Receiver) -> Option<Arc<Progress>> {
+    use tauri::Emitter;
+    let (app, id) = (app.clone(), id.to_string());
+    Progress::start(seconds, move |percent| {
+        if receiver != Receiver::History {
+            super::send(super::Message::Progress(percent));
+        }
+        let _ = app.emit("dictation-progress", serde_json::json!({ "id": id, "percent": percent }));
+    })
+}
+
+/// Only what no dictionary knows was misheard.
+async fn without_real_words(mut misses: Vec<Miss>, text: &str) -> Vec<Miss> {
+    /// The check is on the main thread
+    const MOST: usize = 20;
+    misses.truncate(MOST);
+    let forms: Vec<String> = misses.iter().flat_map(Miss::forms).collect();
+    let unknown = macos::unknown_words(&forms, text).await;
+    misses.retain(|miss| miss.forms().iter().all(|form| unknown.contains(form)));
+    misses
 }
 
 /// A part of the sound that is written down on its own
@@ -567,6 +610,18 @@ async fn save(app: &AppHandle, dictation: &Dictation) -> bool {
             true
         }
     }
+}
+
+/// Returns false if it is still in the history.
+async fn forget(app: &AppHandle, data_dir: &Path, id: &str) -> bool {
+    let Some(state) = app.try_state::<AppState>() else { return false };
+    if let Err(e) = history::delete(state.db_manager.pool(), id).await {
+        log::error!("An empty dictation stays in the history: {}", e);
+        return false;
+    }
+    super::commands::remove_files(data_dir, id);
+    changed(app);
+    true
 }
 
 /// The page loads the history again.

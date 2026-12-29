@@ -4,6 +4,7 @@
 
 use super::engine::TranscriptionEngine;
 use super::provider::TranscriptionError;
+use crate::audio::sources::Source;
 use crate::audio::AudioChunk;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
@@ -163,6 +164,7 @@ fn emit_worker_log_snapshot(stats: WorkerLogStats, final_summary: bool) {
 pub struct TranscriptUpdate {
     pub text: String,
     pub timestamp: String, // Wall-clock time for reference (e.g., "14:30:05")
+    /// "microphone", "system" or "both": where the phrase was heard. "Audio" if that is not clear. It names nobody.
     pub source: String,
     pub sequence_id: u64,
     pub chunk_start_time: f64, // Legacy field, kept for compatibility
@@ -252,6 +254,7 @@ pub fn start_transcription_task<R: Runtime>(
 
                     let chunk_timestamp = chunk.timestamp;
                     let chunk_duration = chunk.data.len() as f64 / chunk.sample_rate as f64;
+                    let chunk_source = chunk.source;
                     let processing_started = Instant::now();
 
                     if !engine_clone.is_model_loaded().await {
@@ -291,7 +294,7 @@ pub fn start_transcription_task<R: Runtime>(
                                     let update = TranscriptUpdate {
                                         text: transcript,
                                         timestamp: format_current_timestamp(),
-                                        source: "Audio".to_string(),
+                                        source: chunk_source.map_or("Audio", Source::name).to_string(),
                                         sequence_id,
                                         chunk_start_time: chunk_timestamp,
                                         is_partial,

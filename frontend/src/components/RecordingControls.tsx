@@ -5,9 +5,10 @@ import type { StopOutcome } from '@/services/recordingService';
 import { invoke } from '@tauri-apps/api/core';
 import { appDataDir } from '@tauri-apps/api/path';
 import { useEffect, useState, useRef } from 'react';
-import { AlertCircle, Loader2, Mic, Pause, Play, Square, X } from 'lucide-react';
+import { AlertCircle, Loader2, Mic, Pause, Play, Square, Trash2, X } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
+import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { RecordingDot } from '@/components/RecordingStatusBar';
@@ -35,6 +36,9 @@ interface RecordingControlsProps {
   /** Other buttons next to "Start recording" */
   children?: React.ReactNode;
 }
+
+/** Up to here a recording is discarded without a question, as in the recording window */
+const CHEAP_SECONDS = 30;
 
 interface Failure {
   title: string;
@@ -128,6 +132,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   const [isRequested, setIsRequested] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [pauseChange, setPauseChange] = useState<'Pausing...' | 'Resuming...' | null>(null);
+  const [isAskingToDiscard, setIsAskingToDiscard] = useState(false);
   const [deviceError, setDeviceError] = useState<Failure | null>(null);
   const isStarting = isRequested || isAutoStarting || isStartingRecording;
 
@@ -200,6 +205,23 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
     }
   };
 
+  // The question belongs to this recording and not to the next one
+  useEffect(() => {
+    if (!isRecording) setIsAskingToDiscard(false);
+  }, [isRecording]);
+
+  const handleDiscard = async () => {
+    setIsAskingToDiscard(false);
+    Analytics.trackButtonClick('discard_recording', 'recording_controls');
+    try {
+      // The event `recording-cancelled` tells everybody
+      await invoke<StopOutcome>('cancel_recording');
+    } catch (reason) {
+      console.error('Failed to discard the recording:', reason);
+      toast.error('Could not discard the recording', { description: String(reason) });
+    }
+  };
+
   // A ref, so that no event is missed while the handler changes
   const onRecordingStopRef = useRef(onRecordingStop);
   onRecordingStopRef.current = onRecordingStop;
@@ -230,6 +252,12 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
         <div className="flex h-11 items-center gap-2 rounded-b-[16px] rounded-t-md bg-[var(--field)] pl-3 pr-2">
           <Mic aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
           <span className="min-w-0 flex-1 truncate text-ink-muted" title={microphone}>{microphone}</span>
+          <Button
+            variant="ghost" size="icon" title="Discard recording" aria-label="Discard recording" disabled={isBusy}
+            onClick={() => ((activeDuration ?? 0) < CHEAP_SECONDS ? handleDiscard() : setIsAskingToDiscard(true))}
+          >
+            <Trash2 />
+          </Button>
           <Button variant="secondary" onClick={handlePauseOrResume} disabled={isBusy}>
             {isPaused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
             {pauseChange ?? (isPaused ? 'Resume' : 'Pause')}
@@ -238,6 +266,10 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
             <Square fill="currentColor" /> Stop
           </Button>
         </div>
+        <ConfirmationModal
+          isOpen={isAskingToDiscard} onConfirm={handleDiscard} onCancel={() => setIsAskingToDiscard(false)}
+          title="Discard this recording?" action="Discard" text="It does not become a meeting, and its files go to the Trash."
+        />
       </RecorderPanel>
     );
   }

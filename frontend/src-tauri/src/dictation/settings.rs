@@ -58,9 +58,9 @@ pub struct Settings {
     pub keep_model_seconds: u64,
     /// The input volume goes up during a dictation, if the microphone is the one of the system
     pub raises_microphone: bool,
-    /// Names of microphones. Those that are there are used before the one of the system.
+    /// Names of microphones. Those that are there are used before the one of the system, for meetings too.
     pub starred_microphones: Vec<String>,
-    /// These are never used by themselves.
+    /// These are never used by themselves, and not offered.
     pub hidden_microphones: Vec<String>,
     /// A click on the icon in the menu bar dictates, and the other mouse button opens the menu
     pub menu_bar_dictates: bool,

@@ -14,6 +14,7 @@ mod desk;
 mod hook;
 mod install;
 mod request;
+mod silence;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -72,7 +73,7 @@ pub use desk::{answer, begin_answer, set_shortcut, start};
 pub fn start(_app: &tauri::AppHandle) {}
 
 /// With "~" for the home folder
-fn short_path(path: &str) -> String {
+pub(crate) fn short_path(path: &str) -> String {
     let home = dirs::home_dir().map(|home| home.to_string_lossy().into_owned()).filter(|home| home.len() > 1);
     match home.and_then(|home| path.strip_prefix(&home).filter(|rest| rest.is_empty() || rest.starts_with('/')).map(str::to_string)) {
         Some(rest) => format!("~{rest}"),

@@ -1,7 +1,8 @@
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use tauri::{AppHandle, Runtime};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_store::StoreExt;
 
 use anyhow::Result;
@@ -27,6 +28,9 @@ pub struct RecordingPreferences {
     pub preferred_mic_device: Option<String>,
     #[serde(default)]
     pub preferred_system_device: Option<String>,
+    /// The screen does not turn off or lock itself during a recording (macOS)
+    #[serde(default)]
+    pub keep_screen_on: bool,
     #[cfg(target_os = "macos")]
     #[serde(default)]
     pub system_audio_backend: Option<String>,
@@ -43,6 +47,7 @@ impl Default for RecordingPreferences {
             migrated_from: [None, None],
             preferred_mic_device: None,
             preferred_system_device: None,
+            keep_screen_on: false,
             #[cfg(target_os = "macos")]
             system_audio_backend: Some("coreaudio".to_string()),
         }
@@ -266,6 +271,21 @@ pub fn get_default_recordings_folder() -> PathBuf {
     }
 }
 
+/// Where the folder of a meeting can be, the best place first. The folder of the user can be on a disk that is not
+/// connected.
+pub fn recording_folders<R: Runtime>(app: &AppHandle<R>, preferences: &RecordingPreferences) -> Vec<PathBuf> {
+    places(&preferences.save_folder, app.path().app_data_dir().ok())
+}
+
+fn places(chosen: &Path, data_dir: Option<PathBuf>) -> Vec<PathBuf> {
+    // Old settings can have an empty path, which means the usual folder
+    let mut folders: Vec<_> = Some(chosen.to_path_buf()).filter(|folder| folder.is_absolute()).into_iter().collect();
+    folders.push(get_default_recordings_folder());
+    folders.extend(data_dir.map(|dir| dir.join("recordings")));
+    folders.dedup();
+    folders
+}
+
 /// Ensure the recordings directory exists
 pub fn ensure_recordings_directory(path: &PathBuf) -> Result<()> {
     if !path.exists() {
@@ -392,6 +412,7 @@ pub async fn save_recording_preferences<R: Runtime>(
     }
 
     info!("Successfully persisted recording preferences to disk");
+    super::recording_commands::keep_screen_on(preferences.keep_screen_on);
 
     // Save backend preference to global config
     #[cfg(target_os = "macos")]
@@ -402,8 +423,10 @@ pub async fn save_recording_preferences<R: Runtime>(
         }
     }
 
-    // Ensure the directory exists
-    ensure_recordings_directory(&preferences.save_folder)?;
+    // The settings are saved, also if the disk of the folder is not connected now
+    if let Err(e) = ensure_recordings_directory(&preferences.save_folder) {
+        warn!("The recordings folder cannot be created: {}", e);
+    }
 
     Ok(())
 }
@@ -474,15 +497,31 @@ pub async fn open_recordings_folder<R: Runtime>(app: AppHandle<R>) -> Result<(),
     Ok(())
 }
 
+/// Lets the user choose the folder for the next recordings and imports, and saves it. `None` if the user has not chosen.
 #[tauri::command]
 pub async fn select_recording_folder<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
 ) -> Result<Option<String>, String> {
-    // Use Tauri's dialog to select folder
-    // For now, return None - this would need to be implemented with tauri-plugin-dialog
-    // when it's available in the Cargo.toml
-    warn!("Folder selection not yet implemented - using dialog plugin");
-    Ok(None)
+    let current = load_recording_preferences(&app).await.map_err(|e| e.to_string())?.save_folder;
+    let (sender, chosen) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_directory(current).pick_folder(move |folder| {
+        let _ = sender.send(folder);
+    });
+    let Some(folder) = chosen.await.ok().flatten() else { return Ok(None) };
+    let folder = folder.into_path().map_err(|e| e.to_string())?;
+    check_writable(&folder)?;
+
+    // Loaded again: the dialog can be open for long
+    let mut preferences = load_recording_preferences(&app).await.map_err(|e| e.to_string())?;
+    preferences.save_folder = folder.clone();
+    save_recording_preferences(&app, &preferences).await.map_err(|e| e.to_string())?;
+    let _ = app.emit("recording-preferences-changed", ());
+    Ok(Some(folder.to_string_lossy().to_string()))
+}
+
+/// The user learns it now and not when a recording starts.
+fn check_writable(folder: &Path) -> Result<(), String> {
+    tempfile::tempfile_in(folder).map(|_| ()).map_err(|e| format!("Meetily cannot write to this folder: {}", e))
 }
 
 // Backend selection commands
@@ -623,6 +662,31 @@ mod device_preference_tests {
 
     fn mic(id: &str) -> AudioDevice {
         AudioDevice::new(id.into(), DeviceType::Input)
+    }
+
+    #[test]
+    fn the_folder_of_the_user_comes_first() {
+        let (usual, data) = (get_default_recordings_folder(), std::env::temp_dir());
+        let chosen = data.join("chosen");
+        assert_eq!(places(&chosen, Some(data.clone())), [chosen, usual.clone(), data.join("recordings")]);
+        for same in [usual.as_path(), Path::new("")] {
+            assert_eq!(places(same, Some(data.clone())), [usual.clone(), data.join("recordings")]);
+        }
+    }
+
+    #[test]
+    fn settings_of_an_older_version_let_the_screen_turn_off() {
+        let mut stored = serde_json::to_value(RecordingPreferences::default()).unwrap();
+        stored.as_object_mut().unwrap().remove("keep_screen_on");
+        assert!(!serde_json::from_value::<RecordingPreferences>(stored).unwrap().keep_screen_on);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_written_to_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(check_writable(dir.path()), Ok(()));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(check_writable(&dir.path().join("missing")).is_err());
     }
 
     #[tokio::test]

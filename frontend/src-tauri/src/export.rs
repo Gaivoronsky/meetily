@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use tauri::{command, AppHandle, Runtime};
 
 /// A name that every file system takes
-fn file_name(title: &str) -> String {
+pub(crate) fn file_name(title: &str) -> String {
     let clean: String = title.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let short: String = clean.trim_start_matches(['.', ' ']).chars().take(80).collect();

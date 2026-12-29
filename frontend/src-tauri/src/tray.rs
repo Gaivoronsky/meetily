@@ -3,10 +3,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{
     Emitter,
-    menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
+    menu::{CheckMenuItemBuilder, MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, Runtime,
 };
+#[cfg(target_os = "macos")]
+use tauri::menu::{Menu, HELP_SUBMENU_ID};
 
 /// Before the ID of a microphone in the ID of its menu item. Nothing after it is the default of the system.
 const MICROPHONE: &str = "microphone:";
@@ -16,6 +18,36 @@ const MICROPHONE: &str = "microphone:";
 struct Microphones {
     names: Vec<String>,
     chosen: Option<String>,
+    /// Taken if none is chosen, instead of the one of the system
+    preferred: Option<String>,
+    starred: Vec<String>,
+}
+
+#[derive(Debug, PartialEq)]
+struct MicrophoneItem {
+    id: String,
+    label: String,
+    is_chosen: bool,
+}
+
+impl Microphones {
+    fn new(there: Vec<String>, starred: Vec<String>, hidden: &[String], chosen: Option<String>, preferred: Option<String>) -> Self {
+        let is_offered = |name: &String| !hidden.contains(name) || chosen.as_ref() == Some(name);
+        Self { names: there.into_iter().filter(is_offered).collect(), chosen, preferred, starred }
+    }
+
+    fn items(&self) -> Vec<MicrophoneItem> {
+        // What is used if none is chosen
+        let automatic = self.preferred.as_ref().map_or_else(|| "System Default".to_string(), |name| format!("Automatic ({name})"));
+        let mut items = vec![MicrophoneItem { id: MICROPHONE.into(), label: automatic, is_chosen: self.chosen.is_none() }];
+        let gone = self.chosen.iter().filter(|chosen| !self.names.contains(chosen));
+        let label = |name: &String| if self.starred.contains(name) { format!("{name} ★") } else { name.clone() };
+        let names = self.names.iter().map(|name| (name, label(name)));
+        for (name, label) in names.chain(gone.map(|name| (name, format!("{name} (not connected)")))) {
+            items.push(MicrophoneItem { id: format!("{MICROPHONE}{name}"), label, is_chosen: self.chosen.as_ref() == Some(name) });
+        }
+        items
+    }
 }
 
 static MICROPHONES: Mutex<Option<Microphones>> = Mutex::new(None);
@@ -132,6 +164,12 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
                 log::error!("Tray: Failed to open the settings: {}", e);
             }
         }
+        "help" => {
+            focus_main_window(app);
+            if let Err(e) = app.emit("open-help", ()) {
+                log::error!("Tray: Failed to open the help: {}", e);
+            }
+        }
         "transcribe_file" => transcribe_file(app),
         JOIN => {
             if let Some((_, Some(link))) = crate::calendar::for_menu() {
@@ -199,24 +237,27 @@ async fn read_microphones<R: Runtime>(app: &AppHandle<R>) -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
-    let names = tokio::task::spawn_blocking(|| {
-        use cpal::traits::{DeviceTrait, HostTrait};
-        let devices = cpal::default_host().input_devices().ok()?;
-        Some(devices.filter_map(|device| device.name().ok()).collect::<Vec<_>>())
-    })
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or_default();
+    let there = tokio::task::spawn_blocking(crate::audio::devices::microphone_names).await.unwrap_or_default();
+    let preferred = crate::audio::recording_commands::get_preferred_microphone(app.clone()).await;
     let chosen = match crate::audio::recording_preferences::load_recording_preferences(app).await {
         Ok(preferences) => preferences.preferred_mic_device,
         Err(_) => return false,
     };
-    let now = Some(Microphones { names, chosen });
+    let dictation = app.path().app_data_dir().ok().and_then(|dir| crate::dictation::settings::Settings::load(&dir).ok()).unwrap_or_default();
+    let now = Some(Microphones::new(there, dictation.starred_microphones, &dictation.hidden_microphones, chosen, preferred));
     let mut known = MICROPHONES.lock().unwrap_or_else(|e| e.into_inner());
     let is_new = *known != now;
     *known = now;
     is_new
+}
+
+/// The settings of dictation have changed, which say what the menu tells about the microphones.
+pub fn update_microphones<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        read_microphones(&app).await;
+        update_tray_menu_async(&app).await;
+    });
 }
 
 /// For the next recordings and dictations
@@ -367,6 +408,8 @@ pub(crate) fn stop_recording<R: Runtime>(app: &AppHandle<R>) {
             Ok(StopOutcome::NotActive) => update_tray_menu_async(&app_clone).await,
             Err(e) => {
                 log::error!("Tray: Failed to stop recording: {}", e);
+                // Otherwise the app would end much later, after the next stop
+                crate::quit::stay_open();
                 // Revert tray state on error
                 update_tray_menu_async(&app_clone).await;
             }
@@ -581,10 +624,8 @@ fn build_menu<R: Runtime>(
         if let Some(microphones) = microphones {
             let mut submenu = SubmenuBuilder::new(app, "Microphone");
             let item = |id: &str, name: &str, is_chosen| CheckMenuItemBuilder::with_id(id, name).checked(is_chosen).build(app);
-            submenu = submenu.item(&item(MICROPHONE, "System Default", microphones.chosen.is_none())?);
-            for name in &microphones.names {
-                let is_chosen = microphones.chosen.as_ref() == Some(name);
-                submenu = submenu.item(&item(&format!("{MICROPHONE}{name}"), name, is_chosen)?);
+            for MicrophoneItem { id, label, is_chosen } in microphones.items() {
+                submenu = submenu.item(&item(&id, &label, is_chosen)?);
             }
             builder = builder.item(&PredefinedMenuItem::separator(app)?).item(&submenu.build()?);
         }
@@ -593,10 +634,34 @@ fn build_menu<R: Runtime>(
     builder
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&MenuItemBuilder::with_id("open_window", "Open Main Window").build(app)?)
-        .item(&MenuItemBuilder::with_id("settings", "Settings").build(app)?)
+        .item(&settings_item(app, "Settings")?)
+        .item(&MenuItemBuilder::with_id("help", "Help").build(app)?)
         .item(&PredefinedMenuItem::separator(app)?)
+        .item(&MenuItemBuilder::new(format!("Meetily {}", app.package_info().version)).enabled(false).build(app)?)
         .item(&MenuItemBuilder::with_id("quit", "Quit").build(app)?)
         .build()
+}
+
+fn settings_item<R: Runtime>(app: &AppHandle<R>, name: &str) -> tauri::Result<MenuItem<R>> {
+    let item = MenuItemBuilder::with_id("settings", name);
+    // Other systems have no such keys
+    if cfg!(target_os = "macos") { item.accelerator("Cmd+,").build(app) } else { item.build(app) }
+}
+
+/// The menu of the app in front: the usual one of macOS, which has no item for the settings and an empty "Help".
+/// Its events come to `handle_menu_event` as well.
+#[cfg(target_os = "macos")]
+pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let menu = Menu::default(app)?;
+    let items = menu.items()?;
+    if let Some(own) = items.first().and_then(|item| item.as_submenu()) {
+        // After "About" and its line
+        own.insert_items(&[&settings_item(app, "Settings...")?, &PredefinedMenuItem::separator(app)?], 2)?;
+    }
+    if let Some(help) = items.iter().find(|item| item.id() == HELP_SUBMENU_ID).and_then(|item| item.as_submenu()) {
+        help.append(&MenuItemBuilder::with_id("help", "Meetily Help").build(app)?)?;
+    }
+    Ok(menu)
 }
 
 pub(crate) fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
@@ -629,6 +694,22 @@ pub(crate) fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_names_the_microphone_that_is_used() {
+        let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let (there, starred, hidden) = (names(&["Camera", "Mac", "Headset"]), names(&["Headset", "Studio"]), names(&["Camera"]));
+        let shown = |chosen: Option<&str>, preferred: Option<&str>| {
+            let known = Microphones::new(there.clone(), starred.clone(), &hidden, chosen.map(str::to_string), preferred.map(str::to_string));
+            known.items().into_iter().map(|item| (item.label, item.is_chosen)).collect::<Vec<_>>()
+        };
+        let item = |label: &str, is_chosen| (label.to_string(), is_chosen);
+        // A crossed-out one is offered only if it is chosen
+        assert_eq!(shown(None, Some("Headset")), [item("Automatic (Headset)", true), item("Mac", false), item("Headset ★", false)]);
+        assert_eq!(shown(Some("Camera"), None), [item("System Default", false), item("Camera", true), item("Mac", false), item("Headset ★", false)]);
+        assert_eq!(shown(Some("Studio"), None).last(), Some(&item("Studio (not connected)", true)));
+        assert_eq!(Microphones::new(there, starred, &hidden, None, None).items()[2].id, "microphone:Headset");
+    }
 
     #[test]
     fn the_dot_covers_only_its_corner() {

@@ -1,6 +1,7 @@
 //! The sound of the last moment as the window draws it.
 
 use crate::audio::recording_state::DeviceType;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -107,14 +108,52 @@ fn peaks(samples: &[f32; SAMPLES]) -> [f32; BARS] {
 pub struct Wave {
     /// The loudest peak of the last seconds
     loudest: f32,
+    gate: Gate,
 }
 
 impl Wave {
     pub fn heights(&mut self, peaks: &[f32; BARS]) -> [f32; BARS] {
         const FORGET: f32 = 0.96;
-        self.loudest = peaks.iter().copied().fold(self.loudest * FORGET, f32::max);
-        let tallest = loudness(self.loudest);
+        let peak = peaks.iter().copied().fold(0.0, f32::max);
+        self.loudest = peak.max(self.loudest * FORGET);
+        let tallest = loudness(self.loudest) * self.gate.opening(peak);
         peaks.map(|peak| if tallest > 0.0 { tallest * (peak / self.loudest).powf(0.8) } else { 0.0 })
+    }
+}
+
+/// Keeps the noise of a room out of the wave. Without it the noise would grow in every pause, because then nothing
+/// else is louder.
+#[derive(Debug, Default)]
+struct Gate {
+    /// The peaks of the last moments. The quietest of them is the noise: there are gaps in speech.
+    moments: VecDeque<f32>,
+    /// Moments until it is closed
+    open: usize,
+}
+
+impl Gate {
+    /// 3 s
+    const MEMORY: usize = 30;
+    /// Before that there may have been no gap yet
+    const LEAST: usize = 10;
+    /// Louder is no noise, but music or a voice without a gap
+    const LOUDEST_NOISE: f32 = 0.01;
+    /// The ends of words are quiet
+    const CLOSING: usize = 3;
+
+    /// 0 for noise, 1 for everything else, and in between on the way back to silence
+    fn opening(&mut self, peak: f32) -> f32 {
+        // A device that sends late is not a silent room
+        if peak > 0.0 {
+            self.moments.push_back(peak);
+            if self.moments.len() > Self::MEMORY {
+                self.moments.pop_front();
+            }
+        }
+        let quietest = self.moments.iter().copied().fold(Self::LOUDEST_NOISE, f32::min);
+        let is_sound = self.moments.len() < Self::LEAST || peak > 2.0 * quietest;
+        self.open = if is_sound { Self::CLOSING } else { self.open.saturating_sub(1) };
+        self.open as f32 / Self::CLOSING as f32
     }
 }
 
@@ -260,6 +299,51 @@ mod tests {
         }
         assert!(loudest(&wave.heights(&[0.03; BARS])) > 0.45);
         assert!(wave.heights(&[1.0; BARS]).iter().all(|height| (0.99..=1.0).contains(height)));
+    }
+
+    /// The noise of a room: every moment and every bar is a bit different.
+    fn noise(peak: f32, moment: usize) -> [f32; BARS] {
+        std::array::from_fn(|bar| peak * (0.6 + 0.4 * ((moment * 31 + bar * 17) % 23) as f32 / 22.0))
+    }
+
+    #[test]
+    fn noise_does_not_grow_in_a_pause() {
+        for peak in [0.002, 0.003, 0.005, 0.01] {
+            let mut wave = Wave::default();
+            for moment in 0..30 {
+                // Words with gaps between them
+                wave.heights(&noise(if moment % 5 == 4 { peak } else { 0.3 }, moment));
+            }
+            let pause: Vec<f32> = (0..100).map(|moment| loudest(&wave.heights(&noise(peak, moment)))).collect();
+            assert!(pause[0] < 0.1, "{peak}: {pause:?}");
+            assert!(pause[3..].iter().all(|height| *height == 0.0), "{peak}: {pause:?}");
+        }
+    }
+
+    #[test]
+    fn a_quiet_voice_and_music_stay_visible() {
+        let mut wave = Wave::default();
+        for moment in 0..100 {
+            let is_gap = moment % 7 == 6;
+            let height = loudest(&wave.heights(&noise(if is_gap { 0.002 } else { 0.012 }, moment)));
+            assert!(is_gap || height > 0.2, "{moment}: {height}");
+        }
+        // Without any gap
+        let mut wave = Wave::default();
+        assert!((0..100).all(|moment| loudest(&wave.heights(&noise(0.05, moment))) > 0.4));
+    }
+
+    #[test]
+    fn the_end_of_a_word_fades() {
+        let mut wave = Wave::default();
+        for moment in 0..30 {
+            wave.heights(&noise(if moment % 5 == 4 { 0.005 } else { 0.3 }, moment));
+        }
+        wave.heights(&[0.3; BARS]);
+        let fading: Vec<f32> = (0..3).map(|_| loudest(&wave.heights(&[0.005; BARS]))).collect();
+        assert!(fading[0] > fading[1] && fading[1] > fading[2] && fading[2] == 0.0, "{fading:?}");
+        // The next one is there at once
+        assert!(loudest(&wave.heights(&[0.3; BARS])) > 0.9);
     }
 
     #[test]

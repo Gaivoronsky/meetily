@@ -1,3 +1,4 @@
+import React from 'react';
 import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 const originals = await Promise.all(['@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/lib/analytics', '../../src/components/ui/select'].map(async path =>
@@ -7,7 +8,14 @@ afterAll(() => { for (const [path, exports] of originals) mock.module(path, () =
 let fail = false;
 /** The list of devices waits for this */
 let system: Promise<void> = Promise.resolve();
-mock.module('@tauri-apps/api/core', () => ({ invoke: mock(async () => { await system; if (fail) throw 'No sound server'; return []; }) }));
+let devices: Array<{ name: string; device_type: string }> = [];
+let preferred: string | null = null;
+mock.module('@tauri-apps/api/core', () => ({ invoke: mock(async (command: string) => {
+  if (command === 'get_preferred_microphone') return preferred;
+  await system;
+  if (fail) throw 'No sound server';
+  return devices;
+}) }));
 mock.module('@tauri-apps/api/event', () => ({ listen: mock(async () => () => {}) }));
 mock.module('../../src/lib/analytics', () => ({ default: { track: async () => {} } }));
 mock.module('../../src/components/ui/select', () => ({
@@ -18,6 +26,7 @@ mock.module('../../src/components/ui/select', () => ({
   SelectValue: () => <span />,
 }));
 const { DeviceSelection } = await import('../../src/components/DeviceSelection');
+const { DictationContext } = await import('../../src/contexts/DictationContext');
 let renderer: ReactTestRenderer | undefined;
 afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
@@ -81,4 +90,30 @@ test('during a recording nobody is asked to choose a locked device', async () =>
   const text = JSON.stringify(renderer!.toJSON());
   expect(text).toContain('Not connected.');
   expect(text).not.toContain('Choose another device');
+});
+
+test('a crossed out microphone is offered only if it is chosen, and the one with a star is named', async () => {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  devices = ['Mac', 'Headset', 'Camera'].map((name) => ({ name, device_type: 'Input' }));
+  preferred = 'Headset';
+  const dictation = { overview: { settings: { hidden_microphones: ['Camera', 'Mac'] } } } as unknown as React.ContextType<typeof DictationContext>;
+  const show = async (micDevice: string | null) => {
+    await act(async () => {
+      renderer = create(
+        <DictationContext.Provider value={dictation}>
+          <DeviceSelection selectedDevices={{ micDevice, systemDevice: null }} onDeviceChange={() => {}} />
+        </DictationContext.Provider>
+      );
+    });
+    return JSON.stringify(renderer!.toJSON());
+  };
+  const automatic = await show(null);
+  expect(automatic).toContain('Now Headset, as chosen in Settings > Dictation');
+  expect(automatic).not.toContain('Camera');
+  const chosen = await show('Camera');
+  expect(chosen).toContain('Camera');
+  expect(chosen).not.toContain('Mac"');
+  expect(chosen).toContain('Your voice and the room');
+  devices = [];
+  preferred = null;
 });

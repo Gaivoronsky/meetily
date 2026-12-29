@@ -49,3 +49,11 @@ test('the list of meetings opens instead of the settings', async () => {
   expect(push.mock.calls).toEqual([['/meetings']]);
   expect(start).not.toHaveBeenCalled();
 });
+
+test('the menu bar opens the dictations and the help', async () => {
+  await emit('open-settings');
+  await emit('open-help');
+  expect(section).toBeNull();
+  await emit('open-dictations');
+  expect(push.mock.calls).toEqual([['/feedback'], ['/dictations']]);
+});

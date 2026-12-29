@@ -9,21 +9,25 @@ Choose the window in **Settings > Recording > Recording window**:
 | Setting | Meaning |
 | --- | --- |
 | **Style** | **Classic**, a window with the wave of the sound and buttons below it. **Mini**, a pill that grows under the pointer. **None** |
-| **Keep on screen** | The pill stays when nothing is recorded, and offers to start a recording |
+| **Keep on screen** | The pill stays when nothing is recorded. Under the pointer it starts a recording or a [dictation](DICTATION.md), changes the mode of dictation, and opens the large window |
 | **Live text** | The last phrases instead of the wave. A click on the wave or the text switches between them |
 | **Start and stop from any app** | A keyboard shortcut, Option+Shift+R at first |
 
-Drag the window to another place; it is remembered. The arrows in the corner of the classic window and the context menu of the pill switch between the two styles.
+Drag the window to another place; it is remembered. A window that is dropped over the edge of the screen comes back. The arrows in the corner of the classic window and the context menu of the pill switch between the two styles. The menu also opens the settings, the dictations and the meetings.
+
+An open list, and the large window while nothing is recorded, close with a click somewhere else. A window that records or shows a text stays.
 
 The window also chooses the template of the next summaries. It is the same setting as **Template** in **Settings > Summary**, and it exists on every system. A template that you choose on the page of a meeting is only for that meeting. If the default template is deleted, new summaries use the standard one.
 
-If the microphone stays silent for 10 seconds, the window says so.
+If the microphone stays silent for 10 seconds, the window says so, and also if the sound cannot be [saved as usual](MEETINGS.md#folder-of-the-recordings). The wave leaves out the noise of the room: what is not much louder than the quietest moment of the last 3 seconds is drawn as silence. Only the picture changes, not the recording.
 
 ### Discard a recording
 
 The window also shows [dictations](DICTATION.md). A dictation during a meeting covers its controls until the text is written. The shortcut of the recording works meanwhile, and Esc discards the dictation from every program.
 
 **Cancel** discards the recording: at once in the first 30 seconds, later after a question. **Esc** does the same, but only while the pointer is over the window. Everywhere else Esc belongs to the program that you use. During the transcription Esc only closes the window.
+
+The recorder in Meetily itself has the same behind the button with the bin.
 
 The folder with the transcript, and with the audio if it is saved, goes to the Trash. Meetily itself keeps nothing: there is no meeting, and nothing is offered for recovery.
 
@@ -54,8 +58,10 @@ Rust follows a recording by the events that the interface uses too, and starts a
 | `recording-window-settings-changed` | The window has changed its settings. Load them again |
 | `recording-cancelled` | The recording was discarded. Comes after `recording-started`, and without `recording-stopped` |
 | `recording-discarded` | Comes after `recording-cancelled`, when the files are put away. `trashed` is false if the folder could not be moved, and null without files |
-| `open-settings` | The payload is a section, `"recording"` for the window. Without one the general settings open |
-| `open-meetings` | Show the list of meetings |
+| `recording-storage-problem` | Why the sound is not saved as usual, or null when that is over |
+| `open-settings` | The payload is a section, `"recording"` for the window, or `"dictation"` while it shows one. Without one the general settings open |
+| `open-meetings`, `open-dictations` | Show the list of meetings or dictations |
+| `open-help` | Show the help page, for the menus |
 
 While the settings wait for new keys, `pause_recording_shortcut` turns the current shortcut off.
 

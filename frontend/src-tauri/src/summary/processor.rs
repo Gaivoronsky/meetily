@@ -19,8 +19,12 @@ pub struct CleanedLlmMarkdown {
     pub reasoning_stripped: bool,
 }
 
+pub(crate) fn without_reasoning(raw: &str) -> std::borrow::Cow<'_, str> {
+    THINK_ENVELOPE_REGEX.replace_all(raw, "")
+}
+
 pub fn clean_llm_markdown_detailed(raw: &str) -> CleanedLlmMarkdown {
-    let visible = THINK_ENVELOPE_REGEX.replace_all(raw, "");
+    let visible = without_reasoning(raw);
     let reasoning_stripped = visible.as_ref() != raw;
     let trimmed = visible.trim();
     const PREFIXES: &[&str] = &["```markdown\n", "```\n", "```markdown\r\n", "```\r\n"];

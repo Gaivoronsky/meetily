@@ -16,6 +16,8 @@ final class Stage: ObservableObject {
   @Published var isContentHidden = false
   /// Where the pill sticks. It grows away from there.
   @Published var miniEdge = Place(x: 0.5, y: 1)
+  /// The open pill has room for what it offers without a recording
+  @Published var isMiniWide = false
 }
 
 /// Over all programs, also full-screen ones, and never active.
@@ -34,6 +36,8 @@ class FloatingPanel: NSPanel {
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     isReleasedWhenClosed = false
     hidesOnDeactivate = false
+    // Otherwise there are none while another program is in front, which is always
+    allowsToolTipsWhenApplicationIsInactive = true
     // Closing the main window hides the app; this window stays
     canHide = false
     isOpaque = false
@@ -160,15 +164,19 @@ final class Controller {
   private var wasAsking = false
   private var isOpenIdle = false
   private var shadowTimer: Timer?
-  /// Where the big window goes back to after its list of templates
+  /// Where the big window goes back to after its list of templates or a long text
   private var homeOrigin: CGPoint?
+  /// See ClassicView.upperHeight
+  private var upperHeight = ClassicView.lowest
+  /// For clicks outside of the big window: in other programs, and in Meetily itself
+  private var clickMonitors: [Any] = []
 
   private init() {
     model.$isPointerInside.removeDuplicates().sink { [weak self] in self?.takeEscape($0) }.store(in: &watching)
     model.$isChoosingTemplate.removeDuplicates().dropFirst().sink { [weak self] isOpen in
       self?.model.markedTemplate = nil
-      self?.makeRoom(isOpen)
-      self?.followShadow()
+      self?.makeRoom(isChoosing: isOpen)
+      DispatchQueue.main.async { self?.watchClicks() }
     }.store(in: &watching)
     model.$isChoosingTemplate.combineLatest(model.$isPointerInside).map { $0 && $1 }.removeDuplicates()
       .sink { [weak self] in self?.takeListKeys($0) }.store(in: &watching)
@@ -217,6 +225,8 @@ final class Controller {
     let farewell = isActive ? nil : last
     if wantsClassic { showClassic() } else { hideClassic(farewell) }
     if wantsMini { showMini() } else { hideMini(farewell) }
+    makeRoom(isChoosing: model.isChoosingTemplate)
+    watchClicks()
     if isExchange && !isMotionReduced {
       stage.isContentHidden = true
       DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.18).delay(0.2)) { self.stage.isContentHidden = false } }
@@ -286,6 +296,30 @@ final class Controller {
     refresh()
   }
 
+  /// A click somewhere else closes what only waits for a choice: an open list, and the big window without a recording.
+  /// Not a list whose keys are held, and nothing that records or has a text.
+  private func watchClicks() {
+    let isWanted = stage.isClassicShown && (isOpenIdle || model.isChoosingTemplate && model.state.choosing == nil)
+    guard isWanted == clickMonitors.isEmpty else { return }
+    clickMonitors.forEach(NSEvent.removeMonitor)
+    clickMonitors = []
+    guard isWanted else { return }
+    let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+    let other = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] in self?.clickedElsewhere($0) }
+    let own = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+      if event.window !== self?.classic { self?.clickedElsewhere(event) }
+      return event
+    }
+    clickMonitors = [other, own].compactMap { $0 }
+  }
+
+  private func clickedElsewhere(_ event: NSEvent) {
+    // The first click of a double one on the pill has opened what the second would close
+    guard event.clickCount < 2 else { return }
+    if model.isChoosingTemplate { model.cancel() }
+    if isOpenIdle { close() }
+  }
+
   // MARK: Classic
 
   private func showClassic() {
@@ -296,8 +330,6 @@ final class Controller {
     fadeIn(panel)
     stage.classicFarewell = nil
     stage.isClassicShown = true
-    // The keys open the list together with the window
-    if model.isChoosingTemplate { makeRoom(true) }
   }
 
   private func hideClassic(_ farewell: WindowState?) {
@@ -354,15 +386,22 @@ final class Controller {
     let menu = NSMenu()
     func item(_ title: String, _ action: @escaping () -> Void) { menu.addItem(MenuItem(title, action)) }
     let model = self.model
+    let kind = model.state.kind
+    // The dictation can end while the menu is open, and then this must not reach the meeting behind it
+    func control(_ title: String, _ action: @escaping () -> Void) { item(title) { if model.state.kind == kind { action() } } }
     item("Expand Window") { Controller.shared.expand() }
     if model.isRunning {
       menu.addItem(.separator())
-      item(model.state.phase == .paused ? "Resume" : "Pause") { model.send(model.state.phase == .paused ? "resume" : "pause") }
-      item("Stop") { model.send("stop") }
-      item("Cancel Recording...") { model.cancel() }
+      // A dictation has no pause
+      if kind == .meeting {
+        control(model.state.phase == .paused ? "Resume" : "Pause") { model.send(model.state.phase == .paused ? "resume" : "pause") }
+      }
+      control("Stop") { model.send("stop") }
+      control(kind == .meeting ? "Cancel Recording..." : "Cancel Dictation...") { model.cancel() }
     }
     menu.addItem(.separator())
     item("Open Settings...") { model.send("openSettings") }
+    item("Open Dictations...") { model.send("openDictations") }
     item("Open Meetings...") { model.send("openMeetings") }
     // Esc closes the menu now. This returns when it is closed.
     isMenuOpen = true
@@ -393,45 +432,70 @@ final class Controller {
     CGPoint(x: origin.x + ClassicPanel.size.width / 2, y: origin.y + ClassicPanel.bottom + ClassicView.size.height / 2)
   }
 
+  private func classicOrigin(_ center: CGPoint) -> CGPoint {
+    CGPoint(x: center.x - ClassicPanel.size.width / 2, y: center.y - ClassicPanel.bottom - ClassicView.size.height / 2)
+  }
+
+  /// The nearest place where nothing of the big window is over the edge
+  static func inside(_ center: CGPoint, _ area: CGRect) -> CGPoint {
+    let space = area.insetBy(dx: ClassicView.size.width / 2 + 8, dy: ClassicView.size.height / 2 + 8)
+    return CGPoint(x: min(max(center.x, space.minX), space.maxX), y: min(max(center.y, space.minY), space.maxY))
+  }
+
   /// A display came or went, or the Dock moved.
   private func placeAgain() {
     if stage.isClassicShown, let classic, let screen = screen(of: classicCenter(classic.frame.origin)) ?? screen() {
       place(classic, on: screen)
-      if model.isChoosingTemplate { makeRoom(true) }
+      makeRoom(isChoosing: model.isChoosingTemplate)
     }
     if stage.isMiniShown, let mini, let screen = screen(of: CGPoint(x: mini.frame.midX, y: mini.frame.midY)) ?? screen() { snap(mini, to: stage.miniEdge, on: screen, animated: false) }
   }
 
   /// The big window, at its remembered place or low in the middle
   private func place(_ panel: NSPanel, on screen: NSScreen) {
-    let content = ClassicView.size, place = model.state.classicPosition ?? Place(x: 0.5, y: 0), area = screen.visibleFrame
-    let half = CGSize(width: content.width / 2 + 8, height: content.height / 2 + 8)
-    let x = min(max(area.minX + place.x * area.width, area.minX + half.width), area.maxX - half.width)
-    let wanted = place.y == 0 ? area.minY + 60 + content.height / 2 : area.minY + place.y * area.height
-    let y = min(max(wanted, area.minY + half.height), area.maxY - half.height)
-    panel.setFrameOrigin(CGPoint(x: x - panel.frame.width / 2, y: y - content.height / 2 - ClassicPanel.bottom))
+    let place = model.state.classicPosition ?? Place(x: 0.5, y: 0), area = screen.visibleFrame
+    let y = place.y == 0 ? area.minY + 60 + ClassicView.size.height / 2 : area.minY + place.y * area.height
+    panel.setFrameOrigin(classicOrigin(Self.inside(CGPoint(x: area.minX + place.x * area.width, y: y), area)))
     homeOrigin = nil
+    upperHeight = ClassicView.lowest
   }
 
-  /// The list of templates opens upwards. Near the top of the screen the window goes down for it, and back later.
-  private func makeRoom(_ isOpen: Bool) {
+  /// A list or a long text makes the window higher. Near the top of the screen it goes down for that, and back later.
+  private func makeRoom(isChoosing: Bool) {
     guard let classic, stage.isClassicShown else { return }
+    let height = ClassicView.upperHeight(model.state, isChoosing: isChoosing)
+    // Every new state comes here, also while the user drags the window
+    guard height != upperHeight else { return }
+    upperHeight = height
+    followShadow()
     // The last way back may not be over yet
     let home = homeOrigin ?? classic.frame.origin
-    var origin = home
-    if isOpen, let area = screen(of: classicCenter(home))?.visibleFrame {
-      let top = home.y + ClassicPanel.bottom + 44 + ClassicView.listHeight(model.state.templates.count)
-      origin.y -= max(0, top + 8 - area.maxY)
-    }
+    let origin = withRoom(home)
     guard origin != classic.frame.origin else { return }
     homeOrigin = home
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.25
-      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-      classic.animator().setFrame(CGRect(origin: origin, size: classic.frame.size), display: true)
-    } completionHandler: { [weak self] in
-      if self?.model.isChoosingTemplate == false { self?.homeOrigin = nil }
+    move(classic, to: origin, seconds: 0.25, CAMediaTimingFunction(name: .easeOut)) { [weak self] in
+      if self?.upperHeight == ClassicView.lowest { self?.homeOrigin = nil }
     }
+  }
+
+  /// `home`, or lower if the upper part needs it
+  private func withRoom(_ home: CGPoint) -> CGPoint {
+    guard upperHeight > ClassicView.lowest, let area = screen(of: classicCenter(home))?.visibleFrame else { return home }
+    let top = home.y + ClassicPanel.bottom + ClassicView.size.height - ClassicView.lowest + upperHeight
+    return CGPoint(x: home.x, y: home.y - max(0, top + 8 - area.maxY))
+  }
+
+  private func move(_ panel: NSPanel, to origin: CGPoint, seconds: Double, _ curve: CAMediaTimingFunction, then: @escaping () -> Void = {}) {
+    let frame = CGRect(origin: origin, size: panel.frame.size)
+    guard !isMotionReduced else {
+      panel.setFrame(frame, display: true)
+      return then()
+    }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = seconds
+      context.timingFunction = curve
+      panel.animator().setFrame(frame, display: true)
+    } completionHandler: { then() }
   }
 
   private static let edges: [Place] = [0, 0.5, 1].flatMap { x in [0, 0.5, 1].map { y in Place(x: x, y: y) } }.filter { $0 != Place(x: 0.5, y: 0.5) }
@@ -447,22 +511,20 @@ final class Controller {
     let x = area.minX - inner + gap + edge.x * (area.width - size.width + 2 * inner - 2 * gap)
     let y = area.minY - inner + gap + edge.y * (area.height - size.height + 2 * inner - 2 * gap)
     stage.miniEdge = edge
-    let target = CGRect(origin: CGPoint(x: x, y: y), size: size)
-    guard animated else { return panel.setFrame(target, display: true) }
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.35
-      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.2, 0.3, 1)
-      panel.animator().setFrame(target, display: true)
-    }
+    let target = CGPoint(x: x, y: y)
+    guard animated else { return panel.setFrame(CGRect(origin: target, size: size), display: true) }
+    move(panel, to: target, seconds: 0.35, Self.dropCurve)
   }
+
+  private static let dropCurve = CAMediaTimingFunction(controlPoints: 0.2, 1.2, 0.3, 1)
 
   private func dropped(_ panel: FloatingPanel) {
     let frame = panel.frame
-    // The pill sticks to the screen of the pointer, the big window stays where it is
+    // The pill sticks to the screen of the pointer, the big window stays where it is, but not over the edge
     guard let screen = (panel === mini ? nil : screen(of: classicCenter(frame.origin))) ?? screen() else { return }
     let area = screen.visibleFrame
     if panel === mini {
-      let size = model.isPointerInside ? MiniView.large : MiniView.small
+      let size = MiniView.size(isOpen: model.isPointerInside, isWide: stage.isMiniWide)
       let pill = MiniPanel.pill(size, at: stage.miniEdge).offsetBy(dx: frame.minX, dy: frame.minY)
       let edge = nearest(Place(x: (pill.midX - area.minX) / area.width, y: (pill.midY - area.minY) / area.height))
       // It has another place in its window now, but must not jump on the screen
@@ -474,11 +536,13 @@ final class Controller {
       model.state.miniPosition = edge
       model.send("position", ["style": "mini", "x": edge.x, "y": edge.y])
     } else {
-      homeOrigin = nil
-      let middle = frame.minY + ClassicPanel.bottom + ClassicView.size.height / 2
-      let center = Place(x: (frame.midX - area.minX) / area.width, y: max(0.001, (middle - area.minY) / area.height))
-      model.state.classicPosition = center
-      model.send("position", ["style": "classic", "x": center.x, "y": center.y])
+      let center = Self.inside(classicCenter(frame.origin), area)
+      let home = classicOrigin(center), origin = withRoom(home)
+      homeOrigin = origin == home ? nil : home
+      if hypot(origin.x - frame.minX, origin.y - frame.minY) > 0.5 { move(panel, to: origin, seconds: 0.35, Self.dropCurve) }
+      let place = Place(x: (center.x - area.minX) / area.width, y: max(0.001, (center.y - area.minY) / area.height))
+      model.state.classicPosition = place
+      model.send("position", ["style": "classic", "x": place.x, "y": place.y])
     }
   }
 

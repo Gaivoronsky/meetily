@@ -264,6 +264,15 @@ export class RecordingService {
   }
 
   /**
+   * Listen for recording-storage-problem event (the sound is not saved as it should be)
+   * @param callback - Gets the problem, or null when it is over
+   * @returns Promise that resolves to unlisten function
+   */
+  async onStorageProblem(callback: (problem: string | null) => void): Promise<UnlistenFn> {
+    return listen<string | null>('recording-storage-problem', (event) => callback(event.payload));
+  }
+
+  /**
    * Listen for mic-recovery-exhausted event (mid-recording mic recovery gave up
    * after repeated failures)
    * @param callback - Function to call when mic recovery is exhausted

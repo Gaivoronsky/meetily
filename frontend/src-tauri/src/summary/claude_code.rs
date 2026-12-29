@@ -158,17 +158,19 @@ pub async fn get_claude_code_status() -> ClaudeCodeStatus {
     let Some(program) = find_program() else {
         return ClaudeCodeStatus { installed: false, signed_in: false, version: None };
     };
-    let read = |arguments: &'static [&'static str]| {
-        let output = command(&program).args(arguments).output();
-        async move { tokio::time::timeout(Duration::from_secs(20), output).await.ok()?.ok().map(|output| output.stdout) }
-    };
-    let (version, account) = tokio::join!(read(&["--version"]), read(&["auth", "status"]));
-    ClaudeCodeStatus {
-        installed: true,
-        signed_in: account.is_some_and(|account| is_signed_in(&account)),
-        version: version
-            .and_then(|version| String::from_utf8_lossy(&version).split_whitespace().next().map(str::to_string)),
-    }
+    let (version, account) = tokio::join!(version(), read(&program, &["auth", "status"]));
+    ClaudeCodeStatus { installed: true, signed_in: account.is_some_and(|account| is_signed_in(&account)), version }
+}
+
+/// Such as "2.1.0", or nothing if it is not installed or does not answer
+pub async fn version() -> Option<String> {
+    let version = read(&find_program()?, &["--version"]).await?;
+    String::from_utf8_lossy(&version).split_whitespace().next().map(str::to_string)
+}
+
+async fn read(program: &PathBuf, arguments: &[&str]) -> Option<Vec<u8>> {
+    let output = command(program).args(arguments).output();
+    tokio::time::timeout(Duration::from_secs(20), output).await.ok()?.ok().map(|output| output.stdout)
 }
 
 fn is_signed_in(account: &[u8]) -> bool {

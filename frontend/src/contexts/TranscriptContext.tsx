@@ -310,6 +310,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             audio_start_time: update.audio_start_time,
             audio_end_time: update.audio_end_time,
             duration: update.duration,
+            source: update.source,
           };
 
           // Add to buffer
@@ -318,7 +319,8 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
 
           // Save to IndexedDB (non-blocking)
           if (currentMeetingId) {
-            indexedDBService.saveTranscript(currentMeetingId, update)
+            // The side is only a guess for the running recording, so it is not kept
+            indexedDBService.saveTranscript(currentMeetingId, { ...update, source: undefined })
               .catch(err => console.warn('IndexedDB save failed:', err));
           }
 
@@ -382,6 +384,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             audio_start_time: segment.audio_start_time,
             audio_end_time: segment.audio_end_time,
             duration: segment.duration,
+            source: segment.source,
           }));
 
           setTranscripts(formattedTranscripts);
@@ -423,6 +426,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
       audio_start_time: update.audio_start_time,
       audio_end_time: update.audio_end_time,
       duration: update.duration,
+      source: update.source,
     };
 
     setTranscripts(prev => {

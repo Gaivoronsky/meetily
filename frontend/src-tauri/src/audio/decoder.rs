@@ -1,11 +1,10 @@
 // Audio file decoder for retranscription feature
 // Uses Symphonia to decode MP4/AAC audio files, with ffmpeg fallback for
-// formats Symphonia can't handle (MKV, WebM, WMA)
+// formats Symphonia can't handle (MOV, MKV, WebM, Opus, AIFF, WMA)
 
 use anyhow::{anyhow, Result};
 use log::{debug, error, info, warn};
 use rayon::prelude::*;
-use std::borrow::Cow;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -20,7 +19,7 @@ use super::audio_processing::{audio_to_mono, resample, resample_audio};
 use super::ffmpeg::find_ffmpeg_path;
 
 /// Extensions requiring ffmpeg pre-conversion (Symphonia lacks these demuxers/codecs)
-const FFMPEG_ONLY_EXTENSIONS: &[&str] = &["mkv", "webm", "wma"];
+const FFMPEG_ONLY_EXTENSIONS: &[&str] = &["mov", "mkv", "webm", "opus", "aiff", "aif", "wma"];
 
 /// Progress callback for long-running operations
 /// Returns current progress (0-100) and a message
@@ -290,10 +289,12 @@ fn convert_to_wav_with_ffmpeg(
 
     // Create temp file in the same directory as the input to avoid cross-device issues
     let parent_dir = input_path.parent().unwrap_or_else(|| Path::new("."));
-    let temp_file = tempfile::Builder::new()
-        .prefix(".meetily_decode_")
-        .suffix(".wav")
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".meetily_decode_").suffix(".wav");
+    let temp_file = builder
         .tempfile_in(parent_dir)
+        // Not every folder with a sound can be written to
+        .or_else(|_| builder.tempfile())
         .map_err(|e| anyhow!("Failed to create temporary WAV file: {}", e))?;
 
     let temp_path = temp_file.into_temp_path();
@@ -399,36 +400,34 @@ pub fn decode_audio_file_with_progress(
     progress_callback: Option<ProgressCallback>,
 ) -> Result<DecodedAudio> {
     info!("Decoding audio file: {}", path.display());
+    let progress = progress_callback.as_ref();
+    if needs_ffmpeg_conversion(path) {
+        return convert_and_decode(path, progress);
+    }
+    // The name does not tell everything: the OGG files of voice messages have Opus inside, which Symphonia
+    // does not know. If FFmpeg does not help either, the first reason is the better one.
+    decode_with_symphonia(path, progress).or_else(|error| {
+        warn!("Trying FFmpeg, because the file could not be decoded: {}", error);
+        convert_and_decode(path, progress).map_err(|_| error)
+    })
+}
 
-    // FFmpeg pre-conversion for unsupported formats (MKV, WebM, WMA).
-    // If the file is in a format Symphonia can't decode, use ffmpeg to convert
-    // it to a temporary WAV file first, then decode the WAV with Symphonia.
-    // The _temp_wav_guard keeps the temp file alive until decoding completes,
-    // then auto-deletes it when dropped (even on error/panic).
-    let (_temp_wav_guard, decode_path): (Option<tempfile::TempPath>, Cow<'_, Path>) =
-        if needs_ffmpeg_conversion(path) {
-            info!(
-                "Format requires ffmpeg pre-conversion: .{}",
-                path.extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("unknown")
-            );
-            let temp_path = convert_to_wav_with_ffmpeg(path, progress_callback.as_ref())?;
-            let wav_path = temp_path.to_path_buf();
-            (Some(temp_path), Cow::Owned(wav_path))
-        } else {
-            (None, Cow::Borrowed(path))
-        };
+/// The temporary WAV file is deleted at the end, even on error/panic.
+fn convert_and_decode(path: &Path, progress_callback: Option<&ProgressCallback>) -> Result<DecodedAudio> {
+    let wav = convert_to_wav_with_ffmpeg(path, progress_callback)?;
+    decode_with_symphonia(&wav, progress_callback)
+}
 
-    // Open the file (use decode_path which may be the temp WAV)
-    let file = std::fs::File::open(decode_path.as_ref())
-        .map_err(|e| anyhow!("Failed to open audio file '{}': {}", decode_path.display(), e))?;
+fn decode_with_symphonia(path: &Path, progress_callback: Option<&ProgressCallback>) -> Result<DecodedAudio> {
+    // Open the file
+    let file = std::fs::File::open(path)
+        .map_err(|e| anyhow!("Failed to open audio file '{}': {}", path.display(), e))?;
 
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
     // Set up format hint based on file extension
     let mut hint = Hint::new();
-    if let Some(ext) = decode_path.extension().and_then(|e| e.to_str()) {
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
 
@@ -593,6 +592,40 @@ pub fn decode_audio_file_with_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two seconds of a tone, written by FFmpeg
+    fn tone(folder: &Path, name: &str, codec: &str) -> std::path::PathBuf {
+        let path = folder.join(name);
+        let mut command = Command::new(find_ffmpeg_path().expect("FFmpeg not found"));
+        command.args(["-f", "lavfi", "-i", "sine=frequency=440:duration=2:sample_rate=48000", "-c:a", codec, "-strict", "-2"]);
+        let output = command.arg(&path).stdin(Stdio::null()).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        path
+    }
+
+    #[test]
+    fn voice_messages_and_screen_recordings_are_decoded() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, codec) in [
+            ("message.ogg", "opus"), ("message.OPUS", "opus"), ("message.oga", "flac"), ("screen.mov", "pcm_s16be"),
+            ("screen-aac.mov", "aac"), ("old.aiff", "pcm_s16be"),
+        ] {
+            let decoded = decode_audio_file(&tone(dir.path(), name, codec)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!((decoded.duration_seconds - 2.0).abs() < 0.1, "{name}: {}", decoded.duration_seconds);
+            assert!(decoded.samples.iter().any(|sample| *sample > 0.05), "{name} is silent");
+        }
+        // No WAV of a conversion stays there
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 6);
+    }
+
+    #[test]
+    fn a_file_without_sound_tells_the_first_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.mp3");
+        std::fs::write(&path, "No sound at all").unwrap();
+        let error = decode_audio_file(&path).unwrap_err().to_string();
+        assert!(!error.contains("FFmpeg"), "{error}");
+    }
 
     #[test]
     fn test_decode_he_aac_uses_decoded_rate_not_container_rate() {

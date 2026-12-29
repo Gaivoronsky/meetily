@@ -375,13 +375,14 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
           });
           console.log('Loaded device preferences:', prefs);
         }
+        if (prefs && isChanged) setStorageLocations((known) => known && { ...known, recordings: prefs.save_folder });
       } catch (error) {
         console.error('Failed to load device preferences:', error);
         toast.error('Could not load saved recording devices', { description: String(error) });
       }
     };
     loadDevicePreferences(false);
-    // The menu bar changes the microphone too
+    // The menu bar changes the microphone too, and the settings the folder
     const listening = listen('recording-preferences-changed', () => loadDevicePreferences(true));
     return () => { void listening.then((stop) => stop()); };
   }, []);

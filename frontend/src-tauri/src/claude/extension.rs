@@ -26,7 +26,7 @@ pub fn write(target: &Path, server_command: &[String]) -> anyhow::Result<()> {
         "name": "meetily",
         "display_name": "Meetily",
         "version": env!("CARGO_PKG_VERSION"),
-        "description": "Search and read the meetings recorded with Meetily on this computer. Read-only.",
+        "description": "Search and read the meetings recorded with Meetily on this computer. If you allow it in Meetily, also your dictations and their vocabulary.",
         "author": { "name": "Meetily TinyASR" },
         "server": {
             "type": "node",
@@ -68,7 +68,7 @@ mod tests {
         };
         let manifest: serde_json::Value = serde_json::from_str(&read("manifest.json")).unwrap();
         assert_eq!(manifest["server"]["entry_point"], "server/index.js");
-        assert_eq!(manifest["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(manifest["tools"].as_array().unwrap().len(), 8);
         let launcher = read("server/index.js");
         assert!(launcher.contains(r#"["/Applications/My \"App\".app/meetily","--mcp","/data dir"]"#));
     }

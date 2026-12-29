@@ -2,19 +2,21 @@
 
 macOS only. Settings > Claude > Answer coding agents by voice.
 
-When Claude Code, Codex or Cursor finishes, asks a question or needs a permission while you are in another program, a card appears at the upper right corner of the screen. Press ⌥⇧Space or the microphone on the card and speak, type, or click an answer. It goes back into the same session.
+When Claude Code, Codex or Cursor finishes, asks a question, needs a permission or stops with an error while you are in another program, a card appears at the upper right corner of the screen. Press ⌥⇧Space or the microphone on the card and speak, type, or click an answer. It goes back into the same session.
 
 | The agent | The card | The answer |
 | --- | --- | --- |
 | has finished | shows the last message | is the next message of the user |
 | wants to use a tool | shows everything that the tool would do | Deny, Allow once, Allow this session. Words deny it and tell Claude why, they never allow |
 | asks with choices | shows the choices | one or more choices, or other words |
+| has stopped with an error | shows the error, such as a limit or a failed login | none: the agent takes no answer to it. A button opens the program with the session |
 
 | | Claude Code | Codex | Cursor |
 | --- | --- | --- | --- |
 | has finished | yes | yes | yes, without its last message |
 | needs a permission | yes | yes, only once | no |
 | asks with choices | yes | no | no |
+| has stopped with an error | yes, from version 2.1.78 | no | yes, without the reason |
 
 Codex runs new hooks only after you have trusted them there with `/hooks`. Codex and Cursor are built after their documentation and source, and were not tried with the real programs yet.
 
@@ -26,6 +28,8 @@ Codex runs new hooks only after you have trusted them there with `/hooks`. Codex
 - “Allow this session” names what else it allows. Other modes and rules that cannot be named are never allowed from here.
 - A language model may rewrite the spoken answer, but it gets nothing from the clipboard or the screen for it.
 - “Has finished” goes after five minutes. The session stands still while a card is open.
+- An error goes when it was on the screen for five minutes, or when the session goes on. Nothing waits for it, and cards that want an answer come before it.
+- “...” on the card silences this session until Meetily ends, or its project for good. What waits from there goes on without a decision, and the agent asks in its own window. The settings list the silent projects and let them speak again. A project is the folder where the session was started, without the folders in it.
 - In tmux, screen and over SSH there is no card, because nobody can tell when you look at the session.
 - `claude -p`, `codex exec`, `cursor-agent -p` and the helpers of Claude do not show it.
 - While helpers of Claude still work in the background, it has not finished.
@@ -39,13 +43,15 @@ Each switch adds hooks to one file. Each hook runs `meetily --agent-hook <data f
 
 | Agent | File | Hooks |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json`, or in `CLAUDE_CONFIG_DIR` | `Stop`, `PermissionRequest`, `PreToolUse` for `AskUserQuestion` |
+| Claude Code | `~/.claude/settings.json`, or in `CLAUDE_CONFIG_DIR` | `Stop`, `StopFailure`, `PermissionRequest`, `PreToolUse` for `AskUserQuestion` |
 | Codex | `~/.codex/hooks.json`, or in `CODEX_HOME` | `Stop`, `PermissionRequest` |
 | Cursor | `~/.cursor/hooks.json`, or in `CURSOR_CONFIG_DIR` | `stop` |
 
- The rest of the file stays as it is, and a file that is not valid JSON is not touched.
+The rest of the file stays as it is, and a file that is not valid JSON is not touched.
 
-The hook reads the input of the agent ([Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://github.com/openai/codex/blob/main/codex-rs/hooks/src/schema.rs)), sends it to the app through a socket in the private folder for temporary files, waits for at most 29 minutes and prints the answer. It believes only an app that runs from the same place as the hook. Nothing is stored except the dictation itself, which is in the history.
+If a new version of Meetily has more hooks, the old ones go on, and the settings offer to add the others. Nothing is changed without that click. A Claude Code that is too old gets no `StopFailure`, because it could refuse the whole file.
+
+The hook reads the input of the agent ([Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://github.com/openai/codex/blob/main/codex-rs/hooks/src/schema.rs)), sends it to the app through a socket in the private folder for temporary files, waits for at most 29 minutes and prints the answer. It believes only an app that runs from the same place as the hook. Nothing is stored except the dictation itself, which is in the history, and the silent projects, which are in `agents.json` in the data folder.
 
 If the app was moved, switch it off and on again: the hooks contain its place.
 
@@ -54,4 +60,5 @@ If the app was moved, switch it off and on again: the hooks contain its place.
 | Hook | [hook.rs](../frontend/src-tauri/src/agents/hook.rs), [request.rs](../frontend/src-tauri/src/agents/request.rs) |
 | Settings of the agents | [install.rs](../frontend/src-tauri/src/agents/install.rs) |
 | Requests that wait | [desk.rs](../frontend/src-tauri/src/agents/desk.rs) |
+| Silent projects | [silence.rs](../frontend/src-tauri/src/agents/silence.rs) |
 | Card | [AgentCard.swift](../frontend/src-tauri/recording-window/AgentCard.swift) |

@@ -17,6 +17,15 @@ pub enum Kind {
     Dictation,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Captured {
+    /// The text that was selected when the dictation began
+    Selected,
+    /// The text on the clipboard
+    Copied,
+}
+
 /// Everything the window shows, except the wave and the text
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +58,14 @@ pub struct View<'a> {
     pub template: &'a str,
     /// The list is open, and this one is marked, because the keys for the next one are held
     pub choosing: Option<&'a str>,
+    /// The list is open, because the user has asked for it at the pill
+    pub is_list_open: bool,
+    /// The program or the site where a dictation began, if its mode looks at it
+    pub place: Option<&'a str>,
+    /// What the language model gets besides the words. Only that it is there: the texts stay in Rust.
+    pub captured: &'a [Captured],
+    /// How much of a long dictation is written down, in percent
+    pub progress: Option<u8>,
     pub classic_position: Option<Position>,
     pub mini_position: Option<Position>,
 }
@@ -57,7 +74,12 @@ pub struct View<'a> {
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Request {
+    /// A recording
     Start,
+    /// A dictation
+    Dictate,
+    /// The list of the modes of dictation
+    ShowModes,
     Stop,
     /// The shortcut of meetings while a dictation is shown
     ToggleMeeting,
@@ -66,6 +88,7 @@ pub enum Request {
     Cancel,
     OpenSettings,
     OpenMeetings,
+    OpenDictations,
     Dismiss,
     /// The text that the window shows
     Copy,
@@ -111,6 +134,10 @@ mod tests {
             templates: &[Template { id: "standard_meeting".into(), name: "Standard Meeting".into() }],
             template: "standard_meeting",
             choosing: None,
+            is_list_open: false,
+            place: Some("mail.example.com"),
+            captured: &[Captured::Selected, Captured::Copied],
+            progress: Some(45),
             classic_position: Some(Position { x: 0.5, y: 0.1 }),
             mini_position: None,
         };
@@ -120,6 +147,7 @@ mod tests {
             "micSilent": false, "shortcut": "alt+shift+KeyR", "cancelShortcut": null,
             "meetingShortcut": "alt+shift+KeyR", "meeting": 2,
             "templates": [{ "id": "standard_meeting", "name": "Standard Meeting" }], "template": "standard_meeting", "choosing": null,
+            "isListOpen": false, "place": "mail.example.com", "captured": ["selected", "copied"], "progress": 45,
             "classicPosition": { "x": 0.5, "y": 0.1 }, "miniPosition": null
         });
         assert_eq!(serde_json::to_value(view).unwrap(), agreed);
@@ -130,6 +158,8 @@ mod tests {
         let read = |json: &str| serde_json::from_str::<Request>(json).unwrap();
         for (name, request) in [
             ("start", Request::Start),
+            ("dictate", Request::Dictate),
+            ("showModes", Request::ShowModes),
             ("stop", Request::Stop),
             ("toggleMeeting", Request::ToggleMeeting),
             ("pause", Request::Pause),
@@ -137,6 +167,7 @@ mod tests {
             ("cancel", Request::Cancel),
             ("openSettings", Request::OpenSettings),
             ("openMeetings", Request::OpenMeetings),
+            ("openDictations", Request::OpenDictations),
             ("dismiss", Request::Dismiss),
             ("copy", Request::Copy),
             ("stopChoosing", Request::StopChoosing),

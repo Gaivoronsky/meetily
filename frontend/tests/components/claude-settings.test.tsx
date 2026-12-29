@@ -1,5 +1,5 @@
 import React from 'react';
-import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const originalCore = { ...await import('@tauri-apps/api/core') };
@@ -11,13 +11,24 @@ afterAll(() => {
   mock.module('sonner', () => originalToast);
 });
 
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 let fail: string | null;
+let agents: any[];
+let silent: Array<{ path: string; name: string }>;
+let hasDictation: boolean;
+/** While the access is being saved */
+let saving: Promise<void>;
 let model: { provider: string; model: string; whisperModel: string; apiKey: string | null };
-const invoke = mock(async (command: string, _args?: unknown): Promise<unknown> => {
+const invoke = mock(async (command: string, args?: any): Promise<unknown> => {
   if (command === fail) throw 'Disk is full';
+  if (command === 'set_claude_access') await saving;
   if (command === 'api_get_model_config') return model;
-  if (command === 'get_agent_status') return [];
-  return command === 'get_claude_access' ? { enabled: false, claude_code_command: 'claude mcp add meetily' } : null;
+  if (command === 'get_agent_status') return structuredClone(agents);
+  if (command === 'set_agent_connected') agents = agents.map((agent) => (agent.id === args.agent ? { ...agent, connected: args.connected, outdated: false } : agent));
+  if (command === 'get_silent_projects') return structuredClone(silent);
+  if (command === 'end_silence_of_project') silent = silent.filter(({ path }) => path !== args.path);
+  return command === 'get_claude_access'
+    ? { enabled: false, dictations: false, vocabulary: false, has_dictation: hasDictation, claude_code_command: 'claude mcp add meetily' } : null;
 });
 const emit = mock(async (_event: string, _payload?: unknown) => {});
 const showError = mock((_title: string, _options?: unknown) => {});
@@ -31,7 +42,13 @@ const { Select } = await import('../../src/components/ui/select');
 let view: ReactTestRenderer;
 const text = () => JSON.stringify(view.toJSON());
 const allow = () => view.root.findByProps({ id: 'claude-access', role: 'switch' });
+const click = (title: string) => act(async () => { view.root.findAll((node) => node.type === 'button' && node.props.title === title)[0].props.onClick(); });
 beforeEach(async () => {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
+  agents = [];
+  silent = [];
+  hasDictation = true;
+  saving = Promise.resolve();
   fail = null;
   model = { provider: 'openai', model: 'gpt', whisperModel: 'base', apiKey: 'secret' };
   emit.mockClear();
@@ -39,13 +56,73 @@ beforeEach(async () => {
   showError.mockClear();
   await act(async () => { view = create(<ClaudeSettings />); });
 });
+afterEach(async () => {
+  await act(async () => { view.unmount(); });
+  if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow); else Reflect.deleteProperty(globalThis, 'window');
+});
 
 test('ways to connect appear only after access is allowed', async () => {
   expect(text()).not.toContain('claude mcp add');
   await act(async () => { view.root.findByProps({ id: 'claude-access' }).props.onCheckedChange(true); });
-  expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { enabled: true });
+  expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { access: { enabled: true, dictations: false, vocabulary: false } });
   expect(text()).toContain('claude mcp add meetily');
   expect(allow().props['aria-checked']).toBe(true);
+});
+
+test('dictations and the vocabulary are allowed one by one, also without the meetings', async () => {
+  const change = (id: string, isOn: boolean) => act(async () => { view.root.findByProps({ id }).props.onCheckedChange(isOn); });
+  await change('claude-dictations', true);
+  expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { access: { enabled: false, dictations: true, vocabulary: false } });
+  expect(text()).toContain('claude mcp add meetily');
+  await change('claude-vocabulary', true);
+  await change('claude-dictations', false);
+  expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { access: { enabled: false, dictations: false, vocabulary: true } });
+  expect(allow().props['aria-checked']).toBe(false);
+});
+
+test('a switch is not turned back by the next one while it is being saved', async () => {
+  let finish = () => {};
+  saving = new Promise((resolve) => { finish = resolve; });
+  const change = (id: string, isOn: boolean) => act(async () => { view.root.findByProps({ id }).props.onCheckedChange(isOn); });
+  await change('claude-dictations', true);
+  await change('claude-dictations', false);
+  await change('claude-vocabulary', true);
+  expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { access: { enabled: false, dictations: false, vocabulary: true } });
+  await change('claude-access', true);
+  expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { access: { enabled: true, dictations: false, vocabulary: true } });
+  await act(async () => { finish(); });
+  expect(allow().props['aria-checked']).toBe(true);
+});
+
+test('without dictation there is nothing to allow for it', async () => {
+  hasDictation = false;
+  await act(async () => { view = create(<ClaudeSettings />); });
+  expect(view.root.findAllByProps({ id: 'claude-dictations' })).toHaveLength(0);
+  expect(allow()).toBeDefined();
+});
+
+const claudeCode = { id: 'claude-code', name: 'Claude Code', found: true, connected: true, outdated: true, file: '~/.claude/settings.json', problem: null };
+
+test('hooks that are new can be added', async () => {
+  expect(text()).not.toContain('are missing');
+  agents = [claudeCode];
+  await act(async () => { globalThis.window.dispatchEvent(new Event('focus')); });
+  expect(text()).toContain('Some hooks of Claude Code are missing');
+  await act(async () => {
+    view.root.findAll((node) => node.type === 'button' && node.props.children === 'Add them')[0].props.onClick();
+  });
+  expect(invoke).toHaveBeenCalledWith('set_agent_connected', { agent: 'claude-code', connected: true });
+  expect(text()).not.toContain('are missing');
+});
+
+test('a project that became silent on the card can show its cards again', async () => {
+  agents = [{ ...claudeCode, outdated: false }];
+  silent = [{ path: '/home/me/work', name: '~/work' }];
+  await act(async () => { globalThis.window.dispatchEvent(new Event('focus')); });
+  expect(text()).toContain('No cards from:');
+  await click('Show the cards of /home/me/work again');
+  expect(silent).toEqual([]);
+  expect(text()).not.toContain('No cards from:');
 });
 
 test('access stays off if the choice cannot be saved', async () => {

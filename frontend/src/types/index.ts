@@ -17,11 +17,14 @@ export interface Transcript {
   audio_end_time?: number;   // Seconds from recording start (e.g., 128.6)
   duration?: number;          // Segment duration in seconds (e.g., 3.3)
   speaker?: string;           // Key of the speaker, see lib/speakers
+  /** Where a phrase of the running recording was heard, see liveSpeakers in lib/speakers. Never saved. */
+  source?: string;
 }
 
 export interface TranscriptUpdate {
   text: string;
   timestamp: string; // Wall-clock time for reference
+  /** "microphone", "system" or "both". "Audio" if that is not clear */
   source: string;
   sequence_id: number;
   chunk_start_time: number; // Legacy field

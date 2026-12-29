@@ -30,7 +30,10 @@ pub async fn pause_recording_shortcut(paused: bool) {
 
 /// The interface tells how the saving of a meeting goes.
 #[command]
-pub async fn set_recording_window_phase(phase: Saving, message: Option<String>) {
+pub async fn set_recording_window_phase<R: Runtime>(app: AppHandle<R>, phase: Saving, message: Option<String>) {
+    if matches!(phase, Saving::Idle | Saving::Failed) {
+        crate::quit::saving_ended(&app, phase == Saving::Idle);
+    }
     super::send(super::Message::Recording(Event::Saving(phase, message)));
 }
 

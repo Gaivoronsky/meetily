@@ -1,18 +1,20 @@
 //! The requests of agents that wait for the user, and the card that shows the first of them.
 
 use super::card::{self, CardEvent, View};
-use super::request::{output, visible_name, Decision, Matter, Request};
+use super::request::{output, visible, visible_name, Decision, Matter, Request};
+use super::silence;
 use crate::dictation::{self, Message};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 /// A card that has just appeared does not get what was meant for the one before it
 const TOO_NEW: Duration = Duration::from_millis(800);
-/// The session stands still while its card is open. Nobody has to answer that an agent has finished.
+/// The session stands still while its card is open. Nobody has to answer that an agent has finished or failed.
 const FINISHED_WAITS: Duration = Duration::from_secs(5 * 60);
 const WRITE_LIMIT: Duration = Duration::from_secs(5);
 /// A request is a line of JSON, and a tool can write a whole file
@@ -23,6 +25,8 @@ struct Waiting {
     /// When its card appeared
     shown: Option<Instant>,
     request: Request,
+    /// The bundle identifier of the program with its window
+    program: String,
     hook: UnixStream,
     /// To the questions before the one that is shown
     answers: Vec<String>,
@@ -40,10 +44,19 @@ struct Desk {
     outbox: Vec<(UnixStream, String)>,
     /// Starts an answer by voice
     shortcut: Option<String>,
+    /// Sessions that show no card until Meetily ends
+    silent: Vec<String>,
 }
 
-static DESK: Mutex<Desk> =
-    Mutex::new(Desk { waiting: Vec::new(), front: 0, answering: None, spoken: Vec::new(), outbox: Vec::new(), shortcut: None });
+impl Desk {
+    const fn new() -> Self {
+        Self { waiting: Vec::new(), front: 0, answering: None, spoken: Vec::new(), outbox: Vec::new(), shortcut: None, silent: Vec::new() }
+    }
+}
+
+static DESK: Mutex<Desk> = Mutex::new(Desk::new());
+/// With the list of silent projects
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Call it on the main thread, after the dictation.
@@ -56,6 +69,7 @@ pub fn start(app: &AppHandle) {
         Ok(listener) => listener,
         Err(e) => return log::error!("Agents cannot ask for answers: {}", e),
     };
+    let _ = DATA_DIR.set(data_dir);
     card::start(on_card);
     std::thread::spawn(move || {
         for hook in listener.incoming().flatten() {
@@ -75,14 +89,24 @@ fn attend(hook: UnixStream) -> anyhow::Result<()> {
     reader.read_line(&mut line)?;
     let request: Request = serde_json::from_str(&line)?;
     // In tmux, for example, nobody can tell when the user looks at the session, and it would stand still
-    if card::program_of(&request.ancestors).is_none() {
+    let Some(program) = card::program_of(&request.ancestors) else { return Ok(()) };
+    if DATA_DIR.get().is_some_and(|data_dir| silence::is_silent(data_dir, &request.project)) {
         return Ok(());
     }
     if matches!(request.matter, Matter::Finished { .. }) {
         hook.set_read_timeout(Some(FINISHED_WAITS))?;
     }
+    let has_failed = request.has_failed();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    change(|desk| desk.open(id, request, hook));
+    change(|desk| desk.open(id, request, program, hook));
+    if has_failed {
+        // Its hook does not wait, so nothing else would end the card
+        while let Some(rest) = change(|desk| desk.rest(id)) {
+            std::thread::sleep(rest);
+        }
+        change(|desk| desk.leave(id));
+        return Ok(());
+    }
     loop {
         let is_over = match reader.read(&mut [0; 1]) {
             Ok(_) => true,
@@ -103,17 +127,17 @@ fn attend(hook: UnixStream) -> anyhow::Result<()> {
 /// The card always shows how the desk is after a change.
 fn change<T>(change: impl FnOnce(&mut Desk) -> T) -> T {
     let mut desk = DESK.lock().unwrap_or_else(|e| e.into_inner());
-    let was_open = !desk.waiting.is_empty();
+    let took_answers = desk.takes_answers();
     let result = change(&mut desk);
     if let Some(first) = desk.waiting.first_mut() {
         first.shown.get_or_insert_with(Instant::now);
     }
     card::show(desk.view().as_ref());
-    let is_open = !desk.waiting.is_empty();
+    let takes_answers = desk.takes_answers();
     let outbox = std::mem::take(&mut desk.outbox);
     drop(desk);
-    if is_open != was_open {
-        dictation::send(Message::Card(is_open));
+    if takes_answers != took_answers {
+        dictation::send(Message::Card(takes_answers));
     }
     for (hook, answer) in outbox {
         std::thread::spawn(move || deliver(hook, &answer));
@@ -140,6 +164,15 @@ fn on_card(event: CardEvent) {
             change(|desk| desk.reply(id, &text));
         }
         CardEvent::Speak { id } => dictation::send(Message::Answer(id)),
+        CardEvent::SilenceSession { id } => change(|desk| desk.silence_session(id)),
+        CardEvent::SilenceProject { id } => {
+            let project = change(|desk| desk.silence_project(id));
+            if let (Some(project), Some(data_dir)) = (project, DATA_DIR.get()) {
+                if let Err(e) = silence::set(data_dir, &project, true) {
+                    log::error!("The project of an agent is not silent: {:#}", e);
+                }
+            }
+        }
     }
 }
 
@@ -153,11 +186,11 @@ pub fn set_shortcut(shortcut: Option<String>) {
 pub fn begin_answer(id: Option<u64>) -> Option<(u64, Option<String>, &'static str)> {
     change(|desk| {
         let id = desk.begin(id)?;
-        let request = &desk.waiting.first()?.request;
-        let (program, agent, step) = (card::program_of(&request.ancestors), request.agent.name(), desk.waiting.first()?.answers.len());
+        let waiting = desk.waiting.first()?;
+        let (program, agent, step) = (waiting.program.clone(), waiting.request.agent.name(), waiting.answers.len());
         let ticket = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         desk.spoken.push((ticket, id, step));
-        Some((ticket, program, agent))
+        Some((ticket, Some(program), agent))
     })
 }
 
@@ -167,17 +200,38 @@ pub fn answer(ticket: u64, text: &str) -> bool {
 }
 
 impl Desk {
-    fn open(&mut self, id: u64, request: Request, hook: UnixStream) {
-        // The user looks at the session, where Claude Code asks itself
-        if request.ancestors.contains(&self.front) {
+    fn open(&mut self, id: u64, request: Request, program: String, hook: UnixStream) {
+        // The session goes on, so its error is over
+        self.leave_all(|other| other.has_failed() && !other.session.is_empty() && other.session == request.session);
+        // The user looks at the session, where Claude Code asks itself, or wants to hear nothing of it
+        if request.ancestors.contains(&self.front) || self.silent.contains(&request.session) {
             let _ = hook.shutdown(std::net::Shutdown::Both);
             return;
         }
-        self.waiting.push(Waiting { id, shown: None, request, hook, answers: Vec::new() });
+        // Errors come last: nobody waits for an answer to them
+        let first_error = self.waiting.iter().position(|waiting| waiting.request.has_failed());
+        let place = first_error.filter(|_| !request.has_failed()).unwrap_or(self.waiting.len());
+        self.waiting.insert(place, Waiting { id, shown: None, request, program, hook, answers: Vec::new() });
+        // The error that was on the card appears again later
+        if let (0, Some(error)) = (place, self.waiting.get_mut(1)) {
+            error.shown = None;
+        }
+    }
+
+    /// How long an error is still told. Behind other cards nobody sees it, so its time begins when it appears.
+    fn rest(&self, id: u64) -> Option<Duration> {
+        let waiting = self.waiting.iter().find(|waiting| waiting.id == id)?;
+        let seen = waiting.shown.map_or(Duration::ZERO, |shown| shown.elapsed());
+        FINISHED_WAITS.checked_sub(seen).filter(|rest| !rest.is_zero())
+    }
+
+    /// Not a card that only tells something
+    fn takes_answers(&self) -> bool {
+        self.waiting.first().is_some_and(|waiting| !waiting.request.has_failed())
     }
 
     fn begin(&mut self, id: Option<u64>) -> Option<u64> {
-        let waiting = self.waiting.first()?;
+        let waiting = self.waiting.first().filter(|_| self.takes_answers())?;
         let is_seen = waiting.shown.is_some_and(|shown| shown.elapsed() >= TOO_NEW);
         if !is_seen || self.answering.is_some() || id.is_some_and(|id| id != waiting.id) {
             return None;
@@ -225,6 +279,29 @@ impl Desk {
         }
     }
 
+    fn leave_all(&mut self, is_over: impl Fn(&Request) -> bool) {
+        let over: Vec<u64> = self.waiting.iter().filter(|waiting| is_over(&waiting.request)).map(|waiting| waiting.id).collect();
+        over.into_iter().for_each(|id| self.leave(id));
+    }
+
+    /// Also what else waits from it
+    fn silence_session(&mut self, id: u64) {
+        let Some(session) = self.find(id).map(|request| request.session.clone()).filter(|session| !session.is_empty()) else { return };
+        self.leave_all(|request| request.session == session);
+        self.silent.push(session);
+    }
+
+    /// Returns its folder, which is remembered elsewhere.
+    fn silence_project(&mut self, id: u64) -> Option<String> {
+        let project = self.find(id).map(|request| request.project.clone()).filter(|project| !project.is_empty())?;
+        self.leave_all(|request| request.project == project);
+        Some(project)
+    }
+
+    fn find(&self, id: u64) -> Option<&Request> {
+        self.waiting.iter().find(|waiting| waiting.id == id).map(|waiting| &waiting.request)
+    }
+
     fn take(&mut self, id: u64) -> Option<Waiting> {
         let index = self.waiting.iter().position(|waiting| waiting.id == id)?;
         Some(self.waiting.remove(index))
@@ -267,6 +344,9 @@ impl Desk {
             id: waiting.id,
             step: waiting.answers.len(),
             folder: visible_name(&super::short_path(&waiting.request.cwd)),
+            program: waiting.program.clone(),
+            has_session: !waiting.request.session.is_empty(),
+            project: visible_name(&super::short_path(&waiting.request.project)),
             more: self.waiting.len() - 1,
             is_answering: self.answering == Some(waiting.id),
             shortcut: self.shortcut.clone(),
@@ -277,6 +357,11 @@ impl Desk {
                 view.kind = "finished";
                 view.title = format!("{agent} has finished");
                 view.text = text.clone();
+            }
+            Matter::Failed { text } => {
+                view.kind = "failed";
+                view.title = format!("{agent} has stopped with an error");
+                view.text = visible(text);
             }
             Matter::Permission { tool, details, grants, .. } => {
                 view.kind = "permission";
@@ -308,14 +393,16 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn desk() -> Desk {
-        Desk { waiting: Vec::new(), front: 0, answering: None, spoken: Vec::new(), outbox: Vec::new(), shortcut: None }
-    }
-
     /// Returns the end of the hook
     fn open(desk: &mut Desk, id: u64, matter: Matter) -> UnixStream {
+        open_in(desk, id, matter, "s1", "/work")
+    }
+
+    fn open_in(desk: &mut Desk, id: u64, matter: Matter, session: &str, project: &str) -> UnixStream {
         let (hook, app) = UnixStream::pair().unwrap();
-        desk.open(id, Request { agent: Agent::ClaudeCode, cwd: "/work/site".into(), ancestors: vec![700, 500], matter }, app);
+        let (session, project) = (session.into(), project.into());
+        let request = Request { agent: Agent::ClaudeCode, cwd: "/work/site".into(), ancestors: vec![700, 500], matter, session, project };
+        desk.open(id, request, "com.example.terminal".into(), app);
         hook
     }
 
@@ -332,7 +419,7 @@ mod tests {
 
     #[test]
     fn a_spoken_answer_belongs_to_its_question() {
-        let mut desk = desk();
+        let mut desk = Desk::new();
         let question = |text: &str| Question { question: text.into(), options: Vec::new(), multi_select: false };
         let hook = open(&mut desk, 1, Matter::Questions { questions: vec![question("Which color?"), question("Delete the old one?")], input: json!({}) });
         // While the first answer is spoken, the user clicks it, and the next question is there
@@ -349,7 +436,7 @@ mod tests {
 
     #[test]
     fn a_session_in_front_is_left_alone() {
-        let mut desk = desk();
+        let mut desk = Desk::new();
         desk.come_to_front(500);
         let hook = open(&mut desk, 1, finished());
         assert_eq!(read(&mut desk, hook), "");
@@ -371,7 +458,7 @@ mod tests {
 
     #[test]
     fn a_voice_goes_only_to_the_card_that_the_user_has_seen() {
-        let mut desk = desk();
+        let mut desk = Desk::new();
         let _first = open(&mut desk, 1, finished());
         let _second = open(&mut desk, 2, finished());
         assert_eq!(desk.begin(None), None);
@@ -389,10 +476,60 @@ mod tests {
     }
 
     #[test]
+    fn an_error_is_told_and_takes_no_answer() {
+        let failed = || Matter::Failed { text: "API Error: Rate limit reached".into() };
+        let mut desk = Desk::new();
+        let _hook = open(&mut desk, 1, failed());
+        let view = desk.view().unwrap();
+        assert_eq!((view.kind, view.title.as_str(), view.program.as_str()), ("failed", "Claude Code has stopped with an error", "com.example.terminal"));
+        // The shortcut for answers belongs to the other programs then
+        desk.waiting[0].shown = Some(Instant::now() - TOO_NEW);
+        assert!(!desk.takes_answers() && desk.begin(Some(1)).is_none());
+        assert!(desk.rest(1).unwrap() <= FINISHED_WAITS - TOO_NEW);
+        // Another session comes before it, and its own next request ends it
+        let _other = open_in(&mut desk, 2, finished(), "s2", "/work");
+        assert_eq!(desk.waiting.iter().map(|waiting| waiting.id).collect::<Vec<_>>(), [2, 1]);
+        // It does not go before the user could read it, but then it does
+        assert_eq!(desk.rest(1), Some(FINISHED_WAITS));
+        if let Some(long_ago) = Instant::now().checked_sub(FINISHED_WAITS) {
+            desk.waiting[1].shown = Some(long_ago);
+            assert_eq!(desk.rest(1), None);
+        }
+        let _next = open(&mut desk, 3, finished());
+        assert_eq!(desk.waiting.iter().map(|waiting| waiting.id).collect::<Vec<_>>(), [2, 3]);
+        assert!(desk.takes_answers() && desk.rest(1).is_none());
+        // Nobody knows whose these are
+        let _unknown = (open_in(&mut desk, 4, failed(), "", ""), open_in(&mut desk, 5, failed(), "", ""));
+        assert_eq!(desk.waiting.len(), 4);
+    }
+
+    #[test]
+    fn a_session_or_a_project_can_be_silent() {
+        let mut desk = Desk::new();
+        let hooks = [open(&mut desk, 1, finished()), open(&mut desk, 2, finished())];
+        let _other = open_in(&mut desk, 3, finished(), "s2", "/work");
+        desk.silence_session(1);
+        // Both go on without a decision
+        for hook in hooks {
+            assert_eq!(read(&mut desk, hook), "");
+        }
+        assert_eq!(desk.view().unwrap().id, 3);
+        let later = open(&mut desk, 4, finished());
+        assert_eq!(read(&mut desk, later), "");
+        let _elsewhere = open_in(&mut desk, 5, finished(), "s3", "/home");
+        assert_eq!(desk.silence_project(3).as_deref(), Some("/work"));
+        assert_eq!(desk.waiting.iter().map(|waiting| waiting.id).collect::<Vec<_>>(), [5]);
+        // Without a name there is nothing to remember
+        let _nameless = open_in(&mut desk, 6, finished(), "", "");
+        desk.silence_session(6);
+        assert!(desk.silence_project(6).is_none() && desk.waiting.len() == 2 && desk.silent == ["s1"]);
+    }
+
+    #[test]
     fn several_questions_come_one_after_another() {
         let question = |text: &str| Question { question: text.into(), options: Vec::new(), multi_select: false };
         let questions = vec![question("Which?"), question("How many?")];
-        let mut desk = desk();
+        let mut desk = Desk::new();
         let hook = open(&mut desk, 1, Matter::Questions { questions, input: json!({ "questions": [] }) });
         assert!(desk.view().unwrap().title.ends_with("1 of 2"));
         assert!(desk.write(1, "Apple"));

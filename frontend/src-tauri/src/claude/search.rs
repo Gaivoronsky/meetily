@@ -196,6 +196,24 @@ pub async fn search<'a>(
     Ok(results)
 }
 
+/// In Markdown, up to about this many characters
+pub fn in_words(found: &[Found], longest: usize) -> String {
+    let mut text = String::new();
+    for result in found {
+        text += &format!("## {}\n", result.meeting.describe());
+        if result.fragments.is_empty() && result.title_matches {
+            text += "(the title matches)\n";
+        }
+        let fragments: Vec<String> = result.fragments.iter().map(|fragment| fragment.lines.join("\n")).collect();
+        text += &format!("{}\n\n", fragments.join("\n...\n"));
+        if text.chars().count() > longest {
+            text += "More was found. Narrow the search to see it.\n";
+            break;
+        }
+    }
+    text
+}
+
 /// Every line with the one before and after it; neighbouring ranges are joined.
 fn around(lines: &[usize], count: usize) -> Vec<std::ops::Range<usize>> {
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();

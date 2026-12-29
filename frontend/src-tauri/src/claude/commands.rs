@@ -1,13 +1,17 @@
 //! Tauri commands of the Claude settings.
 
-use super::{access, extension, SERVER_FLAG};
+use super::access::Access;
+use super::{extension, SERVER_FLAG};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{command, AppHandle, Manager, Runtime};
 
 #[derive(Serialize)]
 pub struct ClaudeAccess {
-    enabled: bool,
+    #[serde(flatten)]
+    access: Access,
+    /// There is dictation only on macOS
+    has_dictation: bool,
     /// Adds the server to Claude Code when run in a terminal.
     claude_code_command: String,
 }
@@ -42,14 +46,15 @@ fn claude_code_command(server_command: &[String]) -> String {
 pub async fn get_claude_access<R: Runtime>(app: AppHandle<R>) -> Result<ClaudeAccess, String> {
     let data_dir = data_dir(&app)?;
     Ok(ClaudeAccess {
-        enabled: access::is_enabled(&data_dir),
+        access: Access::load(&data_dir),
+        has_dictation: cfg!(target_os = "macos"),
         claude_code_command: claude_code_command(&server_command(&data_dir)?),
     })
 }
 
 #[command]
-pub async fn set_claude_access<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
-    access::set_enabled(&data_dir(&app)?, enabled).map_err(|e| format!("Failed to save the setting: {}", e))
+pub async fn set_claude_access<R: Runtime>(app: AppHandle<R>, access: Access) -> Result<(), String> {
+    access.save(&data_dir(&app)?).map_err(|e| format!("Failed to save the setting: {}", e))
 }
 
 /// Open the connection file with Claude Desktop, which asks the user to install it.

@@ -8,12 +8,23 @@ use std::path::{Path, PathBuf};
 /// Seconds that the agent waits. The hook gives up shortly before.
 const TIMEOUT: u32 = 30 * 60;
 
+/// Instead of `Stop`, if an error has ended the turn
+const FAILURE: &str = "StopFailure";
+
 fn events(agent: Agent) -> &'static [(&'static str, Option<&'static str>)] {
     match agent {
-        Agent::ClaudeCode => &[("Stop", None), ("PermissionRequest", None), ("PreToolUse", Some("AskUserQuestion"))],
+        Agent::ClaudeCode => &[("Stop", None), ("PermissionRequest", None), ("PreToolUse", Some("AskUserQuestion")), (FAILURE, None)],
         Agent::Codex => &[("Stop", None), ("PermissionRequest", None)],
         Agent::Cursor => &[("stop", None)],
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Installed {
+    No,
+    /// From a version of Meetily that did not know all of them yet
+    Partly,
+    Yes,
 }
 
 /// The file with the hooks, also where the user has moved it
@@ -73,23 +84,30 @@ fn is_own(hook: &Value, data_dir: &Path) -> bool {
     hook["command"].as_str().is_some_and(|command| command.contains(&own))
 }
 
-/// Whether all hooks are there, for the program at this place
-pub fn is_installed(agent: Agent, file: &Path, program: &Path, data_dir: &Path) -> Result<bool> {
+/// Which hooks are there, for the program at this place
+pub fn installed(agent: Agent, file: &Path, program: &Path, data_dir: &Path) -> Result<Installed> {
     let settings = read(file)?;
     let command = command(program, data_dir, agent);
     // The first version had only Claude Code and did not name it
     let old = (agent == Agent::ClaudeCode).then(|| command.replace(&format!(" {}; fi", agent.id()), "; fi"));
     let is_it = |hook: &Value| hook["command"].as_str().is_some_and(|own| own == command || Some(own) == old.as_deref());
-    Ok(events(agent).iter().all(|(event, _)| {
+    let is_there = |(event, _): &&(&str, Option<&str>)| {
         let groups = settings["hooks"][event].as_array();
         // Cursor has no groups
         groups.into_iter().flatten().any(|group| {
             is_it(group) || group["hooks"].as_array().into_iter().flatten().any(is_it)
         })
-    }))
+    };
+    let count = events(agent).iter().filter(is_there).count();
+    Ok(match count {
+        0 => Installed::No,
+        _ if count < events(agent).len() => Installed::Partly,
+        _ => Installed::Yes,
+    })
 }
 
-pub fn install(agent: Agent, file: &Path, program: &Path, data_dir: &Path) -> Result<()> {
+/// `knows_failures`: an old version of the agent may refuse all its settings because of a hook that it does not know.
+pub fn install(agent: Agent, file: &Path, program: &Path, data_dir: &Path, knows_failures: bool) -> Result<()> {
     // macOS runs an app that was never moved out of its download from a place that changes every time
     if program.to_string_lossy().contains("/AppTranslocation/") {
         bail!("Move Meetily to the Applications folder first");
@@ -99,7 +117,7 @@ pub fn install(agent: Agent, file: &Path, program: &Path, data_dir: &Path) -> Re
     if agent == Agent::Cursor && settings.get("version").is_none() {
         settings["version"] = json!(1);
     }
-    for (event, matcher) in events(agent) {
+    for (event, matcher) in events(agent).iter().filter(|(event, _)| knows_failures || *event != FAILURE) {
         let command = command(program, data_dir, agent);
         let mut group = match agent {
             // Without a limit for answers one after another
@@ -196,11 +214,11 @@ mod tests {
 "#;
         let (_dir, file) = check(before);
         let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
-        assert!(!is_installed(Agent::ClaudeCode, &file, program, data).unwrap());
-        install(Agent::ClaudeCode, &file, program, data).unwrap();
+        assert_eq!(installed(Agent::ClaudeCode, &file, program, data).unwrap(), Installed::No);
+        install(Agent::ClaudeCode, &file, program, data, true).unwrap();
         // Twice is the same as once
-        install(Agent::ClaudeCode, &file, program, data).unwrap();
-        assert!(is_installed(Agent::ClaudeCode, &file, program, data).unwrap());
+        install(Agent::ClaudeCode, &file, program, data, true).unwrap();
+        assert_eq!(installed(Agent::ClaudeCode, &file, program, data).unwrap(), Installed::Yes);
         let settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(settings["hooks"]["Stop"].as_array().unwrap().len(), 2);
         assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "AskUserQuestion");
@@ -209,23 +227,39 @@ mod tests {
         assert_eq!(command, expected);
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, text.replace(" claude-code; fi", "; fi")).unwrap();
-        assert!(is_installed(Agent::ClaudeCode, &file, program, data).unwrap());
+        assert_eq!(installed(Agent::ClaudeCode, &file, program, data).unwrap(), Installed::Yes);
         // The app has moved
-        assert!(!is_installed(Agent::ClaudeCode, &file, Path::new("/elsewhere"), data).unwrap());
+        assert_eq!(installed(Agent::ClaudeCode, &file, Path::new("/elsewhere"), data).unwrap(), Installed::No);
         uninstall(&file, data).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn hooks_of_an_older_version_can_be_completed() {
+        let (_dir, file) = check("{}\n");
+        let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
+        // As before there was a hook for errors, and for a Claude Code that does not know it
+        install(Agent::ClaudeCode, &file, program, data, false).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains(FAILURE));
+        assert_eq!(installed(Agent::ClaudeCode, &file, program, data).unwrap(), Installed::Partly);
+        install(Agent::ClaudeCode, &file, program, data, true).unwrap();
+        assert_eq!(installed(Agent::ClaudeCode, &file, program, data).unwrap(), Installed::Yes);
+        let settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(events(Agent::ClaudeCode).iter().all(|(event, _)| settings["hooks"][event].as_array().unwrap().len() == 1));
+        uninstall(&file, data).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}\n");
     }
 
     #[test]
     fn a_new_file_is_made_and_a_damaged_one_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(".claude/settings.json");
-        install(Agent::ClaudeCode, &file, Path::new(PROGRAM), Path::new(DATA)).unwrap();
+        install(Agent::ClaudeCode, &file, Path::new(PROGRAM), Path::new(DATA), true).unwrap();
         uninstall(&file, Path::new(DATA)).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}\n");
         for damaged in ["{ \"model\": ", "[]", "{ \"hooks\": 5 }"] {
             let (_dir, file) = check(damaged);
-            assert!(install(Agent::ClaudeCode, &file, Path::new(PROGRAM), Path::new(DATA)).is_err());
+            assert!(install(Agent::ClaudeCode, &file, Path::new(PROGRAM), Path::new(DATA), true).is_err());
             assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged);
         }
     }
@@ -241,7 +275,7 @@ mod tests {
         assert!(gone.status.success() && gone.stdout.is_empty() && gone.stderr.is_empty());
         assert_eq!(String::from_utf8_lossy(&run("/bin/echo").stdout), "--agent-hook /it's codex\n");
         let moved = Path::new("/private/var/folders/x/AppTranslocation/1/d/Meetily.app/meetily");
-        assert!(install(Agent::ClaudeCode, Path::new("/nowhere"), moved, Path::new("/x")).is_err());
+        assert!(install(Agent::ClaudeCode, Path::new("/nowhere"), moved, Path::new("/x"), true).is_err());
     }
 
     #[cfg(unix)]
@@ -250,7 +284,7 @@ mod tests {
         let (dir, file) = check("{}");
         let link = dir.path().join("link.json");
         std::os::unix::fs::symlink(&file, &link).unwrap();
-        install(Agent::ClaudeCode, &link, Path::new(PROGRAM), Path::new(DATA)).unwrap();
+        install(Agent::ClaudeCode, &link, Path::new(PROGRAM), Path::new(DATA), true).unwrap();
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         assert!(std::fs::read_to_string(&file).unwrap().contains("--agent-hook"));
     }
@@ -260,8 +294,8 @@ mod tests {
         let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
         for (agent, before) in [(Agent::Codex, "{}\n"), (Agent::Cursor, "{\n  \"version\": 1\n}\n")] {
             let (_dir, file) = check(before);
-            install(agent, &file, program, data).unwrap();
-            assert!(is_installed(agent, &file, program, data).unwrap());
+            install(agent, &file, program, data, false).unwrap();
+            assert_eq!(installed(agent, &file, program, data).unwrap(), Installed::Yes);
             let settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
             let command = if agent == Agent::Cursor { &settings["hooks"]["stop"][0] } else { &settings["hooks"]["Stop"][0]["hooks"][0] };
             assert!(command["command"].as_str().unwrap().ends_with(&format!("{}; fi", agent.id())));

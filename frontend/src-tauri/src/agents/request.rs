@@ -28,6 +28,12 @@ pub struct Input {
     pub status: Option<String>,
     /// Cursor, instead of `cwd`
     pub workspace_roots: Vec<String>,
+    pub session_id: Option<String>,
+    /// Cursor, instead of `session_id`
+    pub conversation_id: Option<String>,
+    /// The kind of an error, such as "rate_limit"
+    pub error: Value,
+    pub error_details: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +61,8 @@ pub enum Matter {
     Permission { tool: String, details: String, grants: Vec<String>, updates: Vec<Value> },
     /// `input` goes back with the answers
     Questions { questions: Vec<Question>, input: Value },
+    /// An error has ended the work. The agent takes no answer to this, so its hook does not wait.
+    Failed { text: String },
 }
 
 /// What the hook sends to the app
@@ -66,6 +74,18 @@ pub struct Request {
     /// The hook, the agent, the shell, the terminal and so on: how the app knows the window of the session
     pub ancestors: Vec<i32>,
     pub matter: Matter,
+    /// Empty if the agent does not tell it
+    #[serde(default)]
+    pub session: String,
+    /// The folder where the session was started. The agent can go to another one.
+    #[serde(default)]
+    pub project: String,
+}
+
+impl Request {
+    pub fn has_failed(&self) -> bool {
+        matches!(self.matter, Matter::Failed { .. })
+    }
 }
 
 impl Input {
@@ -74,10 +94,29 @@ impl Input {
         if self.cwd.is_empty() { self.workspace_roots.first().cloned().unwrap_or_default() } else { self.cwd.clone() }
     }
 
-    /// Nothing if there is nothing to answer.
+    pub fn session(&self) -> String {
+        self.session_id.clone().or_else(|| self.conversation_id.clone()).unwrap_or_default()
+    }
+
+    /// Why the agent has stopped, as far as it tells
+    fn reason(&self) -> String {
+        let kind = self.error.as_str().filter(|kind| *kind != "unknown").map(|kind| kind.replace('_', " "));
+        // Claude Code puts the message of the error here
+        let message = self.last_assistant_message.clone().filter(|text| !text.trim().is_empty()).or(kind).unwrap_or_default();
+        match self.error_details.as_str() {
+            Some(details) if !message.contains(details.trim()) => format!("{message}\n{details}").trim().to_string(),
+            _ => message.trim().to_string(),
+        }
+    }
+
+    /// Nothing if there is nothing to answer or to tell.
     pub fn matter(self) -> Option<Matter> {
         if self.agent_id.is_some() {
             return None;
+        }
+        // Claude Code has its own event for this, and Cursor a status
+        if self.hook_event_name == "StopFailure" || self.hook_event_name == "stop" && self.status.as_deref() == Some("error") {
+            return Some(Matter::Failed { text: self.reason() });
         }
         match (self.hook_event_name.as_str(), self.tool_name) {
             // Claude goes on by itself when its helpers end. A command in the background can be a server that never ends.
@@ -247,6 +286,37 @@ mod tests {
         assert!(stop(json!([{ "type": "shell" }])).is_some());
         assert!(stop(json!([{ "type": "shell" }, { "type": "subagent" }])).is_none());
         assert_eq!(output(Agent::ClaudeCode, &finished, Decision::Allow), None);
+    }
+
+    #[test]
+    fn an_error_is_only_told() {
+        let failure = |more: Value| {
+            let mut input = json!({ "hook_event_name": "StopFailure", "session_id": "s", "cwd": "/x" });
+            input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            matter(input)
+        };
+        let failed = |text: &str| Some(Matter::Failed { text: text.into() });
+        let limit = json!({ "error": "rate_limit", "error_details": "429 Too Many Requests", "last_assistant_message": "API Error: Rate limit reached" });
+        assert_eq!(failure(limit), failed("API Error: Rate limit reached\n429 Too Many Requests"));
+        assert_eq!(failure(json!({ "error": "authentication_failed" })), failed("authentication failed"));
+        assert_eq!(failure(json!({ "error": "server_error", "error_details": "Overloaded", "last_assistant_message": "Overloaded" })), failed("Overloaded"));
+        // Nobody knows more, or it has another form
+        assert_eq!(failure(json!({ "error": "unknown", "error_details": null })), failed(""));
+        assert_eq!(failure(json!({ "error": { "type": "x" } })), failed(""));
+        assert_eq!(failure(json!({ "agent_id": "a1" })), None);
+        assert_eq!(matter(json!({ "hook_event_name": "stop", "status": "error" })), failed(""));
+        assert_eq!(output(Agent::ClaudeCode, &failed("").unwrap(), Decision::Text("Go on".into())), None);
+    }
+
+    #[test]
+    fn a_session_has_its_name() {
+        let session = |input: Value| serde_json::from_value::<Input>(input).unwrap().session();
+        assert_eq!(session(json!({ "session_id": "a" })), "a");
+        assert_eq!(session(json!({ "conversation_id": "b" })), "b");
+        assert_eq!(session(json!({ "session_id": null })), "");
+        // From a hook that was started before the update
+        let old = json!({ "cwd": "/x", "ancestors": [1], "matter": { "kind": "finished", "text": "" } });
+        assert_eq!(serde_json::from_value::<Request>(old).unwrap().session, "");
     }
 
     #[test]

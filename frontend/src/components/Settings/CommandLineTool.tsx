@@ -33,7 +33,7 @@ export function CommandLineTool() {
         htmlFor="command-line-tool" label="The command “meetily”"
         description={tool.isInstalled
           ? <>Try <span className="selectable">meetily help</span>. If a terminal does not find it, add this to ~/.zshrc: <span className="selectable break-words">export PATH=&quot;$HOME/.local/bin:$PATH&quot;</span></>
-          : <>Dictations, words and files in a terminal. The command will be at <span className="selectable break-words">{tool.path}</span>.</>}
+          : <>Dictations, meetings, words and files in a terminal. The command will be at <span className="selectable break-words">{tool.path}</span>.</>}
       >
         <Switch id="command-line-tool" checked={tool.isInstalled} onCheckedChange={change} />
       </SettingsRow>

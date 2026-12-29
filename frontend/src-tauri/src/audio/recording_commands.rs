@@ -66,6 +66,23 @@ fn recording_live() -> bool {
     IS_RECORDING.load(Ordering::SeqCst) && !IS_RECORDING_STOPPING.load(Ordering::SeqCst)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recording {
+    None,
+    /// Also while it is paused
+    Running,
+    /// Stopped, and its last phrases are being written
+    Ending,
+}
+
+pub(crate) fn recording() -> Recording {
+    match (IS_RECORDING.load(Ordering::SeqCst), recording_live()) {
+        (true, true) => Recording::Running,
+        (true, false) => Recording::Ending,
+        (false, _) => Recording::None,
+    }
+}
+
 /// Recording is live AND the global manager is still the session `s` belongs to.
 /// Used by the mic-disconnect fallback to refuse acting on a *later* recording
 /// after a Stop/Start swapped the manager out from under an in-flight task.
@@ -129,6 +146,7 @@ fn finalize_recording_start() {
     IS_RECORDING.store(true, Ordering::SeqCst);
     MIC_FALLBACK_FAILED_ATTEMPTS.store(0, Ordering::SeqCst); // fresh mic-recovery budget per session
     reset_speech_detected_flag(); // reset speech-detected emit latch for the new session
+    crate::quit::recording_started();
 }
 
 // Global recording manager and transcription task to keep them alive during recording
@@ -191,8 +209,29 @@ pub(crate) fn start_error_text(error: &str) -> &str {
 // DEVICE RESOLUTION
 // ============================================================================
 
+/// The microphone when none is chosen: one with a star in the settings, otherwise the one of the system.
+/// `gone` is a device that was just disconnected.
+pub(crate) fn automatic_microphone<R: Runtime>(app: &AppHandle<R>, gone: Option<&str>) -> Result<super::AudioDevice> {
+    let of_system = default_input_device();
+    let name = of_system.as_ref().ok().map(|device| device.name.as_str());
+    match crate::dictation::preferred_microphone(app, name, gone) {
+        Some(name) => Ok(super::AudioDevice::new(name, DeviceType::Input)),
+        None => of_system,
+    }
+}
+
+/// The name of the microphone that the stars choose, or nothing if it is the one of the system
+#[tauri::command]
+pub async fn get_preferred_microphone<R: Runtime>(app: AppHandle<R>) -> Option<String> {
+    let find = move || {
+        let of_system = default_input_device().ok().map(|device| device.name);
+        crate::dictation::preferred_microphone(&app, of_system.as_deref(), None)
+    };
+    tokio::task::spawn_blocking(find).await.ok().flatten()
+}
+
 /// Resolve the microphone to record with: requested device (if it actually
-/// enumerates) → system default → none (system-audio-only recording).
+/// enumerates) → `automatic_microphone` → none (system-audio-only recording).
 ///
 /// The device picker has no "no microphone" option: choosing "Default
 /// Microphone" sends `None`, so `None` here means "use the system default",
@@ -220,7 +259,7 @@ fn resolve_mic_or_default<R: Runtime>(
 ) -> Option<Arc<super::AudioDevice>> {
     let requested_specific = requested_name.is_some();
 
-    match choose_microphone(requested_name, microphone_enumerated, default_input_device) {
+    match choose_microphone(requested_name, microphone_enumerated, || automatic_microphone(app, None)) {
         MicChoice::Requested(device) => {
             info!("✅ Using requested microphone: '{}'", device.name);
             Some(Arc::new(device))
@@ -485,7 +524,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     })).map_err(|e| e.to_string())?;
 
     // Load recording preferences to get auto_save AND device preferences
-    let (auto_save, preferred_mic_name, preferred_system_name) =
+    let (auto_save, preferred_mic_name, preferred_system_name, folders, keeps_screen_on) =
         match super::recording_preferences::load_recording_preferences(&app).await {
             Ok(prefs) => {
                 info!("📋 Loaded recording preferences: auto_save={}, preferred_mic={:?}, preferred_system={:?}",
@@ -495,7 +534,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
                     prefs.preferred_system_device.clone(),
                     cfg!(target_os = "linux"),
                 )?;
-                (prefs.auto_save, mic, system)
+                (prefs.auto_save, mic, system, super::recording_preferences::recording_folders(&app, &prefs), prefs.keep_screen_on)
             }
             Err(e) => {
                 return Err(format!("Failed to load recording preferences: {}", e));
@@ -532,6 +571,8 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         )
     });
     manager.set_meeting_name(Some(effective_meeting_name));
+    manager.set_folders(folders);
+    manager.keep_screen_on(keeps_screen_on);
 
     #[cfg(target_os = "linux")]
     {
@@ -616,6 +657,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
                     display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
                     confidence: update.confidence,
                     sequence_id: update.sequence_id,
+                    source: update.source.clone(),
                 };
 
                 // Save to recording manager
@@ -637,6 +679,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         "devices": ["Default Microphone", "Default System Audio"],
         "workers": 3
     })).map_err(|e| e.to_string())?;
+    tell_storage_problems(&app);
 
     // Update tray menu to reflect recording state
     crate::tray::update_tray_menu(&app);
@@ -716,6 +759,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         .map_err(|e| format!("Failed to load recording preferences: {}", e))?;
     let (mic_device_name, system_device_name) = super::recording_preferences::resolve_start_devices(&prefs, mic_device_name, system_device_name).await?;
     let auto_save = prefs.auto_save;
+    let folders = super::recording_preferences::recording_folders(&app, &prefs);
+    let keeps_screen_on = prefs.keep_screen_on;
 
     #[cfg(target_os = "linux")]
     let (mic_device, system_device) = resolve_linux_devices_for_start(&app, mic_device_name.as_deref(), system_device_name.as_deref()).await?;
@@ -746,6 +791,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         )
     });
     manager.set_meeting_name(Some(effective_meeting_name));
+    manager.set_folders(folders);
+    manager.keep_screen_on(keeps_screen_on);
 
     #[cfg(target_os = "linux")]
     {
@@ -830,6 +877,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
                     display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
                     confidence: update.confidence,
                     sequence_id: update.sequence_id,
+                    source: update.source.clone(),
                 };
 
                 // Save to recording manager
@@ -854,6 +902,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         ],
         "workers": 3
     })).map_err(|e| e.to_string())?;
+    tell_storage_problems(&app);
 
     // Update tray menu to reflect recording state
     crate::tray::update_tray_menu(&app);
@@ -1172,6 +1221,9 @@ async fn stop_recording_for_session<R: Runtime>(
         (None, None)
     };
 
+    // From here on the interface has the meeting
+    crate::quit::saving_started();
+
     // Set recording flag to false
     info!("🔍 Setting IS_RECORDING to false");
     IS_RECORDING.store(false, Ordering::SeqCst);
@@ -1223,6 +1275,23 @@ async fn stop_recording_for_session<R: Runtime>(
 
     info!("🎉 Recording stopped successfully with ZERO transcript chunks lost");
     Ok(StopOutcome::Stopped)
+}
+
+/// Only after `recording-started`, because a problem can be there from the beginning.
+fn tell_storage_problems<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    if let Some(manager) = RECORDING_MANAGER.lock().unwrap().as_ref() {
+        manager.on_storage_problem(move |problem| {
+            let _ = app.emit("recording-storage-problem", problem);
+        });
+    }
+}
+
+/// The setting was changed. A running recording follows it.
+pub(super) fn keep_screen_on(is_wanted: bool) {
+    if let Some(manager) = RECORDING_MANAGER.lock().unwrap().as_ref() {
+        manager.keep_screen_on(is_wanted);
+    }
 }
 
 /// Unlisten transcript-update event to prevent lingering references
@@ -1341,6 +1410,7 @@ const CANCEL_TRANSCRIPTION_LIMIT: std::time::Duration = std::time::Duration::fro
 
 /// Discard the running recording: its folder goes to the Trash, and the interface forgets it.
 /// Never runs in parallel with a stop. `Stopped` means that this call has discarded it.
+#[tauri::command]
 pub async fn cancel_recording<R: Runtime>(app: AppHandle<R>) -> Result<StopOutcome, String> {
     let (mut manager, stopping_guard) = match admit_stop(None)? {
         Ok(admitted) => admitted,
@@ -1378,6 +1448,8 @@ pub async fn cancel_recording<R: Runtime>(app: AppHandle<R>) -> Result<StopOutco
     }
 
     is_over.store(true, Ordering::SeqCst);
+    // The app does not end before the files are in the Trash
+    let since = crate::quit::saving_started();
     IS_RECORDING.store(false, Ordering::SeqCst);
     drop(stopping_guard);
     crate::tray::update_tray_menu(&app);
@@ -1387,8 +1459,32 @@ pub async fn cancel_recording<R: Runtime>(app: AppHandle<R>) -> Result<StopOutco
     tauri::async_runtime::spawn(async move {
         let trashed = manager.discard_files().await;
         let _ = app.emit("recording-discarded", serde_json::json!({ "trashed": trashed }));
+        crate::quit::discarding_ended(&app, since);
     });
     told.map(|_| StopOutcome::Stopped)
+}
+
+/// A device that does not stop must hold up neither the end of the app nor its files
+const KEEP_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The app ends although something is recorded. What was said until now goes into the files from which the next start
+/// recovers the meeting. The text of the last phrase may be missing there, but not its sound.
+pub(crate) async fn keep_for_recovery() {
+    let Ok(Ok((mut manager, _stopping_guard))) = admit_stop(None) else { return };
+    warn!("The app ends during a recording, keeping its files for a recovery");
+    let kept = manager.keep_files();
+    let stop = async move {
+        let _ = manager.stop_streams_and_force_flush().await;
+    };
+    if !ends_within(KEEP_LIMIT, stop).await {
+        warn!("The audio devices did not stop in time");
+    }
+    kept.await;
+}
+
+/// On another thread, because closing a device can block, and a limit does not help against that.
+async fn ends_within(limit: std::time::Duration, work: impl std::future::Future<Output = ()> + Send + 'static) -> bool {
+    tokio::time::timeout(limit, tauri::async_runtime::spawn(work)).await.is_ok()
 }
 
 /// Check if recording is active
@@ -2080,8 +2176,8 @@ async fn repair_linux_stream<R: Runtime>(
     }
 }
 
-/// Disconnect fallback: swap the active mic to the system default input
-/// device. Triggered from the background device event processor after the
+/// Disconnect fallback: swap the active mic to one with a star, otherwise to
+/// the system default input device. Triggered from the background device event processor after the
 /// device monitor's polling threshold (3 × 2s) fires `DeviceDisconnected`
 /// for the active microphone.
 ///
@@ -2182,7 +2278,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
     #[cfg(target_os = "linux")]
     let fallback = linux_default_device(true).await;
     #[cfg(not(target_os = "linux"))]
-    let fallback = default_input_device();
+    let fallback = automatic_microphone(&app, Some(&disconnected_name));
     #[cfg(target_os = "linux")]
     if !session_live(&session) { return; }
     let fallback_name = match fallback {
@@ -2221,7 +2317,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         #[cfg(target_os = "linux")]
         let fallback = linux_default_device(true).await;
         #[cfg(not(target_os = "linux"))]
-        let fallback = default_input_device();
+        let fallback = automatic_microphone(&app, Some(&disconnected_name));
         #[cfg(target_os = "linux")]
         if !session_live(&session) { return; }
         match fallback {
@@ -2439,6 +2535,16 @@ mod device_resolution_tests {
 #[cfg(test)]
 mod stop_admission_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_device_that_hangs_does_not_hold_up_the_end_of_the_app() {
+        use std::time::{Duration, Instant};
+        let started = Instant::now();
+        let hangs = async { std::thread::sleep(Duration::from_secs(3)) };
+        assert!(!ends_within(Duration::from_millis(100), hangs).await);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(ends_within(Duration::from_secs(2), async {}).await);
+    }
 
     #[test]
     fn only_one_stop_takes_the_manager_and_loser_keeps_owner_flag() {

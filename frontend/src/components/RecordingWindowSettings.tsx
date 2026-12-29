@@ -93,7 +93,7 @@ export function RecordingWindowSettings() {
         htmlFor="keep-on-screen"
         label="Keep on screen"
         description={isShown
-          ? 'A small pill stays when nothing is recorded. Point at it to start a recording.'
+          ? 'A small pill stays when nothing is recorded. Point at it to start a recording or a dictation, or to change the mode of dictation.'
           : 'Requires the classic or the mini window.'}
       >
         <Switch

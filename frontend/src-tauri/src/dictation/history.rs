@@ -8,7 +8,7 @@ pub fn audio_path(data_dir: &Path, id: &str) -> PathBuf {
     data_dir.join("dictations").join(format!("{id}.wav"))
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, sqlx::FromRow)]
 pub struct Dictation {
     pub id: String,
     /// RFC 3339, UTC
@@ -29,6 +29,19 @@ pub struct Dictation {
     pub prompt: Option<String>,
     /// JSON, see `segments::Segment`
     pub segments: Option<String>,
+}
+
+/// Shorter ones without a voice are not kept
+const SHORTEST_SILENCE_MS: i64 = 3000;
+
+impl Dictation {
+    /// The shortcut was pressed, but nothing was said or drawn. A longer silence stays in the history, because its sound
+    /// can show that the microphone was the wrong one.
+    pub fn is_by_mistake(&self) -> bool {
+        // Only a voice is given to a model. If that has written nothing, another one may still understand it.
+        let is_silent = self.voice_model.is_none() && self.raw_text.trim().is_empty() && self.result.is_none();
+        is_silent && self.error.is_none() && self.duration_ms < SHORTEST_SILENCE_MS
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize, sqlx::FromRow)]
@@ -158,6 +171,18 @@ pub async fn report(pool: &SqlitePool) -> sqlx::Result<Report> {
     Ok(Report { days, places })
 }
 
+/// Seconds of work for one second of sound, from the last long dictations with this voice model
+pub async fn voice_cost(pool: &SqlitePool, model: &str) -> sqlx::Result<Option<f64>> {
+    // In short ones the start of the model counts more than its speed. With an error another model may have been tried.
+    sqlx::query_scalar(
+        "SELECT CAST(SUM(voice_ms) AS REAL) / SUM(duration_ms) FROM (SELECT voice_ms, duration_ms FROM dictations
+         WHERE voice_model = ? AND duration_ms >= 10000 AND voice_ms > 0 AND error IS NULL ORDER BY created_at DESC LIMIT 5)",
+    )
+    .bind(model)
+    .fetch_one(pool)
+    .await
+}
+
 pub async fn stats(pool: &SqlitePool) -> sqlx::Result<Stats> {
     let query = format!("SELECT COALESCE(SUM(words), 0) AS words, COALESCE(SUM(duration_ms), 0) AS duration_ms FROM dictations WHERE {DICTATED}");
     sqlx::query_as(&query).fetch_one(pool).await
@@ -166,6 +191,20 @@ pub async fn stats(pool: &SqlitePool) -> sqlx::Result<Stats> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_short_silence_is_a_mistake() {
+        let short = Dictation { duration_ms: 900, ..Default::default() };
+        assert!(short.is_by_mistake());
+        assert!(!Dictation { duration_ms: 3000, ..short.clone() }.is_by_mistake());
+        assert!(!Dictation { raw_text: "Yes".into(), ..short.clone() }.is_by_mistake());
+        // There was a voice, but the model has not understood it
+        assert!(!Dictation { voice_model: Some("Whisper base".into()), ..short.clone() }.is_by_mistake());
+        // Something was drawn, it is still being written, or nobody knows what was said
+        for (raw_text, error) in [("[image 1]", None), ("", Some(PENDING)), ("", Some("The model is not there"))] {
+            assert!(!Dictation { raw_text: raw_text.into(), error: error.map(str::to_string), ..short.clone() }.is_by_mistake());
+        }
+    }
 
     #[tokio::test]
     async fn dictations_are_kept_newest_first() {
@@ -215,6 +254,14 @@ mod tests {
         assert!(delete(&pool, "file").await.unwrap());
         assert_eq!(report.places, [Place { app_id: Some("a".into()), app_name: "A".into(), words: 2 }]);
         assert!(delete(&pool, "late").await.unwrap());
+        assert_eq!(voice_cost(&pool, "TinyASR").await.unwrap(), None);
+        for (id, voice_ms, error) in [("long", 6000, None), ("longer", 2000, None), ("failed", 60_000, Some("No answer.".into()))] {
+            save(&pool, &Dictation { duration_ms: 20_000, voice_ms, error, ..dictation(id, 5) }).await.unwrap();
+        }
+        assert_eq!(voice_cost(&pool, "TinyASR").await.unwrap(), Some(0.2));
+        for id in ["long", "longer", "failed"] {
+            assert!(delete(&pool, id).await.unwrap());
+        }
         let pending = Dictation { error: Some(PENDING.into()), ..dictation("pending", 4) };
         assert!(!update(&pool, &pending).await.unwrap());
         save(&pool, &pending).await.unwrap();

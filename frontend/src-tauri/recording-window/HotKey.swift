@@ -24,6 +24,19 @@ struct Shortcut: Equatable {
     self.caps = caps + [Self.cap(code)]
   }
 
+  /// What the keys of a stored shortcut are called. Also those that only dictation knows, see LoneKey.
+  static func caps(_ text: String?) -> [String] {
+    guard let text else { return [] }
+    let isTwice = text.hasSuffix("*2")
+    if let name = lone[isTwice ? String(text.dropLast(2)) : text] { return [isTwice ? "\(name) ×2" : name] }
+    return Shortcut(text)?.caps ?? []
+  }
+
+  private static let lone = [
+    "MetaRight": "right ⌘", "AltRight": "right ⌥", "ControlRight": "right ⌃", "ShiftRight": "right ⇧", "Fn": "fn",
+    "Mouse3": "middle button", "Mouse4": "button 4", "Mouse5": "button 5",
+  ]
+
   static func cap(_ code: String) -> String {
     if let name = names[code] { return name }
     for prefix in ["Key", "Digit"] where code.hasPrefix(prefix) { return String(code.dropFirst(prefix.count)) }

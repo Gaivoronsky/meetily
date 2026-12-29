@@ -46,8 +46,9 @@ mock.module('@tauri-apps/api/event', () => ({
   },
 }));
 const info = mock((_title: string, _options?: unknown) => {});
-const warning = mock((_title: string, _options?: { description: string }) => {});
-mock.module('sonner', () => ({ ...originals[2], toast: { info, warning, error() {}, dismiss() {} } }));
+const warning = mock((_title: string, _options?: { description?: string; id?: string; duration?: number }) => {});
+const dismiss = mock((_id?: string) => {});
+mock.module('sonner', () => ({ ...originals[2], toast: { info, warning, error() {}, dismiss } }));
 
 /** What would be offered for recovery */
 const saved = new Map<string, Record<string, unknown>>();
@@ -55,9 +56,10 @@ Object.assign(indexedDBService, {
   init: async () => {},
   saveMeetingMetadata: async (meeting: { meetingId: string }) => { saved.set(meeting.meetingId, meeting); },
   getMeetingMetadata: async (id: string) => saved.get(id) ?? null,
-  saveTranscript: async () => {},
+  saveTranscript: async (_id: string, line: Record<string, unknown>) => { lines.push(line); },
   deleteMeeting: async (id: string) => { saved.delete(id); },
 });
+const lines: Array<Record<string, unknown>> = [];
 const session = new Map<string, string>();
 const { RecordingStateProvider, RecordingStatus, useRecordingState } = await import('../../src/contexts/RecordingStateContext');
 const { TranscriptProvider, useTranscripts } = await import('../../src/contexts/TranscriptContext');
@@ -75,7 +77,7 @@ beforeEach(async () => {
   named = answered = Promise.resolve();
   saved.clear();
   session.clear();
-  info.mockClear();
+  for (const message of [info, warning, dismiss]) message.mockClear();
   globalThis.sessionStorage = {
     getItem: (key: string) => session.get(key) ?? null,
     setItem: (key: string, value: string) => { session.set(key, value); },
@@ -116,6 +118,25 @@ test('nothing of a discarded recording stays', async () => {
   stateRequests.mockClear();
   await wait(600);
   expect(stateRequests).not.toHaveBeenCalled();
+});
+
+test('sound that is not saved is told on every page until it is', async () => {
+  await emit('recording-storage-problem', 'Disk full');
+  expect(warning.mock.calls[0]).toEqual(['Disk full', { id: 'recording-storage', duration: Infinity }]);
+  await emit('recording-storage-problem', null);
+  expect(warning).toHaveBeenCalledTimes(1);
+  expect(dismiss).toHaveBeenCalledWith('recording-storage');
+});
+
+test('where a phrase was heard is not a speaker that would be saved', async () => {
+  isRecording = true;
+  await emit('recording-started');
+  await emit('transcript-update', { sequence_id: 1, text: 'Hello', source: 'system', timestamp: '00:01', chunk_start_time: 1, is_partial: false, confidence: 1 });
+  await wait(20);
+  expect(transcripts.transcripts[0].source).toBe('system');
+  expect(transcripts.transcripts[0].speaker).toBeUndefined();
+  expect(lines.at(-1)).toMatchObject({ text: 'Hello', sequence_id: 1 });
+  expect(lines.at(-1)!.source).toBeUndefined();
 });
 
 test('what arrives late does not bring the recording back', async () => {

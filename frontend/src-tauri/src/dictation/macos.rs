@@ -17,6 +17,7 @@ extern "C" {
     fn dictation_is_lid_closed() -> bool;
     fn dictation_user_name() -> *mut c_char;
     fn dictation_copied_text() -> *mut c_char;
+    fn dictation_copy_count() -> i32;
     fn dictation_copy(text: *const c_char, is_transient: bool);
     fn dictation_program() -> i32;
     fn dictation_type(text: *const c_char, program: i32, is_transient: bool, presses_return: bool, on_done: extern "C" fn(i32));
@@ -42,6 +43,7 @@ extern "C" {
     fn dictation_are_modifiers_down() -> bool;
     fn dictation_programs() -> *mut c_char;
     fn dictation_program_icon(id: *const c_char) -> *mut c_char;
+    fn dictation_unknown_words(json: *const c_char, text: *const c_char) -> *mut c_char;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -120,6 +122,11 @@ pub fn program() -> i32 {
 /// What the user has copied, also while a dictation is on the clipboard for a moment
 pub fn copied_text() -> Option<String> {
     take(unsafe { dictation_copied_text() })
+}
+
+/// Another number after every copy. It tells nothing about what was copied.
+pub fn copy_count() -> i32 {
+    unsafe { dictation_copy_count() }
 }
 
 pub fn copy(text: &str, is_transient: bool) {
@@ -247,26 +254,6 @@ pub fn user_name() -> Option<String> {
     take(unsafe { dictation_user_name() }).filter(|name| !name.trim().is_empty())
 }
 
-/// While it lives, the screen does not turn off or lock itself.
-pub struct Awake(objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>);
-// Any thread may end an activity, and nothing else is done with it
-unsafe impl Send for Awake {}
-unsafe impl Sync for Awake {}
-
-impl Awake {
-    pub fn new() -> Self {
-        use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
-        let options = NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled;
-        Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &NSString::from_str("Dictation")))
-    }
-}
-
-impl Drop for Awake {
-    fn drop(&mut self) {
-        unsafe { objc2_foundation::NSProcessInfo::processInfo().endActivity(&self.0) };
-    }
-}
-
 pub fn may_take_pictures(ask: bool) -> bool {
     unsafe { draw_is_allowed(ask) }
 }
@@ -324,6 +311,15 @@ pub fn programs() -> Vec<Program> {
 /// A PNG in base64
 pub fn program_icon(id: &str) -> Option<String> {
     take(unsafe { dictation_program_icon(c_text(id).as_ptr()) })
+}
+
+/// Those that are in no dictionary of macOS. None, if it does not answer, or has no dictionary for the language of the
+/// `text` where they stand.
+pub async fn unknown_words(words: &[String], text: &str) -> Vec<String> {
+    let Some(json) = serde_json::to_string(words).ok().filter(|_| !words.is_empty()) else { return Vec::new() };
+    let text = c_text(text);
+    let ask = move || take(unsafe { dictation_unknown_words(c_text(&json).as_ptr(), text.as_ptr()) }).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+    tokio::task::spawn_blocking(ask).await.unwrap_or_default()
 }
 
 /// Replaces all shortcuts of dictation.

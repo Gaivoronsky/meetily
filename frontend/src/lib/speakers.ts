@@ -32,6 +32,23 @@ export function speakerName(key: string, speakers: MeetingSpeaker[]): string {
   return speakers.find((speaker) => speaker.key === key)?.name || defaultSpeakerName(key);
 }
 
+/** The sides of a running recording. They are no people: there can be several on each side. */
+export const LIVE_SPEAKERS: MeetingSpeaker[] = [
+  { key: 'spk_0', name: 'You', seconds: 0 },
+  { key: 'spk_1', name: 'Others', seconds: 0 },
+  { key: 'spk_2', name: 'You and others', seconds: 0 },
+];
+const LIVE_KEYS: Record<string, string | undefined> = { microphone: 'spk_0', system: 'spk_1', both: 'spk_2' };
+
+/**
+ * Keys of LIVE_SPEAKERS for the lines of a running recording, see src-tauri/src/audio/sources.rs. None before the
+ * computer has played a voice: in a room everybody speaks into the same microphone.
+ */
+export function liveSpeakers(lines: Array<Pick<Transcript, 'source'>>): Array<string | undefined> {
+  const hasOthers = lines.some(({ source }) => source === 'system' || source === 'both');
+  return lines.map(({ source }) => (hasOthers && source ? LIVE_KEYS[source] : undefined));
+}
+
 /** "[75:12] Anna: text". Old transcripts have the time of day instead, and imported ones can have no time. */
 export function transcriptLine(line: Transcript, speakers: MeetingSpeaker[]): string {
   const { audio_start_time: start, timestamp } = line;

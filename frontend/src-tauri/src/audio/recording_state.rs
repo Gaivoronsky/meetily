@@ -6,6 +6,7 @@ use anyhow::Result;
 
 use super::devices::AudioDevice;
 use super::buffer_pool::AudioBufferPool;
+use super::sources::Source;
 
 /// Device type for audio chunks
 #[derive(Debug, Clone, PartialEq)]
@@ -22,6 +23,8 @@ pub struct AudioChunk {
     pub timestamp: f64,
     pub chunk_id: u64,
     pub device_type: DeviceType,
+    /// Who is heard in a phrase for the transcription, if that is clear
+    pub source: Option<Source>,
 }
 
 /// Processed audio chunk (post-VAD) for recording
@@ -452,6 +455,7 @@ mod linux_capture_error_tests {
             timestamp: 1.0,
             chunk_id: 1,
             device_type: DeviceType::Microphone,
+            source: None,
         }
     }
 

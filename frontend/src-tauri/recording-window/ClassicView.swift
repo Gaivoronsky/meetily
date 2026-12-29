@@ -26,6 +26,11 @@ struct Presence: ViewModifier {
 
 struct ClassicView: View {
   static let size = CGSize(width: 430, height: 122)
+  /// Of the part above the bar, without a list or a long text
+  static let lowest = 78.0
+  /// Longer texts are scrolled
+  private static let highest = 300.0
+  private static let textWidth = 390.0
   private static let radius = 25.0
   /// More templates are scrolled
   private static let mostRows = 12
@@ -34,20 +39,34 @@ struct ClassicView: View {
     templates > mostRows ? Double(mostRows) * 40 + 24 : Double(templates) * 40 + 12
   }
 
+  /// The part above the bar is as high as the list or the finished text needs it.
+  static func upperHeight(_ state: WindowState, isChoosing: Bool) -> Double {
+    if isChoosing { return listHeight(state.templates.count) }
+    guard state.phase == .failed && state.isText, let text = state.message else { return lowest }
+    // More does not fit anyway
+    let box = (String(text.prefix(3000)) as NSString).boundingRect(
+      with: CGSize(width: textWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
+      attributes: [.font: NSFont.systemFont(ofSize: 13)])
+    return min(max(box.height.rounded(.up) + 26, lowest), highest)
+  }
+
   @ObservedObject var model: Model
   @ObservedObject var stage: Stage
 
   private var state: WindowState { stage.classicFarewell ?? model.state }
+  /// A window that was there only for the list fades with it. Without the list it would tell of a failure.
+  private var isChoosing: Bool { stage.classicFarewell?.isListFromRust ?? model.isChoosingTemplate }
+  private var upperHeight: Double { Self.upperHeight(state, isChoosing: isChoosing) }
   private var isRunning: Bool { state.phase.isRunning }
   private var isDictation: Bool { state.kind == .dictation }
   private var chooserName: String { isDictation ? "Mode" : "Template of the summary" }
   private var isAsking: Bool { stage.classicFarewell == nil ? model.isAskingToDiscard : stage.wasAsking }
-  private var keys: [String] { state.shortcut.flatMap(Shortcut.init)?.caps ?? [] }
+  private var keys: [String] { Shortcut.caps(state.shortcut) }
 
   var body: some View {
     VStack(spacing: 0) {
       upper
-        .frame(width: Self.size.width, height: model.isChoosingTemplate ? Self.listHeight(state.templates.count) : 78, alignment: .top)
+        .frame(width: Self.size.width, height: upperHeight, alignment: .top)
         .clipped()
         .overlay(alignment: .topTrailing) { shrink }
       bar
@@ -66,9 +85,11 @@ struct ClassicView: View {
       RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(.white.opacity(0.1))
       RoundedRectangle(cornerRadius: Self.radius + 0.5, style: .continuous).stroke(.black.opacity(0.7), lineWidth: 0.5).padding(-0.5)
     }
+    // What fades belongs to the past: a second click on a mode would choose a template of summaries
+    .allowsHitTesting(stage.classicFarewell == nil)
     .onPointer { model.setPointer($0, in: .classic) }
     .modifier(Presence(isShown: stage.isClassicShown))
-    .animation(.spring(response: 0.3, dampingFraction: 0.9), value: model.isChoosingTemplate)
+    .animation(isMotionReduced ? nil : .spring(response: 0.3, dampingFraction: 0.9), value: upperHeight)
     .environment(\.colorScheme, .dark)
   }
 
@@ -76,7 +97,7 @@ struct ClassicView: View {
 
   @ViewBuilder private var upper: some View {
     ZStack(alignment: .top) {
-      if model.isChoosingTemplate {
+      if isChoosing {
         ScrollView { templates }
           .scrollDisabled(state.templates.count <= Self.mostRows)
           .frame(height: Self.listHeight(state.templates.count))
@@ -88,7 +109,7 @@ struct ClassicView: View {
           Text(state.message ?? "").font(.system(size: 13)).foregroundStyle(.white.opacity(0.92)).textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: 390, height: 60).padding(.top, 12)
+        .frame(width: Self.textWidth, height: upperHeight - 18).padding(.top, 12)
         .transition(.blurred)
       } else if state.phase == .failed {
         message(state.title ?? (state.savingFailed ? "The meeting was not saved" : "The recording did not start"), state.message ?? "Open Meetily to see why.").transition(.blurred)
@@ -151,7 +172,7 @@ struct ClassicView: View {
   }
 
   @ViewBuilder private var shrink: some View {
-    if !model.isChoosingTemplate && !isAsking && state.phase != .failed && state.phase != .idle {
+    if !isChoosing && !isAsking && state.phase != .failed && state.phase != .idle {
       CornerButton(icon: "arrow.down.right.and.arrow.up.left") {
         model.state.style = .mini
         model.send("style", ["value": "mini"])
@@ -173,24 +194,21 @@ struct ClassicView: View {
 
   private var bar: some View {
     HStack(spacing: 0) {
-      if let warning, !isAsking && !model.isChoosingTemplate {
+      if let warning, !isAsking && !isChoosing {
         Label(warning.text, systemImage: warning.icon)
           .font(.system(size: 12)).lineLimit(1).foregroundStyle(.orange).padding(.leading, 12)
           .help(warning.text)
           .transition(.blurred)
       } else {
-        BarIcon(isOpen: model.isChoosingTemplate) { model.isChoosingTemplate.toggle() }
+        BarIcon(isOpen: isChoosing) { if isChoosing { model.cancel() } else { model.isChoosingTemplate = true } }
           .disabled(state.templates.isEmpty || isAsking)
           .opacity(state.phase == .starting || state.phase == .processing ? 0.6 : 1)
           .help(chooserName)
           .accessibilityLabel(chooserName)
         let isExplained = state.phase == .processing && state.message != nil
-        if isDictation && !model.isChoosingTemplate && state.phase != .failed && !isExplained {
-          Text(state.templates.first { $0.id == state.template }?.name ?? "")
-            .font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1).padding(.leading, 2)
-            .contentTransition(.opacity)
-            .onTapGesture { model.isChoosingTemplate = true }
-        } else if isRunning && !model.isChoosingTemplate {
+        if isDictation && !isChoosing && state.phase != .failed && !isExplained {
+          subject
+        } else if isRunning && !isChoosing {
           Clock(model: model, last: stage.classicFarewell?.elapsed)
             .font(.system(size: 13))
             .foregroundStyle(state.phase == .paused ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.55)))
@@ -198,24 +216,47 @@ struct ClassicView: View {
         } else if state.phase == .processing, let message = state.message {
           Text(message).font(.system(size: 13)).foregroundStyle(.white.opacity(0.55)).lineLimit(1).padding(.leading, 2)
         }
+        if state.phase == .processing, let progress = state.progress {
+          Percent(value: progress).font(.system(size: 13)).foregroundStyle(.white.opacity(0.55)).padding(.leading, 8).fixedSize().transition(.blurred)
+        }
       }
       Spacer(minLength: 8)
       actions
     }
     .padding(.trailing, 6)
     .animation(.easeOut(duration: 0.15), value: warning?.text)
+    .animation(.easeOut(duration: 0.18), value: state.captured)
+    .animation(.easeOut(duration: 0.18), value: state.progress == nil)
+  }
+
+  /// The mode of a dictation, what the language model gets besides the words, and where the dictation began
+  @ViewBuilder private var subject: some View {
+    Text(state.templates.first { $0.id == state.template }?.name ?? "")
+      .font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1).padding(.leading, 2)
+      .contentTransition(.opacity)
+      .layoutPriority(1)
+      .onTapGesture { model.isChoosingTemplate = true }
+    ForEach(state.captured, id: \.self) { captured in
+      Image(systemName: captured.icon).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)).padding(.leading, 7)
+        .help(captured.name).accessibilityLabel(captured.name)
+        .transition(.blurred)
+    }
+    if let place = state.place {
+      Text(place).font(.system(size: 12)).foregroundStyle(.white.opacity(0.5)).lineLimit(1).padding(.leading, 7)
+        .help("The dictation began here: \(place)")
+    }
   }
 
   private var cancelKeys: [String] {
-    guard isDictation, let shortcut = state.cancelShortcut else { return ["esc"] }
-    return Shortcut(shortcut)?.caps ?? ["esc"]
+    let own = isDictation ? Shortcut.caps(state.cancelShortcut) : []
+    return own.isEmpty ? ["esc"] : own
   }
 
   @ViewBuilder private var actions: some View {
     if isAsking {
       Action(title: "Discard", color: Color(red: 1, green: 0.45, blue: 0.4), strength: 0.9) { model.discard() }
       Action(title: isDictation ? "Keep talking" : "Keep recording", keys: cancelKeys) { model.cancel() }
-    } else if model.isChoosingTemplate {
+    } else if isChoosing {
       Action(title: "Back", keys: ["esc"]) { model.cancel() }
     } else {
       if isRunning {

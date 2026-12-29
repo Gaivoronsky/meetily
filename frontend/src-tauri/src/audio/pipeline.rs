@@ -10,6 +10,7 @@ use super::devices::AudioDevice;
 use super::recording_state::{AudioChunk, AudioError, RecordingState, DeviceType};
 use super::audio_processing::{audio_to_mono, LoudnessNormalizer, NoiseSuppressionProcessor, HighPassFilter};
 use super::vad::{ContinuousVadProcessor};
+use super::sources::Sources;
 
 /// How long a silence must last before the VAD closes a speech segment, and
 /// therefore how long the audio clips handed to the ASR engine are.
@@ -870,6 +871,7 @@ impl AudioCapture {
             timestamp,
             chunk_id,
             device_type: self.device_type.clone(),
+            source: None,
         };
 
         // NOTE: Raw audio is NOT sent to recording saver to prevent echo
@@ -994,6 +996,8 @@ pub struct AudioPipeline {
     // PROFESSIONAL AUDIO MIXING: Ring buffer + RMS-based mixer
     ring_buffer: AudioMixerRingBuffer,
     mixer: ProfessionalAudioMixer,
+    /// Who speaks, for the live transcript
+    sources: Sources,
     // Recording sender for pre-mixed audio
     recording_sender_for_mixed: Option<mpsc::UnboundedSender<AudioChunk>>,
 }
@@ -1070,6 +1074,7 @@ impl AudioPipeline {
             // Initialize professional audio mixing
             ring_buffer,
             mixer,
+            sources: Sources::new(sample_rate),
             recording_sender_for_mixed: None,  // Will be set by manager
         })
     }
@@ -1136,6 +1141,8 @@ impl AudioPipeline {
     }
 
     fn emit_mixed_window(&mut self, mic_window: &[f32], sys_window: &[f32], timestamp: f64) {
+        self.sources.add(mic_window, sys_window);
+
         // Simple mixing without aggressive ducking
         let mixed_clean = self.mixer.mix_window(&mic_window, &sys_window);
 
@@ -1153,6 +1160,7 @@ impl AudioPipeline {
                     if segment.samples.len() >= 800 {
                         self.log_stats.record_segment(duration_ms);
                         let transcription_chunk = AudioChunk {
+                            source: self.sources.of(segment.start_timestamp_ms, segment.end_timestamp_ms),
                             data: segment.samples,
                             sample_rate: 16000,
                             timestamp: segment.start_timestamp_ms / 1000.0,
@@ -1180,6 +1188,7 @@ impl AudioPipeline {
                 timestamp,
                 chunk_id: self.chunk_id_counter,
                 device_type: DeviceType::Microphone,  // Mixed audio
+                source: None,
             };
             let _ = sender.send(recording_chunk);
         }
@@ -1195,6 +1204,7 @@ impl AudioPipeline {
                     if segment.samples.len() >= 800 {
                         self.log_stats.record_segment(duration_ms);
                         let transcription_chunk = AudioChunk {
+                            source: self.sources.of(segment.start_timestamp_ms, segment.end_timestamp_ms),
                             data: segment.samples,
                             sample_rate: 16000,
                             timestamp: segment.start_timestamp_ms / 1000.0,
@@ -1334,6 +1344,7 @@ impl AudioPipelineManager {
                 timestamp: 0.0,
                 chunk_id: u64::MAX, // Special ID to indicate flush
                 device_type: super::recording_state::DeviceType::Microphone,
+                source: None,
             };
 
             if let Err(e) = sender.send(flush_chunk) {
@@ -1354,6 +1365,7 @@ impl AudioPipelineManager {
                         timestamp: 0.0,
                         chunk_id: u64::MAX - (i as u64),
                         device_type: super::recording_state::DeviceType::Microphone,
+                        source: None,
                     };
                     let _ = sender.send(additional_flush);
                 }
@@ -1418,5 +1430,64 @@ mod policy_tests {
         // uninterrupted speech. Batch import/retranscription use 2000ms.
         // See #679 and #756.
         assert_eq!(VAD_REDEMPTION_TIME_MS, 500);
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+    use super::super::device_detection::InputDeviceKind;
+    use super::super::sources::Source;
+
+    const RATE: usize = 48_000;
+
+    /// 16.2 seconds of silence with a voice in it that is good enough for the VAD: two vowels in turn
+    fn voice(from: usize, seconds: usize) -> Vec<f32> {
+        let mut samples = vec![0.0; RATE * 162 / 10];
+        let mut phase = 0.0;
+        for (i, sample) in samples[from * RATE..(from + seconds) * RATE].iter_mut().enumerate() {
+            let time = i as f32 / RATE as f32;
+            let pitch = 120.0 + 15.0 * (time * 4.0).sin();
+            phase += std::f32::consts::TAU * pitch / RATE as f32;
+            let vowel = if (time * 4.0) as usize % 2 == 0 { [700.0, 1200.0, 2600.0] } else { [300.0, 2200.0, 3000.0] };
+            let sound: f32 = (1..30).map(|harmonic| {
+                let distance = |formant: f32| (pitch * harmonic as f32 - formant) / 120.0;
+                let strength: f32 = vowel.iter().map(|formant| (-distance(*formant).powi(2)).exp()).sum();
+                strength * (phase * harmonic as f32).sin()
+            }).sum();
+            *sample = 0.15 * sound * (time * 4.0 * std::f32::consts::PI).sin().abs();
+        }
+        samples
+    }
+
+    #[tokio::test]
+    async fn phrases_know_where_they_were_heard() {
+        let system = voice(8, 5);
+        // The user, and later the others from the loudspeakers
+        let echo = std::iter::repeat(0.0).take(RATE / 10).chain(system.iter().map(|sample| sample * 0.5));
+        let microphone: Vec<f32> = voice(0, 5).into_iter().zip(echo).map(|(user, echo)| user + echo).collect();
+
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let (phrase_sender, mut phrases) = mpsc::unbounded_channel();
+        let unknown = InputDeviceKind::Unknown;
+        let pipeline = AudioPipeline::new(
+            receiver, phrase_sender, RecordingState::new(), 0, RATE as u32, String::new(), unknown, String::new(), unknown,
+        ).unwrap();
+        for (index, part) in microphone.chunks(4800).zip(system.chunks(4800)).enumerate() {
+            for (device_type, data) in [(DeviceType::Microphone, part.0), (DeviceType::System, part.1)] {
+                let (data, timestamp) = (data.to_vec(), index as f64 / 10.0);
+                sender.send(AudioChunk { data, sample_rate: RATE as u32, timestamp, chunk_id: index as u64, device_type, source: None }).unwrap();
+            }
+        }
+        drop(sender);
+        pipeline.run().await.unwrap();
+
+        let mut sources = Vec::new();
+        while let Some(phrase) = phrases.recv().await {
+            // In the first half only the user speaks
+            sources.push((phrase.timestamp < 7.0, phrase.source));
+        }
+        sources.dedup();
+        assert_eq!(sources, [(true, Some(Source::Microphone)), (false, Some(Source::System))]);
     }
 }

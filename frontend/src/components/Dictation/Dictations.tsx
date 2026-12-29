@@ -18,7 +18,7 @@ export function Dictations() {
   const { overview, error: settingsError } = useDictation();
   const [search, setSearch] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const { dictations, error, reload, showMore } = useDictations(query);
+  const { dictations, error, reload, progress, showMore } = useDictations(query);
   const [openId, setOpenId] = useState<string | null>(null);
   const [deletedId, setDeletedId] = useState<string | null>(null);
   /** Null while nothing is being selected */
@@ -115,7 +115,7 @@ export function Dictations() {
             <DictationCard
               key={dictation.id} dictation={dictation} isOpen={openId === dictation.id}
               onToggle={() => setOpenId(openId === dictation.id ? null : dictation.id)}
-              onDelete={() => setDeletedId(dictation.id)} onChanged={reload} isSelected={selected && selected.has(dictation.id)}
+              onDelete={() => setDeletedId(dictation.id)} onChanged={reload} progress={progress[dictation.id]} isSelected={selected && selected.has(dictation.id)}
               onSelect={() => { setAreAllChosen(false); setSelected((all) => { const next = new Set(all); if (!next.delete(dictation.id)) next.add(dictation.id); return next; }); }}
             />
           ))}

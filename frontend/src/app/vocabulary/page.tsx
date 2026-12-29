@@ -1,40 +1,50 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { ArrowRight, Upload, X } from 'lucide-react';
+import { ArrowRight, Pencil, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/Meetings/EmptyState';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
 import { SettingsLoading } from '@/components/ui/settings-group';
+import { Textarea } from '@/components/ui/textarea';
 import { useDictation } from '@/contexts/DictationContext';
-import { addEntries, readVocabularyCsv, type VocabularyEntry } from '@/lib/dictation';
+import { addEntries, readVocabularyCsv, replaceEntry, type VocabularyEntry } from '@/lib/dictation';
 
 export default function VocabularyPage() {
   const { overview, error, reload, changeVocabulary } = useDictation();
   const [word, setWord] = useState('');
   /** Null while only a word is being added */
   const [replacement, setReplacement] = useState<string | null>(null);
+  /** The word of the entry that is being changed */
+  const [changing, setChanging] = useState<string | null>(null);
   const wordField = useRef<HTMLInputElement>(null);
   const file = useRef<HTMLInputElement>(null);
 
   const entries = overview?.vocabulary ?? [];
   const typed = word.trim();
-  const isKnown = entries.some((entry) => entry.word.toLowerCase() === typed.toLowerCase());
-  const canAdd = overview !== null && typed !== '' && !isKnown && replacement?.trim() !== '';
+  const isKnown = entries.some((entry) => entry.word !== changing && entry.word.toLowerCase() === typed.toLowerCase());
+  // A changed entry can lose its replacement
+  const canAdd = overview !== null && typed !== '' && !isKnown && (changing !== null || replacement?.trim() !== '');
   // The field also searches
-  const shown = typed ? entries.filter((entry) => `${entry.word} ${entry.replacement ?? ''}`.toLowerCase().includes(typed.toLowerCase())) : entries;
+  const shown = typed && changing === null ? entries.filter((entry) => `${entry.word} ${entry.replacement ?? ''}`.toLowerCase().includes(typed.toLowerCase())) : entries;
 
-  const add = () => {
-    if (!canAdd) return;
-    changeVocabulary((all) => addEntries(all, [{ word: typed, replacement: replacement?.trim() ?? null }]));
-    setWord('');
-    setReplacement(null);
+  const show = (entry: VocabularyEntry | null) => {
+    setWord(entry?.word ?? '');
+    setReplacement(entry?.replacement ?? null);
+    setChanging(entry?.word ?? null);
     wordField.current?.focus();
   };
+  const save = () => {
+    if (!canAdd) return;
+    const next = { word: typed, replacement: replacement?.trim() || null };
+    changeVocabulary((all) => (changing === null ? addEntries(all, [next]) : replaceEntry(all, changing, next)));
+    show(null);
+  };
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape' && replacement !== null) {
+    if (event.key === 'Escape' && changing !== null) show(null);
+    else if (event.key === 'Escape' && replacement !== null) {
       setReplacement(null);
       wordField.current?.focus();
     }
@@ -43,7 +53,7 @@ export default function VocabularyPage() {
     if (event.metaKey && replacement === null) {
       if (typed && !isKnown) setReplacement('');
     }
-    else add();
+    else save();
   };
   const read = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const chosen = event.target.files?.[0];
@@ -67,7 +77,14 @@ export default function VocabularyPage() {
       {to !== null && <><ArrowRight aria-label="is replaced with" className="size-3.5 shrink-0 text-ink-muted" /><span className="selectable min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{to}</span></>}
       <span className="flex-1" />
       <Button
-        variant="ghost" size="icon" title={`Remove ${from}`} onClick={() => changeVocabulary((all) => all.filter((entry) => entry.word !== from))}
+        variant="ghost" size="icon" title={`Change ${from}`} onClick={() => show({ word: from, replacement: to })}
+        className="shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+      >
+        <Pencil />
+      </Button>
+      <Button
+        variant="ghost" size="icon" title={`Remove ${from}`}
+        onClick={() => { if (changing === from) show(null); changeVocabulary((all) => all.filter((entry) => entry.word !== from)); }}
         className="shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
       >
         <X />
@@ -90,27 +107,42 @@ export default function VocabularyPage() {
           ) : (
             <>
               <div className="space-y-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <Input ref={wordField} autoFocus onKeyDown={onKeyDown} aria-label="Word" placeholder="Add or find a word" value={word} onChange={(event) => setWord(event.target.value)} className="flex-1" />
                   {replacement !== null && (
                     <>
-                      <ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
-                      <Input autoFocus onKeyDown={onKeyDown} aria-label="Replace with" placeholder="Replace with" value={replacement} onChange={(event) => setReplacement(event.target.value)} className="flex-1 animate-in fade-in slide-in-from-left-2 duration-150" />
+                      <ArrowRight aria-hidden="true" className="mt-[7px] size-3.5 shrink-0 text-ink-muted" />
+                      <Textarea
+                        autoFocus aria-label="Replace with" placeholder="Replace with"
+                        rows={Math.min(replacement.split('\n').length, 6)} value={replacement} onChange={(event) => setReplacement(event.target.value)}
+                        // With Shift the key makes a new line
+                        onKeyDown={(event) => { if (event.key !== 'Enter' || !event.shiftKey) onKeyDown(event); }}
+                        className="min-h-7 flex-1 resize-none rounded-md px-2.5 py-[3px] animate-in fade-in slide-in-from-left-2 duration-150"
+                      />
                     </>
                   )}
                 </div>
                 <div className="flex min-h-7 items-center gap-2">
-                  <Button disabled={!canAdd} onClick={add}>{replacement === null ? 'Add word' : 'Add replacement'} <kbd className="font-sans opacity-60">↩</kbd></Button>
+                  <Button disabled={!canAdd} onClick={save}>{changing !== null ? 'Save' : replacement === null ? 'Add word' : 'Add replacement'} <kbd className="font-sans opacity-60">↩</kbd></Button>
                   {replacement === null && <Button variant="secondary" disabled={!typed || isKnown} onClick={() => setReplacement('')}>Replace with... <kbd className="font-sans opacity-60">⌘↩</kbd></Button>}
+                  {changing !== null && <Button variant="ghost" onClick={() => show(null)}>Cancel</Button>}
+                  {replacement !== null && !isKnown && <span className="text-xs text-ink-muted">⇧↩ makes a new line</span>}
                   {isKnown && <span role="status" className="text-ctl text-ink-muted">Already in the vocabulary</span>}
                 </div>
               </div>
               {!overview ? <SettingsLoading>Loading the vocabulary...</SettingsLoading> : entries.length === 0 ? (
                 <EmptyState
                   title="No words yet"
-                  description="Add names and terms, and modes with Claude will spell them right. A replacement works in every mode: say “my address” and get the whole address."
+                  description="Add names and terms that should be spelled right. A replacement works in every mode: say “my address” and get the whole address."
                 />
               ) : shown.length > 0 && <ul className="rounded-card border border-line bg-card px-4 [&>*+*]:border-t">{shown.map(row)}</ul>}
+              {overview && (
+                <p className="text-xs text-ink-muted">
+                  Whisper gets the newest words before it listens, up to about 400 letters, and Deepgram, OpenAI and Groq up to 50 words. The other voice
+                  models get none. After every model, a word of five letters or more that differs from one of yours by a letter or two gets your spelling,
+                  unless macOS knows it as a word or has no dictionary for the language.
+                </p>
+              )}
             </>
           )}
         </div>

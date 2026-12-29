@@ -13,6 +13,10 @@ export interface DictationMode {
   tone: Tone;
   /** Only of messages */
   polish: Polish;
+  /** Only of mails: a greeting and a closing also if they were not said */
+  always_greets: boolean;
+  /** Stands below such a closing */
+  closing_name: string;
   context: { application: boolean; copied_text: boolean; selected_text: boolean };
   /** Null: as in the transcription settings */
   language: string | null;
@@ -80,7 +84,7 @@ export interface DictationSettings {
   /** How long the model on this Mac stays in the memory after its last use */
   keep_model_seconds: number;
   raises_microphone: boolean;
-  /** Names. The first one that is there is used, if none is chosen for recordings */
+  /** Names. The first one that is there is used, if none is chosen for recordings. For meetings too */
   starred_microphones: string[];
   hidden_microphones: string[];
   /** A click on the icon in the menu bar dictates, the right button opens the menu */
@@ -130,13 +134,17 @@ export function segmentsOf(dictation: Pick<Dictation, 'segments'>): DictationSeg
   }
 }
 
+/** Which sentence is said at this second, or -1 before the first one. In a pause it is still the last one. */
+export const segmentAt = (segments: Array<Pick<DictationSegment, 'start'>>, second: number): number =>
+  segments.findLastIndex(({ start }) => start <= second);
+
 export const PRESETS: Array<{ id: Preset; name: string; description: string }> = [
   { id: 'message', name: 'Message', description: 'Removes filler words and false starts, and corrects as much as you choose.' },
   { id: 'voice_to_text', name: 'Voice to text', description: 'Writes what you say, without a language model.' },
   { id: 'mail', name: 'Mail', description: 'Puts greeting, paragraphs and closing on their own lines.' },
-  { id: 'note', name: 'Note', description: 'Makes short paragraphs, and a list where you count things up.' },
+  { id: 'note', name: 'Note', description: 'Makes short paragraphs, and a list where you count things up. A longer note gets its main points as a list, and the tasks at the end.' },
   { id: 'super', name: 'Super', description: 'Fits the text to the program, and changes selected text as you say. It sees the program, selected and copied text, which are also kept in the history.' },
-  { id: 'custom', name: 'Custom', description: 'Follows your own instructions.' },
+  { id: 'custom', name: 'Custom', description: 'Follows your own instructions. They can also translate, shorten or answer what you say.' },
 ];
 
 const VOICE_COMPANIES: Record<string, string> = { deepgram: 'Deepgram', elevenLabs: 'ElevenLabs', openai: 'OpenAI', groq: 'Groq' };
@@ -172,7 +180,8 @@ export function withPreset(mode: DictationMode, preset: Preset): DictationMode {
 
 export function newMode(preset: Preset, id: string = crypto.randomUUID()): DictationMode {
   return withPreset({
-    id, name: presetName(preset), preset, instructions: '', tone: 'neutral', polish: 'standard', context: NO_CONTEXT, language: null, language_model: 'haiku',
+    id, name: presetName(preset), preset, instructions: '', tone: 'neutral', polish: 'standard', always_greets: false, closing_name: '',
+    context: NO_CONTEXT, language: null, language_model: 'haiku',
     voice_model: null, speakers: false, system_sound: false, icon: null, categories: [], apps: [], sites: [], shortcut: null, other_sound: null, auto_paste: null, fit_capital: true,
   }, preset);
 }
@@ -263,6 +272,13 @@ export function readVocabularyCsv(text: string): VocabularyEntry[] {
     const isHeader = index === 0 && /^(word|from)$/i.test(word.trim()) && /^(replacement|to)?$/i.test(replacement);
     return word.trim() && !isHeader ? [{ word: word.trim(), replacement: replacement || null }] : [];
   });
+}
+
+/** Puts the changed entry where the old one was */
+export function replaceEntry(entries: VocabularyEntry[], word: string, next: VocabularyEntry): VocabularyEntry[] {
+  // It can have been removed meanwhile, or the new word added
+  const others = entries.filter((entry) => entry.word === word || entry.word.toLowerCase() !== next.word.toLowerCase());
+  return others.some((entry) => entry.word === word) ? others.map((entry) => (entry.word === word ? next : entry)) : [next, ...others];
 }
 
 /** Adds only what is not there yet. A new entry comes first. */

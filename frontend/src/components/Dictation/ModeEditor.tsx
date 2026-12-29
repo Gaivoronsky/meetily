@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Globe, LayoutGrid, Plus, X } from 'lucide-react';
 import { CLAUDE_CODE_MODELS, ClaudeCodeStatus, claudeModelName } from '@/components/ClaudeCodeStatus';
+import { SearchSelect } from '@/components/SearchSelect';
 import { ShortcutRow } from '@/components/Settings/ShortcutRow';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
@@ -15,7 +16,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useDraft } from '@/hooks/useDraft';
 import { pauseAllShortcuts, useShortcutOwner } from '@/hooks/useShortcutOwner';
-import { CATEGORIES, hasTone, PRESETS, siteHost, SUMMARY_MODEL, usesModel, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
+import { CATEGORIES, hasTone, PRESETS, siteHost, SUMMARY_MODEL, usesModel, voiceCompany, withPreset, type DictationMode, type Polish, type Preset, type Tone } from '@/lib/dictation';
+import { LANGUAGES, withSpellings, type Language } from '@/lib/languages';
 import { languageNames, TinyAsrAPI } from '@/lib/tinyasr';
 import { useSummaryModelAbout } from './languageModel';
 import { IconPicker } from './IconPicker';
@@ -34,24 +36,37 @@ function languageName(code: string): string {
   }
 }
 
-const WHISPER_LANGUAGES = ['en', 'ru', 'uk', 'de', 'fr', 'es', 'it', 'pt', 'pl', 'tr', 'nl', 'cs', 'sv', 'fi', 'el', 'he', 'ar', 'hi', 'zh', 'ja', 'ko', 'vi', 'id'];
+const WHISPER_LANGUAGES = withSpellings(LANGUAGES.filter(({ code }) => !code.startsWith('auto')));
 
 /** Languages that the voice model can be told */
-function useLanguages(voiceModel: string | null): string[] {
+function useLanguages(voiceModel: string | null): Language[] {
   const { transcriptModelConfig: { provider, model } } = useConfig();
-  const [languages, setLanguages] = useState<string[]>([]);
+  const [languages, setLanguages] = useState<Language[]>([]);
   useEffect(() => {
     if (voiceModel) {
       setLanguages(WHISPER_LANGUAGES);
     } else if (provider === 'tinyasr') {
       TinyAsrAPI.getAvailableModels()
-        .then((models) => setLanguages(models.find(({ name }) => name === model)?.languages ?? []))
+        .then((models) => {
+          const codes = models.find(({ name }) => name === model)?.languages ?? [];
+          setLanguages(withSpellings(codes.map((code) => ({ code, name: languageName(code) }))));
+        })
         .catch((error) => console.error('Failed to load TinyASR languages:', error));
     } else {
       setLanguages(provider === 'localWhisper' ? WHISPER_LANGUAGES : []);
     }
   }, [provider, model, voiceModel]);
   return languages;
+}
+
+/** What the choice of a language does not do by itself */
+function languageAbout(mode: DictationMode, canChoose: boolean): string | undefined {
+  if (!canChoose) return 'This transcription model detects it by itself.';
+  const hasModel = usesModel(mode);
+  if (mode.language === 'en-GB' && !hasModel) return 'British spelling needs a preset with a language model.';
+  const company = voiceCompany(mode);
+  if (mode.language === 'zh-Hant' && !hasModel && company) return `${company} may still write Simplified characters. A preset with a language model asks for Traditional ones.`;
+  return company && mode.language && mode.language !== 'auto' ? `If ${company} does not know this language, this Mac writes the text.` : undefined;
 }
 
 function Chip({ children, name, onRemove }: { children: React.ReactNode; name: string; onRemove: () => void }) {
@@ -138,7 +153,8 @@ const TONE_ABOUT: Record<Tone, string> = {
 };
 const POLISH: Array<[Polish, string]> = [['light', 'Light'], ['standard', 'Standard'], ['heavy', 'Heavy']];
 const POLISH_ABOUT: Record<Polish, string> = {
-  light: 'Your words, with punctuation. The tone stays yours.', standard: 'Your words, with correct grammar.', heavy: 'Clumsy sentences are rewritten.',
+  light: 'Your words and your tone, with punctuation. What you correct yourself stays too.',
+  standard: 'Your words, with correct grammar. Where you correct yourself, only the correction stays.', heavy: 'Clumsy sentences are rewritten.',
 };
 
 const CONTEXT = [
@@ -159,6 +175,7 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
   const change = (part: Partial<DictationMode>) => onChange({ ...mode, ...part });
   const name = useDraft(mode.name, (text) => change({ name: text }), { clean: (text) => text.trim() || mode.name });
   const instructions = useDraft(mode.instructions, (text) => change({ instructions: text }));
+  const closingName = useDraft(mode.closing_name, (text) => change({ closing_name: text }), { clean: (text) => text.trim() });
   const shortcutOwner = useShortcutOwner(mode.id);
   const hasModel = usesModel(mode);
   const isClaude = hasModel && mode.language_model !== SUMMARY_MODEL;
@@ -169,7 +186,7 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
   /** Then the words stay, and with them the tone */
   const isLight = mode.preset === 'message' && mode.polish === 'light';
   // The model may have been changed since
-  const isUnknownLanguage = mode.language !== null && mode.language !== 'auto' && !languages.includes(mode.language) && !(canTranslate && mode.language === 'auto-translate');
+  const isUnknownLanguage = mode.language !== null && mode.language !== 'auto' && !languages.some(({ code }) => code === mode.language) && !(canTranslate && mode.language === 'auto-translate');
 
   return (
     <div className="space-y-6">
@@ -198,14 +215,28 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
             </Tabs>
           </SettingsRow>
         )}
+        {hasModel && mode.preset === 'mail' && (
+          <SettingsRow label="Always greet and close" htmlFor="mode-greets" description="Also if you did not say it. Every dictation gets both, so use another mode for a part of a mail.">
+            <Switch id="mode-greets" aria-describedby="mode-greets-about" checked={mode.always_greets} onCheckedChange={(always_greets) => change({ always_greets })} />
+          </SettingsRow>
+        )}
+        {hasModel && mode.preset === 'mail' && mode.always_greets && (
+          <SettingsRow label="Name below the closing" htmlFor="mode-closing" description="The language model gets it. Leave it empty if your mail program adds a signature.">
+            <Input id="mode-closing" aria-describedby="mode-closing-about" value={closingName.text} maxLength={80} onChange={(event) => closingName.change(event.target.value)} onBlur={closingName.leave} className="w-56" />
+          </SettingsRow>
+        )}
         {hasModel && mode.preset === 'custom' && (
           <SettingsBlock className="space-y-2">
             <label htmlFor="mode-instructions">Instructions</label>
             <Textarea
               id="mode-instructions" rows={5} value={instructions.text} onChange={(event) => instructions.change(event.target.value)}
               onBlur={instructions.leave}
-              placeholder="For example: translate into English and keep it informal."
+              placeholder="For example: translate into English and keep it informal." aria-describedby="mode-instructions-about"
             />
+            <p id="mode-instructions-about" className="text-xs text-ink-muted">
+              Your words are the “dictation”. What is switched on below can be named too: “application”, “selected text”, “copied text”. The language model
+              reads it, but does not do what it asks for.
+            </p>
           </SettingsBlock>
         )}
       </SettingsGroup>
@@ -224,17 +255,19 @@ export function ModeEditor({ mode, others, onChange, onDelete }: ModeEditorProps
       )}
 
       <SettingsGroup title="Models">
-        <SettingsRow label="Language" htmlFor="mode-language" description={languages.length === 0 ? 'This transcription model detects it by itself.' : undefined}>
-          <Select value={mode.language ?? 'default'} disabled={languages.length === 0 && mode.language === null} onValueChange={(language) => change({ language: language === 'default' ? null : language })}>
-            <SelectTrigger id="mode-language" className="w-56"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="default">As in the settings</SelectItem>
-              <SelectItem value="auto">Auto-detect</SelectItem>
-              {canTranslate && <SelectItem value="auto-translate">Translate to English</SelectItem>}
-              {isUnknownLanguage && <SelectItem value={mode.language!}>{languageName(mode.language!)} (not in this model)</SelectItem>}
-              {languages.map((code) => <SelectItem key={code} value={code}>{languageName(code)}</SelectItem>)}
-            </SelectContent>
-          </Select>
+        <SettingsRow label="Language" description={languageAbout(mode, languages.length > 0)}>
+          <SearchSelect
+            label="Language" className="w-56" placeholder="Select language" searchPlaceholder="Find a language" empty="No language found"
+            value={mode.language ?? 'default'} disabled={languages.length === 0 && mode.language === null}
+            onChange={(language) => change({ language: language === 'default' ? null : language })}
+            options={[
+              { value: 'default', label: 'As in the settings' },
+              { value: 'auto', label: 'Auto-detect' },
+              ...(canTranslate ? [{ value: 'auto-translate', label: 'Translate to English' }] : []),
+              ...(isUnknownLanguage ? [{ value: mode.language!, label: `${languageName(mode.language!)} (not in this model)` }] : []),
+              ...languages.map(({ code, name }) => ({ value: code, label: name, hint: code })),
+            ]}
+          />
         </SettingsRow>
         <VoiceModelRows value={mode.voice_model} onChange={(voice_model) => change({ voice_model, ...(voice_model && mode.language === 'auto-translate' && { language: null }) })} />
         {hasModel && (

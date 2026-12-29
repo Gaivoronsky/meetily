@@ -14,7 +14,7 @@ interface MicrophoneSettingsProps {
   onChange: (choice: Partial<DictationSettings>) => void;
 }
 
-/** Which microphones dictation takes if none is chosen for recordings */
+/** Which microphones are taken if none is chosen for recordings */
 export function MicrophoneSettings({ settings, onChange }: MicrophoneSettingsProps) {
   const [there, setThere] = useState<string[]>([]);
   useEffect(() => {
@@ -27,7 +27,7 @@ export function MicrophoneSettings({ settings, onChange }: MicrophoneSettingsPro
   seen.current = names;
   return (
     <SettingsGroup
-      title="Microphones" description="If none is chosen in Settings > Recording, the first one with a star is used, otherwise the one of the system. One that is crossed out is used only if you choose it there, or if there is no other."
+      title="Microphones" description="For dictations and meetings, if none is chosen in Settings > Recording: the first one with a star is used, otherwise the one of the system. One that is crossed out is not offered, and used only if there is no other."
     >
       {names.length > 0 && (
         <SettingsBlock className="py-1.5">

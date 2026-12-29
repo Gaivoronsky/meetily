@@ -7,8 +7,17 @@ import { formatDuration } from '@/lib/time';
 const BARS = 90;
 const SILENCE = Array<number>(BARS).fill(0);
 
+interface PlayerProps {
+  id: string;
+  seconds: number;
+  /** A new object plays from this second */
+  from?: { second: number } | null;
+  /** Called many times a second while it plays, after a click on the wave, and with null at the end */
+  onPosition?: (second: number | null) => void;
+}
+
 /** The sound of a dictation: its wave fills while it plays. A click on the wave goes there. */
-export function Player({ id, seconds, from = null }: { id: string; seconds: number; /** A new object plays from this second */ from?: { second: number } | null }) {
+export function Player({ id, seconds, from = null, onPosition }: PlayerProps) {
   const [peaks, setPeaks] = useState<number[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -16,6 +25,8 @@ export function Player({ id, seconds, from = null }: { id: string; seconds: numb
   const [position, setPosition] = useState(0);
   const audio = useRef<HTMLAudioElement>(null);
   const url = useRef<string | null>(null);
+  const tell = useRef(onPosition);
+  tell.current = onPosition;
 
   useEffect(() => {
     let isCurrent = true;
@@ -33,7 +44,9 @@ export function Player({ id, seconds, from = null }: { id: string; seconds: numb
   useEffect(() => {
     if (!isPlaying) return;
     let frame = requestAnimationFrame(function follow() {
-      setPosition(audio.current?.currentTime ?? 0);
+      const now = audio.current?.currentTime ?? 0;
+      setPosition(now);
+      tell.current?.(now);
       frame = requestAnimationFrame(follow);
     });
     return () => cancelAnimationFrame(frame);
@@ -83,6 +96,7 @@ export function Player({ id, seconds, from = null }: { id: string; seconds: numb
     const next = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * seconds;
     if (audio.current && url.current) audio.current.currentTime = next;
     setPosition(next);
+    onPosition?.(next);
   };
 
   if (error) return <p className="text-ctl text-ink-muted">{error}</p>;
@@ -103,7 +117,7 @@ export function Player({ id, seconds, from = null }: { id: string; seconds: numb
       <span className="text-ctl tabular-nums text-ink-muted">{formatDuration(isPlaying || position > 0 ? position : seconds)}</span>
       <audio
         ref={audio} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)}
-        onEnded={() => { setIsPlaying(false); setPosition(0); }}
+        onEnded={() => { setIsPlaying(false); setPosition(0); tell.current?.(null); }}
       />
     </div>
   );

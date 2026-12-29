@@ -19,6 +19,8 @@ struct AudioData {
 pub struct IncrementalAudioSaver {
     checkpoint_buffer: Vec<AudioData>,
     checkpoint_interval_samples: usize,  // 30s at 48kHz = 1,440,000 samples
+    /// So many samples in the buffer are the next checkpoint. More after a failure
+    save_at_samples: usize,
     checkpoint_count: u32,
     checkpoints_dir: PathBuf,
     meeting_folder: PathBuf,
@@ -42,6 +44,7 @@ impl IncrementalAudioSaver {
         Ok(Self {
             checkpoint_buffer: Vec::new(),
             checkpoint_interval_samples: sample_rate as usize * 30, // 30 seconds
+            save_at_samples: sample_rate as usize * 30,
             checkpoint_count: 0,
             checkpoints_dir,
             meeting_folder,
@@ -66,9 +69,12 @@ impl IncrementalAudioSaver {
             .sum();
 
         // Save checkpoint when buffer reaches threshold (30 seconds)
-        if total_samples >= self.checkpoint_interval_samples {
+        if total_samples >= self.save_at_samples {
+            // If it fails, for example on a full disk, the sound stays in the buffer for the next attempt
+            self.save_at_samples = total_samples + self.checkpoint_interval_samples;
             self.save_checkpoint()?;
             self.checkpoint_buffer.clear();
+            self.save_at_samples = self.checkpoint_interval_samples;
         }
 
         Ok(())
@@ -98,7 +104,10 @@ impl IncrementalAudioSaver {
             self.sample_rate,
             1,  // mono
             &checkpoint_path
-        )?;
+        ).inspect_err(|_| {
+            // FFmpeg does not write over a file, and a recovery would take a part of one for sound
+            let _ = std::fs::remove_file(&checkpoint_path);
+        })?;
 
         let duration_seconds = audio_data.len() as f32 / self.sample_rate as f32;
         self.checkpoint_count += 1;
@@ -111,18 +120,23 @@ impl IncrementalAudioSaver {
         Ok(())
     }
 
+    /// Save final buffer if not empty
+    pub fn save_rest(&mut self) -> Result<()> {
+        if !self.checkpoint_buffer.is_empty() {
+            info!("Saving final checkpoint with remaining {} chunks", self.checkpoint_buffer.len());
+            self.save_checkpoint()?;
+            self.checkpoint_buffer.clear();
+        }
+        Ok(())
+    }
+
     /// Finalize the recording: save final checkpoint, merge all checkpoints, cleanup
     ///
     /// Returns the path to the final merged audio.mp4 file
     pub async fn finalize(&mut self) -> Result<PathBuf> {
         info!("Finalizing incremental recording...");
 
-        // Save final buffer if not empty
-        if !self.checkpoint_buffer.is_empty() {
-            info!("Saving final checkpoint with remaining {} chunks", self.checkpoint_buffer.len());
-            self.save_checkpoint()?;
-            self.checkpoint_buffer.clear();
-        }
+        self.save_rest()?;
 
         if self.checkpoint_count == 0 {
             return Err(anyhow!("No audio checkpoints to merge - recording may have failed"));
@@ -439,6 +453,7 @@ mod tests {
                 timestamp: i as f64 * 0.5,  // timestamp in seconds
                 chunk_id: i as u64,
                 device_type: DeviceType::Microphone,
+                source: None,
             };
             saver.add_chunk(chunk).unwrap();
         }
@@ -452,6 +467,26 @@ mod tests {
 
         // Verify checkpoints directory deleted
         assert!(!meeting_folder.join(".checkpoints").exists());
+    }
+
+    #[tokio::test]
+    async fn sound_that_the_disk_did_not_take_is_saved_later() {
+        let dir = tempdir().unwrap();
+        let checkpoints = dir.path().join(".checkpoints");
+        std::fs::create_dir(&checkpoints).unwrap();
+        let mut saver = IncrementalAudioSaver::new(dir.path().to_path_buf(), 48000).unwrap();
+        let part = || AudioChunk {
+            data: vec![0.5; 48000 * 10], sample_rate: 48000, timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone, source: None,
+        };
+        std::fs::remove_dir(&checkpoints).unwrap();
+        let results: Vec<bool> = (0..4).map(|_| saver.add_chunk(part()).is_ok()).collect();
+        // It is not tried again with every chunk
+        assert_eq!(results, [true, true, false, true]);
+        std::fs::create_dir(&checkpoints).unwrap();
+        assert!(saver.add_chunk(part()).is_ok() && saver.add_chunk(part()).is_ok());
+        assert_eq!(saver.checkpoint_count, 1);
+        let sound = crate::audio::decoder::decode_audio_file(&saver.finalize().await.unwrap()).unwrap();
+        assert!((sound.duration_seconds - 60.0).abs() < 0.5, "{}", sound.duration_seconds);
     }
 
     #[tokio::test]

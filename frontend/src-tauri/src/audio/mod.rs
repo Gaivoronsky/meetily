@@ -17,6 +17,8 @@ pub mod ffmpeg_mixer;  // NEW: FFmpeg-style adaptive audio mixer
 
 // New simplified audio system
 pub mod recording_state;
+pub mod awake;
+pub mod sources;
 pub mod pipeline;
 pub mod stream;
 pub mod recording_manager;
@@ -25,7 +27,6 @@ pub mod recording_preferences;
 pub mod recording_saver;
 pub mod incremental_saver;  // NEW: Incremental audio saving with checkpoints
 pub mod level_monitor;
-pub mod simple_level_monitor;
 pub mod buffer_pool;
 pub mod post_processor;
 pub mod hardware_detector;
@@ -91,7 +92,7 @@ pub use recording_preferences::{
     RecordingPreferences, get_default_recordings_folder
 };
 pub use recording_saver::RecordingSaver;
-pub use level_monitor::{AudioLevelMonitor, AudioLevelData, AudioLevelUpdate};
+pub use level_monitor::{AudioLevelData, AudioLevelUpdate};
 pub use buffer_pool::{AudioBufferPool, PooledBuffer};
 pub use post_processor::{PostProcessor, PostProcessRequest, PostProcessResponse};
 pub use hardware_detector::{HardwareProfile, AdaptiveWhisperConfig, PerformanceTier, GpuType};

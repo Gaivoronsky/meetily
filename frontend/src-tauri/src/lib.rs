@@ -57,6 +57,7 @@ pub mod notifications;
 pub mod ollama;
 pub mod onboarding;
 pub mod openai;
+pub mod quit;
 pub mod anthropic;
 pub mod groq;
 pub mod meeting_cards;
@@ -443,14 +444,17 @@ async fn save_transcript(file_path: String, content: String) -> Result<(), Strin
 #[tauri::command]
 async fn start_audio_level_monitoring<R: Runtime>(
     app: AppHandle<R>,
-    device_names: Vec<String>,
+    device_name: Option<String>,
 ) -> Result<(), String> {
-    log_info!(
-        "Starting audio level monitoring for devices: {:?}",
-        device_names
-    );
+    log_info!("Starting audio level monitoring; microphone_configured={}", device_name.is_some());
 
-    audio::simple_level_monitor::start_monitoring(app, device_names)
+    let device = match device_name {
+        Some(name) => audio::device_from_id(&name, audio::DeviceType::Input),
+        // The one that a recording would take
+        None => audio::recording_commands::automatic_microphone(&app, None),
+    }
+    .map_err(|e| e.to_string())?;
+    audio::level_monitor::start_monitoring(app, device)
         .await
         .map_err(|e| format!("Failed to start audio level monitoring: {}", e))
 }
@@ -459,14 +463,13 @@ async fn start_audio_level_monitoring<R: Runtime>(
 async fn stop_audio_level_monitoring() -> Result<(), String> {
     log_info!("Stopping audio level monitoring");
 
-    audio::simple_level_monitor::stop_monitoring()
-        .await
-        .map_err(|e| format!("Failed to stop audio level monitoring: {}", e))
+    audio::level_monitor::stop_monitoring();
+    Ok(())
 }
 
 #[tauri::command]
 async fn is_audio_level_monitoring() -> bool {
-    audio::simple_level_monitor::is_monitoring()
+    audio::level_monitor::is_monitoring()
 }
 
 // Analytics commands are now handled by analytics::commands module
@@ -600,6 +603,10 @@ pub fn run() {
 
             tray::focus_main_window(app);
         }));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(tray::app_menu);
     }
 
     builder
@@ -773,6 +780,7 @@ pub fn run() {
             recording_window::start(_app.handle());
             dictation::start(_app.handle());
             agents::start(_app.handle());
+            quit::start(_app.handle());
             #[cfg(target_os = "macos")]
             links::ready(_app.handle());
 
@@ -908,6 +916,7 @@ pub fn run() {
             dictation::commands::get_dictation_audio,
             dictation::commands::get_dictation_peaks,
             dictation::commands::get_dictation_pictures,
+            dictation::commands::show_dictation_picture,
             dictation::commands::ask_for_drawing_permission,
             dictation::commands::process_dictation_again,
             dictation::commands::list_programs,
@@ -915,6 +924,8 @@ pub fn run() {
             dictation::commands::play_dictation_sound,
             agents::commands::get_agent_status,
             agents::commands::set_agent_connected,
+            agents::commands::get_silent_projects,
+            agents::commands::end_silence_of_project,
             // Parallel processing commands
             whisper_engine::parallel_commands::initialize_parallel_processor,
             whisper_engine::parallel_commands::start_parallel_processing,
@@ -937,6 +948,8 @@ pub fn run() {
             // Recording pause/resume commands
             audio::recording_commands::pause_recording,
             audio::recording_commands::resume_recording,
+            audio::recording_commands::cancel_recording,
+            audio::recording_commands::get_preferred_microphone,
             audio::recording_commands::is_recording_paused,
             audio::recording_commands::get_recording_state,
             audio::recording_commands::get_meeting_folder_path,
@@ -1096,10 +1109,18 @@ pub fn run() {
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Opened { urls } => links::open(_app_handle, &urls),
+                // A restart cannot be prevented
+                tauri::RunEvent::ExitRequested { code, api, .. } if code != Some(tauri::RESTART_EXIT_CODE) => {
+                    if !quit::may_quit(_app_handle) {
+                        api.prevent_exit();
+                    }
+                }
                 tauri::RunEvent::Exit => {
                     log::info!("Application exiting, cleaning up resources...");
                     dictation::restore_sound();
                     tauri::async_runtime::block_on(async {
+                        audio::recording_commands::keep_for_recovery().await;
+
                         // Clean up database connection and checkpoint WAL
                         if let Some(app_state) = _app_handle.try_state::<state::AppState>() {
                             log::info!("Starting database cleanup...");

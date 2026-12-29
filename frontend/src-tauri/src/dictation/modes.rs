@@ -13,6 +13,10 @@ static CHANGING: Mutex<()> = Mutex::new(());
 /// Instead of a model of Claude Code: the one that writes the summaries. It can be a local one.
 pub const SUMMARY_MODEL: &str = "summary";
 
+/// Two languages of a mode that are only another spelling. The voice models do not tell them apart.
+pub const BRITISH: &str = "en-GB";
+pub const TRADITIONAL: &str = "zh-Hant";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preset {
@@ -86,6 +90,10 @@ pub struct Mode {
     pub tone: Tone,
     /// Only of messages
     pub polish: Polish,
+    /// Only of mails: a greeting and a closing also if they were not said
+    pub always_greets: bool,
+    /// Stands below such a closing, if it is not empty
+    pub closing_name: String,
     pub context: ContextChoice,
     /// `None`: the language of the transcription settings
     pub language: Option<String>,
@@ -122,6 +130,8 @@ impl Default for Mode {
             instructions: String::new(),
             tone: Tone::default(),
             polish: Polish::default(),
+            always_greets: false,
+            closing_name: String::new(),
             context: ContextChoice::default(),
             language: None,
             voice_model: None,
@@ -263,6 +273,14 @@ mod tests {
     #[test]
     fn a_missing_active_mode_is_replaced() {
         assert_eq!(Modes { active: "gone".into(), ..modes() }.active().id, "default");
+    }
+
+    #[test]
+    fn modes_of_older_versions_are_read() {
+        let old = r#"{"id":"mail","name":"Mail","preset":"mail","tone":"polite","language":"en"}"#;
+        let mode: Mode = serde_json::from_str(old).unwrap();
+        assert_eq!((mode.preset, mode.tone, mode.language.as_deref()), (Preset::Mail, Tone::Polite, Some("en")));
+        assert!(!mode.always_greets && mode.closing_name.is_empty());
     }
 
     #[test]

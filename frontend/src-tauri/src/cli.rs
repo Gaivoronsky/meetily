@@ -3,10 +3,17 @@
 //! It reads the files of the app and works without it. What needs the microphone or changes the mode goes to the
 //! app as a link, which it follows only if the user allows links.
 
-use crate::claude::meetings::{self, Meeting, Period};
+use crate::claude::access::Access;
+use crate::claude::meetings::{self, Line, Meeting, Period};
+use crate::claude::search::{in_words, search, Query};
 use crate::dictation::cli as dictation;
 use crate::dictation::text::{one_line, printable};
+use crate::export::file_name;
 use anyhow::{bail, Context, Result};
+use serde_json::json;
+use sqlx::sqlite::SqliteConnection;
+use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -20,6 +27,7 @@ Usage: meetily <command>
 
   history [count] [--json]     The last dictations, newest first
   search <words> [--json]      Dictations with these words
+  read <number or id> [--json] The text of a dictation. 1 is the last one
   last                         Only the text of the last dictation
   stats                        Words and speed
   modes                        The modes. The active one has a star
@@ -27,8 +35,14 @@ Usage: meetily <command>
   words add <word> [text]      Add a spelling, or what is written instead of a word
   words remove <word>
   meetings [count]             The last meetings, newest first
+  meetings search <words>      What was said, in all meetings
   meeting [number or id]       Summary and transcript of a meeting. 1 is the last one
   transcribe <file>            Write down a sound or a video in the active mode
+  export dictations <folder>   A Markdown file for each day, into a new folder
+  export meetings <folder>     A Markdown file for each meeting
+  export dictations --json     A line of JSON for each. The same with meetings
+  doctor                       Where the data is, and what is switched on
+  mcp                          The server for Claude and other agents. It obeys Settings > Claude
 
 These need “Let links control dictation” in the settings:
   record                       Start a dictation, or end it
@@ -45,17 +59,28 @@ pub fn run(args: &[String]) -> Result<()> {
         ["history"] => print(runtime.block_on(dictation::list(&app.data_dir, "", 20))?, is_json)?,
         ["history", count] => print(runtime.block_on(dictation::list(&app.data_dir, "", count.parse().context("The count is not a number")?))?, is_json)?,
         ["search", words @ ..] if !words.is_empty() => print(runtime.block_on(dictation::list(&app.data_dir, &words.join(" "), 100))?, is_json)?,
+        ["read", which] => {
+            let found = runtime.block_on(dictation::get(&app.data_dir, which))?;
+            println!("{}", if is_json { serde_json::to_string_pretty(&found)? } else { found.text() });
+        }
         ["last"] => println!("{}", runtime.block_on(dictation::list(&app.data_dir, "", 1))?.first().context("There are no dictations")?.text()),
         ["stats"] => println!("{}", runtime.block_on(dictation::stats(&app.data_dir))?),
         ["modes"] => dictation::modes(&app.data_dir)?.iter().for_each(|(_, name, is_active)| println!("{} {name}", if *is_active { "*" } else { " " })),
         ["words"] => dictation::words(&app.data_dir)?.iter().for_each(|line| println!("{line}")),
-        ["words", "add", word] => dictation::add_word(&app.data_dir, word, None)?,
-        ["words", "add", word, text @ ..] => dictation::add_word(&app.data_dir, word, Some(text.join(" ")))?,
+        ["words", "add", word] => drop(dictation::add_word(&app.data_dir, word, None)?),
+        ["words", "add", word, text @ ..] => drop(dictation::add_word(&app.data_dir, word, Some(text.join(" ")))?),
         ["words", "remove", word] => dictation::remove_word(&app.data_dir, word)?,
         ["meetings"] => runtime.block_on(meetings(&app.data_dir, 20))?,
+        ["meetings", "search", words @ ..] if !words.is_empty() => println!("{}", runtime.block_on(search_meetings(&app.data_dir, &words.join(" ")))?),
         ["meetings", count] => runtime.block_on(meetings(&app.data_dir, count.parse().context("The count is not a number")?))?,
         ["meeting"] => println!("{}", runtime.block_on(meeting(&app.data_dir, "1"))?),
         ["meeting", which] => println!("{}", runtime.block_on(meeting(&app.data_dir, which))?),
+        ["export", "dictations"] if is_json => runtime.block_on(export_dictations(&app.data_dir, &mut std::io::stdout().lock()))?,
+        ["export", "meetings"] if is_json => runtime.block_on(export_meetings(&app.data_dir, &mut std::io::stdout().lock()))?,
+        ["export", "dictations", folder] if !is_json => println!("{}", many(runtime.block_on(write_dictations(&app.data_dir, folder.as_ref()))? as i64, "file")),
+        ["export", "meetings", folder] if !is_json => println!("{}", many(runtime.block_on(write_meetings(&app.data_dir, folder.as_ref()))? as i64, "file")),
+        ["doctor"] => print!("{}", runtime.block_on(doctor(&app.data_dir, crate::agents::commands::states(&app.data_dir)))),
+        ["mcp"] => crate::claude::serve(&app.data_dir)?,
         ["record"] => app.open("meetily://record".as_ref())?,
         ["start"] => app.open("meetily://record/start".as_ref())?,
         ["stop"] => app.open("meetily://record/stop".as_ref())?,
@@ -97,15 +122,140 @@ async fn meeting(data_dir: &Path, which: &str) -> Result<String> {
     let found = meetings::list(&mut db, Period::default()).await?;
     let is_wanted = |index: usize, meeting: &Meeting| meeting.id == which || which.parse() == Ok(index + 1);
     let (_, meeting) = found.iter().enumerate().find(|(index, meeting)| is_wanted(*index, meeting)).context("There is no such meeting")?;
+    whole_meeting(&mut db, meeting).await
+}
+
+async fn whole_meeting(db: &mut SqliteConnection, meeting: &Meeting) -> Result<String> {
     let mut text = format!("# {}\n\n{}\n", one_line(&meeting.title), meeting.describe());
-    if let Some(summary) = meetings::summary(&mut db, &meeting.id).await? {
+    if let Some(summary) = meetings::summary(db, &meeting.id).await? {
         text += &format!("\n## Summary\n\n{summary}\n");
     }
     text += "\n## Transcript\n";
-    for line in meetings::lines(&mut db, &meeting.id).await? {
+    for line in meetings::lines(db, &meeting.id).await? {
         text += &format!("\n{}\n", meeting.format_line(&line));
     }
     Ok(printable(text.trim_end()))
+}
+
+async fn search_meetings(data_dir: &Path, words: &str) -> Result<String> {
+    let query = Query::new(words);
+    if query.is_empty() {
+        bail!("These are no words");
+    }
+    let mut db = meetings::open(data_dir).await?;
+    let all = meetings::list(&mut db, Period::default()).await?;
+    let found = search(&mut db, &all, &query, None, 50).await?;
+    if found.is_empty() {
+        bail!("Nothing found");
+    }
+    Ok(printable(in_words(&found, usize::MAX).trim_end()))
+}
+
+/// What is there already is never overwritten.
+fn new_folder(folder: &Path) -> Result<()> {
+    std::fs::create_dir_all(folder)?;
+    if std::fs::read_dir(folder)?.next().is_some() {
+        bail!("The folder is not empty. Give the name of a new one.");
+    }
+    Ok(())
+}
+
+/// Returns the number of files, one for each day.
+async fn write_dictations(data_dir: &Path, folder: &Path) -> Result<usize> {
+    let mut days: BTreeMap<String, String> = BTreeMap::new();
+    // From the morning to the evening
+    for line in dictation::all(data_dir).await?.iter().rev().filter(|line| !line.text().trim().is_empty()) {
+        let time = line.time();
+        let (day, clock) = time.split_once(' ').unwrap_or((&time, ""));
+        let text = days.entry(day.to_string()).or_insert_with(|| format!("# {day}\n"));
+        *text += &format!("\n## {clock}, {}\n\n{}\n", line.place(), line.text());
+    }
+    new_folder(folder)?;
+    for (day, text) in &days {
+        std::fs::write(folder.join(file_name(day)), text)?;
+    }
+    Ok(days.len())
+}
+
+/// Returns the number of files.
+async fn write_meetings(data_dir: &Path, folder: &Path) -> Result<usize> {
+    let mut db = meetings::open(data_dir).await?;
+    let found = meetings::list(&mut db, Period::default()).await?;
+    new_folder(folder)?;
+    for meeting in &found {
+        let day = meeting.started.map_or(String::new(), |time| time.format("%Y-%m-%d ").to_string());
+        let mut file = folder.join(file_name(&format!("{day}{}", meeting.title)));
+        // Two of the same name on one day
+        if file.exists() {
+            file = folder.join(file_name(&format!("{day}{}", meeting.id)));
+        }
+        std::fs::write(file, whole_meeting(&mut db, meeting).await? + "\n")?;
+    }
+    Ok(found.len())
+}
+
+/// A line of JSON for each
+async fn export_dictations(data_dir: &Path, out: &mut impl Write) -> Result<()> {
+    for line in dictation::all(data_dir).await? {
+        writeln!(out, "{}", serde_json::to_string(&line)?)?;
+    }
+    Ok(())
+}
+
+async fn export_meetings(data_dir: &Path, out: &mut impl Write) -> Result<()> {
+    let mut db = meetings::open(data_dir).await?;
+    for meeting in meetings::list(&mut db, Period::default()).await? {
+        let lines = meetings::lines(&mut db, &meeting.id).await?;
+        let line = |line: &Line| json!({ "start": line.start, "speaker": meeting.speaker_label(line.speaker.as_deref()), "text": line.text });
+        let whole = json!({
+            "id": meeting.id,
+            "title": meeting.title,
+            "started": meeting.started.map(|time| time.to_rfc3339()),
+            "seconds": meeting.seconds,
+            "summary": meetings::summary(&mut db, &meeting.id).await?,
+            "lines": lines.iter().map(line).collect::<Vec<_>>(),
+        });
+        writeln!(out, "{whole}")?;
+    }
+    Ok(())
+}
+
+fn many(number: i64, thing: &str) -> String {
+    format!("{number} {thing}{}", if number == 1 { "" } else { "s" })
+}
+
+/// What helps to find out why something does not work. No texts and no keys, so that it can be shown to others.
+async fn doctor(data_dir: &Path, agents: Vec<(&'static str, String)>) -> String {
+    let or_error = |result: Result<String>| result.unwrap_or_else(|e| format!("! {e:#}"));
+    let count = async {
+        let mut db = meetings::open(data_dir).await?;
+        let count = |table: &str| format!("SELECT COUNT(*) FROM {table}");
+        let meetings: i64 = sqlx::query_scalar(&count("meetings")).fetch_one(&mut db).await?;
+        let dictations: i64 = sqlx::query_scalar(&count("dictations")).fetch_one(&mut db).await?;
+        let model: Option<(String, String)> = sqlx::query_as("SELECT provider, model FROM transcript_settings LIMIT 1").fetch_optional(&mut db).await?;
+        let model = model.map_or("none is chosen".into(), |(provider, model)| format!("{provider}, {model}"));
+        anyhow::Ok((format!("{}, {}", many(meetings, "meeting"), many(dictations, "dictation")), model))
+    };
+    let (count, model) = count.await.map_or_else(|e| (format!("! {e:#}"), "?".into()), |found| found);
+    let access = Access::load(data_dir);
+    let allowed: Vec<&str> = [(access.enabled, "meetings"), (access.dictations, "dictations"), (access.vocabulary, "the vocabulary")]
+        .into_iter()
+        .filter_map(|(is_allowed, name)| is_allowed.then_some(name))
+        .collect();
+    let mut facts = vec![
+        ("Version", env!("CARGO_PKG_VERSION").to_string()),
+        ("Data", crate::agents::short_path(&data_dir.to_string_lossy())),
+        ("Database", count),
+        ("Voice model", model),
+        ("Mode", or_error(dictation::modes(data_dir).map(|modes| modes.into_iter().find(|(.., is_active)| *is_active).map_or(String::new(), |(_, name, _)| name)))),
+        ("Vocabulary", or_error(dictation::words(data_dir).map(|words| many(words.len() as i64, "word")))),
+        ("Links", or_error(dictation::allows_links(data_dir).map(|is_allowed| if is_allowed { "may control dictation" } else { "may not control dictation" }.into()))),
+        ("Claude", if allowed.is_empty() { "may use nothing".into() } else { format!("may use {}", allowed.join(", ")) }),
+    ];
+    facts.extend(agents);
+    // macOS would answer for the terminal here, not for the app
+    facts.push(("Permissions", "see Settings > Dictation in the app".into()));
+    facts.iter().map(|(name, value)| format!("{name:<13}{}\n", one_line(&printable(value)))).collect()
 }
 
 /// The app writes it, so that there is only one model in the memory.
@@ -207,6 +357,11 @@ pub async fn set_command_line_tool(installed: bool) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn one_word_is_not_many() {
+        assert_eq!([0, 1, 2].map(|number| many(number, "word")), ["0 words", "1 word", "2 words"]);
+    }
+
     #[tokio::test]
     async fn a_meeting_is_found_by_its_place_and_its_id() {
         let dir = meetings::tests::sample().await;
@@ -215,6 +370,72 @@ mod tests {
         let first = meeting(dir.path(), "2").await.unwrap();
         assert!(first.starts_with("# Планирование релиза\n") && first.contains("\n[01:05] Speaker 2: Я думаю"), "{first}");
         assert!(meeting(dir.path(), "3").await.is_err() && meeting(dir.path(), "0").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn everything_can_be_taken_out() {
+        let dir = meetings::tests::sample().await;
+        dictation::tests::add_samples(dir.path()).await;
+        let target = dir.path().join("out");
+        assert_eq!(write_dictations(dir.path(), &target.join("dictations")).await.unwrap(), 2);
+        let names = |folder: &str| {
+            let mut names: Vec<String> = std::fs::read_dir(target.join(folder)).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        let days = names("dictations");
+        let last = std::fs::read_to_string(target.join("dictations").join(days.last().unwrap())).unwrap();
+        assert!(last.starts_with("# 2026-12-") && last.contains(", Mail\n\nCan we move the meeting to Monday?\n"), "{last}");
+
+        assert_eq!(write_meetings(dir.path(), &target.join("meetings")).await.unwrap(), 2);
+        assert!(names("meetings").iter().any(|name| name.ends_with("Budget review.md")));
+        // What is there stays as it is
+        assert!(write_meetings(dir.path(), &target.join("meetings")).await.is_err());
+
+        let (mut dictations, mut meetings) = (Vec::new(), Vec::new());
+        export_dictations(dir.path(), &mut dictations).await.unwrap();
+        export_meetings(dir.path(), &mut meetings).await.unwrap();
+        let read = |lines: Vec<u8>| -> Vec<serde_json::Value> { String::from_utf8(lines).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect() };
+        assert!(!String::from_utf8_lossy(&dictations).contains(dictation::tests::SECRET));
+        assert_eq!(read(dictations).len(), 3);
+        let meetings = read(meetings);
+        assert_eq!((meetings[1]["id"].as_str(), meetings[1]["lines"][0]["speaker"].as_str()), (Some("old"), Some("Анна")));
+    }
+
+    #[tokio::test]
+    async fn meetings_with_one_name_do_not_overwrite_each_other() {
+        let dir = meetings::tests::sample().await;
+        let db = sqlx::SqlitePool::connect(dir.path().join("meeting_minutes.sqlite").to_str().unwrap()).await.unwrap();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('twin', 'Budget review', '2026-12-20 12:00:00', '')").execute(&db).await.unwrap();
+        let target = dir.path().join("out");
+        assert_eq!(write_meetings(dir.path(), &target).await.unwrap(), 3);
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 3);
+    }
+
+    #[tokio::test]
+    async fn words_are_found_in_all_meetings() {
+        let dir = meetings::tests::sample().await;
+        let found = search_meetings(dir.path(), "сроки релиза").await.unwrap();
+        assert!(found.starts_with("## ") && found.contains("Анна: Давайте обсудим сроки релиза."), "{found}");
+        assert!(search_meetings(dir.path(), "holiday").await.is_err() && search_meetings(dir.path(), "?!").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_doctor_names_what_is_broken_and_tells_no_texts() {
+        let dir = meetings::tests::sample().await;
+        dictation::tests::add_samples(dir.path()).await;
+        dictation::add_word(dir.path(), "my address", Some("Example Street 1".into())).unwrap();
+        let report = doctor(dir.path(), vec![("Codex", "is not connected".into())]).await;
+        assert!(report.contains("2 meetings, 3 dictations") && report.contains("1 word\n") && report.contains("may use nothing") && report.contains("Codex        is not connected\n"), "{report}");
+        assert!(!report.contains("Example Street") && !report.contains("Monday"), "{report}");
+        std::fs::write(dir.path().join("dictation-vocabulary.json"), "{").unwrap();
+        assert!(doctor(dir.path(), Vec::new()).await.contains("Vocabulary   ! "));
+        // Nothing is there yet
+        let empty = tempfile::tempdir().unwrap();
+        assert!(doctor(empty.path(), Vec::new()).await.contains("Database     ! There are no meetings"));
+        // The home folder has the name of the user
+        let missing = dirs::home_dir().unwrap().join("no folder of Meetily");
+        assert!(doctor(&missing, Vec::new()).await.contains("Data         ~/no folder of Meetily\n"));
     }
 
     #[test]

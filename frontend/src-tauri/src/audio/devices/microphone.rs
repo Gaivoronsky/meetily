@@ -47,6 +47,12 @@ pub fn default_input_device() -> Result<AudioDevice> {
     Ok(AudioDevice::new(device.name()?, DeviceType::Input))
 }
 
+/// The names of all microphones that are there
+pub fn microphone_names() -> Vec<String> {
+    let devices = cpal::default_host().input_devices();
+    devices.map(|devices| devices.filter_map(|device| device.name().ok()).collect()).unwrap_or_default()
+}
+
 /// The server's default source is only a usable microphone if capture can
 /// resolve it, i.e. it is in the microphone source list (sink monitors are
 /// excluded there). An excluded default is an error, never another microphone

@@ -7,6 +7,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useDictation } from '@/contexts/DictationContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import type { MeetingCard } from '@/hooks/useMeetingCards';
+import { usePreferredMicrophone } from '@/hooks/usePreferredMicrophone';
 import { cachedDeviceLabel } from '@/lib/audioDevices';
 import { shortcutKeycaps } from '@/lib/shortcut';
 import { meetingLength, thisWeek } from '@/lib/time';
@@ -95,7 +96,8 @@ export function HomeSummary({ cards, hasMicrophone, onLanguage }: HomeSummaryPro
   const { selectedDevices, transcriptModelConfig } = useConfig();
   const { openSettings } = useSettings();
   const { engine, language } = useTranscription();
-  const microphone = selectedDevices.micDevice ? cachedDeviceLabel(selectedDevices.micDevice) : 'Default microphone';
+  const preferred = usePreferredMicrophone();
+  const microphone = selectedDevices.micDevice ? cachedDeviceLabel(selectedDevices.micDevice) : preferred ?? 'Default microphone';
   const hasLanguages = transcriptModelConfig.provider === 'localWhisper' || transcriptModelConfig.provider === 'tinyasr';
   const week = thisWeek(cards ?? []);
   const { overview } = useDictation();

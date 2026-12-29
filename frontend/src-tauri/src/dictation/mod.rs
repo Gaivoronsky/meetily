@@ -2,7 +2,7 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-mod capture;
+pub(crate) mod capture;
 mod categories;
 pub mod cli;
 mod cloud;
@@ -17,11 +17,12 @@ mod modes;
 mod pictures;
 #[cfg(target_os = "macos")]
 mod process;
+mod progress;
 mod prompt;
 mod segments;
-mod settings;
+pub(crate) mod settings;
 mod speech;
-mod store;
+pub(crate) mod store;
 pub(crate) mod text;
 mod vocabulary;
 
@@ -56,7 +57,7 @@ pub enum Message {
     Drawn { number: u32, age: f64 },
     /// The picture, or nothing if it failed
     Shot { number: u32, path: Option<std::path::PathBuf> },
-    /// The card of Claude Code has appeared or is gone
+    /// A card that can be answered has appeared or is gone
     Card(bool),
     /// Speak an answer to this request of Claude Code
     Answer(u64),
@@ -65,6 +66,8 @@ pub enum Message {
     ChooseMode(String),
     /// The keys that were held for the choice of a mode are up
     ModeKeysUp,
+    /// The list of modes for the pill, which shows them only while nothing runs
+    ShowModes,
     /// Esc in the list of modes
     StopChoosing,
     /// Files have changed
@@ -73,6 +76,8 @@ pub enum Message {
     PauseShortcuts(bool),
     /// `SLOW` has changed
     Slow,
+    /// How much of the dictation that is being written is done, in percent
+    Progress(Option<u8>),
     /// How it ended, and the text
     Done(Outcome, String),
 }
@@ -157,11 +162,37 @@ pub fn restore_sound() {
     macos::restore_other_sound_now();
 }
 
+/// `None` if they cannot be read
+fn stored_settings<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<settings::Settings> {
+    use tauri::Manager;
+    settings::Settings::load(&app.path().app_data_dir().ok()?).ok()
+}
+
 /// Whether the user lets links control dictation. Not if the settings cannot be read.
 pub fn allows_links<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
-    use tauri::Manager;
-    let settings = app.path().app_data_dir().ok().and_then(|dir| settings::Settings::load(&dir).ok());
-    settings.is_some_and(|settings| settings.allow_links)
+    stored_settings(app).is_some_and(|settings| settings.allow_links)
+}
+
+/// Microphones that are not offered anywhere
+pub fn hidden_microphones<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Vec<String> {
+    stored_settings(app).map(|settings| settings.hidden_microphones).unwrap_or_default()
+}
+
+/// The microphone for a meeting if the user has chosen none: by the same stars as for a dictation. `None`: the one of
+/// the system. `gone` is a device that was just disconnected and may still be listed.
+pub fn preferred_microphone<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    of_system: Option<&str>,
+    gone: Option<&str>,
+) -> Option<String> {
+    let settings = stored_settings(app).filter(|_| cfg!(target_os = "macos"))?;
+    // Listing the devices takes time, and most people have no stars
+    if settings.starred_microphones.is_empty() && settings.hidden_microphones.is_empty() {
+        return None;
+    }
+    let mut there = crate::audio::devices::microphone_names();
+    there.retain(|name| Some(name.as_str()) != gone);
+    settings.microphone(&there, of_system).cloned()
 }
 
 /// ID, name and whether it is the active one. `None` where there is no dictation.

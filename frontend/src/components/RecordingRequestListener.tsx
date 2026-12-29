@@ -6,7 +6,7 @@ import { useSettings } from '@/contexts/SettingsContext';
 
 /**
  * On any page: starts a recording requested from the menu bar, an offer to record a call or the recording window,
- * and opens the list of meetings for the recording window.
+ * and opens the meetings, the dictations or the help for them.
  */
 export function RecordingRequestListener() {
   const { handleRecordingToggle } = useSidebar();
@@ -25,6 +25,10 @@ export function RecordingRequestListener() {
     closeSettings();
     router.push('/dictations');
   };
+  const openHelp = () => {
+    closeSettings();
+    router.push('/feedback');
+  };
   // Refs, so that no request is missed while the handlers change.
   const startRef = useRef(start);
   startRef.current = start;
@@ -32,12 +36,15 @@ export function RecordingRequestListener() {
   openMeetingsRef.current = openMeetings;
   const openDictationsRef = useRef(openDictations);
   openDictationsRef.current = openDictations;
+  const openHelpRef = useRef(openHelp);
+  openHelpRef.current = openHelp;
 
   useEffect(() => {
     const listening = [
       listen('start-recording-requested', () => startRef.current()),
       listen('open-meetings', () => openMeetingsRef.current()),
       listen('open-dictations', () => openDictationsRef.current()),
+      listen('open-help', () => openHelpRef.current()),
     ];
     return () => { listening.forEach((unlisten) => { void unlisten.then((stop) => stop()); }); };
   }, []);

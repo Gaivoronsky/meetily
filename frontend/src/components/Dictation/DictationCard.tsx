@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDictation } from '@/contexts/DictationContext';
-import { dictationText, hasPictures, PENDING, segmentsOf, timeAgo, type Dictation } from '@/lib/dictation';
+import { dictationText, hasPictures, PENDING, segmentAt, segmentsOf, timeAgo, type Dictation } from '@/lib/dictation';
 import { formatDuration } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { Pictures } from './Pictures';
@@ -70,16 +70,31 @@ interface DictationCardProps {
   onToggle: () => void;
   onDelete: () => void;
   onChanged: (dictation: Dictation) => void;
+  /** How much of a long sound is written down, in percent */
+  progress?: number;
   /** Null while no dictations are being selected */
   isSelected: boolean | null;
   onSelect: () => void;
 }
 
 /** A dictation in the history. A click opens it below its text: sound, unprocessed text, details. */
-export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged, isSelected, onSelect }: DictationCardProps) {
+export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged, progress, isSelected, onSelect }: DictationCardProps) {
   const { overview } = useDictation();
   const [view, setView] = useState<'result' | 'raw' | 'segments'>('result');
   const [from, setFrom] = useState<{ second: number } | null>(null);
+  /** The sentence that is playing */
+  const [current, setCurrent] = useState(-1);
+  const list = useRef<HTMLOListElement>(null);
+  // Written again, it has other sentences
+  useEffect(() => setCurrent(-1), [dictation.segments]);
+  useEffect(() => {
+    const row = list.current?.children[current] as HTMLElement | undefined;
+    if (!list.current || !row) return;
+    // Only the list moves. scrollIntoView would also move the page.
+    const { scrollTop, clientHeight } = list.current;
+    if (row.offsetTop < scrollTop) list.current.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > scrollTop + clientHeight) list.current.scrollTop = row.offsetTop + row.offsetHeight - clientHeight;
+  }, [current, view]);
   const [hasDetails, setHasDetails] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
@@ -89,7 +104,10 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
   useEffect(() => {
     const isChanged = wasOpen.current !== isOpen;
     // Otherwise the next opening would play it again
-    if (!isOpen) setFrom(null);
+    if (!isOpen) {
+      setFrom(null);
+      setCurrent(-1);
+    }
     wasOpen.current = isOpen;
     if (isChanged && (document.activeElement === document.body || !document.activeElement)) button.current?.focus({ preventScroll: true });
   }, [isOpen]);
@@ -98,7 +116,7 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
 
   const isPending = error === PENDING;
   const segments = isOpen ? segmentsOf(dictation) : [];
-  const shownText = text || (isPending ? 'Writing...' : error ? 'Not transcribed' : 'No voice found');
+  const shownText = text || (isPending ? `Writing...${progress === undefined ? '' : ` ${progress}%`}` : error ? 'Not transcribed' : 'No voice found');
 
   const copy = async () => {
     try {
@@ -170,14 +188,17 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
             <div className="pt-3">
               {error && !isPending && <p className="selectable mb-2 text-ctl text-warn-ink">{result === null && raw_text ? `Written as spoken: ${error}` : error}</p>}
               {hasPictures(dictation) && <Pictures id={id} />}
-              <Player id={id} seconds={duration_ms / 1000} from={from} />
+              <Player
+                id={id} seconds={duration_ms / 1000} from={from}
+                onPosition={(second) => setCurrent(second === null ? -1 : segmentAt(segments, second))}
+              />
               {view === 'segments' && (
-                <ol className="mt-2 max-h-72 overflow-y-auto">
+                <ol ref={list} className="relative mt-2 max-h-72 overflow-y-auto">
                   {segments.map(({ start, text: said, speaker }, index) => (
                     <li key={index}>
                       <button
-                        type="button" title="Play from here" onClick={() => setFrom({ second: start })}
-                        className="flex w-full gap-3 rounded-sm px-1 py-1 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        type="button" title="Play from here" onClick={() => setFrom({ second: start })} aria-current={index === current || undefined}
+                        className={cn('flex w-full gap-3 rounded-sm px-1 py-1 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', index === current && 'bg-raised')}
                       >
                         <span className="shrink-0 text-ctl tabular-nums leading-[1.45rem] text-ink-muted">{formatDuration(start)}</span>
                         {speaker && <span className="shrink-0 font-medium">Speaker {speaker}</span>}

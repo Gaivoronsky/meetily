@@ -1,6 +1,6 @@
-# Speakers in saved meetings
+# Speakers
 
-Meetily can find who said what in a recorded meeting. It runs on your device after the meeting; there are no speaker labels while recording.
+Meetily can find who said what in a recorded meeting. It runs on your device after the meeting. While recording, the live transcript only tells your side from the other one.
 
 ## Use
 
@@ -23,6 +23,14 @@ Turn on **Settings > Recording > Identify speakers after recording**. It is off 
 - A new recording interrupts the work. It starts again after the recording, the newest meeting first.
 - If it fails, the text does not change. Work that is not finished when you quit the app is not continued; use **Identify speakers...** in the menu.
 
+## While recording
+
+The live transcript says **You** for what the microphone has heard, **Others** for what the computer has played, and **You and others** for a phrase with both. The labels appear as soon as the computer has played a voice. Before that, and in a meeting in one room, there are none, because everybody speaks into the same microphone.
+
+Meetily only compares how loud the two sounds are, so the labels are sides and not people: a colleague next to you is "You" too, and everybody in the call is "Others". With loudspeakers the microphone hears the others again, and Meetily takes care that this does not become "You". What you say while they speak can be missed instead, and is then a part of "Others". Any other voice from the computer, such as a video, is "Others" too. When it is not clear who is heard, for example a voice over music, the line says **Unknown speaker**.
+
+The labels are only for reading along. They are not in the recording window, in copied text or in any file, and the saved meeting does not have them: there they would look like two people, and a summary would take them for that. A saved meeting has speakers only when you identify them. These come from the voices and not from the labels.
+
 ## Accuracy
 
 Measured on three public [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) meetings (ES2004a, IS1009a, TS3003a; four people each, headset microphones, English) with TinyASR and the manual annotation:
@@ -42,6 +50,7 @@ Voice embeddings exist only while a recording is processed. The database stores 
 
 | Part | Location |
 | --- | --- |
+| Sides of a running recording | [sources.rs](../frontend/src-tauri/src/audio/sources.rs), `liveSpeakers` in [speakers.ts](../frontend/src/lib/speakers.ts) |
 | Audio to speaker turns | [diarization/](../frontend/src-tauri/src/diarization/) |
 | Turns to words and segments | [assign.rs](../frontend/src-tauri/src/diarization/assign.rs) |
 | Models and checksums | [models.rs](../frontend/src-tauri/src/diarization/models.rs) |

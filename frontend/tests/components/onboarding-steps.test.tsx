@@ -71,6 +71,14 @@ test('a permission is requested only after a click', async () => {
   expect(setPermissionStatus).toHaveBeenCalledWith('microphone', 'denied');
 });
 
+test('the microphone can be tested as soon as it is allowed, but is not opened by itself', async () => {
+  expect(JSON.stringify((await show(<PermissionsStep />)).toJSON())).not.toContain('Test microphone');
+  microphone = 'authorized';
+  const view = await show(<PermissionsStep />);
+  expect(JSON.stringify(view.toJSON())).toContain('Test microphone');
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 test('a denied permission opens its page of System Settings, or tells where it is', async () => {
   microphone = 'denied';
   const view = await show(<PermissionsStep />);

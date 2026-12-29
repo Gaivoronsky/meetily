@@ -7,19 +7,22 @@ interface ConfirmationModalProps {
   onCancel: () => void;
   text: string;
   isOpen: boolean;
+  title?: string;
+  /** Name of the red button */
+  action?: string;
 }
 
-export function ConfirmationModal({ onConfirm, onCancel, text, isOpen }: ConfirmationModalProps) {
+export function ConfirmationModal({ onConfirm, onCancel, text, isOpen, title = 'Confirm deletion', action = 'Delete' }: ConfirmationModalProps) {
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onCancel(); }}>
       <DialogContent className="max-w-sm">
         <DialogHeader>
-          <DialogTitle>Confirm deletion</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{text}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="secondary" onClick={onCancel}>Cancel</Button>
-          <Button variant="destructive" onClick={onConfirm}>Delete</Button>
+          <Button variant="destructive" onClick={onConfirm}>{action}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

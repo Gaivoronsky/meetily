@@ -3,7 +3,7 @@
 use super::levels::{self, Silence, Wave, TAP};
 use super::macos;
 use super::phrases::{last_words, Phrases};
-use super::protocol::{Kind, Request, Template, View};
+use super::protocol::{Asked, Kind, Request, Template, View};
 use super::settings::{self, Position, Settings, Style};
 use super::state::{Action, Event, Phase, WindowState};
 use super::{send, DictationView, Message, CONTROLLER, LIVE_TEXT};
@@ -63,6 +63,11 @@ fn listen(app: &AppHandle) {
     app.listen("recording-error", |event| {
         if let Ok(reason) = serde_json::from_str(event.payload()) {
             send(Message::AudioError(reason));
+        }
+    });
+    app.listen("recording-storage-problem", |event| {
+        if let Ok(problem) = serde_json::from_str(event.payload()) {
+            send(Message::Recording(Event::StorageProblem(problem)));
         }
     });
     app.listen("transcript-update", |event| {
@@ -173,6 +178,10 @@ impl Controller {
             templates: &self.templates,
             template: &choices.template,
             choosing: None,
+            is_list_open: false,
+            place: None,
+            captured: &[],
+            progress: None,
             classic_position: self.settings.classic_position,
             mini_position: self.settings.mini_position,
         });
@@ -181,13 +190,10 @@ impl Controller {
     /// A dot at the icon in the menu bar
     fn show_status(&mut self) {
         let phase = self.dictation.as_ref().map_or(self.state.phase(), |dictation| dictation.phase);
-        let status = match phase {
-            Phase::Starting | Phase::Paused => Some(Status::Waiting),
-            Phase::Recording => Some(Status::Recording),
-            Phase::Processing => Some(Status::Processing),
-            Phase::Idle if matches!(self.status, Some(Status::Processing | Status::Done)) => Some(Status::Done),
-            Phase::Idle | Phase::Failed => None,
-        };
+        self.set_status(next_status(self.status, phase, is_done(&self.dictation)));
+    }
+
+    fn set_status(&mut self, status: Option<Status>) {
         if status == self.status {
             return;
         }
@@ -202,29 +208,7 @@ impl Controller {
     }
 
     fn show_dictation(&self, dictation: &DictationView) {
-        let choices = &self.settings.choices;
-        macos::update(&View {
-            kind: Kind::Dictation,
-            title: dictation.title.as_deref(),
-            style: choices.style,
-            keep_on_screen: choices.keep_on_screen,
-            live_text: choices.live_text,
-            phase: dictation.phase,
-            message: dictation.message.as_deref(),
-            is_text: dictation.is_text,
-            saving_failed: false,
-            elapsed: if dictation.phase == Phase::Recording { dictation.started.elapsed().as_secs_f64() } else { 0.0 },
-            mic_silent: self.silence.is_silent(),
-            shortcut: None,
-            cancel_shortcut: dictation.cancel.as_deref(),
-            meeting_shortcut: self.shortcut(),
-            meeting: self.meetings,
-            templates: &dictation.modes,
-            template: &dictation.mode,
-            choosing: dictation.choosing.as_deref(),
-            classic_position: self.settings.classic_position,
-            mini_position: self.settings.mini_position,
-        });
+        macos::update(&dictation_view(dictation, &self.settings, self.shortcut(), self.silence.is_silent(), self.meetings));
     }
 
     async fn receive(&mut self, message: Message) {
@@ -245,6 +229,10 @@ impl Controller {
                     if is_next {
                         macos::show_text("");
                     }
+                    // Not at every look: the dot goes, but a text can stay in the window
+                    if is_done(&dictation) && !is_done(&self.dictation) {
+                        self.set_status(Some(Status::Done));
+                    }
                     self.dictation = dictation;
                     self.show().await;
                 }
@@ -262,8 +250,8 @@ impl Controller {
                 }
             }
             Message::Recording(event) => {
-                // The text of the last dictation has been shown long enough
-                if self.dictation.as_ref().is_some_and(|dictation| dictation.is_text) {
+                // The text of the last dictation has been shown long enough, and a list for the next one can wait
+                if self.dictation.as_ref().is_some_and(|dictation| dictation.is_text || dictation.is_list_open) {
                     crate::dictation::send(crate::dictation::Message::Dismiss);
                 }
                 self.handle(event).await;
@@ -301,10 +289,11 @@ impl Controller {
                         | Request::Style { .. }
                         | Request::OpenSettings
                         | Request::OpenMeetings
+                        | Request::OpenDictations
                         | Request::ToggleMeeting
                 );
                 if asked.kind == shown || is_about_place {
-                    self.answer(asked.request).await;
+                    self.answer(asked).await;
                 }
             }
         }
@@ -334,7 +323,7 @@ impl Controller {
         }
     }
 
-    async fn answer(&mut self, request: Request) {
+    async fn answer(&mut self, Asked { kind, request }: Asked) {
         if self.dictation.is_some() {
             use crate::dictation::{send, Message};
             match request {
@@ -344,12 +333,14 @@ impl Controller {
                 Request::Copy => return send(Message::CopyText),
                 Request::StopChoosing => return send(Message::StopChoosing),
                 Request::Template { value } => return send(Message::ChooseMode(value)),
-                Request::Start | Request::Pause | Request::Resume => return,
+                Request::Start | Request::Dictate | Request::ShowModes | Request::Pause | Request::Resume => return,
                 _ => {}
             }
         }
         match request {
             Request::Start => self.handle(Event::StartRequested).await,
+            Request::Dictate => crate::dictation::send(crate::dictation::Message::Start),
+            Request::ShowModes => crate::dictation::send(crate::dictation::Message::ShowModes),
             // Only a dictation has a text and modes
             Request::Copy | Request::StopChoosing => {}
             Request::Stop => {
@@ -387,11 +378,15 @@ impl Controller {
             Request::Dismiss => self.handle(Event::Dismissed).await,
             Request::OpenSettings => {
                 crate::tray::focus_main_window(&self.app);
-                self.emit("open-settings", "recording");
+                self.emit("open-settings", if kind == Kind::Dictation { "dictation" } else { "recording" });
             }
             Request::OpenMeetings => {
                 crate::tray::focus_main_window(&self.app);
                 self.emit("open-meetings", ());
+            }
+            Request::OpenDictations => {
+                crate::tray::focus_main_window(&self.app);
+                self.emit("open-dictations", ());
             }
             Request::Style { value } => self.choose(|settings| settings.choices.style = value),
             Request::LiveText { value } => self.choose(|settings| settings.choices.live_text = value),
@@ -433,5 +428,102 @@ impl Controller {
         if let Err(e) = self.app.emit(event, payload) {
             log::error!("Failed to emit {}: {}", event, e);
         }
+    }
+}
+
+fn is_done(dictation: &Option<DictationView>) -> bool {
+    dictation.as_ref().is_some_and(|dictation| dictation.is_done)
+}
+
+/// The dot for a phase. Green comes after the work, and goes when `DoneShown` has set it to `None`.
+fn next_status(last: Option<Status>, phase: Phase, is_done: bool) -> Option<Status> {
+    match phase {
+        Phase::Starting | Phase::Paused => Some(Status::Waiting),
+        Phase::Recording => Some(Status::Recording),
+        Phase::Processing => Some(Status::Processing),
+        Phase::Idle if matches!(last, Some(Status::Processing | Status::Done)) => Some(Status::Done),
+        Phase::Failed if is_done && last == Some(Status::Done) => Some(Status::Done),
+        Phase::Idle | Phase::Failed => None,
+    }
+}
+
+fn dictation_view<'a>(dictation: &'a DictationView, settings: &'a Settings, meeting_shortcut: Option<&'a str>, mic_silent: bool, meeting: u32) -> View<'a> {
+    let choices = &settings.choices;
+    View {
+        kind: Kind::Dictation,
+        title: dictation.title.as_deref(),
+        style: choices.style,
+        keep_on_screen: choices.keep_on_screen,
+        live_text: choices.live_text,
+        phase: dictation.phase,
+        message: dictation.message.as_deref(),
+        is_text: dictation.is_text,
+        saving_failed: false,
+        elapsed: if dictation.phase == Phase::Recording { dictation.started.elapsed().as_secs_f64() } else { 0.0 },
+        mic_silent,
+        shortcut: dictation.shortcut.as_deref(),
+        cancel_shortcut: dictation.cancel.as_deref(),
+        meeting_shortcut,
+        meeting,
+        templates: &dictation.modes,
+        template: &dictation.mode,
+        choosing: dictation.choosing.as_deref(),
+        is_list_open: dictation.is_list_open,
+        place: dictation.place.as_deref(),
+        captured: &dictation.captured,
+        progress: dictation.progress,
+        classic_position: settings.classic_position,
+        mini_position: settings.mini_position,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::protocol::Captured;
+    use super::*;
+
+    fn dictation(phase: Phase) -> DictationView {
+        DictationView {
+            phase,
+            title: None,
+            message: None,
+            is_text: false,
+            is_done: false,
+            started: Instant::now(),
+            shortcut: Some("alt+Space".into()),
+            cancel: Some("Escape".into()),
+            modes: Vec::new(),
+            mode: "default".into(),
+            choosing: None,
+            is_list_open: false,
+            place: Some("Mail".into()),
+            captured: vec![Captured::Selected],
+            progress: Some(30),
+        }
+    }
+
+    #[test]
+    fn the_window_gets_the_keys_of_a_dictation() {
+        let (settings, dictation) = (Settings::default(), dictation(Phase::Recording));
+        let view = serde_json::to_value(dictation_view(&dictation, &settings, Some("alt+shift+KeyR"), false, 0)).unwrap();
+        let shown = ["kind", "shortcut", "cancelShortcut", "meetingShortcut", "place", "progress"].map(|name| view[name].to_string());
+        assert_eq!(shown, [r#""dictation""#, r#""alt+Space""#, r#""Escape""#, r#""alt+shift+KeyR""#, r#""Mail""#, "30"]);
+        assert_eq!(view["captured"], serde_json::json!(["selected"]));
+    }
+
+    #[test]
+    fn the_dot_is_green_after_the_work_and_only_once() {
+        use Status::*;
+        // The text was inserted, and the window goes
+        assert_eq!(next_status(Some(Processing), Phase::Idle, false), Some(Done));
+        // The window keeps the text, or says that it was copied
+        assert_eq!(next_status(Some(Done), Phase::Failed, true), Some(Done));
+        // `DoneShown` has taken it away, and the text is still there
+        assert_eq!(next_status(None, Phase::Failed, true), None);
+        assert_eq!(next_status(None, Phase::Idle, false), None);
+        // A failure right after a success, or after the work
+        assert_eq!(next_status(Some(Done), Phase::Failed, false), None);
+        assert_eq!(next_status(Some(Processing), Phase::Failed, false), None);
+        assert_eq!(next_status(Some(Done), Phase::Recording, false), Some(Recording));
     }
 }

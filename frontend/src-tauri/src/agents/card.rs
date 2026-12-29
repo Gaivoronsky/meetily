@@ -13,10 +13,16 @@ pub struct View {
     pub agent: &'static str,
     /// Which of several questions
     pub step: usize,
-    /// "finished", "permission" or "question"
+    /// "finished", "permission", "question" or "failed"
     pub kind: &'static str,
     pub title: String,
     pub folder: String,
+    /// The bundle identifier of the program with the session
+    pub program: String,
+    /// The agent tells which session it is, so that this one can be silent
+    pub has_session: bool,
+    /// The folder where the session was started, or empty
+    pub project: String,
     pub text: String,
     pub options: Vec<Choice>,
     /// More than one option can be chosen
@@ -41,6 +47,10 @@ pub enum CardEvent {
     Deny { id: u64 },
     Text { id: u64, text: String },
     Speak { id: u64 },
+    /// No more cards from this session, until Meetily ends
+    SilenceSession { id: u64 },
+    /// No more cards from this project
+    SilenceProject { id: u64 },
 }
 
 extern "C" {
@@ -107,5 +117,7 @@ mod tests {
         assert_eq!(read(r#"{"type":"allowForSession","id":2}"#), CardEvent::AllowForSession { id: 2 });
         assert_eq!(read(r#"{"type":"text","id":2,"text":"yes"}"#), CardEvent::Text { id: 2, text: "yes".into() });
         assert_eq!(read(r#"{"type":"speak","id":3}"#), CardEvent::Speak { id: 3 });
+        assert_eq!(read(r#"{"type":"silenceSession","id":4}"#), CardEvent::SilenceSession { id: 4 });
+        assert_eq!(read(r#"{"type":"silenceProject","id":4}"#), CardEvent::SilenceProject { id: 4 });
     }
 }

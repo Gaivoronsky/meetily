@@ -1,6 +1,8 @@
 //! Voice models of other companies, with the user's own key. Only for modes that ask for one: it gets the sound.
 
 use super::capture::SAMPLE_RATE;
+use super::modes::{BRITISH, TRADITIONAL};
+use super::speech::spoken;
 use crate::database::repositories::setting::SettingsRepository;
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, RequestBuilder, StatusCode};
@@ -131,7 +133,8 @@ fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>
         !word.is_empty() && word.chars().count() <= 50 && !word.contains(['<', '>', '{', '}', '[', ']', '\\', '\r', '\n'])
     });
     let words: Vec<String> = words.take(MOST_WORDS).map(str::to_string).collect();
-    let language = language.map(str::to_string);
+    let prompt = whisper_prompt(&words, language);
+    let language = language.map(|language| spoken(language).to_string());
     let file = || Part::bytes(wav.clone()).file_name("dictation.wav").mime_str("audio/wav").expect("a known type");
     match model.provider() {
         // https://developers.deepgram.com/docs/pre-recorded-audio
@@ -158,14 +161,15 @@ fn request(client: &Client, model: Model, address: &str, key: &str, wav: Vec<u8>
         _ => {
             let form = Form::new().text("model", model.model()).text("temperature", "0").part("file", file());
             let form = language.into_iter().fold(form, |form, language| form.text("language", language));
-            let form = if words.is_empty() { form } else { form.text("prompt", whisper_prompt(&words)) };
+            let form = prompt.into_iter().fold(form, |form, prompt| form.text("prompt", prompt));
             client.post(address).bearer_auth(key).multipart(form)
         }
     }
 }
 
-/// Whisper takes the spellings from a text that could stand before. It reads only its last 224 parts of words.
-pub fn whisper_prompt(words: &[String]) -> String {
+/// Whisper takes the spellings from a text that could stand before, also which Chinese characters it writes. It reads
+/// only its last 224 parts of words.
+pub fn whisper_prompt(words: &[String], language: Option<&str>) -> Option<String> {
     let mut prompt = String::new();
     for word in words {
         if prompt.chars().count() + word.chars().count() > 400 {
@@ -174,12 +178,18 @@ pub fn whisper_prompt(words: &[String]) -> String {
         prompt.push_str(if prompt.is_empty() { "" } else { ", " });
         prompt.push_str(word);
     }
-    prompt + "."
+    if !prompt.is_empty() {
+        prompt.push('.');
+    }
+    if language == Some(TRADITIONAL) {
+        prompt.push_str("以下是繁體中文的句子。");
+    }
+    Some(prompt).filter(|prompt| !prompt.is_empty())
 }
 
 /// One language, as all of them take it. The settings can also say several, or that it is translated.
 pub fn single_language(language: Option<&str>) -> Option<&str> {
-    language.filter(|language| (2..=3).contains(&language.len()) && language.chars().all(|c| c.is_ascii_lowercase()))
+    language.filter(|language| matches!(*language, BRITISH | TRADITIONAL) || (2..=3).contains(&language.len()) && language.chars().all(|c| c.is_ascii_lowercase()))
 }
 
 #[cfg(test)]
@@ -256,6 +266,11 @@ mod tests {
         }
         let (_, asked) = ask("groq/whisper-large-v3", vec![(200, text)], None).await;
         assert!(asked[0].contains("name=\"prompt\"\r\n\r\nPriya, São Paulo.") && !asked[0].contains("name=\"language\""));
+        // A spelling is no language there
+        let (_, asked) = ask("groq/whisper-large-v3", vec![(200, text)], Some("zh-Hant")).await;
+        assert!(asked[0].contains("name=\"language\"\r\n\r\nzh\r\n") && asked[0].contains("繁體中文"));
+        let (_, asked) = ask("deepgram/nova-3", vec![(200, deepgram)], Some("en-GB")).await;
+        assert!(asked[0].contains("&language=en&"));
     }
 
     #[tokio::test]
@@ -271,13 +286,15 @@ mod tests {
 
     #[test]
     fn several_languages_are_none() {
-        let languages = [Some("ru"), Some("auto"), Some("auto-translate"), Some("en,ru"), None].map(single_language);
-        assert_eq!(languages, [Some("ru"), None, None, None, None]);
+        let languages = [Some("ru"), Some("auto"), Some("auto-translate"), Some("en,ru"), None, Some("en-GB")].map(single_language);
+        assert_eq!(languages, [Some("ru"), None, None, None, None, Some("en-GB")]);
     }
 
     #[test]
     fn a_prompt_has_an_end() {
         let many: Vec<String> = (0..200).map(|i| format!("word{i}")).collect();
-        assert!(whisper_prompt(&many).chars().count() < 520);
+        assert!(whisper_prompt(&many, None).unwrap().chars().count() < 520);
+        assert_eq!(whisper_prompt(&[], Some("zh")), None);
+        assert_eq!(whisper_prompt(&["Priya".into()], Some("zh-Hant")).unwrap(), "Priya.以下是繁體中文的句子。");
     }
 }

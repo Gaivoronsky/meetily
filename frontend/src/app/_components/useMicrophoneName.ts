@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { usePreferredMicrophone } from '@/hooks/usePreferredMicrophone';
 import { cachedDeviceLabel } from '@/lib/audioDevices';
 import { recordingService } from '@/services/recordingService';
 
@@ -8,6 +9,7 @@ import { recordingService } from '@/services/recordingService';
 export function useMicrophoneName(): string {
   const { micDevice } = useConfig().selectedDevices;
   const { isRecording } = useRecordingState();
+  const preferred = usePreferredMicrophone();
   const [replacement, setReplacement] = useState<string | null>(null);
 
   useEffect(() => {
@@ -26,5 +28,5 @@ export function useMicrophoneName(): string {
     return () => setReplacement(null);
   }, [isRecording]);
 
-  return replacement ?? (micDevice ? cachedDeviceLabel(micDevice) : 'Default microphone');
+  return replacement ?? (micDevice ? cachedDeviceLabel(micDevice) : preferred ?? 'Default microphone');
 }
