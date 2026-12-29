@@ -8,11 +8,13 @@ macOS only. Press Option+Space in any program, speak, press it again: the text a
 2. After the stop the sound is saved, made as loud as in a meeting and transcribed. That happens on this Mac with the model of the transcription settings, unless the mode has a [voice model of a company](#voice-models). Sounds such as “uh” are left out. Spellings of the vocabulary help Whisper and the companies to hear them.
 3. Replacements of the vocabulary are applied, and once more to what Claude writes.
 4. If the mode asks for it, Claude Code rewrites the text. If that fails or takes more than a minute, the transcribed text is used.
-5. The text is saved in the history, then pasted into the field that has the cursor now. The clipboard gets its old content back after a second. The key for sending, or Shift held at this moment, also presses Return.
+5. The text is saved in the history, then pasted into the field that has the cursor now. Meetily knows when the program has taken the text from the clipboard, and puts the old content back after that, unless you have copied something else meanwhile. The key for sending, or Shift held alone at this moment, also presses Return.
 
 A dictation during a meeting works. The microphone of the meeting is silent meanwhile, and other sound is not changed.
 
-Without the Accessibility permission, or when the cursor is in no text field, the text stays on the clipboard and the window says so. Some programs tell nothing about their fields: there the text is pasted and also stays on the clipboard.
+Without the Accessibility permission, or when the cursor is in no text field, the text stays on the clipboard and the window says so. The same happens if the program does not take the text within 4 seconds. A field that cannot be changed gets the text too, because some programs only claim this, but then it also stays on the clipboard.
+
+Chrome and other browsers made from Chromium tell about the fields of a page only after they were asked once, which Meetily does. VS Code and its relatives are not asked: they would switch to their mode for screen readers. There Meetily knows neither the text before the cursor nor the selection.
 
 A click on the wave shows the words while you speak. For that the last 20 seconds are transcribed again and again, which costs battery.
 
@@ -56,7 +58,7 @@ The keys are in the database of the app, as those for summaries. The interface o
 
 ## Drawing
 
-With "Draw on the screen" switched on, two taps on Left Shift start a dictation, and holding Left Shift draws with the mouse. After the release Meetily takes a picture of that part of the screen with the drawing on it. If the dictation ends while you draw, the drawing still belongs to it. The sound is cut at the nearest pause, and the picture stands there in the text: `[image 1]`. Texts and pictures are pasted one after another. A terminal gets the path of the file instead, which Claude Code can read. This needs the permission to record the screen. The language model does not see the pictures.
+With "Draw on the screen" switched on, two taps on Left Shift start a dictation, and holding Left Shift draws with the mouse. After the release Meetily takes a picture of that part of the screen with the drawing on it. If the dictation ends while you draw, the drawing still belongs to it. The sound is cut at the nearest pause, and the picture stands there in the text: `[image 1]`. Texts and pictures are pasted one after another. If a program takes no pictures, the text comes without them, Return is not pressed, and the window says so. A terminal gets the path of the file instead, which Claude Code can read. This needs the permission to record the screen. The language model does not see the pictures.
 
 ## History
 
@@ -110,8 +112,11 @@ macOS does not tell other programs whether something plays, but it tells which p
 
 - The first mode, Voice to text, works without the network. The sound leaves this Mac only in modes with a voice model of a company.
 - Of the vocabulary Claude gets only spellings, not what replacements write, such as an address. Of a page it gets the address without its parameters.
-- A text for a terminal comes in one line, because a line break would run it. If a language model has written it, or if it has the sound of the Mac, Return is never pressed there, nor in programs for code, which may have a terminal inside. With words of others in it, such as the text of a page, Return is not pressed in AI assistants either, also when they are open in a browser. A program that is not known counts as one of them if it calls itself a tool for developers, runs scripts or opens SSH connections.
-- If you go to another program while a text is inserted, the rest of it stays on the clipboard, and Return is not pressed.
+- A text for a terminal comes in one line, because a line break would run it. The same is true for programs for code that do not tell about their field, and for other computers on the screen.
+- Return is pressed only in the program where you have pressed the key for sending. If you go to another one before the text is ready, the text comes there without Return.
+- If a language model has written the text, or if it has the sound of the Mac or several speakers, Return is never pressed in a terminal or in a program for code. With words of others in it, such as the text of a page, it is pressed only in mail, messengers, social networks and programs for writing, as far as Meetily knows them. Everywhere else the window says that the text was not sent, so that you can read it first.
+- A program that is not known counts as one for code if it calls itself a tool for developers, runs scripts or opens SSH connections.
+- If you go to another program while a text is inserted, the rest of it stays on the clipboard, and Return is not pressed. A text that is typed key by key can lose up to 20 letters to the other program at this moment. The rest on the clipboard begins with them.
 - Pictures of the screen are taken only of what was drawn on, and only with the switch on.
 - Password fields are never read. Text that a password manager marks as a secret on the clipboard is never used.
 - Dictated text is not written to the logs.

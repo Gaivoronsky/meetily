@@ -610,6 +610,8 @@ impl Controller {
     async fn stop(&mut self, sends: bool) {
         // The keys can still be down, for example those that are held to talk
         self.finish_choosing().await;
+        // Return belongs to the program where the user has asked for it, not to the one that is in front later
+        let sends = sends.then(macos::program);
         let Some(running) = self.dictation.take() else { return };
         let said = running.seconds();
         let Running { capture, earlier, system, copies, target, copied_text, mode, reply_to, mut shots, awake, .. } = running;
@@ -668,6 +670,8 @@ impl Controller {
                 "To insert text, allow Meetily in System Settings, Privacy & Security, Accessibility.".into(),
             ),
             Outcome::Interrupted => self.notify("You went to another program", "Press ⌘V where you want the rest of the text.".into()),
+            Outcome::Incomplete(reason) => self.notify("The text is there", reason.into()),
+            Outcome::OnlyPictures => self.notify("Nothing was said", "The picture is in the dictations.".into()),
             Outcome::NoSpeech if macos::is_lid_closed() => {
                 self.notify("No voice found", "The Mac is closed, and its own microphone is off then.".into())
             }

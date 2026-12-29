@@ -29,6 +29,7 @@ Codex runs new hooks only after you have trusted them there with `/hooks`. Codex
 - In tmux, screen and over SSH there is no card, because nobody can tell when you look at the session.
 - `claude -p`, `codex exec`, `cursor-agent -p` and the helpers of Claude do not show it.
 - While helpers of Claude still work in the background, it has not finished.
+- A spoken answer belongs to the question that was on the card when you began. If you click an answer meanwhile, what you said is copied and does not answer the next question.
 - The dictation shortcut always writes into the program in front. Only the shortcut of the card answers the agent, and it belongs to the other programs while there is no card.
 - Without Meetily the hooks end at once.
 

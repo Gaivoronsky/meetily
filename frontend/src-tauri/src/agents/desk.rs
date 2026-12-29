@@ -34,6 +34,8 @@ struct Desk {
     front: i32,
     /// The user speaks an answer to this one, or it is being written
     answering: Option<u64>,
+    /// What the answers by voice are about: their ticket, the request, and which of its questions
+    spoken: Vec<(u64, u64, usize)>,
     /// Answers on their way. They are sent without the lock, because a hook that was stopped takes nothing.
     outbox: Vec<(UnixStream, String)>,
     /// Starts an answer by voice
@@ -41,7 +43,7 @@ struct Desk {
 }
 
 static DESK: Mutex<Desk> =
-    Mutex::new(Desk { waiting: Vec::new(), front: 0, answering: None, outbox: Vec::new(), shortcut: None });
+    Mutex::new(Desk { waiting: Vec::new(), front: 0, answering: None, spoken: Vec::new(), outbox: Vec::new(), shortcut: None });
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Call it on the main thread, after the dictation.
@@ -135,7 +137,7 @@ fn on_card(event: CardEvent) {
         CardEvent::AllowForSession { id } => change(|desk| desk.decide(id, Decision::AllowForSession)),
         CardEvent::Deny { id } => change(|desk| desk.decide(id, Decision::Deny)),
         CardEvent::Text { id, text } => {
-            answer(id, &text);
+            change(|desk| desk.reply(id, &text));
         }
         CardEvent::Speak { id } => dictation::send(Message::Answer(id)),
     }
@@ -146,29 +148,22 @@ pub fn set_shortcut(shortcut: Option<String>) {
     change(|desk| desk.shortcut = shortcut);
 }
 
-/// The user wants to answer by voice: this request, or the one on the card. Returns it with the program of the
+/// The user wants to answer by voice: this request, or the one on the card. Returns a ticket for the answer, the program of the
 /// session, for the choice of the mode, and the name of the agent.
 pub fn begin_answer(id: Option<u64>) -> Option<(u64, Option<String>, &'static str)> {
     change(|desk| {
         let id = desk.begin(id)?;
         let request = &desk.waiting.first()?.request;
-        Some((id, card::program_of(&request.ancestors), request.agent.name()))
+        let (program, agent, step) = (card::program_of(&request.ancestors), request.agent.name(), desk.waiting.first()?.answers.len());
+        let ticket = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        desk.spoken.push((ticket, id, step));
+        Some((ticket, program, agent))
     })
 }
 
 /// The dictation has ended: with a text or without. Returns whether the request was still there.
-pub fn answer(id: u64, text: &str) -> bool {
-    change(|desk| {
-        if desk.answering == Some(id) {
-            desk.answering = None;
-        }
-        if !text.trim().is_empty() {
-            return desk.write(id, text.trim());
-        }
-        // The user may have come back to the session meanwhile
-        desk.come_to_front(desk.front);
-        false
-    })
+pub fn answer(ticket: u64, text: &str) -> bool {
+    change(|desk| desk.hear(ticket, text))
 }
 
 impl Desk {
@@ -189,6 +184,30 @@ impl Desk {
         }
         self.answering = Some(waiting.id);
         self.answering
+    }
+
+    /// An answer by voice. Not to the next question, if the user has clicked an answer to this one meanwhile.
+    fn hear(&mut self, ticket: u64, text: &str) -> bool {
+        let Some(index) = self.spoken.iter().position(|(known, ..)| *known == ticket) else { return false };
+        let (_, id, step) = self.spoken.remove(index);
+        let is_same = self.waiting.iter().any(|waiting| waiting.id == id && waiting.answers.len() == step);
+        // The other one may be spoken already
+        if !is_same && self.spoken.iter().any(|(_, other, _)| *other == id) {
+            return false;
+        }
+        self.reply(id, if is_same { text } else { "" })
+    }
+
+    fn reply(&mut self, id: u64, text: &str) -> bool {
+        if self.answering == Some(id) {
+            self.answering = None;
+        }
+        if !text.trim().is_empty() {
+            return self.write(id, text.trim());
+        }
+        // The user may have come back to the session meanwhile
+        self.come_to_front(self.front);
+        false
     }
 
     fn come_to_front(&mut self, pid: i32) {
@@ -290,7 +309,7 @@ mod tests {
     use serde_json::json;
 
     fn desk() -> Desk {
-        Desk { waiting: Vec::new(), front: 0, answering: None, outbox: Vec::new(), shortcut: None }
+        Desk { waiting: Vec::new(), front: 0, answering: None, spoken: Vec::new(), outbox: Vec::new(), shortcut: None }
     }
 
     /// Returns the end of the hook
@@ -309,6 +328,23 @@ mod tests {
 
     fn finished() -> Matter {
         Matter::Finished { text: "Done.".into() }
+    }
+
+    #[test]
+    fn a_spoken_answer_belongs_to_its_question() {
+        let mut desk = desk();
+        let question = |text: &str| Question { question: text.into(), options: Vec::new(), multi_select: false };
+        let hook = open(&mut desk, 1, Matter::Questions { questions: vec![question("Which color?"), question("Delete the old one?")], input: json!({}) });
+        // While the first answer is spoken, the user clicks it, and the next question is there
+        desk.answering = Some(1);
+        desk.spoken.push((10, 1, 0));
+        assert!(desk.reply(1, "Blue"));
+        assert!(!desk.hear(10, "Yes, the blue one"));
+        assert_eq!(desk.view().unwrap().step, 1);
+        desk.spoken.push((11, 1, 1));
+        assert!(desk.hear(11, "No") && !desk.hear(11, "No"));
+        let answer = read(&mut desk, hook);
+        assert!(answer.contains("Blue") && answer.contains("No") && !answer.contains("the blue one"), "{answer}");
     }
 
     #[test]

@@ -18,13 +18,15 @@ extern "C" {
     fn dictation_user_name() -> *mut c_char;
     fn dictation_copied_text() -> *mut c_char;
     fn dictation_copy(text: *const c_char, is_transient: bool);
-    fn dictation_type(text: *const c_char, is_transient: bool, presses_return: bool, on_done: extern "C" fn(bool));
+    fn dictation_program() -> i32;
+    fn dictation_type(text: *const c_char, program: i32, is_transient: bool, presses_return: bool, on_done: extern "C" fn(i32));
     fn dictation_paste(
         json: *const c_char,
+        program: i32,
         keeps_clipboard: bool,
         is_transient: bool,
         presses_return: bool,
-        on_done: extern "C" fn(bool),
+        on_done: extern "C" fn(i32),
     );
     fn draw_finish() -> i32;
     fn draw_start(on_event: extern "C" fn(*const c_char));
@@ -56,6 +58,8 @@ pub enum Field {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Target {
+    /// The process, or 0 if nobody knows it
+    pub pid: i32,
     pub app_id: Option<String>,
     pub app_name: Option<String>,
     pub field: Field,
@@ -63,6 +67,10 @@ pub struct Target {
     pub selected_text: Option<String>,
     pub window_title: Option<String>,
     pub text_before: Option<String>,
+    /// A line break would send what is there, or go to the next field
+    pub is_single_line: bool,
+    /// The text there cannot be changed. Terminals say this too.
+    pub is_read_only: bool,
     /// The cursor is in a terminal, which can be a part of an editor
     pub is_terminal: bool,
     /// The program is for code or for commands, so it may have a terminal somewhere
@@ -104,6 +112,12 @@ pub async fn target_with(text_length: i32) -> Target {
     tokio::task::spawn_blocking(read).await.unwrap_or_default()
 }
 
+/// The process that gets the keys now
+pub fn program() -> i32 {
+    unsafe { dictation_program() }
+}
+
+/// What the user has copied, also while a dictation is on the clipboard for a moment
 pub fn copied_text() -> Option<String> {
     take(unsafe { dictation_copied_text() })
 }
@@ -112,9 +126,9 @@ pub fn copy(text: &str, is_transient: bool) {
     unsafe { dictation_copy(c_text(text).as_ptr(), is_transient) }
 }
 
-pub async fn type_text(text: &str, way: Way) -> bool {
+pub async fn type_text(text: &str, way: Way) -> Ending {
     let text = c_text(text);
-    insert(|| unsafe { dictation_type(text.as_ptr(), way.is_transient, way.presses_return, on_inserted) }).await
+    insert(|| unsafe { dictation_type(text.as_ptr(), way.program, way.is_transient, way.presses_return, on_inserted) }).await
 }
 
 #[derive(Serialize)]
@@ -125,38 +139,63 @@ pub enum Pasted {
     Picture(String),
 }
 
-/// How a text gets into the program in front
+/// How an insertion ended
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// The user has gone to another program before the end. The rest of the text is on the clipboard.
+    Left,
+    Whole,
+    /// The same, but the whole text was there already. Return or a picture is missing.
+    Unfinished,
+    /// Nothing took the text from the clipboard. It is still there.
+    Ignored,
+    /// The user has copied something else before the program took the text
+    Overtaken,
+    /// The program does not take pictures. The text is there, and Return was not pressed.
+    WithoutPicture,
+}
+
+/// How a text gets into a program
 pub struct Way {
+    /// The process that was looked at. Nothing goes to another one.
+    pub program: i32,
     /// What was copied before comes back
     pub keeps_clipboard: bool,
     pub is_transient: bool,
     pub presses_return: bool,
 }
 
-static INSERTED: Mutex<Option<oneshot::Sender<bool>>> = Mutex::new(None);
+static INSERTED: Mutex<Option<oneshot::Sender<Ending>>> = Mutex::new(None);
 
 /// On the main thread
-extern "C" fn on_inserted(is_whole: bool) {
+extern "C" fn on_inserted(ending: i32) {
+    let ending = match ending {
+        1 => Ending::Whole,
+        2 => Ending::Unfinished,
+        3 => Ending::Ignored,
+        4 => Ending::Overtaken,
+        5 => Ending::WithoutPicture,
+        _ => Ending::Left,
+    };
     if let Some(inserted) = INSERTED.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = inserted.send(is_whole);
+        let _ = inserted.send(ending);
     }
 }
 
-/// Waits until everything is written. Returns false if the user has gone to another program before that. Then the
-/// rest of the text is on the clipboard. Only one insertion at a time.
-async fn insert(begin: impl FnOnce()) -> bool {
+/// Waits until everything is written. Only one insertion at a time.
+async fn insert(begin: impl FnOnce()) -> Ending {
     let (inserted, done) = oneshot::channel();
     *INSERTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(inserted);
     begin();
     // Typing takes the longest: 20 letters in 8 milliseconds
-    tokio::time::timeout(Duration::from_secs(120), done).await.is_ok_and(|done| done.unwrap_or(false))
+    tokio::time::timeout(Duration::from_secs(120), done).await.ok().and_then(Result::ok).unwrap_or(Ending::Left)
 }
 
 /// Texts and pictures one after another, because no program takes both at once
-pub async fn paste(parts: &[Pasted], way: Way) -> bool {
-    let Ok(json) = serde_json::to_string(parts) else { return false };
+pub async fn paste(parts: &[Pasted], way: Way) -> Ending {
+    let Ok(json) = serde_json::to_string(parts) else { return Ending::Left };
     let json = c_text(&json);
-    insert(|| unsafe { dictation_paste(json.as_ptr(), way.keeps_clipboard, way.is_transient, way.presses_return, on_inserted) }).await
+    insert(|| unsafe { dictation_paste(json.as_ptr(), way.program, way.keeps_clipboard, way.is_transient, way.presses_return, on_inserted) }).await
 }
 
 #[derive(Deserialize)]

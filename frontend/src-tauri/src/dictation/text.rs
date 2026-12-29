@@ -3,17 +3,45 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
+/// Chinese and Japanese have no spaces
+fn is_cjk(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
+}
+
+/// Whether the text goes on right after the end of `line`, without a space
+fn is_open(line: &str) -> bool {
+    let mut signs = line.chars().rev();
+    let (Some(last), before) = (signs.next(), signs.next()) else { return true };
+    let is_start = before.is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | '«' | '„' | '“' | '"' | '—' | '–'));
+    match last {
+        '(' | '[' | '{' | '‘' | '„' | '@' | '-' | '¿' | '¡' => true,
+        // The same sign begins and ends, or it ends in another language
+        '"' | '“' | '«' => is_start,
+        // As in "C#"
+        '#' => !before.is_some_and(char::is_alphanumeric),
+        // Not after an address of the web
+        '/' => !line.split_whitespace().next_back().is_some_and(|word| word.contains("://")),
+        _ => false,
+    }
+}
+
 /// Changes only the start: a space after a finished sentence, a small letter in the middle of one.
 /// `before` is the end of the text before the cursor, if the program tells it.
 pub fn fit(text: &str, before: Option<&str>, fit_capital: bool) -> String {
     let text = text.trim();
-    let Some(last) = before.and_then(|before| before.chars().last()) else { return text.to_string() };
-    let sentence_goes_on = before
-        .and_then(|before| before.trim_end_matches([' ', '\u{a0}']).chars().last())
-        .is_some_and(|c| c.is_alphanumeric() || matches!(c, ',' | ';' | '-' | '–' | '—' | '('));
+    // Editors keep signs without a width in empty lines
+    let before = before.unwrap_or_default().trim_end_matches(['\u{feff}', '\u{200b}', '\u{2060}']);
+    let line = before.rsplit(['\n', '\r', '\u{2028}', '\u{2029}']).next().unwrap_or_default();
+    let written = line.trim();
+    let (Some(last), Some(end), Some(first)) = (line.chars().last(), written.chars().last(), text.chars().next()) else { return text.to_string() };
+    // A dash at the start of a line begins an item of a list, or what somebody says. So does one after a sentence.
+    let is_dash = |c: char| matches!(c, '-' | '–' | '—');
+    let before_dash = written.trim_end_matches(|c: char| is_dash(c) || c.is_whitespace()).chars().last();
+    let is_after_dash = is_dash(end) && before_dash.is_some_and(|c| !matches!(c, '.' | '!' | '?' | '…'));
+    let sentence_goes_on = end.is_alphanumeric() || matches!(end, ',' | ';' | '(') || is_after_dash;
     let text = if fit_capital && sentence_goes_on { lower_first(text) } else { text.to_string() };
-    let starts_word = text.chars().next().is_some_and(|c| c.is_alphanumeric() || matches!(c, '"' | '«' | '“' | '('));
-    let needs_space = starts_word && !last.is_whitespace() && !matches!(last, '(' | '[' | '{' | '"' | '«' | '“' | '/' | '@' | '#' | '-');
+    let is_closing = matches!(first, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '»' | '”' | '…' | '%');
+    let needs_space = !is_closing && !last.is_whitespace() && !is_open(line) && !is_cjk(last) && !is_cjk(first);
     if needs_space { format!(" {text}") } else { text }
 }
 
@@ -141,6 +169,19 @@ mod tests {
         assert_eq!(fit("New line", Some("one\n"), true), "New line");
         assert_eq!(fit("Word", Some("("), true), "word");
         assert_eq!(fit(", he said", Some("word"), true), ", he said");
+        for (before, text, expected) in [
+            // The start of an item, and a dash in the middle
+            ("List:\n- ", "Buy milk.", "Buy milk."), ("Он вошёл.\n— ", "Привет!", "Привет!"), ("It was — ", "Well, late.", "well, late."),
+            ("The price is", "$50 is enough.", " $50 is enough."), ("Hola.", "¿Qué tal?", " ¿Qué tal?"), ("look at", "/Users/me/1.png", " /Users/me/1.png"),
+            ("Она сказала \"да\"", "Потом ушла.", " Потом ушла."), ("She said \"", "Hello.", "Hello."), ("„Ja“", "Dann ging er.", " Dann ging er."),
+            ("«Да»", "Потом ушла.", " Потом ушла."), ("»Ja«", "Dann ging er.", " Dann ging er."), ("(\"", "Yes", "Yes"),
+            ("day after this morning\"", "Then she left.", " Then she left."), ("monday\" she said, and then \"", "Hello.", "Hello."),
+            ("Look at https://example.com/", "Then tell me.", " Then tell me."), ("src/", "main", "main"), ("I like C#", "Then", " Then"), ("see #", "Four", "Four"),
+            ("— Привет, — сказал он. — ", "Как дела?", "Как дела?"), ("— Привет, — ", "Сказал он.", "сказал он."), ("\u{feff}", "Hello.", "Hello."), ("one\n\u{200b}", "Two", "Two"),
+            ("你好。", "再见。", "再见。"), ("你好", "再见。", "再见。"), ("Done", ":)", ":)"), ("one\n  ", "Two", "Two"),
+        ] {
+            assert_eq!(fit(text, Some(before), true), expected, "{before:?}");
+        }
     }
 
     #[test]

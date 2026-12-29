@@ -97,23 +97,48 @@ final class HotKey {
       }, kinds.count, &kinds, nil, nil)
   }()
 
+  private static let living = NSHashTable<HotKey>.weakObjects()
+
+  /// Presses of Meetily itself must not come back as one of its shortcuts. Main thread only.
+  static func ignoring(key: UInt32, modifiers: UInt32, _ press: () -> Void) {
+    let same = living.allObjects.filter { $0.key == key && $0.modifiers == modifiers && $0.reference != nil }
+    same.forEach { $0.pause() }
+    press()
+    if same.isEmpty { return }
+    let weak = same.map { hotKey in { [weak hotKey] in _ = hotKey?.resume() } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { weak.forEach { $0() } }
+  }
+
   private let id: UInt32
+  private let key: UInt32
+  private let modifiers: UInt32
   private var reference: EventHotKeyRef?
 
   /// Nil if macOS refuses the combination
   init?(key: UInt32, modifiers: UInt32 = 0, released: (() -> Void)? = nil, action: @escaping () -> Void) {
     _ = Self.handler
     id = Self.nextId
+    (self.key, self.modifiers) = (key, modifiers)
     Self.nextId += 1
-    let status = RegisterEventHotKey(
-      key, modifiers, EventHotKeyID(signature: Self.signature, id: id), GetApplicationEventTarget(), 0, &reference)
-    guard status == noErr else { return nil }
+    guard resume() else { return nil }
     Self.actions[id] = action
     Self.releases[id] = released
+    Self.living.add(self)
+  }
+
+  private func resume() -> Bool {
+    if reference != nil { return true }
+    let own = EventHotKeyID(signature: Self.signature, id: id)
+    return RegisterEventHotKey(key, modifiers, own, GetApplicationEventTarget(), 0, &reference) == noErr
+  }
+
+  private func pause() {
+    if let reference { UnregisterEventHotKey(reference) }
+    reference = nil
   }
 
   deinit {
-    if let reference { UnregisterEventHotKey(reference) }
+    pause()
     Self.actions[id] = nil
     Self.releases[id] = nil
   }

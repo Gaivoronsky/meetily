@@ -1,7 +1,7 @@
 //! From the sound of a dictation to the text in the other program.
 
 use super::history::{self, audio_path, Dictation};
-use super::macos::{self, Field, Pasted, Target};
+use super::macos::{self, Ending, Field, Pasted, Target};
 use super::modes::{Mode, SUMMARY_MODEL};
 use super::pictures::{self, Part, Shot};
 use super::prompt::{self, Context};
@@ -41,7 +41,7 @@ pub struct Job {
     pub copied_text: Option<String>,
     pub settings: Settings,
     /// Press Return after the text
-    pub sends: bool,
+    pub sends: Option<i32>,
     /// The request of Claude Code that gets the text, instead of the program in front
     pub reply_to: Option<u64>,
     /// What was drawn on meanwhile
@@ -217,7 +217,7 @@ async fn process(app: &AppHandle, job: Job, done: &mut String) -> Result<Outcome
             return Ok(Outcome::Inserted);
         }
         // The user has answered in the terminal meanwhile
-        macos::copy(result, !job.settings.clipboard_history);
+        macos::copy(&pictures::with_paths(result, &pictures), !job.settings.clipboard_history);
         return Ok(Outcome::Copied { needs_permission: false });
     }
     Ok(insert(result, &pictures, &job.mode, &job.settings, job.sends).await)
@@ -391,51 +391,76 @@ async fn parts(samples: Vec<f32>, times: &[f64], mode: &Mode) -> Vec<SoundPart> 
 }
 
 /// Into the field that has the cursor now: the user may have left and come back.
-async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Settings, sends: bool) -> Outcome {
+const LEFT: &str = "It was not sent, because you went to another program.";
+const NOT_OWN: &str = "It was not sent. Read it first: it can have words that are not yours.";
+
+/// `sends`: the process in which the user has asked for Return
+async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Settings, sends: Option<i32>) -> Outcome {
     let is_transient = !settings.clipboard_history;
     // Only a paste can bring the pictures too. They are in the history.
     let plain = if pictures.is_empty() { result.to_string() } else { pictures::without_marks(result) };
-    if !mode.auto_paste.unwrap_or(settings.auto_paste) {
+    let copy = |needs_permission| {
+        if plain.is_empty() {
+            return Outcome::OnlyPictures;
+        }
         macos::copy(&plain, is_transient);
-        return Outcome::Copied { needs_permission: false };
+        Outcome::Copied { needs_permission }
+    };
+    if !mode.auto_paste.unwrap_or(settings.auto_paste) {
+        return copy(false);
     }
     if !macos::is_trusted(false) {
-        macos::copy(&plain, is_transient);
-        return Outcome::Copied { needs_permission: true };
+        return copy(true);
     }
     let target = macos::target().await;
     // Nobody sees what is written into a password field
-    if matches!(target.field, Field::Other | Field::Secure) {
-        macos::copy(&plain, is_transient);
-        return Outcome::Copied { needs_permission: false };
+    let is_terminal = is_terminal(&target);
+    // Only a terminal gets a picture by typing: its path
+    if matches!(target.field, Field::Other | Field::Secure) || settings.types_text && plain.is_empty() && !is_terminal {
+        return copy(false);
     }
     let fit = |text: &str| text::fit(text, target.text_before.as_deref(), mode.fit_capital);
-    let is_terminal = is_terminal(&target);
-    // What a model writes can depend on a text on the screen, and the sound of the Mac has the words of others. So
-    // nobody but the user runs it as a command, or sends it to an agent.
-    let has_others_words = mode.system_sound || prompt::needs_model(mode) && mode.context.any();
-    let is_risky = (prompt::needs_model(mode) || mode.system_sound)
-        && (is_terminal || is_for_code(&target) && (has_others_words || !is_chat(&target)) || has_others_words && has_agents(&target));
-    // An editor that tells what the cursor is in would also tell that it is a terminal
-    let is_flat = is_terminal || is_risky && (settings.types_text || target.field != Field::Text);
+    let is_sure = target.field == Field::Text && (!target.is_read_only || is_terminal);
+    let place = Place { is_terminal, is_for_code: is_for_code(&target), is_among_people: is_among_people(&target) };
+    let wants_return = sends.is_some() || settings.shift_sends && !super::is_listening() && macos::is_shift_down();
+    let refusal = match sends {
+        _ if !wants_return => None,
+        Some(program) if program != target.pid => Some(LEFT),
+        _ if place.is_risky(mode) => Some(NOT_OWN),
+        _ => None,
+    };
     let way = |keeps_clipboard| macos::Way {
+        program: target.pid,
         keeps_clipboard,
         is_transient,
-        presses_return: !is_risky && (sends || settings.shift_sends && macos::is_shift_down()),
+        presses_return: wants_return && refusal.is_none(),
     };
+    // An editor that tells what the cursor is in would also tell that it is a terminal. A field of one line drops
+    // line breaks, or takes a typed one for the end.
+    let is_flat = is_terminal || place.is_for_code && (settings.types_text || !is_sure) || target.is_single_line;
     // A terminal can read files, for example for Claude Code. A line break or a tab would do something there.
     let text = match is_flat {
-        true if pictures.is_empty() => fit(&text::one_line(result)),
+        true if pictures.is_empty() || settings.types_text && !is_terminal => fit(&text::one_line(&plain)),
         true => fit(&text::one_line(&pictures::with_paths(result, pictures))),
         false => fit(&plain),
     };
-    let is_sure = target.field == Field::Text;
+    let done = |ending, is_sure| match ending {
+        Ending::Left => Outcome::Interrupted,
+        Ending::Unfinished if wants_return => Outcome::Incomplete(LEFT),
+        Ending::Unfinished => Outcome::Incomplete("A picture is missing, because you went to another program. It is in the dictations."),
+        Ending::Ignored | Ending::WithoutPicture if plain.is_empty() => Outcome::OnlyPictures,
+        Ending::Ignored => Outcome::Copied { needs_permission: false },
+        Ending::WithoutPicture if wants_return => Outcome::Incomplete("It was not sent, because the program did not take the picture. It is in the dictations."),
+        Ending::WithoutPicture => Outcome::Incomplete("The program did not take the picture. It is in the dictations."),
+        Ending::Overtaken => Outcome::MaybeInserted { is_copied: false },
+        Ending::Whole => match refusal {
+            Some(reason) => Outcome::Incomplete(reason),
+            None if is_sure => Outcome::Inserted,
+            None => Outcome::MaybeInserted { is_copied: !settings.types_text },
+        },
+    };
     if settings.types_text {
-        return match macos::type_text(&text, way(false)).await {
-            false => Outcome::Interrupted,
-            true if is_sure => Outcome::Inserted,
-            true => Outcome::MaybeInserted { is_copied: false },
-        };
+        return done(macos::type_text(&text, way(false)).await, is_sure);
     }
     let parts = if pictures.is_empty() || is_terminal {
         vec![Pasted::Text(text)]
@@ -451,11 +476,25 @@ async fn insert(result: &str, pictures: &[PathBuf], mode: &Mode, settings: &Sett
         };
         pictures::parts(result, pictures.len()).into_iter().map(part).collect()
     };
-    // Where nothing tells whether there is a field, the text also stays on the clipboard
-    match macos::paste(&parts, way(settings.keep_clipboard && is_sure)).await {
-        false => Outcome::Interrupted,
-        true if is_sure => Outcome::Inserted,
-        true => Outcome::MaybeInserted { is_copied: true },
+    // A program that takes the text from the clipboard inserts it, even if it tells nothing about its fields
+    let is_sure = is_sure || !target.is_read_only;
+    done(macos::paste(&parts, way(settings.keep_clipboard && is_sure)).await, is_sure)
+}
+
+/// What can happen with a text at a place
+struct Place {
+    is_terminal: bool,
+    is_for_code: bool,
+    is_among_people: bool,
+}
+
+impl Place {
+    /// What a model writes can depend on a text on the screen, and the sound of the Mac or of a room has the words of
+    /// others. So nobody but the user runs it as a command, or sends it to an agent.
+    fn is_risky(&self, mode: &Mode) -> bool {
+        let has_others_words = mode.system_sound || mode.speakers || prompt::needs_model(mode) && mode.context.any();
+        let is_own = !has_others_words && !prompt::needs_model(mode);
+        !is_own && (self.is_terminal || self.is_for_code || has_others_words && !self.is_among_people)
     }
 }
 
@@ -483,27 +522,26 @@ fn place(url: &str) -> Option<String> {
     }
 }
 
-/// There may be a terminal in it that does not tell so. Unknown programs count too.
+/// There may be a terminal in it that does not tell so. Unknown programs count too, and other computers on the screen.
 fn is_for_code(target: &Target) -> bool {
-    const EDITORS: [&str; 7] =
-        ["com.microsoft.vscode", "com.todesktop", "com.jetbrains", "dev.zed", "com.exafunction", "com.apple.dt.xcode", "com.panic.nova"];
-    target.is_for_code || target.app_id.as_ref().is_none_or(|id| EDITORS.iter().any(|editor| id.to_lowercase().starts_with(editor)))
-}
-
-/// A message there can be an order to an agent, also on a page in a browser.
-fn has_agents(target: &Target) -> bool {
-    let of_site = target.url.as_deref().and_then(modes::host).and_then(|host| categories::of_site(&host));
-    let of_app = target.app_id.as_deref().and_then(categories::of_app);
-    // A page that does not tell its address can be one of them
-    if of_app == Some(Category::Browser) && target.url.is_none() {
-        return true;
+    const REMOTE: [&str; 13] = [
+        "com.apple.screensharing", "com.apple.remotedesktop", "com.microsoft.rdc", "com.philandro.anydesk", "com.teamviewer", "com.parallels", "com.vmware",
+        "com.utmapp", "com.realvnc", "com.citrix", "org.virtualbox", "com.carriez.rustdesk", "com.p5sys.jump",
+    ];
+    let Some(id) = target.app_id.as_deref() else { return true };
+    match categories::of_app(id) {
+        Some(category) => matches!(category, Category::Code | Category::Terminal),
+        // Some tell about themselves what is not so, but those are known
+        None => target.is_for_code || REMOTE.iter().any(|remote| id.to_lowercase().starts_with(remote)),
     }
-    [of_site, of_app].into_iter().flatten().any(|category| matches!(category, Category::Assistants | Category::Code | Category::Terminal))
 }
 
-/// They call themselves tools for developers. What is written there is a message, but it can be one to an agent.
-fn is_chat(target: &Target) -> bool {
-    matches!(target.app_id.as_deref(), Some("com.anthropic.claudefordesktop" | "com.openai.chat"))
+/// Whoever reads a message there is no machine. Of a page only its site tells this.
+fn is_among_people(target: &Target) -> bool {
+    let of_app = target.app_id.as_deref().and_then(categories::of_app);
+    let of_site = target.url.as_deref().and_then(modes::host).and_then(|host| categories::of_site(&host));
+    let category = if of_app == Some(Category::Browser) || of_site.is_some() { of_site } else { of_app };
+    matches!(category, Some(Category::Mail | Category::Messages | Category::Social | Category::Writing))
 }
 
 /// Where Return runs what was written
@@ -547,15 +585,40 @@ mod tests {
     #[test]
     fn return_is_risky_where_it_can_run_something() {
         let target = |id: Option<&str>| Target { app_id: id.map(str::to_string), ..Default::default() };
+        let tells_code = |id: &str| Target { is_for_code: true, ..target(Some(id)) };
         assert!(is_terminal(&target(Some("com.googlecode.iterm2"))) && !is_terminal(&target(Some("com.tinyspeck.slackmacgap"))));
-        assert!(is_for_code(&target(None)) && is_for_code(&target(Some("com.microsoft.VSCode"))));
-        assert!(!is_for_code(&target(Some("com.tinyspeck.slackmacgap"))));
-        assert!(is_for_code(&Target { is_for_code: true, ..target(Some("org.example.shell")) }));
         assert!(is_terminal(&Target { is_terminal: true, ..target(Some("com.microsoft.VSCode")) }));
+        for code in [target(None), target(Some("com.microsoft.VSCode")), tells_code("org.example.shell"), target(Some("com.apple.ScreenSharing"))] {
+            assert!(is_for_code(&code), "{code:?}");
+        }
+        // Slack opens files of its own "as a shell", and Discord calls itself a tool for developers
+        for chat in [tells_code("com.tinyspeck.slackmacgap"), tells_code("com.hnc.Discord"), target(Some("org.example.editor"))] {
+            assert!(!is_for_code(&chat), "{chat:?}");
+        }
         let page = |url: &str| Target { url: Some(url.into()), ..target(Some("com.google.Chrome")) };
-        assert!(has_agents(&page("https://claude.ai/new")) && has_agents(&page("https://www.chatgpt.com/")) && has_agents(&target(Some("com.anthropic.claudefordesktop"))));
-        assert!(has_agents(&target(Some("com.google.Chrome"))));
-        assert!(!has_agents(&page("https://app.slack.com/client")) && !has_agents(&target(Some("ru.keepcoder.Telegram"))));
+        for people in [page("https://app.slack.com/client"), page("https://mail.google.com/mail"), target(Some("ru.keepcoder.Telegram")), target(Some("com.apple.mail"))] {
+            assert!(is_among_people(&people), "{people:?}");
+        }
+        for others in [page("https://claude.ai/new"), page("https://poe.com"), page("https://github.dev"), target(Some("com.google.Chrome")), target(Some("com.anthropic.claudefordesktop")), target(Some("com.anthropic.other")), target(None)] {
+            assert!(!is_among_people(&others), "{others:?}");
+        }
+    }
+
+    #[test]
+    fn words_of_others_are_sent_only_to_people() {
+        let own = Mode::default();
+        assert!(!prompt::needs_model(&own));
+        let model = Mode { preset: super::super::modes::Preset::Message, ..own.clone() };
+        let mut page = model.clone();
+        page.context.application = true;
+        let room = Mode { speakers: true, ..own.clone() };
+        let terminal = Place { is_terminal: true, is_for_code: true, is_among_people: false };
+        let assistant = Place { is_terminal: false, is_for_code: false, is_among_people: false };
+        let chat = Place { is_terminal: false, is_for_code: false, is_among_people: true };
+        let risks = |place: &Place| [&own, &model, &page, &room].map(|mode| place.is_risky(mode));
+        assert_eq!(risks(&terminal), [false, true, true, true]);
+        assert_eq!(risks(&assistant), [false, false, true, true]);
+        assert_eq!(risks(&chat), [false, false, false, false]);
     }
 
     #[test]

@@ -95,6 +95,10 @@ pub enum Outcome {
     Copied { needs_permission: bool },
     /// The user has gone to another program in the middle of it
     Interrupted,
+    /// The text is there, but something is missing: Return was not pressed, or a picture is not there
+    Incomplete(&'static str),
+    /// Something was drawn and nothing said, and the picture could not be inserted
+    OnlyPictures,
     NoSpeech,
     Failed(String),
     /// The text of a file is in the history
