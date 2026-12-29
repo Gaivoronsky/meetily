@@ -7,9 +7,9 @@ import type { ClaudeChange, DictationModes, DictationSettings, VocabularyEntry }
 export interface DictationOverview {
   /** There is dictation only on macOS */
   supported: boolean;
-  /** macOS lets Meetily insert text */
+  /** macOS lets Tandem insert text */
   trusted: boolean;
-  /** macOS lets Meetily take pictures of the screen */
+  /** macOS lets Tandem take pictures of the screen */
   sees_screen: boolean;
   settings: DictationSettings;
   modes: DictationModes;

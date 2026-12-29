@@ -61,3 +61,31 @@ public func dictationProgramIcon(_ id: UnsafePointer<CChar>) -> UnsafeMutablePoi
   NSGraphicsContext.restoreGraphicsState()
   return bitmap.representation(using: .png, properties: [:]).flatMap { strdup($0.base64EncodedString()) }
 }
+
+/// Whether it is installed in this version or a later one
+@_cdecl("has_program")
+public func hasProgram(_ id: UnsafePointer<CChar>, _ version: UnsafePointer<CChar>) -> Bool {
+  guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: String(cString: id)),
+    let installed = Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+  else { return false }
+  return installed.compare(String(cString: version), options: .numeric) != .orderedAscending
+}
+
+/// Opens a link in exactly this program, not in whatever answers for such links. Not with the command `open`: every program
+/// could read the text of the link in the list of processes. Waits for the answer of macOS, so not on the main thread.
+@_cdecl("open_link_in")
+public func openLinkIn(_ id: UnsafePointer<CChar>, _ link: UnsafePointer<CChar>) -> Bool {
+  guard let program = NSWorkspace.shared.urlForApplication(withBundleIdentifier: String(cString: id)),
+    let link = URL(string: String(cString: link))
+  else { return false }
+  let answer = DispatchSemaphore(value: 0)
+  var isOpen = false
+  // There `dictation_copy` puts a text on the clipboard, which has to be first
+  DispatchQueue.main.async {
+    NSWorkspace.shared.open([link], withApplicationAt: program, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+      isOpen = error == nil
+      answer.signal()
+    }
+  }
+  return answer.wait(timeout: .now() + 30) == .success && isOpen
+}

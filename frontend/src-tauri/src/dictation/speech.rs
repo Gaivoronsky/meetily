@@ -106,7 +106,7 @@ impl Wanted {
     async fn voice<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Voice, String> {
         // Before the setup is finished there are no settings to ask for a model
         if app.try_state::<crate::state::AppState>().is_none() {
-            return Err("Finish the setup of Meetily first.".to_string());
+            return Err("Finish the setup of Tandem first.".to_string());
         }
         note_use();
         let language = self.language.as_deref().map(of_tinyasr);
@@ -300,7 +300,7 @@ async fn in_cloud<R: Runtime>(
     care: Care,
     progress: Option<&Progress>,
 ) -> Result<Written, String> {
-    let state = app.try_state::<crate::state::AppState>().ok_or("Finish the setup of Meetily first.")?;
+    let state = app.try_state::<crate::state::AppState>().ok_or("Finish the setup of Tandem first.")?;
     let pieces = pieces_of(samples, cloud::LONGEST_PIECE, care).await?;
     if pieces.is_empty() {
         return Ok(Default::default());

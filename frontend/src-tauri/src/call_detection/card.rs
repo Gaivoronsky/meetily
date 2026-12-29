@@ -56,12 +56,12 @@ impl Card {
     fn texts(&self) -> (String, String) {
         let app = &self.call().name;
         match self {
-            Self::Upcoming(_, Some(link)) => (app.clone(), format!("It begins now at {}. Record it with Meetily?", crate::calendar::Meeting::site(link))),
-            Self::Upcoming(_, None) => (app.clone(), "It begins now. Record it with Meetily?".into()),
-            Self::Offer(_) => (format!("Call in {}", app), "Record and transcribe it with Meetily?".into()),
-            Self::Starting(_) => ("Starting to record...".into(), "Meetily".into()),
-            Self::Recording(_) => ("Recording".into(), "Stop it from the Meetily icon in the menu bar.".into()),
-            Self::Ended(_) => (format!("The call in {} has ended", app), "Meetily is still recording.".into()),
+            Self::Upcoming(_, Some(link)) => (app.clone(), format!("It begins now at {}. Record it with Tandem?", crate::calendar::Meeting::site(link))),
+            Self::Upcoming(_, None) => (app.clone(), "It begins now. Record it with Tandem?".into()),
+            Self::Offer(_) => (format!("Call in {}", app), "Record and transcribe it with Tandem?".into()),
+            Self::Starting(_) => ("Starting to record...".into(), "Tandem".into()),
+            Self::Recording(_) => ("Recording".into(), "Stop it from the Tandem icon in the menu bar.".into()),
+            Self::Ended(_) => (format!("The call in {} has ended", app), "Tandem is still recording.".into()),
             Self::Stopping(_) => (format!("The call in {} has ended", app), stopping_in(SECONDS_TO_STOP)),
             Self::Failed(_, reason) => ("The recording did not start".into(), reason.clone()),
         }
@@ -82,7 +82,7 @@ impl Card {
             ],
             Self::Ended(_) => vec![button("Keep Recording", Answer::Dismiss), button("Stop and Save", Answer::Stop)],
             Self::Stopping(_) => vec![button("Keep Recording", Answer::Dismiss), button("Stop Now", Answer::Stop)],
-            Self::Failed(..) => vec![button("Close", Answer::Dismiss), button("Open Meetily", Answer::Open)],
+            Self::Failed(..) => vec![button("Close", Answer::Dismiss), button("Open Tandem", Answer::Open)],
             Self::Starting(_) | Self::Recording(_) => Vec::new(),
         }
     }
@@ -280,7 +280,7 @@ fn build(mtm: MainThreadMarker, card: &Card, target: &ClickTarget) -> (Retained<
         false,
     );
     unsafe { panel.setReleasedWhenClosed(false) };
-    panel.setTitle(&NSString::from_str("Meetily call"));
+    panel.setTitle(&NSString::from_str("Tandem call"));
     panel.setLevel(NSStatusWindowLevel);
     panel.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces

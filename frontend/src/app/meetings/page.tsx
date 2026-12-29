@@ -18,11 +18,16 @@ import { PageHeader } from '@/components/ui/page-header';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
-import { useMeetingCards } from '@/hooks/useMeetingCards';
+import { type MeetingCard, useMeetingCards } from '@/hooks/useMeetingCards';
+import { usePlatform } from '@/hooks/usePlatform';
+import { discussInClaude } from '@/lib/discussInClaude';
+import { savedSummary } from '@/lib/meetingFile';
 import { toast } from 'sonner';
 
 /** A new recording can start: nothing is being recorded or saved, and no saved meeting is about to open. */
 const READY = [RecordingStatus.IDLE, RecordingStatus.ERROR];
+
+const discuss = (card: MeetingCard) => void discussInClaude(card, () => savedSummary(card.id));
 
 // Kept for the way back from a meeting
 let lastFilter = NO_FILTER;
@@ -36,6 +41,7 @@ export default function MeetingsPage() {
   const { openImportDialog } = useImportDialog();
   const { startRename, startDelete, dialogs } = useMeetingActions();
   const canRecord = !isRecording && READY.includes(status);
+  const isMac = usePlatform() === 'macos';
 
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -131,7 +137,7 @@ export default function MeetingsPage() {
     content = (
       <MeetingsTimeline
         cards={shown} query={query} matches={matches}
-        onOpen={setCurrentMeeting} onRename={startRename} onDelete={startDelete}
+        onOpen={setCurrentMeeting} onRename={startRename} onDiscuss={isMac ? discuss : undefined} onDelete={startDelete}
       />
     );
   }

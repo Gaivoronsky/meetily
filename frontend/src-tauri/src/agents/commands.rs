@@ -14,7 +14,7 @@ pub struct AgentStatus {
     /// It is on this computer
     found: bool,
     connected: bool,
-    /// The hooks are from another version of Meetily, and something is missing
+    /// The hooks are from another version of Tandem, and something is missing
     outdated: bool,
     /// The settings that are changed
     file: String,
@@ -26,16 +26,16 @@ fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
 
-/// The settings of the agent, and the program of Meetily
-fn places(agent: Agent) -> Result<(PathBuf, PathBuf), String> {
-    let file = install::settings_file(agent).ok_or("There is no home folder.")?;
+/// The settings of the agent, and the program of Tandem
+fn places(agent: Agent, data_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let file = install::settings_file(agent, data_dir).ok_or("There is no home folder.")?;
     Ok((file, std::env::current_exe().map_err(|e| e.to_string())?))
 }
 
 /// In words, for the command line
 pub fn states(data_dir: &Path) -> Vec<(&'static str, String)> {
     let state = |agent: Agent| {
-        let (file, program) = places(agent)?;
+        let (file, program) = places(agent, data_dir)?;
         install::installed(agent, &file, &program, data_dir).map_err(|e| format!("{:#}", e))
     };
     let in_words = |agent: Agent| match state(agent) {
@@ -47,13 +47,25 @@ pub fn states(data_dir: &Path) -> Vec<(&'static str, String)> {
     Agent::ALL.into_iter().map(|agent| (agent.name(), in_words(agent))).collect()
 }
 
+/// See `install::repair`. An agent that is not there has no file, and one whose file cannot be read is left alone.
+pub fn repair(data_dir: &Path) {
+    for agent in Agent::ALL {
+        let repaired = places(agent, data_dir).and_then(|(file, program)| install::repair(agent, &file, &program, data_dir).map_err(|e| format!("{:#}", e)));
+        match repaired {
+            Ok(true) => log::info!("The hooks of {} lead to the app again", agent.name()),
+            Ok(false) => {}
+            Err(e) => log::warn!("The hooks of {} were not looked after: {e}", agent.name()),
+        }
+    }
+}
+
 /// Empty where there is no card
 #[command]
 pub async fn get_agent_status<R: Runtime>(app: AppHandle<R>) -> Result<Vec<AgentStatus>, String> {
     let data_dir = data_dir(&app)?;
     let mut found = Vec::new();
     for agent in Agent::ALL.into_iter().filter(|_| cfg!(target_os = "macos")) {
-        let (file, program) = places(agent)?;
+        let (file, program) = places(agent, &data_dir)?;
         let installed = install::installed(agent, &file, &program, &data_dir);
         found.push(AgentStatus {
             id: agent,
@@ -75,7 +87,8 @@ pub async fn get_agent_status<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Agent
 /// Changes the settings of the agent, only when the user switches it.
 #[command]
 pub async fn set_agent_connected<R: Runtime>(app: AppHandle<R>, agent: Agent, connected: bool) -> Result<(), String> {
-    let (data_dir, (file, program)) = (data_dir(&app)?, places(agent)?);
+    let data_dir = data_dir(&app)?;
+    let (file, program) = places(agent, &data_dir)?;
     if !connected {
         return install::uninstall(agent, &file, &data_dir).map_err(|e| format!("{:#}", e));
     }

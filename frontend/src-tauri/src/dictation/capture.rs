@@ -99,7 +99,7 @@ impl Drop for Waiting {
 }
 
 /// macOS says that a device runs as soon as it was asked to, also while it hears nothing yet. This tells whether that can
-/// be the work of Meetily.
+/// be the work of Tandem.
 pub fn is_one_waiting() -> bool {
     WAITING.load(Ordering::Relaxed) > 0
 }
@@ -289,7 +289,7 @@ impl Copies {
     }
 }
 
-/// The files of a dictation that did not end, because Meetily or the Mac crashed
+/// The files of a dictation that did not end, because Tandem or the Mac crashed
 #[derive(Default)]
 pub struct Unfinished {
     /// Usually one, but the user can change it meanwhile
@@ -305,7 +305,7 @@ impl Unfinished {
         let mut names: Vec<String> = files.flatten().filter_map(|file| file.file_name().into_string().ok()).collect();
         names.sort();
         for name in names.iter().filter(|name| name.starts_with(UNFINISHED) && name.ends_with(".wav")) {
-            // Older versions of Meetily have written a single file without a number
+            // Older versions of Tandem have written a single file without a number
             let dictation = found.entry(name.split('.').next().unwrap_or(name).to_string()).or_default();
             let kind = if name.ends_with(SYSTEM) { &mut dictation.system } else { &mut dictation.microphones };
             kind.push(folder.join(name));

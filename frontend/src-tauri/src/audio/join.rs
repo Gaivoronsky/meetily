@@ -202,7 +202,7 @@ pub(super) fn quiet(ffmpeg: &Path) -> Command {
 }
 
 /// Seconds, as the file says itself
-fn length(ffmpeg: &Path, file: &Path) -> Result<f64> {
+pub(super) fn length(ffmpeg: &Path, file: &Path) -> Result<f64> {
     let output = quiet(ffmpeg).args(["-hide_banner", "-nostdin", "-i"]).arg(file).output()?;
     // It complains that nothing is written, after it has told everything
     parse_length(&String::from_utf8_lossy(&output.stderr)).ok_or_else(|| anyhow!("The length of the sound is not known"))
@@ -240,7 +240,6 @@ async fn move_text(pool: &SqlitePool, meeting: &str, added: &str, offset: f64) -
     if moved.rows_affected() > 0 {
         SummaryProcessesRepository::mark_first_part_only(&mut transaction, meeting).await?;
     }
-    sqlx::query("UPDATE meeting_chat SET meeting_id = ? WHERE meeting_id = ?").bind(meeting).bind(added).execute(&mut *transaction).await?;
     crate::meeting_notes::join(&mut transaction, meeting, added).await?;
     crate::meeting_events::join(&mut transaction, meeting, added).await?;
     for table in ["transcript_chunks", "summary_processes", "meeting_speakers"] {

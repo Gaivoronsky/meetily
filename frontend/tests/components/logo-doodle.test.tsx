@@ -30,6 +30,7 @@ mock.module('../../src/contexts/RecordingStateContext', () => ({
 }));
 mock.module('../../src/lib/analytics', () => ({ default: { trackBackendConnection() {} } }));
 const { default: Logo } = await import('../../src/components/Logo');
+const { Mark } = await import('../../src/components/Mark');
 const { SidebarProvider, useSidebar } = await import('../../src/components/Sidebar/SidebarProvider');
 
 function SidebarLogo() {
@@ -47,18 +48,21 @@ afterEach(async () => {
   else Reflect.deleteProperty(globalThis, 'document');
 });
 
-test('the logo uses the bundled pencil without a doodle', async () => {
+/** Not a picture from outside */
+const hasMark = () => renderer!.root.findAllByType('img').length === 0 && renderer!.root.findAllByType(Mark).length === 1;
+
+test('the logo is the small mark without a doodle', async () => {
   await act(async () => { renderer = create(<Logo doodlePath={null} />); });
-  expect(renderer!.root.findByType('img').props.src).toBe('/logo-collapsed.png');
-  expect(JSON.stringify(renderer!.toJSON())).not.toContain('asset://');
+  expect(hasMark()).toBe(true);
 });
 
 test('the logo shows the local doodle and falls back on image failure', async () => {
   await act(async () => { renderer = create(<Logo doodlePath="/tmp/doodle.png" doodleDate="2026-11-09" />); });
   const image = renderer!.root.findByType('img');
+  expect(hasMark()).toBe(false);
   expect(image.props.src).toMatch(/^asset:\/\/localhost\/tmp\/doodle\.png\?d=\d{4}-\d{2}-\d{2}$/);
   await act(async () => image.props.onError());
-  expect(renderer!.root.findByType('img').props.src).toBe('/logo-collapsed.png');
+  expect(hasMark()).toBe(true);
 });
 
 test('a new doodle path retries after an image failure', async () => {
@@ -71,8 +75,8 @@ test('a new doodle path retries after an image failure', async () => {
 test('the logo is a button with the name of the app that opens "About"', async () => {
   await act(async () => { renderer = create(<Logo doodlePath="/tmp/doodle.png" doodleDate="2026-11-09" />); });
   const button = renderer!.root.findByType('button');
-  expect(button.props['aria-label']).toBe('About Meetily');
-  expect(button.findByType('span').children).toEqual(['Meetily']);
+  expect(button.props['aria-label']).toBe('About Tandem');
+  expect(button.findByType('span').children).toEqual(['Tandem']);
   await act(async () => button.props.onClick());
   expect(openSettings).toHaveBeenLastCalledWith('about');
 });
@@ -87,7 +91,8 @@ for (const failedYesterday of [false, true]) {
     await act(async () => { renderer = create(<SidebarProvider><SidebarLogo /></SidebarProvider>); });
     expect(renderer!.root.findByType('img').props.src).toBe('asset://localhost/tmp/doodle.png?d=2026-11-09');
     if (failedYesterday) await act(async () => renderer!.root.findByType('img').props.onError());
-    const previousSrc = renderer!.root.findByType('img').props.src;
+    const src = () => renderer!.root.findAllByType('img')[0]?.props.src;
+    const previousSrc = src();
 
     setSystemTime(new Date('2026-11-10T12:00:00Z'));
     page.visibilityState = 'hidden';
@@ -98,7 +103,7 @@ for (const failedYesterday of [false, true]) {
     page.visibilityState = 'visible';
     await act(async () => { page.dispatchEvent(new Event('visibilitychange')); });
     expect(invoke.mock.calls.filter(([command]) => command === 'doodle_sync')).toHaveLength(2);
-    expect(renderer!.root.findByType('img').props.src).toBe(previousSrc);
+    expect(src()).toBe(previousSrc);
     await act(async () => { finishSync('/tmp/doodle.png'); });
     expect(renderer!.root.findByType('img').props.src).toBe('asset://localhost/tmp/doodle.png?d=2026-11-10');
 

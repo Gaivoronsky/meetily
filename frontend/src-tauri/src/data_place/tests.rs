@@ -40,7 +40,7 @@ impl Mac {
         mac
     }
 
-    /// With the data in Disk/Meetily
+    /// With the data in Disk/Tandem
     fn moved() -> Self {
         let mac = Self::new();
         mac.change(Kind::Copy, Some(mac.disk()));
@@ -50,11 +50,11 @@ impl Mac {
     }
 
     fn disk(&self) -> PathBuf {
-        self.root.join("Disk/Meetily")
+        self.root.join("Disk/Tandem")
     }
 
     fn other(&self) -> PathBuf {
-        self.root.join("Other disk/Meetily")
+        self.root.join("Other disk/Tandem")
     }
 
     fn wanted(&self, kind: Kind, to: Option<PathBuf>) -> Note {
@@ -197,7 +197,7 @@ fn the_app_and_the_others_work_over_the_link() {
         sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('3', 'Third', '2026-12-21 12:00:00', '')").execute(app.pool()).await.unwrap();
         let mut db = meetings::open(&mac.disk()).await.unwrap();
         assert_eq!(meetings::list(&mut db, Default::default()).await.unwrap().len(), 3);
-        assert!(mac.names("Disk/Meetily").contains(&"meeting_minutes.sqlite-wal".to_string()));
+        assert!(mac.names("Disk/Tandem").contains(&"meeting_minutes.sqlite-wal".to_string()));
         app.cleanup().await.unwrap();
     });
     // Files that are replaced as a whole
@@ -266,7 +266,7 @@ fn a_stop_after_any_step_loses_nothing() {
             }
             // A copy without its mark is whole, and nobody deletes it. The user learns where it is.
             let is_left = kind == Kind::Copy && last == Some(Step::Whole) && to(&mac).is_some();
-            assert_eq!(note.problem.unwrap().contains("stays, and Meetily does not use it"), is_left, "{place}");
+            assert_eq!(note.problem.unwrap().contains("stays, and Tandem does not use it"), is_left, "{place}");
             if let Some(folder) = to(&mac).filter(|_| kind == Kind::Copy) {
                 assert_eq!(folder.exists(), is_left, "{place}");
             }
@@ -298,7 +298,7 @@ fn a_stop_in_the_middle_of_a_step_loses_nothing() {
 
     // The copy for the usual folder was whole, but is not used
     let mac = Mac::moved();
-    started(&mac, None, mac.root.join("Disk/Meetily (old data)"));
+    started(&mac, None, mac.root.join("Disk/Tandem (old data)"));
     fs::create_dir(mac.usual.beside(".new")).unwrap();
     fill(&mac.usual.beside(".new"), &["First", "Second"]);
     drop(mac.start(&mut User::nobody()).unwrap());
@@ -307,7 +307,7 @@ fn a_stop_in_the_middle_of_a_step_loses_nothing() {
 
     // The link has changed, and the old folder has no new name yet
     let mac = Mac::moved();
-    let note = started(&mac, Some(mac.other()), mac.root.join("Disk/Meetily (old data)"));
+    let note = started(&mac, Some(mac.other()), mac.root.join("Disk/Tandem (old data)"));
     fs::rename(mac.disk(), mac.other()).unwrap();
     fs::create_dir(mac.disk()).unwrap();
     fill(&mac.disk(), &["First", "Second"]);
@@ -315,7 +315,7 @@ fn a_stop_in_the_middle_of_a_step_loses_nothing() {
     symlink(mac.other(), &mac.usual.0).unwrap();
     drop(mac.start(&mut User::nobody()).unwrap());
     mac.assert_whole();
-    assert_eq!((mac.note().state, mac.names("Disk")), (State::Done, vec!["Meetily (old data)".to_string()]));
+    assert_eq!((mac.note().state, mac.names("Disk")), (State::Done, vec!["Tandem (old data)".to_string()]));
     // Once more is the same as once
     let before = mac.note();
     conclude(&mac.usual, note, None);
@@ -495,7 +495,7 @@ fn a_place_that_is_not_there_is_asked_about() {
     let away = mac.root.join("Away");
     fs::rename(mac.disk(), &away).unwrap();
     let reason = check(&mac.usual.0).unwrap_err().to_string();
-    assert!(reason.contains("is not there") && reason.contains("Disk/Meetily"), "{reason}");
+    assert!(reason.contains("is not there") && reason.contains("Disk/Tandem"), "{reason}");
 
     // Nothing begins without a word
     let mut asked = Vec::new();
@@ -541,7 +541,7 @@ impl Screen for Unplugging<'_> {
 #[test]
 fn a_disk_that_goes_during_the_change_is_asked_about() {
     // While the data comes back from it, and just after the data has moved to it
-    for (at, new, to) in [(Step::Made, Mac::moved as fn() -> Mac, None), (Step::Changed, Mac::new, Some("Disk/Meetily"))] {
+    for (at, new, to) in [(Step::Made, Mac::moved as fn() -> Mac, None), (Step::Changed, Mac::new, Some("Disk/Tandem"))] {
         let mac = new();
         let away = mac.root.join("Away");
         mac.wanted(Kind::Copy, to.map(|to| mac.root.join(to))).save(&mac.usual).unwrap();
@@ -701,8 +701,8 @@ fn the_first_start_and_a_damaged_note_need_no_question() {
     mac.assert_whole();
 }
 
-/// `hdiutil create -size 1g -type SPARSE -fs APFS -volname Meetily disk`, then
-/// `hdiutil attach -nobrowse -owners off -mountpoint .../Meetily disk.sparseimage`, and that folder in MEETILY_TEST_DISK
+/// `hdiutil create -size 1g -type SPARSE -fs APFS -volname Tandem disk`, then
+/// `hdiutil attach -nobrowse -owners off -mountpoint .../Tandem disk.sparseimage`, and that folder in MEETILY_TEST_DISK
 #[test]
 #[ignore = "needs a disk of its own, see the comment"]
 fn a_disk_that_is_the_folder_itself_is_looked_at() {
@@ -818,16 +818,16 @@ fn a_folder_that_cannot_have_the_data_is_refused_with_the_reason() {
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
     assert!(refusal(&closed).contains("cannot write"));
 
-    fs::write(folder("Full/Meetily").join("letter.txt"), "").unwrap();
+    fs::write(folder("Full/Tandem").join("letter.txt"), "").unwrap();
     assert!(refusal(&mac.root.join("Full")).contains("with other files"));
-    symlink(mac.disk(), folder("Linked").join("Meetily")).unwrap();
+    symlink(mac.disk(), folder("Linked").join("Tandem")).unwrap();
     assert!(refusal(&mac.root.join("Linked")).contains("in this folder already"));
 
-    symlink(folder("Dropbox/b"), folder("Leads away").join("Meetily")).unwrap();
+    symlink(folder("Dropbox/b"), folder("Leads away").join("Tandem")).unwrap();
     assert!(refusal(&mac.root.join("Leads away")).contains("synchronised by Dropbox"));
 
     // An empty one is as good as none, also if it is chosen itself. The Finder shows it as empty with its own file.
-    let empty = folder("Empty/Meetily");
+    let empty = folder("Empty/Tandem");
     fs::write(empty.join(".DS_Store"), "1").unwrap();
     for chosen in [&empty, empty.parent().unwrap()] {
         assert_eq!(find(chosen).unwrap(), target::Target { folder: empty.clone(), found: None });
@@ -846,17 +846,44 @@ fn data_that_is_there_is_offered_only_if_this_version_can_read_it() {
     }
     let sql = |text: &str| assert!(Command::new("/usr/bin/sqlite3").arg(mac.other().join(DATABASE)).arg(text).status().unwrap().success());
     sql("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (99990101000000, 'later', 1, x'00', 0)");
-    assert!(format!("{:#}", find(&mac.other()).unwrap_err()).contains("another version of Meetily"));
+    assert!(format!("{:#}", find(&mac.other()).unwrap_err()).contains("another version of Tandem"));
     // Also if it changes after the question
     mac.change(Kind::Use, Some(mac.other()));
     assert_eq!((mac.note().state, mac.usual.link()), (State::Failed, None));
     sql("DELETE FROM _sqlx_migrations WHERE version = 99990101000000");
     assert!(find(&mac.other()).is_ok());
     sql("DROP TABLE meetings");
-    assert!(format!("{:#}", find(&mac.other()).unwrap_err()).contains("no database of Meetily"));
+    assert!(format!("{:#}", find(&mac.other()).unwrap_err()).contains("no database of Tandem"));
     fs::write(mac.other().join(DATABASE), "text").unwrap();
     assert!(format!("{:#}", find(&mac.other()).unwrap_err()).contains("cannot be used"));
     assert!(mac.other().join("dictations/a.wav").exists());
+}
+
+#[test]
+fn data_from_before_the_app_got_its_name_is_found_and_new_data_is_not_called_like_that() {
+    let mac = with_other_data();
+    let (disk, old) = (mac.root.join("Other disk"), mac.root.join("Other disk/Meetily"));
+    let find = |chosen: &Path| target::find(&mac.usual, chosen, &mac.root);
+    // Data with the new name go first
+    fs::create_dir(&old).unwrap();
+    fs::copy(mac.other().join(DATABASE), old.join(DATABASE)).unwrap();
+    assert_eq!(find(&disk).unwrap().folder, mac.other());
+    fs::remove_dir_all(&old).unwrap();
+    // The old folder is as empty as the new one
+    fs::rename(mac.other(), mac.root.join("aside")).unwrap();
+    fs::create_dir(&old).unwrap();
+    assert_eq!(find(&disk).unwrap(), target::Target { folder: mac.other(), found: None });
+    fs::remove_dir(&old).unwrap();
+    // The user has chosen this disk before
+    fs::rename(mac.root.join("aside"), &old).unwrap();
+    for chosen in [&old, &disk] {
+        let found = find(chosen).unwrap();
+        assert_eq!((found.folder, found.found.unwrap().of("meetings")), (old.clone(), 2));
+    }
+    // It is used where it is, and not offered to itself
+    mac.change(Kind::Use, Some(old.clone()));
+    assert_eq!((mac.note().state, mac.usual.link()), (State::Done, Some(old.clone())));
+    assert!(format!("{:#}", find(&disk).unwrap_err()).contains("in this folder already"));
 }
 
 /// The documents tell the user to delete old data
@@ -968,11 +995,11 @@ fn data_of_a_newer_meetily_is_asked_about() {
     assert_eq!((mac.note().kind, mac.usual.link(), mac.note().kept), (Kind::Empty, None, Some(mac.disk())));
 }
 
-/// Before Meetily could move its data, some have done it themselves. Nothing changes for them, and moving works too.
+/// Before Tandem could move its data, some have done it themselves. Nothing changes for them, and moving works too.
 #[test]
 fn a_link_that_the_user_has_made_stays_as_it_is() {
     // As the Tab key writes it in a terminal, and without the whole path
-    for (link, moves_to) in [("Disk/Meetily/", None), ("../Disk/Meetily", Some("Other disk/Meetily"))] {
+    for (link, moves_to) in [("Disk/Tandem/", None), ("../Disk/Tandem", Some("Other disk/Tandem"))] {
         let mac = Mac::new();
         let recording = mac.disk().join("recordings/a");
         fs::rename(&mac.usual.0, mac.disk()).unwrap();
@@ -988,7 +1015,7 @@ fn a_link_that_the_user_has_made_stays_as_it_is() {
         assert_eq!((mac.note().state, mac.disk().exists()), (State::Done, false), "{:?}", mac.note());
         mac.assert_whole();
         let kept = mac.note().kept.unwrap();
-        assert!(kept.file_name().unwrap().to_str().unwrap().starts_with("Meetily (old data, "), "{}", kept.display());
+        assert!(kept.file_name().unwrap().to_str().unwrap().starts_with("Tandem (old data, "), "{}", kept.display());
         assert_whole(&kept);
         let settings: serde_json::Value = store::load(&mac.usual.0.join("recording_preferences.json")).unwrap().unwrap();
         assert_eq!(settings["preferences"]["save_folder"], serde_json::json!(mac.usual.0.join("recordings")), "{}", link.display());

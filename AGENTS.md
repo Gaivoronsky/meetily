@@ -1,10 +1,10 @@
-# Agent Guide for Meetily
+# Agent Guide for Tandem
 
 These instructions apply to AI coding agents working in this repository.
 
 ## Project Overview
 
-- Meetily is a desktop application for recording meetings, transcribing audio, and generating summaries.
+- Tandem is a desktop application for recording meetings, transcribing audio, and generating summaries. It is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily), and was called so.
 - The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio, persistence, transcription, and summary orchestration.
 - Local transcription uses Whisper, Parakeet, TinyASR or Cohere Transcribe. Summaries use the configured local or cloud provider; do not assume every provider runs locally.
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
@@ -42,6 +42,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 - Use `perf_debug!()` and `perf_trace!()` for hot-path logging that should disappear in release builds. Keep pipeline and worker diagnostics aggregated rather than adding per-chunk logs.
 - Reuse `AudioBufferPool` where applicable instead of adding avoidable audio-buffer allocations.
 - Use Tauri path APIs for application files; do not hardcode platform-specific paths. Preserve platform permission handling.
+- Texts say Tandem. In small letters `meetily` is a name that installed apps depend on (identifiers, files, keys, the program): keep it, see [Names from Before](docs/architecture.md#names-from-before).
 - Use "microphone" and "system" consistently for audio-device roles. Keep errors user-friendly and logs diagnostic without exposing private meeting content.
 
 ## Source Map
@@ -70,6 +71,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Offers to record calls (macOS) | [call_detection/](frontend/src-tauri/src/call_detection/), [CALLS.md](docs/CALLS.md) |
 | Window that shows and controls a recording (macOS) | [recording_window/](frontend/src-tauri/src/recording_window/), [recording-window/](frontend/src-tauri/recording-window/) in Swift, [RECORDING_WINDOW.md](docs/RECORDING_WINDOW.md) |
 | Dictation into other programs (macOS) | [dictation/](frontend/src-tauri/src/dictation/), [DICTATION.md](docs/DICTATION.md) |
+| Command, hooks and opening at login after the app was moved or renamed (macOS) | [moved.rs](frontend/src-tauri/src/moved.rs), [architecture.md](docs/architecture.md#names-from-before) |
 | Command line (macOS) | [cli.rs](frontend/src-tauri/src/cli.rs), [DICTATION.md](docs/DICTATION.md#command-line), commands for Raycast in [launchers/](scripts/launchers/) |
 | Meetings from the calendar (macOS) | [calendar/](frontend/src-tauri/src/calendar/), [meeting_events.rs](frontend/src-tauri/src/meeting_events.rs), [CALLS.md](docs/CALLS.md#calendar) |
 | Answers to coding agents by voice (macOS) | [agents/](frontend/src-tauri/src/agents/), [AGENTS_BY_VOICE.md](docs/AGENTS_BY_VOICE.md) |
@@ -77,10 +79,12 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | API keys, on macOS in the login keychain | [api_keys/](frontend/src-tauri/src/api_keys/), [DICTATION.md](docs/DICTATION.md#api-keys) |
 | Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
 | Templates of summaries | [templates/](frontend/src-tauri/src/summary/templates/), [MEETINGS.md](docs/MEETINGS.md#templates-of-summaries) |
-| Summaries and meeting chat by the user's Claude Code | [claude_code.rs](frontend/src-tauri/src/summary/claude_code.rs), [meeting_chat.rs](frontend/src-tauri/src/meeting_chat.rs), [CLAUDE_SUMMARIES.md](docs/CLAUDE_SUMMARIES.md) |
+| Summaries by the user's Claude Code | [claude_code.rs](frontend/src-tauri/src/summary/claude_code.rs), [CLAUDE_SUMMARIES.md](docs/CLAUDE_SUMMARIES.md) |
+| A meeting for a chat in the Claude app (macOS) | [discuss.rs](frontend/src-tauri/src/claude/discuss.rs), [discussInClaude.ts](frontend/src/lib/discussInClaude.ts), [CLAUDE_SUMMARIES.md](docs/CLAUDE_SUMMARIES.md#discuss-a-meeting-in-the-claude-app) |
 | Look of the interface | [DESIGN.md](docs/DESIGN.md) |
+| Logo and icons | [Mark.tsx](frontend/src/components/Mark.tsx), [make-icons.swift](scripts/logo/make-icons.swift), [DESIGN.md](docs/DESIGN.md#logo) |
 | Sections of the settings | [sections.ts](frontend/src/components/Settings/sections.ts), [SettingsDialog.tsx](frontend/src/components/Settings/SettingsDialog.tsx), [DESIGN.md](docs/DESIGN.md#settings) |
-| Help page: the documents of docs/ without their parts about the code. A heading of the second level that is only about the code needs one of the names there | [help.rs](frontend/src-tauri/src/help.rs), [help.ts](frontend/src/lib/help.ts) |
+| Help page: the documents of docs/ without their parts about the code, and the privacy policy. A heading of the second level that is only about the code needs one of the names there | [help.rs](frontend/src-tauri/src/help.rs), [help.ts](frontend/src/lib/help.ts) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 
 ## Verification and Privacy

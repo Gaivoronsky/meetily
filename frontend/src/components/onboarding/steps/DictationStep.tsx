@@ -54,7 +54,7 @@ export function DictationStep({ languageModel = null }: { languageModel?: string
           <PermissionRow
             icon={Accessibility}
             title="Accessibility"
-            description="Lets Meetily insert your words. Until then they are copied."
+            description="Lets Tandem insert your words. Until then they are copied."
             status={overview.trusted ? 'authorized' : 'not_determined'}
             isPending={isAsking}
             disabled={isAsking}
@@ -85,7 +85,7 @@ export function DictationStep({ languageModel = null }: { languageModel?: string
           )}
           <TryIt className="border-t border-line pt-4" />
           {!overview.settings.shows_in_dock && (
-            <p className="text-sm text-ink-muted">Meetily stays in the menu bar and not in the Dock. You find its window there, or if you open Meetily again.</p>
+            <p className="text-sm text-ink-muted">Tandem stays in the menu bar and not in the Dock. You find its window there, or if you open Tandem again.</p>
           )}
         </>
       )}

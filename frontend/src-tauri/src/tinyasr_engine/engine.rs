@@ -149,7 +149,7 @@ impl TinyAsrSession {
         self.pack.spec.name
     }
 
-    /// Transcribe 16 kHz mono audio. `language` is Meetily's language preference.
+    /// Transcribe 16 kHz mono audio. `language` is Tandem's language preference.
     pub async fn transcribe(
         &self,
         audio: Vec<f32>,

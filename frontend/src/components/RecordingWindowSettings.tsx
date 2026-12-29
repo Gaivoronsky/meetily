@@ -91,7 +91,7 @@ export function RecordingWindowSettings() {
         label="Style" className="items-start"
         description={isShown
           ? 'Appears over all programs with every recording.'
-          : 'Nothing appears with a recording. What a dictation has to tell, such as a text that was only copied, comes as a notification of macOS, or in the window if Meetily may not send any. The list of modes still opens.'}
+          : 'Nothing appears with a recording. What a dictation has to tell, such as a text that was only copied, comes as a notification of macOS, or in the window if Tandem may not send any. The list of modes still opens.'}
       >
         <StylePicker value={settings.style} onChange={(style) => change({ style })} />
       </SettingsRow>

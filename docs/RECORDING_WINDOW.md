@@ -1,6 +1,6 @@
 # Recording window
 
-While Meetily records, a small window over all programs shows that the recording runs and whether the microphone is heard. It also pauses, stops and discards the recording, so that Meetily itself can stay hidden. It never takes the keyboard focus from a call, and it appears over full-screen programs too. macOS only.
+While Tandem records, a small window over all programs shows that the recording runs and whether the microphone is heard. It also pauses, stops and discards the recording, so that Tandem itself can stay hidden. It never takes the keyboard focus from a call, and it appears over full-screen programs too. macOS only.
 
 ## Use
 
@@ -31,8 +31,8 @@ If the microphone stays silent for 10 seconds, the window says so, for a [dictat
 
 With the style **None** nothing appears while you record or dictate. What a dictation has to tell afterwards, for example that the text was only copied, comes as a notification of macOS. A click on it opens the dictations, or the models if there is none. The notification never has the dictated text in it.
 
-- macOS asks whether Meetily may send notifications when you choose **None**, or with the first notice.
-- If you do not allow them, or have switched their banners off, the large window tells the notices as with the other styles, so that you do not miss a text. Meetily cannot see whether a Focus of macOS holds a notification back. So a sound also tells that a text did not get to the cursor, if the sound effects are on.
+- macOS asks whether Tandem may send notifications when you choose **None**, or with the first notice.
+- If you do not allow them, or have switched their banners off, the large window tells the notices as with the other styles, so that you do not miss a text. Tandem cannot see whether a Focus of macOS holds a notification back. So a sound also tells that a text did not get to the cursor, if the sound effects are on.
 - The list of modes and the question before a long dictation is discarded still open the window, because they need an answer.
 - **Settings > Other > Keep the window open** has no effect.
 
@@ -42,9 +42,9 @@ The window also shows [dictations](DICTATION.md). A dictation during a meeting c
 
 **Cancel** discards the recording: at once in the first 30 seconds, later after a question. **Esc** does the same, but only while the pointer is over the window. Everywhere else Esc belongs to the program that you use. During the transcription Esc only closes the window.
 
-The recorder in Meetily itself has the same behind the button with the bin.
+The recorder in Tandem itself has the same behind the button with the bin.
 
-The folder with the transcript, and with the audio if it is saved, goes to the Trash. Meetily itself keeps nothing: there is no meeting, and nothing is offered for recovery.
+The folder with the transcript, and with the audio if it is saved, goes to the Trash. Tandem itself keeps nothing: there is no meeting, and nothing is offered for recovery.
 
 ### The shortcut
 

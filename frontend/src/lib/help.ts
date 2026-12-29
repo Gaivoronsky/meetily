@@ -1,4 +1,4 @@
-/** The documents of docs/ that src-tauri/src/help.rs gives, by the names of their files */
+/** The documents that src-tauri/src/help.rs gives, by the names of their files. All but the last one are in docs/ */
 export interface HelpTopic {
   id: string;
   title: string;
@@ -13,8 +13,9 @@ export const HELP_TOPICS: HelpTopic[] = [
   { id: 'SPEAKERS', title: 'Speakers', description: 'Who said what in a meeting.' },
   { id: 'CALLS', title: 'Calls and calendar', description: 'Offers to record when a call starts, and reminders of meetings.', isMacOnly: true },
   { id: 'AGENTS_BY_VOICE', title: 'Coding agents', description: 'Answer Claude Code, Codex and others by voice.', isMacOnly: true },
-  { id: 'CLAUDE_SUMMARIES', title: 'Summaries by Claude', description: 'Summaries and answers about a meeting with your Claude account.' },
+  { id: 'CLAUDE_SUMMARIES', title: 'Summaries by Claude', description: 'Summaries with your Claude account, and talking about a meeting in the Claude app.' },
   { id: 'CLAUDE_CONNECTION', title: 'Meetings and dictations in Claude', description: 'What Claude can read and change, and how to connect it.' },
+  { id: 'PRIVACY_POLICY', title: 'Privacy policy', description: 'What stays on this computer, and what is sent when you choose it.' },
 ];
 
 /** The anchor of a heading, as GitHub makes it */

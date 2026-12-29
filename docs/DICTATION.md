@@ -8,7 +8,7 @@ macOS only. Press Option+Space in any program, speak, press it again: the text a
 2. After the stop the sound is saved, made as loud as in a meeting and transcribed. That happens on this Mac with the model of the transcription settings, unless the mode has [another voice model](#voice-models). Pauses of more than 2 seconds are shortened first, because models write into silence what nobody has said. A short word that stands alone in such a pause stays, and so does another loud sound. Both can be [switched off](#what-the-voice-model-hears). Sounds such as “uh”, “hmm” and “э-э” are left out, and “um” where the text is English: in German and Portuguese it is a word.
 3. Words that were misheard get their spelling from the [vocabulary](#vocabulary). Its replacements are applied, and once more to what Claude writes.
 4. If the mode asks for it, Claude Code or another [language model](#language-models) rewrites the text. If that fails or takes more than a minute, the transcribed text is used. Thoughts that a model writes down, an introduction such as “Here is the text:” and quotation marks around the whole are cut off, unless they were in the dictation, in the selected or copied text or in your instructions.
-5. The text is saved in the history, then pasted into the field that has the cursor now. Meetily knows when the program has taken the text from the clipboard, and puts the old content back after that, unless you have copied something else meanwhile. The key for sending, or Shift held alone at this moment, also presses Return.
+5. The text is saved in the history, then pasted into the field that has the cursor now. Tandem knows when the program has taken the text from the clipboard, and puts the old content back after that, unless you have copied something else meanwhile. The key for sending, or Shift held alone at this moment, also presses Return.
 
 Of a dictation of more than half a minute, the finished parts are transcribed while you still speak, so that only its end is left after the stop. The sound is cut for this only in pauses of about a second or more. That happens only on this Mac. Two companies can also [write while you still speak](#while-you-still-speak), in another way. If you change the mode to one with another voice model or language, change the microphone or draw meanwhile, everything is transcribed after the stop. The same is so in modes that tell speakers apart or take the sound of the Mac.
 
@@ -16,11 +16,11 @@ If there is no voice model, the window says so while you speak, also if it is st
 
 A dictation during a meeting works. The microphone of the meeting is silent meanwhile, and other sound is not changed.
 
-Without the Accessibility permission, or when the cursor is in no text field, the text stays on the clipboard and the window says so. The same happens if the program does not take the text within 4 seconds. After a program has come to the front without a click, macOS sometimes gives the keys to nobody. Meetily notices that and gives Command+V to the program directly. Browsers made from Chromium, such as Chrome, Edge and Arc, drop a paste now and then. So Meetily presses Command+V once more there after 2 seconds, but only if nothing speaks for a paste that is still on its way, because the text would be there twice then: the browser has not asked for the text, the page is loaded, no part of the browser is busy, the cursor is in the same field as before with as many letters, and nobody has pressed a key or a button of the mouse. One rare case is left: a page that waits for its server and does nothing else for more than 2 seconds, exactly then, takes the text twice. A field that cannot be changed gets the text too, because some programs only claim this, but then it also stays on the clipboard.
+Without the Accessibility permission, or when the cursor is in no text field, the text stays on the clipboard and the window says so. The same happens if the program does not take the text within 4 seconds. After a program has come to the front without a click, macOS sometimes gives the keys to nobody. Tandem notices that and gives Command+V to the program directly. Browsers made from Chromium, such as Chrome, Edge and Arc, drop a paste now and then. So Tandem presses Command+V once more there after 2 seconds, but only if nothing speaks for a paste that is still on its way, because the text would be there twice then: the browser has not asked for the text, the page is loaded, no part of the browser is busy, the cursor is in the same field as before with as many letters, and nobody has pressed a key or a button of the mouse. One rare case is left: a page that waits for its server and does nothing else for more than 2 seconds, exactly then, takes the text twice. A field that cannot be changed gets the text too, because some programs only claim this, but then it also stays on the clipboard.
 
-Chrome and other browsers made from Chromium tell about the fields of a page only after they were asked once, which Meetily does. VS Code and its relatives are not asked: they would switch to their mode for screen readers. There Meetily knows neither the text before the cursor nor the selection.
+Chrome and other browsers made from Chromium tell about the fields of a page only after they were asked once, which Tandem does. VS Code and its relatives are not asked: they would switch to their mode for screen readers. There Tandem knows neither the text before the cursor nor the selection.
 
-In such programs Meetily remembers the end of its own last text for five minutes. If you dictate again without having pressed a key or a button of the mouse, the next text gets its space, and a small letter in the middle of a sentence.
+In such programs Tandem remembers the end of its own last text for five minutes. If you dictate again without having pressed a key or a button of the mouse, the next text gets its space, and a small letter in the middle of a sentence.
 
 While you speak, the window shows the mode and the keys that end the dictation. If a language model will get more than your words, a sign for the selected and one for the copied text stand next to the mode. A copy counts if you make it while you speak, or up to 3 seconds before. A mode that looks at the program also names the program or the site where the dictation began. The text itself goes to the program that is in front at the end.
 
@@ -55,14 +55,14 @@ A dictation takes the microphone of **Settings > Sound**, as recordings do. If n
 
 ## Keys
 
-The shortcut needs a key with Command, Option or Control. **Settings > Shortcuts** has more: extra keys that work alone, and a button of the mouse. The extra key and the button do the same as the shortcut: a tap starts and stops, and what is held talks until the release. Meetily hears them only with the Accessibility permission, and other programs get them too.
+The shortcut needs a key with Command, Option or Control. **Settings > Shortcuts** has more: extra keys that work alone, and a button of the mouse. The extra key and the button do the same as the shortcut: a tap starts and stops, and what is held talks until the release. Tandem hears them only with the Accessibility permission, and other programs get them too.
 
 - **One press**: Right Command, Right Option, Right Control or Fn. If another key or a click comes with it in the first second, it was a shortcut of another program, and the dictation is discarded.
 - **Two presses** within 0.4 seconds: the same keys, Right Shift, and the left Command, Option and Control. The left ones have only this, because one press would start a dictation with every shortcut. Two shortcuts in a row, such as Command+Tab, are not two presses.
 - With an **extra key to start and stop**, the first extra key only talks while it is held, and a short tap of it does nothing. The second one starts with a tap and stops with the next. Both can be the same key: held it talks, and pressed twice it starts a dictation that goes on without it, until it is pressed twice again. The words after the first press are not lost. If no second press follows, they are dropped after 0.4 seconds.
 - The **extra key to insert and send** takes two presses. It can be the key that starts and stops with one press: then one press ends the dictation 0.4 seconds later, because a second one may follow, and two also send it. A held key ends it at the release, without the wait and without sending.
 
-At its first start Meetily offers the four keys for one press, and a field to try them. The step before it needs only the microphone: the sound of the computer belongs to meetings and can be allowed later. When you allow the microphone there, a test begins and shows whether it hears you, until you stop it or go on, a minute at most. If a language model is ready, one that is downloaded or Claude Code, it also offers “Clean up what I say”, and tells where your words go then. This adds the mode Message and makes it the active one. Voice to text stays, and is what you have without it. Nothing is set before you choose it, and the step can be left out.
+At its first start Tandem offers the four keys for one press, and a field to try them. The step before it needs only the microphone: the sound of the computer belongs to meetings and can be allowed later. When you allow the microphone there, a test begins and shows whether it hears you, until you stop it or go on, a minute at most. If a language model is ready, one that is downloaded or Claude Code, it also offers “Clean up what I say”, and tells where your words go then. This adds the mode Message and makes it the active one. Voice to text stays, and is what you have without it. Nothing is set before you choose it, and the step can be left out.
 
 ## Modes
 
@@ -77,7 +77,7 @@ At its first start Meetily offers the four keys for one press, and a field to tr
 
 **Application** is the program and its kind, such as mail or software development, the title of its window, the address of the page, up to 1500 letters before the cursor, the name of the user on this Mac, the name of the Mac and the time. macOS makes the name of a Mac from the name of a person at first, such as “Anna’s MacBook”. You can change it in System Settings > General > Sharing. What was sent to the language model is in the details of each dictation.
 
-**Text around the cursor** is off at first, because it sends more of your screen to the language model. If you make a mode with the preset Super, or change one to it, its settings ask once whether to switch it on, and say what is sent and where. It belongs to modes that see the application, also to Super, and helps with the spelling of names: those of the people in a chat, or of who gets a mail. It adds up to 500 letters after the cursor, other fields of the window with their names and up to 200 letters each, and headings, names and other texts of up to 60 letters, the nearest first, up to 1500 letters of each kind. In a browser it stays inside of the page. Meetily looks for about 0.3 seconds, longer only if the program does not answer, and leaves out:
+**Text around the cursor** is off at first, because it sends more of your screen to the language model. If you make a mode with the preset Super, or change one to it, its settings ask once whether to switch it on, and say what is sent and where. It belongs to modes that see the application, also to Super, and helps with the spelling of names: those of the people in a chat, or of who gets a mail. It adds up to 500 letters after the cursor, other fields of the window with their names and up to 200 letters each, and headings, names and other texts of up to 60 letters, the nearest first, up to 1500 letters of each kind. In a browser it stays inside of the page. Tandem looks for about 0.3 seconds, longer only if the program does not answer, and leaves out:
 
 - password fields, fields without a name, and those whose name or text speaks of a password, a code, a key or a card
 - numbers, web addresses, and words that look like codes or keys
@@ -128,8 +128,8 @@ A click on an app, a site or a kind under **Activate for apps** shows what can b
 
 - The file has the name, the icon, the preset and its choices, the instructions, the language, and whether the mode sees the application, the selected and the copied text.
 - It does not have what belongs to your Mac: the shortcut, the programs and sites and what is tuned there, the name below a mail, the models, and the choices about sound, inserting and live text. It never switches on the text around the cursor. So a file cannot decide where the words and the voice of somebody go.
-- Before a mode from a file is added, Meetily shows what it sees and all of its instructions. They come from somebody else, and the language model will follow them. After that the mode opens, but it is not the active one.
-- Anything that Meetily would not write itself is refused: unknown or missing entries, more than 10,000 letters, hidden characters, and large gaps that could push a part of the text out of sight.
+- Before a mode from a file is added, Tandem shows what it sees and all of its instructions. They come from somebody else, and the language model will follow them. After that the mode opens, but it is not the active one.
+- Anything that Tandem would not write itself is refused: unknown or missing entries, more than 10,000 letters, hidden characters, and large gaps that could push a part of the text out of sight.
 
 ## Voice models
 
@@ -146,7 +146,7 @@ While a meeting is recorded or a file is imported, its model stays. If the mode 
 | OpenAI | GPT Transcribe | yes |
 | Groq | Whisper v3, Whisper v3 Turbo | yes |
 
-A mode that uses one sends the sound of its dictations to that company, with the key from your account there. Silence at the start and the end is cut off before, and long pauses are shortened, unless that is [switched off](#what-the-voice-model-hears). Without a voice nothing is sent. Meetily asks Deepgram not to keep the sound and not to train with it, for which Deepgram can charge more. If the company needs more than 6 seconds for the answer, the window and Home say that the connection is slow. After three failures, or without a key, the model on this Mac writes the text, and the history says so. The live text in the window comes from this Mac, except as described [below](#while-you-still-speak).
+A mode that uses one sends the sound of its dictations to that company, with the key from your account there. Silence at the start and the end is cut off before, and long pauses are shortened, unless that is [switched off](#what-the-voice-model-hears). Without a voice nothing is sent. Tandem asks Deepgram not to keep the sound and not to train with it, for which Deepgram can charge more. If the company needs more than 6 seconds for the answer, the window and Home say that the connection is slow. After three failures, or without a key, the model on this Mac writes the text, and the history says so. The live text in the window comes from this Mac, except as described [below](#while-you-still-speak).
 
 The [keys](#api-keys) are in the macOS keychain, as those for summaries. Of a key for a voice model the interface only learns whether there is one.
 
@@ -179,24 +179,24 @@ The settings of the mode say where your words go. If the connection breaks or a 
 
 ## API keys
 
-All keys, those for voice models and those of Settings > Summary, are in one item of the login keychain with the name “Meetily API keys”. Only Meetily may read it without a question. Its service is the identifier of the app, so a build with another identifier has an item of its own.
+All keys, those for voice models and those of Settings > Summary, are in one item of the login keychain with the name “Meetily API keys”. It has kept this name since the app was called Meetily. Only Tandem may read it without a question. Its service is the identifier of the app, so a build with another identifier has an item of its own.
 
 - **Questions of macOS**: usually there are none. macOS can ask once after an update, if it takes the new version for another app. That is so for builds that are not signed by a developer team of Apple. “Always Allow” ends it. Without any key nothing is asked.
-- **After a refusal**, or with a locked keychain, Meetily says that it does not know the keys, not that there are none. “Try again” in Settings > Summary, or a key that you save, lets macOS ask again. Until then nothing asks. While a question is open, dictations and summaries wait for the answer, but not after its first 20 seconds. Then the model on this Mac writes the dictation. If the language model needs the key, the text stays as it was said.
-- **A new key** that the keychain does not take is not stored anywhere, and Meetily says so.
+- **After a refusal**, or with a locked keychain, Tandem says that it does not know the keys, not that there are none. “Try again” in Settings > Summary, or a key that you save, lets macOS ask again. Until then nothing asks. While a question is open, dictations and summaries wait for the answer, but not after its first 20 seconds. Then the model on this Mac writes the dictation. If the language model needs the key, the text stays as it was said.
+- **A new key** that the keychain does not take is not stored anywhere, and Tandem says so.
 - **The custom server**: its key is kept together with its address, and no other address gets it. A server without a key works without the keychain.
-- **To remove all keys at once**, quit Meetily first, then delete “Meetily API keys” in the app Keychain Access. Until it quits, Meetily uses the keys that it has read. If you delete only the data folder or the app, the keys stay in the keychain.
+- **To remove all keys at once**, quit Tandem first, then delete “Meetily API keys” in the app Keychain Access. Until it quits, Tandem uses the keys that it has read. If you delete only the data folder or the app, the keys stay in the keychain.
 
 ### Keys of earlier versions
 
 Earlier versions had the keys as plain text in the database. At its first start, this one writes them into the keychain, reads them back, and only then removes them from the database. Then it cleans the file once, also if there is no key any more, so that no old copy stays in a free page of it. If something fails, the keys stay in the database and work as before, the settings say so, and the next start tries it again.
 
 - **An older version of the app** does not find the keys any more. If you go back to one, enter them there again. The next start of a newer version moves them too, and they replace those in the keychain. A custom server that you save there without its key has none afterwards. This version cleans a file only once and after it has moved a key, so a key that you enter and remove again in the older version can leave traces in the file.
-- **An old copy of the database** that you put back has its old keys, and at the next start they replace the newer ones in the keychain too. Only if Meetily makes its database from `meeting_minutes.db`, the file of the first versions, a key that is already in the keychain stays.
-- **Copies that were made before**, such as those of Time Machine, still have the keys as plain text. The same is true for a database of the first versions that you have imported: Meetily does not change the file that you chose. From its own copy, `meeting_minutes.db` in the data folder, it removes each key for which the keychain has one, and leaves the meetings as they are. If somebody else can have such a copy, make new keys at the companies and delete the old ones there.
+- **An old copy of the database** that you put back has its old keys, and at the next start they replace the newer ones in the keychain too. Only if Tandem makes its database from `meeting_minutes.db`, the file of the first versions, a key that is already in the keychain stays.
+- **Copies that were made before**, such as those of Time Machine, still have the keys as plain text. The same is true for a database of the first versions that you have imported: Tandem does not change the file that you chose. From its own copy, `meeting_minutes.db` in the data folder, it removes each key for which the keychain has one, and leaves the meetings as they are. If somebody else can have such a copy, make new keys at the companies and delete the old ones there.
 - **On another Mac**, a copy of the data folder comes without the keys. Enter them there again.
 
-On Windows and Linux the keys stay in the database as plain text, and the settings say so. The command `meetily` and the server for Claude need no keys and never touch the keychain.
+On Windows and Linux the keys stay in the database as plain text, and the settings say so. The command `tandem` and the server for Claude need no keys and never touch the keychain.
 
 ## Vocabulary
 
@@ -220,15 +220,17 @@ The check in the dictionaries is the spelling check of macOS and stays on this M
 
 ## Drawing
 
-With "Draw on the screen" switched on, two taps on Left Shift start a dictation, and holding Left Shift draws with the mouse. After the release Meetily takes a picture of that part of the screen with the drawing on it. If the dictation ends while you draw, the drawing still belongs to it. The sound is cut at the nearest pause, and the picture stands there in the text: `[image 1]`. Texts and pictures are pasted one after another. If a program takes no pictures, the text comes without them, Return is not pressed, and the window says so. The history has the pictures: each can be copied from there, or shown in the Finder and dragged into a program. A terminal gets the path of the file instead, which Claude Code can read. This needs the permission to record the screen. The language model does not see the pictures.
+With "Draw on the screen" switched on, two taps on Left Shift start a dictation, and holding Left Shift draws with the mouse. After the release Tandem takes a picture of that part of the screen with the drawing on it. If the dictation ends while you draw, the drawing still belongs to it. The sound is cut at the nearest pause, and the picture stands there in the text: `[image 1]`. Texts and pictures are pasted one after another. If a program takes no pictures, the text comes without them, Return is not pressed, and the window says so. The history has the pictures: each can be copied from there, or shown in the Finder and dragged into a program. A terminal gets the path of the file instead, which Claude Code can read. This needs the permission to record the screen. The language model does not see the pictures.
 
 ## History
 
 While you speak, the list has a row "Listening..." with the program and the mode, but without the words. It is not stored. After the stop the dictation stands in its place.
 
-The sound is in the folder `dictations` in the data folder of the app. If that folder cannot be written, the sound goes to `~/Movies/meetily-recordings/dictations`, and the window says so. It can be played from the history there too, is deleted with its dictation, and goes to its usual folder at the next start. If neither folder takes it, the window says that the sound was not saved.
+The sound is in the folder `dictations` in the data folder of the app. If that folder cannot be written, the sound goes to the folder `dictations` in the [usual folder of the recordings](MEETINGS.md#folder-of-the-recordings), and the window says so. It can be played from the history there too, is deleted with its dictation, and goes to its usual folder at the next start. If neither folder takes it, the window says that the sound was not saved.
 
-An open dictation has its sound, the text as it was spoken, and its sentences with their times: a click plays from there, and the sentence that is playing is marked. The transcription models do not tell times, so these are estimated from the pauses and the length of the sentences, and can be a second off. With speakers they are exact at each change.
+A click opens a dictation. Below the text it has the wave of its sound, where a click or a drag goes to another place, and so do the arrow keys. The menu next to the program and the time chooses what is shown: the finished text, the text as it was spoken, or its sentences with their times. There a click plays from the sentence, and the one that is playing is marked. Another sound in Tandem, a recording or a new dictation stops it.
+
+The transcription models do not tell times, so these are estimated from the pauses and the length of the sentences, and can be a second off. With speakers they are exact at each change.
 
 The view “Speakers” of such a dictation has a button for each speaker. It gives a name, which also stands in the text then, or tells that two of them are the same person. The text that was inserted before does not change. Processing the dictation again finds the speakers anew, without names.
 
@@ -236,10 +238,10 @@ A dictation of less than 3 seconds without a voice or a drawing is not kept: the
 
 ### Dictations of other programs
 
-**Settings > Other > Import old dictations** brings texts into the history. You choose the file: Meetily does not look for other programs. Before anything is added, it shows how many dictations it has found, from when they are, and which column it takes for the text. A second import adds only what is new, and nothing that is there is changed. There is no sound, so they cannot be played or processed again. Dictations that are older than you keep them are left out, and so are signs that nobody can see.
+**Settings > Other > Import old dictations** brings texts into the history. You choose the file: Tandem does not look for other programs. Before anything is added, it shows how many dictations it has found, from when they are, and which column it takes for the text. A second import adds only what is new, and nothing that is there is changed. There is no sound, so they cannot be played or processed again. Dictations that are older than you keep them are left out, and so are signs that nobody can see.
 
-- **File with columns**: CSV with their names in the first line, a list in JSON, or a line of JSON for each dictation, in UTF-8. It needs a time and a text; the rest can be missing. What `meetily export dictations --json` writes is understood too.
-- **Wispr Flow**: its database, `flow.sqlite`. It is in `~/Library/Application Support/Wispr Flow`: press Command+Shift+G in the dialog to go there. Its maker does not document it. The names of its columns are known only from other programs that read it, so a new version can end this. Meetily reads a copy, takes the finished and the spoken text, the time, the program and the length, and never the sound or the pictures. What was archived or dismissed there is left out.
+- **File with columns**: CSV with their names in the first line, a list in JSON, or a line of JSON for each dictation, in UTF-8. It needs a time and a text; the rest can be missing. What `tandem export dictations --json` writes is understood too.
+- **Wispr Flow**: its database, `flow.sqlite`. It is in `~/Library/Application Support/Wispr Flow`: press Command+Shift+G in the dialog to go there. Its maker does not document it. The names of its columns are known only from other programs that read it, so a new version can end this. Tandem reads a copy, takes the finished and the spoken text, the time, the program and the length, and never the sound or the pictures. What was archived or dismissed there is left out.
 - **Aqua Voice**: the answer of its [interface for programs](https://aquavoice.com/docs/api) to `GET /sessions?expand=transcript`, saved as a file. An answer has only a part of the history, so there can be several.
 - **Typeless and Willow Voice** do not describe any file with old dictations. If you have one as CSV or JSON, it is read by the names of its columns.
 - **Folder**: `recordings` of Superwhisper, or the folder above it. Of each `meta.json` it takes the text, the words as they were spoken, the mode and the time, but not what the language model was asked. Its form is known only from other programs that read it, and the length is left out, because its unit is not known. If the time has no zone, the number in the name of the folder counts, which is the second when it began.
@@ -267,7 +269,7 @@ The statistics count them only with a length, and with `app_id` if they have a `
 
 ## A script after each dictation
 
-Off until you choose a file in **Settings > Other > Run a script after each dictation**. Then Meetily starts it when the text was inserted or is on the clipboard, and also after a file was written down or a coding agent got the text as an answer, but not after “Process again”. It gets one line of JSON on its input, the same as from `meetily read 1 --json`: with the text, the words as they were spoken, the program and the mode, but not what the language model was asked.
+Off until you choose a file in **Settings > Other > Run a script after each dictation**. Then Tandem starts it when the text was inserted or is on the clipboard, and also after a file was written down or a coding agent got the text as an answer, but not after “Process again”. It gets one line of JSON on its input, the same as from `tandem read 1 --json`: with the text, the words as they were spoken, the program and the mode, but not what the language model was asked.
 
 ```
 #!/bin/sh
@@ -275,33 +277,35 @@ Off until you choose a file in **Settings > Other > Run a script after each dict
 cat >> "$HOME/dictations.jsonl"
 ```
 
-- The text is never an argument, which other programs could see, and Meetily uses no shell to start the script.
+- The text is never an argument, which other programs could see, and Tandem uses no shell to start the script.
 - It runs in your home folder with the short `PATH` of apps, and what it prints is dropped. Scripts run one after another. One that takes longer than 30 seconds is stopped. The next dictation never waits for it.
-- Only the dialog in the settings can choose it: no link, no command of `meetily`, no agent and not Claude. The settings show its whole path, and why it has failed the last time.
+- Only the dialog in the settings can choose it: no link, no command of `tandem`, no agent and not Claude. The settings show its whole path, and why it has failed the last time.
 - The file has to be allowed to run (`chmod +x`). If another user of this Mac could change it or a folder above it, it is refused, also later. `/opt/homebrew/bin` is such a folder, because all administrators can write there, and so is a disk that ignores owners, as external ones usually do.
 - A program that runs under your name can change the script, or choose another one, as it can change all your files. What the script does with the texts, such as sending them, is up to it.
 
 ## Menu bar and links
 
-Meetily lives in the menu bar and has no icon in the Dock, unless you switch on **Settings > Application > Show in the Dock**. Its window opens from the menu bar, or if you open Meetily again. A model on this Mac leaves the memory after a minute without use, see **Settings > Models > Keep the model ready**: with a longer time the first dictation after a pause is there sooner.
+Tandem lives in the menu bar and has no icon in the Dock, unless you switch on **Settings > Application > Show in the Dock**. Its window opens from the menu bar, or if you open Tandem again. A model on this Mac leaves the memory after a minute without use, see **Settings > Models > Keep the model ready**: with a longer time the first dictation after a pause is there sooner.
 
-The menu has the mode, the microphone, the dictations, the settings, the help, a way to report a problem and "Transcribe File...", which writes down a file in the active mode, into the history. Files can also be opened with Meetily in the Finder. Dictation works meanwhile. A dot at the icon is yellow while the microphone starts, red while something is recorded, blue while it is written and green for a moment when the text is there, also if it is only on the clipboard or in the window. It changes in a short movement and stands still during a recording. Only the blue one gets slowly paler and back. With “Reduce motion” in the settings of macOS nothing moves. After a failure there is no green.
+The menu has the mode, the microphone, the dictations, the settings, the help, a way to report a problem and "Transcribe File...", which writes down a file in the active mode, into the history. Files can also be opened with Tandem in the Finder. Dictation works meanwhile. A dot at the icon is yellow while the microphone starts, red while something is recorded, blue while it is written and green for a moment when the text is there, also if it is only on the clipboard or in the window. It changes in a short movement and stands still during a recording. Only the blue one gets slowly paler and back. With “Reduce motion” in the settings of macOS nothing moves. After a failure there is no green.
 
 If no microphone is chosen, the menu names the one that dictations take, if a star or a crossed-out microphone makes it another one than that of the system. Microphones with a star have one there too, and crossed-out ones are at the end.
 
-Command+comma opens the settings while Meetily is in front.
+Command+comma opens the settings while Tandem is in front.
 
 | Link | What it does |
 | --- | --- |
-| `meetily://record` | Starts a dictation or ends it |
-| `meetily://record/start`, `meetily://record/stop` | Only starts, only ends |
-| `meetily://mode?key=<id>` | Makes a mode active. The IDs are in `dictation-modes.json` |
-| `meetily://again?id=<id>&mode=<id>` | Writes the sound of an earlier dictation once more, in this mode. The new text replaces the old one in the history, as with “Process again”, and the window says when it is there. The ID of a dictation is in `meetily history --json` |
-| `meetily://settings`, `meetily://history` | Opens the settings or the dictations |
+| `tandem://record` | Starts a dictation or ends it |
+| `tandem://record/start`, `tandem://record/stop` | Only starts, only ends |
+| `tandem://mode?key=<id>` | Makes a mode active. The IDs are in `dictation-modes.json` |
+| `tandem://again?id=<id>&mode=<id>` | Writes the sound of an earlier dictation once more, in this mode. The new text replaces the old one in the history, as with “Process again”, and the window says when it is there. The ID of a dictation is in `tandem history --json` |
+| `tandem://settings`, `tandem://history` | Opens the settings or the dictations |
 
-Any web page can open a link. So the first one that wants to use the microphone, change the mode or write something again brings Meetily to the front with a question, which says what the link wants. After **Allow** it is followed, and so are all later ones, also those of web pages. After **Don't allow**, Esc or the cross no link is followed and none asks again: nothing happens then, because a page could open the same link over and over. "Let links control dictation" in the settings changes the answer.
+Links that begin with `meetily://`, as they did when the app was called Meetily, do the same.
 
-- The buttons of the question work after a second, and again a second after Meetily has come to the front. So a click or a key that was meant for a web page is no answer.
+Any web page can open a link. So the first one that wants to use the microphone, change the mode or write something again brings Tandem to the front with a question, which says what the link wants. After **Allow** it is followed, and so are all later ones, also those of web pages. After **Don't allow**, Esc or the cross no link is followed and none asks again: nothing happens then, because a page could open the same link over and over. "Let links control dictation" in the settings changes the answer.
+
+- The buttons of the question work after a second, and again a second after Tandem has come to the front. So a click or a key that was meant for a web page is no answer.
 - Links that come while the question is open are dropped.
 - The question names only modes that exist. A page cannot put words of its own into it.
 
@@ -309,36 +313,36 @@ From a shell, `open -g` keeps the program in front.
 
 ## Command line
 
-Settings > Other > The command “meetily” puts a small script to `~/.local/bin/meetily`.
+Settings > Other > The command “tandem” puts a small script to `~/.local/bin/tandem`. If you had switched it on when the app was called Meetily, there is also a `meetily`, which goes on working. After you have moved or renamed the app, both lead to it again at its next start.
 
 ```
-meetily history 5
-meetily search budget --json
-meetily read 2
-meetily last | pbcopy
-meetily words add "my address" Example Street 1
-meetily transcribe interview.mp3
-meetily meetings
-meetily meetings search release date
-meetily meeting 1 > last-meeting.md
-meetily export dictations ~/Desktop/dictations
-meetily export meetings --json > meetings.jsonl
-meetily settings
-meetily doctor
-meetily mcp
-meetily record
-meetily mode mail
-meetily again 2 note
+tandem history 5
+tandem search budget --json
+tandem read 2
+tandem last | pbcopy
+tandem words add "my address" Example Street 1
+tandem transcribe interview.mp3
+tandem meetings
+tandem meetings search release date
+tandem meeting 1 > last-meeting.md
+tandem export dictations ~/Desktop/dictations
+tandem export meetings --json > meetings.jsonl
+tandem settings
+tandem doctor
+tandem mcp
+tandem record
+tandem mode mail
+tandem again 2 note
 ```
 
-Reading works while the app is closed. A dictation is found by its place, 1 is the last one, or by its ID from `--json`. `export` writes a Markdown file for each day or meeting into a new folder, or with `--json` a line for each to the output. The JSON does not have what the language model was asked, because that can hold what you had copied, and coding agents can run this command too. `app_version` in it is the version of Meetily that has written the text. Older and imported dictations have none. `tuned` says whether the mode was [tuned](#one-mode-tuned-for-an-app) for the app or site. `doctor` tells where the data is, what is switched on and which file is damaged, without any texts. `mcp` is the [server for Claude](CLAUDE_CONNECTION.md), which other agents can use too. `transcribe` starts the app, which writes the text in the active mode. `record`, `start`, `stop`, `mode` and `again` are the links above and need the same permission. The command says so if links were refused. `settings` is a link too, but works without it. `mode` and `again` take the beginning of the name of a mode, if no other mode begins like that. `again` takes the active mode if you name none, and does not wait for the text, which replaces the old one. A dictation that is still being written has to be finished first.
+Reading works while the app is closed. A dictation is found by its place, 1 is the last one, or by its ID from `--json`. `export` writes a Markdown file for each day or meeting into a new folder, or with `--json` a line for each to the output. The JSON does not have what the language model was asked, because that can hold what you had copied, and coding agents can run this command too. `app_version` in it is the version of Tandem that has written the text. Older and imported dictations have none. `tuned` says whether the mode was [tuned](#one-mode-tuned-for-an-app) for the app or site. `doctor` tells where the data is, what is switched on and which file is damaged, without any texts. `mcp` is the [server for Claude](CLAUDE_CONNECTION.md), which other agents can use too. `transcribe` starts the app, which writes the text in the active mode. `record`, `start`, `stop`, `mode` and `again` are the links above and need the same permission. The command says so if links were refused. `settings` is a link too, but works without it. `mode` and `again` take the beginning of the name of a mode, if no other mode begins like that. `again` takes the active mode if you name none, and does not wait for the text, which replaces the old one. A dictation that is still being written has to be finished first.
 
 [scripts/launchers](../scripts/launchers/README.md) has ready commands for Raycast and lists for Alfred, and tells how to use the same in Shortcuts.
 
 ## Other sound
 
 - **Pause** stops music and videos, see below.
-- **Muffle** plays everything else through a filter that lets only low notes through. Meetily takes the sound of the other programs with a process tap, so it needs the permission for system audio. Without it the sound is lowered instead. The same happens if the sound of the Mac goes to a device that another program has made, as some equalizers do: Meetily and that program would take the sound from each other, round and round.
+- **Muffle** plays everything else through a filter that lets only low notes through. Tandem takes the sound of the other programs with a process tap, so it needs the permission for system audio. Without it the sound is lowered instead. The same happens if the sound of the Mac goes to a device that another program has made, as some equalizers do: Tandem and that program would take the sound from each other, round and round.
 - **Lower** and **Mute** change the volume of the Mac. An output without a volume, such as many displays, stays as loud as it is.
 
 **Pause** begins while the microphone opens, as soon as the program in front has told what the mode depends on. So little or nothing of the music is in the recording. Without sound effects, **Lower** and **Mute** begin then too. With them they wait until the start sound was heard, because a lower volume would take it away too: it tells that the microphone is open. **Muffle** begins when the microphone is open. A single key such as Right Command always waits for the microphone, because it can still become a shortcut of another program.
@@ -347,30 +351,30 @@ The end sound comes with the key that ends the dictation, and the microphone lis
 
 ### Pausing music
 
-macOS does not tell other programs whether something plays, but it tells which programs make sound. If one does and does not use the microphone, Meetily sends the same command as the pause key. When its sound has ended after that, it goes on after the dictation. Music that was paused by hand in the last seconds before a dictation can start again this way, because players end their sound late. If something still makes sound a second after the command, such as a game or a second player, the Mac is mute until the end of the dictation, as with **Mute**. That is not done while another program uses the microphone and makes sound, because it can be a call. The old volume of the Mac is kept in a file, so that it also returns after a crash.
+macOS does not tell other programs whether something plays, but it tells which programs make sound. If one does and does not use the microphone, Tandem sends the same command as the pause key. When its sound has ended after that, it goes on after the dictation. Music that was paused by hand in the last seconds before a dictation can start again this way, because players end their sound late. If something still makes sound a second after the command, such as a game or a second player, the Mac is mute until the end of the dictation, as with **Mute**. That is not done while another program uses the microphone and makes sound, because it can be a call. The old volume of the Mac is kept in a file, so that it also returns after a crash.
 
 ## Privacy
 
 - The first mode, Voice to text, works without the network. The sound leaves this Mac only in modes with a voice model of a company, after the stop. With the live text on, Deepgram and ElevenLabs get it [while you speak](#while-you-still-speak), so also that of a dictation that you discard. The words leave it in modes whose language model does not run on this computer.
 - Of the vocabulary Claude gets only spellings, not what replacements write, such as an address. The name for the closing of mails goes to it only if “Always greet and close” is on. Of a page it gets the address without its parameters.
-- A text for a terminal comes in one line, because a line break would run it. The same is true for programs for code that do not tell about their field, and for other computers on the screen. A text of a language model also comes in one line where Meetily cannot tell what the cursor is in.
+- A text for a terminal comes in one line, because a line break would run it. The same is true for programs for code that do not tell about their field, and for other computers on the screen. A text of a language model also comes in one line where Tandem cannot tell what the cursor is in.
 - Return is pressed only in the program where you have pressed the key for sending. If you go to another one before the text is ready, the text comes there without Return.
-- If a language model has written the text, Return is never pressed in a terminal, in a program for code or in a chat with an AI, neither in a program nor on a web page. There is no switch for it. A place that Meetily cannot tell from one of these counts as one: a field that says nothing about itself or cannot be changed, the address bar and the panels of a browser, a page without a known address, one that runs on this Mac or in the own network, an address that ends with `.ai`, the AI Mode of Google, a name such as GPT, Claude, Copilot, Gemini or Terminal in it, a remote desktop, and launchers such as Spotlight, Raycast and Alfred. Known mail programs, messengers and social networks do not have to say something about their field, but programs for notes do, because a plugin there can be a terminal. A page inside of another one counts with both addresses, and what an extension of the browser puts into a page is never trusted. The window says then that the text was not sent, so that you can read it first. Everywhere else the key does what its name says, also in programs and on pages that Meetily does not know. It cannot know every chat with an AI: one with a name that says nothing gets the Return that you have asked for.
-- If a mode without a language model has the sound of the Mac or several speakers, Return is pressed only in mail, messengers, social networks and programs for writing, as far as Meetily knows them. All places of the last point are refused too, also inside of these: a chat with an AI in the page of a mail is one.
+- If a language model has written the text, Return is never pressed in a terminal, in a program for code or in a chat with an AI, neither in a program nor on a web page. There is no switch for it. A place that Tandem cannot tell from one of these counts as one: a field that says nothing about itself or cannot be changed, the address bar and the panels of a browser, a page without a known address, one that runs on this Mac or in the own network, an address that ends with `.ai`, the AI Mode of Google, a name such as GPT, Claude, Copilot, Gemini or Terminal in it, a remote desktop, and launchers such as Spotlight, Raycast and Alfred. Known mail programs, messengers and social networks do not have to say something about their field, but programs for notes do, because a plugin there can be a terminal. A page inside of another one counts with both addresses, and what an extension of the browser puts into a page is never trusted. The window says then that the text was not sent, so that you can read it first. Everywhere else the key does what its name says, also in programs and on pages that Tandem does not know. It cannot know every chat with an AI: one with a name that says nothing gets the Return that you have asked for.
+- If a mode without a language model has the sound of the Mac or several speakers, Return is pressed only in mail, messengers, social networks and programs for writing, as far as Tandem knows them. All places of the last point are refused too, also inside of these: a chat with an AI in the page of a mail is one.
 - A replacement that [Claude has made](CLAUDE_CONNECTION.md#replacements) counts as a text of a language model for this, also in a mode without one.
 - A program that is not known counts as one for code if it calls itself a tool for developers, runs scripts or opens SSH connections.
 - If you go to another program while a text is inserted, the rest of it stays on the clipboard, and Return is not pressed. A text that is typed key by key can lose up to 20 letters to the other program at this moment. The rest on the clipboard begins with them.
 - Pictures of the screen are taken only of what was drawn on, and only with the switch on.
-- The [API keys](#api-keys) are in the macOS keychain, not in a file of Meetily. They are not written to the logs.
-- Password fields are never read. While any program hides the keyboard from the others, as for a password, Meetily reads nothing from any field. Then it knows neither the text before the cursor nor the selection. The text around the cursor is read only for modes in which it is switched on.
-- Text on the clipboard that is older than 3 seconds at the start is not used, because it was probably copied for something else. macOS does not tell when something was copied. So if a mode uses copied text, Meetily looks about every second whether the clipboard has changed, but not at what is there. A copy is noticed up to a second or so late, and its 3 seconds begin then. Its own texts do not count.
-- After an insertion into a program that does not tell its text, Meetily notices the next key or button of the mouse, but not which one it was, and then stops listening.
+- The [API keys](#api-keys) are in the macOS keychain, not in a file of Tandem. They are not written to the logs.
+- Password fields are never read. While any program hides the keyboard from the others, as for a password, Tandem reads nothing from any field. Then it knows neither the text before the cursor nor the selection. The text around the cursor is read only for modes in which it is switched on.
+- Text on the clipboard that is older than 3 seconds at the start is not used, because it was probably copied for something else. macOS does not tell when something was copied. So if a mode uses copied text, Tandem looks about every second whether the clipboard has changed, but not at what is there. A copy is noticed up to a second or so late, and its 3 seconds begin then. Its own texts do not count.
+- After an insertion into a program that does not tell its text, Tandem notices the next key or button of the mouse, but not which one it was, and then stops listening.
 - Text that a password manager marks as a secret on the clipboard is never used.
 - Dictated text is not written to the logs.
 - No other program gets the texts by itself: a [script](#a-script-after-each-dictation) runs only if you have chosen one.
 - Text on the clipboard is marked as temporary, so clipboard managers skip it, unless the settings say otherwise.
 - The history also keeps what the language model was asked, with the selected or copied text that it got. For “Process again” it keeps which app, site or kind from the lists of your modes a dictation began in. It can be deleted one by one, several at once or by age, always with the sound and the pictures.
-- Claude gets dictations over its [connection](CLAUDE_CONNECTION.md) only with a switch of their own, and changes the vocabulary only with another one, and what is written instead of a word only with a third one. A program that runs in your terminal, such as a coding agent, can use the command `meetily` without them, if you have switched the command on.
+- Claude gets dictations over its [connection](CLAUDE_CONNECTION.md) only with a switch of their own, and changes the vocabulary only with another one, and what is written instead of a word only with a third one. A program that runs in your terminal, such as a coding agent, can use the command `tandem` without them, if you have switched the command on.
 
 ## Files
 
@@ -392,6 +396,7 @@ In the data folder of the app, which can be [moved](MEETINGS.md#folder-with-all-
 | Kinds of programs | [categories.rs](../frontend/src-tauri/src/dictation/categories.rs) |
 | Command line | [cli.rs](../frontend/src-tauri/src/cli.rs), [dictation/cli.rs](../frontend/src-tauri/src/dictation/cli.rs) |
 | Fields of other programs, clipboard, keys, sounds | `OtherApp.swift`, `KeyWay.swift`, `Surroundings.swift`, `DictationKeys.swift`, `Sounds.swift`, `Muffle.swift`, `Draw.swift`, `Microphone.swift`, `Programs.swift`, `Spelling.swift` in [recording-window/](../frontend/src-tauri/recording-window/) |
+| Playing the sound | [Player.tsx](../frontend/src/components/Dictation/Player.tsx), with the same parts as [in meetings](MEETINGS.md#listen-to-a-meeting) |
 | Interface | [components/Dictation/](../frontend/src/components/Dictation/), [DictationContext.tsx](../frontend/src/contexts/DictationContext.tsx), pages `/dictate` and `/vocabulary` |
 
 macOS connects the Accessibility permission with the signature of the app. A build with an ad hoc signature has to be allowed again after every update; a build signed with a certificate keeps the permission.

@@ -3,9 +3,9 @@ import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { newMode, PENDING, type Dictation } from '../../src/lib/dictation';
 
-const modules = ['@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/contexts/DictationContext', '../../src/components/Dictation/languageModel'];
+const modules = ['@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/contexts/DictationContext', '../../src/components/Dictation/languageModel', '../../src/components/ui/dropdown-menu'];
 const originals = await Promise.all(modules.map(async (name) => ({ ...await import(name) })));
-const globals = ['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame'] as const;
+const globals = ['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver'] as const;
 const originalGlobals = globals.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
 const { createObjectURL, revokeObjectURL } = URL;
 afterAll(() => {
@@ -26,6 +26,7 @@ mock.module('@tauri-apps/api/core', () => ({
     if (command === 'get_dictation_peaks') return [0.5, 1];
     if (command === 'get_dictation_audio') return new ArrayBuffer(44);
     if (command === 'list_dictations') return stored;
+    if (command === 'get_program_icon') return null;
     throw new Error(command);
   },
 }));
@@ -40,6 +41,13 @@ mock.module('../../src/contexts/DictationContext', () => ({
   ...originals[2], useDictation: () => ({ overview: { modes: { active: 'a', modes: [newMode('voice_to_text', 'a')] } } }),
 }));
 mock.module('../../src/components/Dictation/languageModel', () => ({ ...originals[3], useLanguageModelName: () => (name: string) => name }));
+// An open menu needs a browser
+const Pass = ({ children }: any) => <>{children}</>;
+mock.module('../../src/components/ui/dropdown-menu', () => ({
+  ...originals[4], DropdownMenu: Pass, DropdownMenuContent: Pass, DropdownMenuLabel: Pass,
+  DropdownMenuTrigger: ({ children, asChild, ...props }: any) => (asChild ? children : <button {...props}>{children}</button>),
+  DropdownMenuItem: ({ children, onSelect }: any) => <button role="menuitem" onClick={onSelect}>{children}</button>,
+}));
 const { DictationCard } = await import('../../src/components/Dictation/DictationCard');
 const { useDictations } = await import('../../src/components/Dictation/useDictations');
 const { SpeakerBar } = await import('../../src/components/MeetingDetails/SpeakerBar');
@@ -62,7 +70,10 @@ const talk = (name?: string): Dictation => ({
 });
 
 /** What the browser would do */
-const audio = { currentTime: 0, src: '', onloadedmetadata: () => {}, onerror: () => {}, play: async () => { sound().props.onPlay(); }, pause: () => { sound().props.onPause(); } };
+const audio = {
+  currentTime: 0, src: '', onloadedmetadata: () => {}, onerror: () => {}, play: async () => { sound().props.onPlay(); }, pause: () => { sound().props.onPause(); },
+  removeAttribute: () => {}, load: () => {},
+};
 /** The metadata of a sound come right after its address and the listeners */
 const element = new Proxy(audio, {
   set(target, name, value) {
@@ -75,13 +86,16 @@ const list = { scrollTop: 0, clientHeight: 150, children: rows };
 let frame: (() => void) | null;
 let view: ReactTestRenderer;
 const sound = () => view.root.findByType('audio');
+const texts = (node: any): string => (typeof node === 'string' ? node : node.children.map(texts).join(''));
+const choose = (name: string) => act(async () => { view.root.findAll(({ type, props }) => type === 'button' && props.role === 'menuitem').find((item) => texts(item) === name)!.props.onClick(); });
+const button = (title: string) => view.root.findAll((node) => node.type === 'button' && node.props.title === title)[0];
 const current = () => view.root.findAll((node) => node.type === 'button' && node.props['aria-current'] === true).map((node) => node.findAllByType('span').at(-1)!.props.children);
 
 beforeEach(() => {
   frame = null;
   handlers.clear();
   Object.assign(list, { scrollTop: 0 });
-  const values = { window: globalThis, document: Object.assign(new EventTarget(), { activeElement: {}, body: {} }), requestAnimationFrame: (next: () => void) => { frame = next; return 1; }, cancelAnimationFrame: () => { frame = null; } };
+  const values = { window: globalThis, document: Object.assign(new EventTarget(), { activeElement: {}, body: {} }), requestAnimationFrame: (next: () => void) => { frame = next; return 1; }, cancelAnimationFrame: () => { frame = null; }, ResizeObserver: class { observe() {} disconnect() {} } };
   globals.forEach((name) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: values[name] }));
   URL.createObjectURL = () => 'blob:sound';
   URL.revokeObjectURL = () => {};
@@ -101,7 +115,7 @@ test('the sentence that is playing is marked, and the list follows it', async ()
   await act(async () => {
     view = create(<DictationCard dictation={dictation} isOpen onToggle={() => {}} onDelete={() => {}} onChanged={() => {}} isSelected={null} onSelect={() => {}} />, { createNodeMock });
   });
-  await act(async () => { view.root.findAll((node) => typeof node.props.onValueChange === 'function')[0].props.onValueChange('segments'); });
+  await choose('Segments');
   expect(current()).toEqual([]);
   await act(async () => { view.root.findAll((node) => node.type === 'button' && node.props.title === 'Play from here')[1].props.onClick(); });
   expect(audio.currentTime).toBe(3);
@@ -114,8 +128,9 @@ test('the sentence that is playing is marked, and the list follows it', async ()
   expect(list.scrollTop).toBe(150);
   // A click on the wave during a pause goes to another sentence
   await act(async () => { audio.pause(); });
-  const wave = view.root.findAll((node) => node.type === 'div' && node.props['aria-hidden'] === 'true' && node.props.onClick)[0];
-  await act(async () => { wave.props.onClick({ currentTarget: { getBoundingClientRect: () => ({ left: 0, width: 90 }) }, clientX: 35 }); });
+  const wave = view.root.findAll((node) => node.type === 'div' && node.props.role === 'slider')[0];
+  const at = { button: 0, currentTarget: { getBoundingClientRect: () => ({ left: 0, width: 90 }), setPointerCapture() {} }, clientX: 35 };
+  await act(async () => { wave.props.onPointerDown(at); wave.props.onPointerUp(at); });
   expect(audio.currentTime).toBe(3.5);
   expect(current()).toEqual(['Second.']);
   await act(async () => { sound().props.onEnded(); });
@@ -130,7 +145,7 @@ test('a speaker of a dictation gets a name, and two can be one person', async ()
   const draw = () => <DictationCard dictation={shown} isOpen onToggle={() => {}} onDelete={() => {}} onChanged={(next) => { shown = next; }} isSelected={null} onSelect={() => {}} />;
   await act(async () => { view = create(draw(), { createNodeMock }); });
   expect(view.root.findAllByType(SpeakerBar)).toHaveLength(0);
-  await act(async () => { view.root.findAll((node) => typeof node.props.onValueChange === 'function')[0].props.onValueChange('segments'); });
+  await choose('Speakers');
   const names = () => view.root.findAll((node) => node.type === 'button' && node.props.title === 'Play from here').map((row) => row.findAllByType('span')[1].props.children);
   expect(names()).toEqual(['Speaker 1', 'Speaker 2']);
   const bar = () => view.root.findByType(SpeakerBar).props;
@@ -155,7 +170,6 @@ test('a card that closes keeps its content until it has slid away, but is quiet 
   );
   const turn = (isOpen: boolean, next: number) => act(async () => { view.update(card(isOpen)); height = next; });
   const wait = (ms: number) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
-  const button = (title: string) => view.root.findAll((node) => node.type === 'button' && node.props.title === title)[0];
   Object.defineProperty(globalThis, 'matchMedia', { configurable: true, value: () => ({ matches: isReduced }) });
 
   await act(async () => { view = create(card(true), { createNodeMock }); });
@@ -223,4 +237,29 @@ test('a text from another program has no player', async () => {
   await show(false, true);
   await details();
   expect(mode()).toBe('Voice to text, tuned for this place');
+});
+
+test('an open card has the text, the sound, and then one line with the program, the way of the text and the buttons', async () => {
+  const other = Object.assign(new EventTarget(), { focus() {} });
+  const written = { ...dictation, result: 'First, second and third.', mode_name: 'Message', app_id: 'com.example.editor', app_name: 'Editor', segments: null };
+  const draw = (isOpen: boolean) => (
+    <DictationCard dictation={written} isOpen={isOpen} onToggle={() => {}} onDelete={() => {}} onChanged={() => {}} isSelected={null} onSelect={() => {}} />
+  );
+  await act(async () => { view = create(draw(true), { createNodeMock: ({ type }) => (type === 'audio' ? element : other) }); });
+  const places = () => {
+    const all = texts(view.root);
+    return ['First, second and third.', '00:09', 'Editor', 'ago', 'Message'].map((part) => all.indexOf(part));
+  };
+  expect(places()).toEqual([...places()].sort((a, b) => a - b));
+  expect(places()).not.toContain(-1);
+  const titles = () => view.root.findAll(({ type, props }) => type === 'button' && props.title).map(({ props }) => props.title);
+  expect(titles()).toEqual(['Close', 'Play', 'Which text is shown', 'Delete', 'Process again', 'Details', 'Copy']);
+  // The words as they were spoken, and back
+  await choose('As spoken');
+  expect(texts(view.root)).toStartWith('First. Second. Third.');
+  await choose('Message');
+  expect(texts(view.root)).toStartWith('First, second and third.');
+  // Closed, only the text can be copied
+  await act(async () => { view.update(draw(false)); });
+  expect(titles().filter((title) => ['Close', 'Delete', 'Process again', 'Details', 'Copy'].includes(title))).toEqual(['Copy']);
 });

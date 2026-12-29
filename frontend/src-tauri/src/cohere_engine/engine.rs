@@ -41,7 +41,7 @@ impl CohereSession {
         self.loaded.spec.name
     }
 
-    /// Transcribe 16 kHz mono audio. `language` is Meetily's language preference.
+    /// Transcribe 16 kHz mono audio. `language` is Tandem's language preference.
     pub async fn transcribe(&self, audio: Vec<f32>, language: Option<&str>) -> Result<String, TranscriptionError> {
         let language = prompt_language(language).map_err(|unsupported| TranscriptionError::UnsupportedLanguage(unsupported.0))?;
         let (loaded, transcript) = (self.loaded.clone(), self.transcript);

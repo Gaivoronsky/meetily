@@ -10,7 +10,7 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> anyhow::Result<Option<T>> {
     match std::fs::read(path) {
         Ok(content) => Ok(Some(serde_json::from_slice(&content)?)),
         Err(e) if e.kind() == ErrorKind::NotFound && !is_disk_away(path) => Ok(None),
-        Err(e) if e.kind() == ErrorKind::NotFound => anyhow::bail!("The folder with the data of Meetily is not there. Is its disk connected?"),
+        Err(e) if e.kind() == ErrorKind::NotFound => anyhow::bail!("The folder with the data of Tandem is not there. Is its disk connected?"),
         Err(e) => Err(e.into()),
     }
 }

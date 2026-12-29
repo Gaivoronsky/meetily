@@ -12,14 +12,16 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The folder of the data in the one that the user chooses
-const NAME: &str = "Meetily";
+const NAME: &str = "Tandem";
+/// The same from before the app was called Tandem. It is only used if it has data already.
+const OLD_NAME: &str = "Meetily";
 /// The disk must have room for new meetings too
 const RESERVE: u64 = 500_000_000;
 
 #[derive(Debug, PartialEq)]
 pub struct Target {
     pub folder: PathBuf,
-    /// There are data of Meetily already
+    /// There are data of Tandem already
     pub found: Option<Rows>,
 }
 
@@ -28,8 +30,8 @@ pub fn find(usual: &Usual, chosen: &Path, home: &Path) -> Result<Target> {
     let chosen = std::fs::canonicalize(chosen).context("The folder is not there")?;
     let current = std::fs::canonicalize(&usual.0).context("The data is not there")?;
     // The user can also choose the folder of the data itself
-    let is_it = chosen.join(DATABASE).exists() || (chosen.ends_with(NAME) && is_free(&chosen));
-    let folder = if is_it { chosen.clone() } else { chosen.join(NAME) };
+    let is_it = chosen.join(DATABASE).exists() || ([NAME, OLD_NAME].iter().any(|name| chosen.ends_with(name)) && is_free(&chosen));
+    let folder = if is_it { chosen.clone() } else { folder_in(&chosen) };
     // It can be a link itself, also one to the data
     let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
     if folder == current {
@@ -41,16 +43,16 @@ pub fn find(usual: &Usual, chosen: &Path, home: &Path) -> Result<Target> {
         bail!("This folder is a part of the data itself. Choose one outside of it.");
     }
     if let Some(name) = synchronised_by(place, home) {
-        bail!("This folder is synchronised by {name}. That copies the database while Meetily writes into it, and damages it. Choose a folder that stays on this Mac.");
+        bail!("This folder is synchronised by {name}. That copies the database while Tandem writes into it, and damages it. Choose a folder that stays on this Mac.");
     }
     if place.components().any(|part| part.as_os_str() == ".Trash" || part.as_os_str() == ".Trashes") {
         bail!("This folder is in the Trash.");
     }
     check_disk(place)?;
-    tempfile::tempfile_in(&chosen).context("Meetily cannot write to this folder")?;
+    tempfile::tempfile_in(&chosen).context("Tandem cannot write to this folder")?;
 
     let found = if folder.join(DATABASE).exists() && !is_free(&folder) {
-        Some(database::read_known(&folder).with_context(|| format!("There are data of Meetily in {}, but they cannot be used", folder.display()))?)
+        Some(database::read_known(&folder).with_context(|| format!("There are data of Tandem in {}, but they cannot be used", folder.display()))?)
     } else if std::fs::symlink_metadata(&folder).is_ok() && !is_free(&folder) {
         bail!("There is already a folder “{NAME}” with other files in it. Choose another place.");
     } else if folder.parent() == usual.0.parent().and_then(|folder| std::fs::canonicalize(folder).ok()).as_deref() {
@@ -59,6 +61,12 @@ pub fn find(usual: &Usual, chosen: &Path, home: &Path) -> Result<Target> {
         None
     };
     Ok(Target { folder, found })
+}
+
+fn folder_in(chosen: &Path) -> PathBuf {
+    let has_data = |folder: &Path| folder.join(DATABASE).exists() && !is_free(folder);
+    let (new, old) = (chosen.join(NAME), chosen.join(OLD_NAME));
+    if !has_data(&new) && has_data(&old) { old } else { new }
 }
 
 pub struct Disk {
@@ -141,7 +149,7 @@ pub fn check_room(from: &Path, to: &Path, size: u64) -> Result<()> {
 fn is_enough(size: u64, free: u64, is_clone: bool) -> Result<()> {
     let needed = if is_clone { RESERVE } else { size + RESERVE };
     if free < needed {
-        bail!("There is not enough room on this disk: Meetily needs {}, and {} are free.", in_words(needed), in_words(free));
+        bail!("There is not enough room on this disk: Tandem needs {}, and {} are free.", in_words(needed), in_words(free));
     }
     Ok(())
 }
@@ -226,7 +234,7 @@ mod tests {
     #[test]
     fn a_place_that_others_can_read_is_known() {
         let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("Meetily");
+        let folder = dir.path().join("Tandem");
         assert_eq!(place_of(&folder), dir.path());
         std::fs::create_dir(&folder).unwrap();
         assert_eq!(place_of(&folder), folder);
@@ -247,10 +255,10 @@ mod tests {
         // Without this, others could read what is new in the folder
         let user_can_read = |name: &str| script::lets_others(&folder.join(name), user, &["read", "execute"]);
         std::fs::create_dir(folder.join("any")).unwrap();
-        super::super::files::make(&folder.join("Meetily")).unwrap();
-        assert_eq!([user_can_read("any"), user_can_read("Meetily")], [true, false]);
+        super::super::files::make(&folder.join("Tandem")).unwrap();
+        assert_eq!([user_can_read("any"), user_can_read("Tandem")], [true, false]);
         allow("add_subdirectory,delete_child");
-        assert_eq!([open_by(&folder, true), open_by(&folder.join("Meetily"), false)], [Some(OpenBy::Folder); 2]);
+        assert_eq!([open_by(&folder, true), open_by(&folder.join("Tandem"), false)], [Some(OpenBy::Folder); 2]);
         let mode = |mode| std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
         assert!(std::process::Command::new("/bin/chmod").arg("-N").arg(&folder).status().unwrap().success());
         mode(0o777);
@@ -262,7 +270,7 @@ mod tests {
     #[test]
     fn the_size_counts_unless_the_disk_stays_the_same() {
         let (size, free) = (4_000_000_000, 4_200_000_000);
-        assert_eq!(is_enough(size, free, false).unwrap_err().to_string(), "There is not enough room on this disk: Meetily needs 4.5 GB, and 4.2 GB are free.");
+        assert_eq!(is_enough(size, free, false).unwrap_err().to_string(), "There is not enough room on this disk: Tandem needs 4.5 GB, and 4.2 GB are free.");
         assert!(is_enough(size, size + RESERVE, false).is_ok());
         assert!(is_enough(size, free, true).is_ok() && is_enough(size, 1_000_000, true).is_err());
         let dir = tempfile::tempdir().unwrap();

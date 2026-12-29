@@ -113,7 +113,7 @@ final class HotKey {
 
   private static let living = NSHashTable<HotKey>.weakObjects()
 
-  /// Presses of Meetily itself must not come back as one of its shortcuts. Main thread only.
+  /// Presses of Tandem itself must not come back as one of its shortcuts. Main thread only.
   static func ignoring(key: UInt32, modifiers: UInt32, _ press: () -> Void) {
     let same = living.allObjects.filter { $0.key == key && $0.modifiers == modifiers && $0.reference != nil }
     same.forEach { $0.pause() }

@@ -112,7 +112,7 @@ pub async fn keep(
     is_answer: bool,
     shown: Shown,
 ) -> Result<Kept, String> {
-    // Not only with the text: if Meetily is closed before that, the user is told to process it again
+    // Not only with the text: if Tandem is closed before that, the user is told to process it again
     let place = app.path().app_data_dir().ok().and_then(|data_dir| began_at(&data_dir, &target, is_answer));
     let kept = remember(app, move || sound(recorded, system), mode_name, target.app_id, target.app_name, place).await;
     drop(shown);
@@ -136,7 +136,7 @@ fn sound(recorded: Recorded, system: Option<Recorded>) -> anyhow::Result<Vec<f32
     }
 }
 
-/// Dictations that were running when Meetily or the Mac crashed come into the history.
+/// Dictations that were running when Tandem or the Mac crashed come into the history.
 pub async fn recover(app: &AppHandle, data_dir: &Path) {
     for unfinished in history::sound_folders(data_dir).iter().flat_map(|folder| Unfinished::find(folder)) {
         let files: Vec<PathBuf> = unfinished.files().cloned().collect();
@@ -442,7 +442,7 @@ async fn write(
         let (instructions, message) = prompt::build(mode, &dictation.raw_text, &context, &vocabulary.spellings(), &mark);
         let own = mode.language_model.split_once('/');
         let answer = if own.is_some() || mode.language_model == SUMMARY_MODEL {
-            let state = app.try_state::<AppState>().ok_or("Finish the setup of Meetily first.")?;
+            let state = app.try_state::<AppState>().ok_or("Finish the setup of Tandem first.")?;
             saved_model::ask(state.db_manager.pool(), data_dir.to_path_buf(), own, &instructions, &message, MODEL_LIMIT).await
         } else {
             /// Dozens of parts come in a second, and the answer waits for every look at the whole text

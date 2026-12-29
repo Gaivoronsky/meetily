@@ -13,52 +13,15 @@ import { usePlatform } from '@/hooks/usePlatform';
 import { HELP_TOPICS } from '@/lib/help';
 import { HelpDocument } from './HelpDocument';
 
-const groups = [
+const REPORTS = [
   {
-    id: 'report',
-    title: 'Report a problem',
-    rows: [
-      {
-        title: 'Report a bug or suggest a feature',
-        description: 'Opens the list of issues on GitHub. Everybody can read it, so leave out what was said in your meetings.',
-        links: [{ label: 'Open GitHub issues', url: 'https://github.com/Zackriya-Solutions/meetily/issues/new/choose' }],
-      },
-    ],
+    title: 'In Tandem',
+    description: 'Tell the people from whom you have it. Say what you did and what happened, and leave out what was said in your meetings.',
   },
   {
-    title: 'Community',
-    rows: [
-      {
-        title: 'Join us on Discord',
-        description: 'Ask questions, get help, and share ideas with people using and building Meetily.',
-        links: [{ label: 'Join the server', url: 'https://discord.gg/crRymMQBFH' }],
-      },
-      {
-        title: 'Find us on socials',
-        description: 'Product updates and conversations with the community.',
-        links: [
-          { label: 'X', url: 'https://x.com/meetilyai/', icon: 'x' },
-          { label: 'Reddit', url: 'https://www.reddit.com/r/meetily/', icon: 'reddit' },
-          { label: 'LinkedIn', url: 'https://www.linkedin.com/company/106363062/', icon: 'linkedin' },
-          { label: 'YouTube', url: 'https://www.youtube.com/@meetily', icon: 'youtube' },
-        ],
-      },
-    ],
-  },
-  {
-    title: 'More from Meetily',
-    rows: [
-      {
-        title: 'Evaluating Meetily for your team?',
-        description: 'Deployment and support options for using Meetily across your organization.',
-        links: [{ label: 'Explore team options', url: 'https://meetily.ai/enterprise?utm_source=open-source' }],
-      },
-      {
-        title: 'Need more from Meetily?',
-        description: 'PDF and DOCX export, speaker names during the recording, and support for teams with Meetily PRO.',
-        links: [{ label: 'Explore PRO', url: 'https://meetily.ai/pro?utm_source=open-source' }],
-      },
-    ],
+    title: 'In Meetily too',
+    description: 'Tandem is a fork of Meetily, and its makers do not support Tandem. If Meetily itself has the same problem, look into its list on GitHub. Everybody can read what you write there.',
+    link: { label: 'Open the issues of Meetily', url: 'https://github.com/Zackriya-Solutions/meetily/issues' },
   },
 ];
 
@@ -74,7 +37,7 @@ async function openExternalLink(url: string) {
 function Topics() {
   const isMac = usePlatform() === 'macos';
   return (
-    <SettingsGroup title="How to use Meetily">
+    <SettingsGroup title="How to use Tandem">
       {HELP_TOPICS.filter(({ isMacOnly }) => isMac || !isMacOnly).map(({ id, title, description }) => (
         // The whole row is the link
         <SettingsRow
@@ -123,35 +86,20 @@ function Help() {
           ) : (
             <>
               <Topics />
-              {groups.map(({ id, title, rows }) => (
-                <div key={title} id={id}>
-                  <SettingsGroup title={title}>
-                    {rows.map((row) => (
-                      <SettingsRow key={row.title} label={row.title} description={row.description}>
-                        {row.links.map((link) => ('icon' in link ? (
-                          <Button
-                            key={link.url}
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => void openExternalLink(link.url)}
-                            aria-label={link.label}
-                            title={link.label}
-                          >
-                            <svg aria-hidden="true" focusable="false" className="!size-[18px]">
-                              <use href={`/social-icons.svg#${link.icon}`} />
-                            </svg>
-                          </Button>
-                        ) : (
-                          <Button key={link.url} variant="outline" onClick={() => void openExternalLink(link.url)}>
-                            {link.label}
-                            <ArrowUpRight aria-hidden="true" />
-                          </Button>
-                        )))}
-                      </SettingsRow>
-                    ))}
-                  </SettingsGroup>
-                </div>
-              ))}
+              <div id="report">
+                <SettingsGroup title="Report a problem">
+                  {REPORTS.map(({ title, description, link }) => (
+                    <SettingsRow key={title} label={title} description={description}>
+                      {link && (
+                        <Button variant="outline" onClick={() => void openExternalLink(link.url)}>
+                          {link.label}
+                          <ArrowUpRight aria-hidden="true" />
+                        </Button>
+                      )}
+                    </SettingsRow>
+                  ))}
+                </SettingsGroup>
+              </div>
             </>
           )}
         </div>

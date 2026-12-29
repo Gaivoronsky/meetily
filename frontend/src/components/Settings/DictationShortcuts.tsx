@@ -48,7 +48,7 @@ export function DictationShortcuts() {
   const sendKeyOwner = useShortcutOwner('send-key');
   if (!overview) return <DictationNotLoaded />;
   const { settings, trusted } = overview;
-  const needsTrust = 'Works after you allow Meetily in Accessibility.';
+  const needsTrust = 'Works after you allow Tandem in Accessibility.';
   const toggle = settings.toggle_key ?? null;
   /** Which of the extra keys starts and stops with a tap */
   const tapped = toggle ?? settings.push_to_talk;

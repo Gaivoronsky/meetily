@@ -395,7 +395,7 @@ export const AISummary = ({ summary, onSummaryChange }: Props) => {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Keys typed into the chat or the title are not for the summary
+      // Keys typed into the notes or the title are not for the summary
       const target = e.target as HTMLElement;
       if (target.matches?.('input, textarea') && !rootRef.current?.contains(target)) return;
 

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import { anchorOf, HELP_TOPICS, helpLink, partsOf } from '../../src/lib/help';
@@ -7,14 +7,16 @@ const docs = join(import.meta.dir, '../../../docs');
 const rust = readFileSync(join(import.meta.dir, '../../src-tauri/src/help.rs'), 'utf8');
 /** The parts about the code, which the app leaves out */
 const hidden = [.../NOT_SHOWN: [^=]*= \[(.*)\]/.exec(rust)![1].matchAll(/"(.+?)"/g)].map(([, heading]) => heading);
-const read = (id: string) => readFileSync(join(docs, `${id}.md`), 'utf8').split(/^(?=## )/m).filter((part) => !hidden.includes(part.split('\n')[0])).join('');
+const files = readdirSync(docs);
+/** The privacy policy stands where people look for it in a repository */
+const place = (id: string) => (files.includes(`${id}.md`) ? join(docs, `${id}.md`) : join(docs, '..', `${id}.md`));
+const read = (id: string) => readFileSync(place(id), 'utf8').split(/^(?=## )/m).filter((part) => !hidden.includes(part.split('\n')[0])).join('');
 const headings = (text: string) => text.split('\n').filter((line) => /^#{2,3} /.test(line)).map((line) => anchorOf(line.replace(/^#+ /, '')));
 
 test('every topic has its document in the app', () => {
-  const names = readdirSync(docs);
   expect(hidden).toContain('## Code');
   for (const { id } of HELP_TOPICS) {
-    expect(names).toContain(`${id}.md`);
+    expect(existsSync(place(id))).toBe(true);
     expect(rust).toContain(`("${id}", include_str!`);
   }
 });

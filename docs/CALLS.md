@@ -1,11 +1,11 @@
 # Offers to record calls
 
-Meetily can stay in the background and offer to record when a call starts. It works with every app that uses the microphone for calls: Zoom, Teams, Telegram, Slack, and Google Meet, Yandex Telemost or other services in a browser. It requires macOS 14.2 or later.
+Tandem can stay in the background and offer to record when a call starts. It works with every app that uses the microphone for calls: Zoom, Teams, Telegram, Slack, and Google Meet, Yandex Telemost or other services in a browser. It requires macOS 14.2 or later.
 
 ## Use
 
-1. Open **Settings > Recording** and choose what happens **When a call starts**: nothing, an offer, or a recording. The first setup of Meetily proposes the offer, and its switch turns it off. Where Meetily was set up before it asked for this, nothing happens until you choose something.
-2. Turn on **Settings > Application > Open Meetily at login** if Meetily should always be ready. It starts without a window, with an icon in the menu bar.
+1. Open **Settings > Recording** and choose what happens **When a call starts**: nothing, an offer, or a recording. The first setup of Tandem proposes the offer, and its switch turns it off. Where Tandem was set up before it asked for this, nothing happens until you choose something.
+2. Turn on **Settings > Application > Open Tandem at login** if Tandem should always be ready. It starts without a window, with an icon in the menu bar.
 
 With **Offer to record**, a card appears in the corner of the screen, also over a full-screen call:
 
@@ -21,23 +21,23 @@ Only a recording that began with the call stops like that: from the card, by its
 
 After that everything works as with any other recording, including [speakers](SPEAKERS.md).
 
-Closing the main window keeps Meetily running. Quit it from the menu bar icon.
+Closing the main window keeps Tandem running. Quit it from the menu bar icon.
 
 ## Calendar
 
-In **Settings > Recording**, all off until you switch them on. macOS then asks once whether Meetily may see the calendars.
+In **Settings > Recording**, all off until you switch them on. macOS then asks once whether Tandem may see the calendars.
 
-- **Remind me of meetings**: a card a minute before a meeting begins. **Join and Record** opens the link of the call and starts recording. Without a link the button only records. There is no card while something is being recorded. After the call the recording stops with the countdown above, also if **When a call starts** is off: Meetily looks for the end of the call only during this recording. In an app with **Never for ...** it does not notice the end. Without a link it can be a meeting in a room, so it does not stop by itself.
+- **Remind me of meetings**: a card a minute before a meeting begins. **Join and Record** opens the link of the call and starts recording. Without a link the button only records. There is no card while something is being recorded. After the call the recording stops with the countdown above, also if **When a call starts** is off: Tandem looks for the end of the call only during this recording. In an app with **Never for ...** it does not notice the end. Without a link it can be a meeting in a room, so it does not stop by itself.
 - **Next meeting in the menu bar**: its name stands next to the icon from 15 minutes before until it ends, and the menu joins it.
 - **Use titles and names for recordings**: a recording during a meeting gets its title, and a summary does not replace that. The invited people are offered as [names of the speakers](SPEAKERS.md), and the list of meetings can be filtered by them. No name is ever set by itself: not everybody who is invited comes.
 
-A recording belongs to the meeting that you chose in the reminder, or else to the one whose beginning is nearest, from 5 minutes before it until it ends. Only events with other people or with a link to a call count. If two different ones begin at the same time, the recording gets no title and no names. Some calendars know only addresses: then Meetily makes a name of the address, such as Anna Smith of anna.smith@example.com.
+A recording belongs to the meeting that you chose in the reminder, or else to the one whose beginning is nearest, from 5 minutes before it until it ends. Only events with other people or with a link to a call count. If two different ones begin at the same time, the recording gets no title and no names. Some calendars know only addresses: then Tandem makes a name of the address, such as Anna Smith of anna.smith@example.com.
 
-Meetily reads the calendars of the Calendar app every minute, also those of Google if they are added there. All-day events, cancelled and declined ones are left out. Nothing is stored or sent, unless titles and names are used for recordings. Then the title and the names of a recorded meeting are kept with it in the database on this Mac, and the names go to the model that writes its summary, so that it spells them right. If that model is a service on the internet, the names leave the Mac. The list of names is not in the folder of the recording or in shared files, and Claude does not get it over the [connection](CLAUDE_CONNECTION.md) or in the chat. The names are not sent any more when the switch is off again. The title is used like every other title of a meeting, also in shared files and for Claude. The card and the menu name the site that the link opens. Only addresses of meetings count, not other pages of these sites. Known links: Zoom, Google Meet, Teams, Webex, Whereby, Telemost, Jitsi, FaceTime, Slack, Kontur Talk, SberJazz, Discord.
+Tandem reads the calendars of the Calendar app every minute, also those of Google if they are added there. All-day events, cancelled and declined ones are left out. Nothing is stored or sent, unless titles and names are used for recordings. Then the title and the names of a recorded meeting are kept with it in the database on this Mac, and the names go to the model that writes its summary, so that it spells them right. If that model is a service on the internet, the names leave the Mac. The list of names is not in the folder of the recording or in shared files, and Claude does not get it over the [connection](CLAUDE_CONNECTION.md) or with [**Discuss in Claude**](CLAUDE_SUMMARIES.md#discuss-a-meeting-in-the-claude-app). The names are not sent any more when the switch is off again. The title is used like every other title of a meeting, also in shared files and for Claude. The card and the menu name the site that the link opens. Only addresses of meetings count, not other pages of these sites. Known links: Zoom, Google Meet, Teams, Webex, Whereby, Telemost, Jitsi, FaceTime, Slack, Kontur Talk, SberJazz, Discord.
 
 ## What counts as a call
 
-macOS tells which programs use the microphone. Meetily checks this every two seconds; it does not listen, and needs no permission for it.
+macOS tells which programs use the microphone. Tandem checks this every two seconds; it does not listen, and needs no permission for it.
 
 | Situation | Offer |
 | --- | --- |
@@ -46,7 +46,7 @@ macOS tells which programs use the microphone. Meetily checks this every two sec
 | A messenger only uses the microphone (a voice message) | No |
 | Dictation, voice assistants, recorders, other note takers, macOS services | No |
 
-Meetily cannot see which site uses the microphone in a browser. Talking to a web page for a while can therefore look like a call.
+Tandem cannot see which site uses the microphone in a browser. Talking to a web page for a while can therefore look like a call.
 
 ## How it works
 
@@ -60,7 +60,7 @@ Meetily cannot see which site uses the microphone in a browser. Talking to a web
 | The card, a native panel that does not take the focus | [card.rs](../frontend/src-tauri/src/call_detection/card.rs) |
 | Settings | [CallSettings.tsx](../frontend/src/components/CallSettings.tsx) |
 
-The main window keeps running while it is hidden (`backgroundThrottling` in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json)), because it collects the live transcript and saves the meeting. Closing it hides the whole app, so that utilities that quit apps without windows leave Meetily alone.
+The main window keeps running while it is hidden (`backgroundThrottling` in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json)), because it collects the live transcript and saves the meeting. Closing it hides the whole app, so that utilities that quit apps without windows leave Tandem alone.
 
 ## Credits
 

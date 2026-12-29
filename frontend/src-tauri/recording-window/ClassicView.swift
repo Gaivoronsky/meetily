@@ -120,7 +120,7 @@ struct ClassicView: View {
         .frame(width: Self.textWidth, height: upperHeight - 18).padding(.top, 12)
         .transition(.blurred)
       } else if state.phase == .failed {
-        message(state.title ?? (state.savingFailed ? "The meeting was not saved" : "The recording did not start"), state.message ?? "Open Meetily to see why.").transition(.blurred)
+        message(state.title ?? (state.savingFailed ? "The meeting was not saved" : "The recording did not start"), state.message ?? "Open Tandem to see why.").transition(.blurred)
       } else if state.phase == .idle {
         HStack(spacing: 6) {
           // Without modes there is no dictation

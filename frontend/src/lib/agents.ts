@@ -6,7 +6,7 @@ export interface AgentStatus {
   /** It is on this computer */
   found: boolean;
   connected: boolean;
-  /** The hooks are from another version of Meetily, and something is missing */
+  /** The hooks are from another version of Tandem, and something is missing */
   outdated: boolean;
   /** The settings that are changed */
   file: string;

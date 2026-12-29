@@ -82,7 +82,7 @@ pub(crate) fn changeable_by_others(path: &Path) -> std::io::Result<Option<&Path>
     Ok(None)
 }
 
-/// `meetily doctor` says it too, which can be shown to others. So the name of the user is not in it.
+/// `tandem doctor` says it too, which can be shown to others. So the name of the user is not in it.
 #[cfg(unix)]
 fn refusal(place: &Path) -> String {
     let place = crate::agents::short_path(&place.to_string_lossy());
@@ -174,7 +174,7 @@ pub fn start(app: &AppHandle, dictation: Dictation) {
     });
 }
 
-/// The dictation goes to the input, as from `meetily read --json`: arguments can be seen by every program, and a shell
+/// The dictation goes to the input, as from `tandem read --json`: arguments can be seen by every program, and a shell
 /// would read them.
 async fn run(path: &Path, dictation: Dictation, limit: Duration) -> Result<()> {
     check(path)?;

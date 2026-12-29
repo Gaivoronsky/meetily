@@ -1,4 +1,4 @@
-# Made by Meetily for "Answer coding agents by voice". Its settings remove these lines, so do not change them.
+# Made by Tandem for "Answer coding agents by voice". Its settings remove these lines, so do not change them.
 - insert:
-    - id: meetily
-      name: './meetily/plugin.mjs'
+    - id: tandem
+      name: './tandem/plugin.mjs'

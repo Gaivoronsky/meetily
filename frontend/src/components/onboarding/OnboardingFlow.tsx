@@ -37,7 +37,7 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     if (isBeforeDictation) void readyLanguageModel().then(setLanguageModel);
   }, [isBeforeDictation]);
 
-  // Step 1: Welcome - Introduce Meetily features
+  // Step 1: Welcome - Introduce Tandem features
   // Step 2: Setup Overview - What is downloaded, and the offer of Claude for summaries
   // Step 3: Download Progress - Download the transcription model
   // Step 4: Permissions - Request mic + system audio (macOS only). The setup is completed after it

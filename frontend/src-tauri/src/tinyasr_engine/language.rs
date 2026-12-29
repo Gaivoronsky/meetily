@@ -33,7 +33,7 @@ pub enum LanguageChoice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedLanguage(pub String);
 
-/// Resolve Meetily's language preference against the languages of a pack. The preference is
+/// Resolve Tandem's language preference against the languages of a pack. The preference is
 /// one code, several separated by commas ("ru,en"), or automatic: every language of the pack.
 pub fn resolve_language<S: AsRef<str>>(
     pack_languages: &[S],
@@ -74,7 +74,7 @@ pub fn resolve_language<S: AsRef<str>>(
     })
 }
 
-/// The pack language for one of Meetily's codes: the same code, or the first variant of it.
+/// The pack language for one of Tandem's codes: the same code, or the first variant of it.
 fn find_language<'a, S: AsRef<str>>(pack_languages: &'a [S], code: &str) -> Option<&'a str> {
     let languages = || pack_languages.iter().map(AsRef::as_ref);
     let wanted = if code == "nn" { "no-Nynorsk" } else { code };

@@ -1,12 +1,12 @@
-// Made by Meetily for "Answer coding agents by voice". Its settings replace and remove this file, so do not change it.
-// It tells Meetily what the sessions of this terminal wait for, and brings the answer back. Without Meetily it is silent.
+// Made by Tandem for "Answer coding agents by voice". Its settings replace and remove this file, so do not change it.
+// It tells Tandem what the sessions of this terminal wait for, and brings the answer back. Without Tandem it is silent.
 // For OpenCode 2: https://opencode.ai/docs/build/plugins/cli/
 import { spawn } from "node:child_process"
 
 const COMMAND = []
 
 export default {
-  id: "meetily",
+  id: "tandem",
   setup(context) {
     const { data, ui, client } = context
     /** What waits for an answer, with its hook. A hook that is stopped takes its card away. */
@@ -25,7 +25,7 @@ export default {
       waiting.set(id, hook)
       let output = ""
       hook.stdout.setEncoding("utf8").on("data", (part) => { output += part })
-      // Meetily is gone
+      // Tandem is gone
       hook.on("error", () => {})
       hook.stdin.on("error", () => {})
       hook.on("close", async () => {

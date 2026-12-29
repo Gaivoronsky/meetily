@@ -2,7 +2,7 @@
 //!
 //! It has what the mode makes of the words, and nothing that belongs to this Mac: no shortcut, no programs and sites with
 //! their tunings, no name below a mail, no models, and nothing about the sound. So a file never decides where somebody's words and voice go.
-//! Nor does it switch on the text around the cursor. Whatever Meetily would not write itself is refused, and the
+//! Nor does it switch on the text around the cursor. Whatever Tandem would not write itself is refused, and the
 //! interface shows the mode before the user adds it.
 
 use super::cloud;
@@ -15,7 +15,7 @@ const LARGEST: u64 = 64 * 1024;
 /// As in the interface
 const LONGEST_NAME: usize = 40;
 const LONGEST_INSTRUCTIONS: usize = 10_000;
-const UNKNOWN: &str = "This file is no mode of Meetily, or it was changed.";
+const UNKNOWN: &str = "This file is no mode of Tandem, or it was changed.";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,7 +78,7 @@ fn write(mode: &Mode) -> serde_json::Result<String> {
 fn read(text: &str) -> Result<Mode, String> {
     let version = serde_json::from_str::<Version>(text).map_err(|_| UNKNOWN)?.meetily_mode;
     if version > VERSION {
-        return Err("This mode was saved by a newer version of Meetily.".into());
+        return Err("This mode was saved by a newer version of Tandem.".into());
     }
     let file: ModeFile = serde_json::from_str(text).map_err(|_| UNKNOWN)?;
     let is_short = file.name.chars().count() <= LONGEST_NAME && file.instructions.chars().count() <= LONGEST_INSTRUCTIONS;
@@ -192,7 +192,7 @@ pub async fn save_dictation_mode<R: Runtime>(app: AppHandle<R>, id: String) -> R
     read(&text).map_err(|_| "The instructions of this mode are too long for a file.")?;
     let name = std::path::PathBuf::from(crate::export::file_name(&mode.name)).with_extension("json");
     let (sender, chosen) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_file_name(name.to_string_lossy()).add_filter("Mode of Meetily", &["json"]).save_file(move |path| {
+    app.dialog().file().set_file_name(name.to_string_lossy()).add_filter("Mode of Tandem", &["json"]).save_file(move |path| {
         let _ = sender.send(path);
     });
     let Some(path) = chosen.await.ok().flatten() else { return Ok(false) };
@@ -207,7 +207,7 @@ pub async fn open_dictation_mode<R: Runtime>(app: AppHandle<R>) -> Result<Option
     use tauri_plugin_dialog::DialogExt;
     use tokio::io::AsyncReadExt;
     let (sender, chosen) = tokio::sync::oneshot::channel();
-    app.dialog().file().add_filter("Mode of Meetily", &["json"]).pick_file(move |path| {
+    app.dialog().file().add_filter("Mode of Tandem", &["json"]).pick_file(move |path| {
         let _ = sender.send(path);
     });
     let Some(path) = chosen.await.ok().flatten() else { return Ok(None) };

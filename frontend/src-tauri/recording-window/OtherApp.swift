@@ -51,7 +51,7 @@ struct Target: Encodable {
     target.isForCode = Self.isForCode(app)
     target.isBrowser = Self.opens("https://localhost", app.bundleURL?.standardizedFileURL)
     target.category = app.bundleURL.flatMap(Bundle.init(url:))?.infoDictionary?["LSApplicationCategoryType"] as? String
-    // Asking Meetily itself would wait for its main thread
+    // Asking Tandem itself would wait for its main thread
     guard isTrusted, pid != getpid() else { return target }
     let element = AXUIElementCreateApplication(pid)
     let focused = Focus.element(of: element, app)
@@ -340,7 +340,7 @@ struct CopyTimes {
     looked = now
   }
 
-  /// Meetily itself has changed the clipboard for a moment. The last copy of the user keeps its time.
+  /// Tandem itself has changed the clipboard for a moment. The last copy of the user keeps its time.
   mutating func skip(to count: Int) { self.count = count }
 
   /// The last copy of the user is gone.
@@ -370,7 +370,7 @@ final class Clipboard {
 
   private let pasteboard: NSPasteboard
   private var saved: [[NSPasteboard.PasteboardType: Data]] = []
-  /// Something is there, but macOS does not let Meetily read it. It could not come back.
+  /// Something is there, but macOS does not let Tandem read it. It could not come back.
   private(set) var isUnreadable = false
   /// The last state that is saved or own
   private var known = -1
@@ -414,7 +414,7 @@ final class Clipboard {
     Self.times?.look(known)
   }
 
-  /// What Meetily puts there is no copy of the user.
+  /// What Tandem puts there is no copy of the user.
   private static func put(_ items: [NSPasteboardItem], on pasteboard: NSPasteboard) -> Int {
     let count = pasteboard.clearContents()
     pasteboard.writeObjects(items)
@@ -588,7 +588,7 @@ private func json(_ value: some Encodable) -> UnsafeMutablePointer<CChar>? {
 @_cdecl("dictation_free")
 public func dictationFree(_ text: UnsafeMutablePointer<CChar>?) { free(text) }
 
-/// Whether Meetily may paste. With `ask`, macOS shows its question the first time.
+/// Whether Tandem may paste. With `ask`, macOS shows its question the first time.
 @_cdecl("dictation_is_trusted")
 public func dictationIsTrusted(_ ask: Bool) -> Bool {
   AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: ask] as CFDictionary)
@@ -775,7 +775,7 @@ public func dictationPaste(
     let clipboard = Clipboard()
     let texts = { (parts: ArraySlice<Pasted>) in parts.compactMap(\.text).joined(separator: "\n\n") }
     let text = texts(parts[...])
-    // What macOS does not let Meetily read could not come back
+    // What macOS does not let Tandem read could not come back
     let types = keepsClipboard && clipboard.isUnreadable && parts.allSatisfy { $0.picture == nil }
     let insertion = Insertion(into: program, isTransient: isTransient) { ending in
       switch ending {

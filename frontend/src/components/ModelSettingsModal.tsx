@@ -998,7 +998,7 @@ export function ModelSettingsModal({
             ) : ollamaNotInstalled ? (
               <div className="flex items-center gap-4">
                 <p className="flex-1">
-                  Ollama is not installed or not running. Install it, restart Meetily and fetch the models.
+                  Ollama is not installed or not running. Install it, restart Tandem and fetch the models.
                 </p>
                 <Button size="sm" variant="secondary" onClick={openOllamaDownload}>
                   <ExternalLink /> Download Ollama

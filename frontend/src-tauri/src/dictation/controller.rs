@@ -100,7 +100,7 @@ pub fn start(app: &AppHandle) {
     controller.reload();
     // The large window offers the modes before the first dictation
     controller.show(None);
-    // Meetily may have crashed during a dictation
+    // Tandem may have crashed during a dictation
     macos::restore_other_sound();
     macos::raise_microphone(false);
     let (app, dir, keep_days) = (app.clone(), controller.data_dir.clone(), controller.settings.keep_days);
@@ -134,7 +134,7 @@ async fn process_all(app: AppHandle, mut jobs: UnboundedReceiver<Job>) {
         });
         PROCESSING.fetch_sub(1, Ordering::Relaxed);
         send(Message::Done(outcome, text));
-        // Meetily can run for weeks
+        // Tandem can run for weeks
         if let (Some(state), Ok(dir)) = (app.try_state::<crate::state::AppState>(), app.path().app_data_dir()) {
             super::commands::remove_old(&app, state.db_manager.pool(), &dir, keep_days).await;
         }
@@ -1060,7 +1060,7 @@ impl Controller {
             }
             Outcome::Copied { needs_permission: true } => self.notify(
                 "Copied to the clipboard",
-                "To insert text, allow Meetily in System Settings, Privacy & Security, Accessibility.".into(),
+                "To insert text, allow Tandem in System Settings, Privacy & Security, Accessibility.".into(),
             ),
             Outcome::Interrupted => self.notify("You went to another program", "Press ⌘V where you want the rest of the text.".into()),
             Outcome::Incomplete(reason) => self.notify("The text is there", reason.into()),
@@ -1191,11 +1191,11 @@ fn bring(choice: Choice, current: Listener) -> DropGuard {
 fn refusal(access: MicrophoneAccess) -> Option<(&'static str, &'static str)> {
     match access {
         MicrophoneAccess::Allowed => None,
-        MicrophoneAccess::Refused => Some(("Meetily may not use the microphone", MICROPHONE_REFUSED)),
+        MicrophoneAccess::Refused => Some(("Tandem may not use the microphone", MICROPHONE_REFUSED)),
         MicrophoneAccess::NotAsked => {
             // The dictation cannot wait for the answer
             tauri::async_runtime::spawn(ask_for_microphone());
-            Some(("Meetily needs the microphone", "Allow it, and then start again."))
+            Some(("Tandem needs the microphone", "Allow it, and then start again."))
         }
     }
 }
@@ -1215,9 +1215,9 @@ fn about_sound(folder: Option<PathBuf>) -> (&'static str, String) {
     match folder {
         Some(folder) => {
             let folder = crate::agents::short_path(&folder.to_string_lossy());
-            ("The sound is in another folder", format!("Meetily cannot write into its own. Until the next start it is in {folder}."))
+            ("The sound is in another folder", format!("Tandem cannot write into its own. Until the next start it is in {folder}."))
         }
-        None => ("The sound was not saved", "Meetily cannot write it to the disk. Only the text is in the history.".into()),
+        None => ("The sound was not saved", "Tandem cannot write it to the disk. Only the text is in the history.".into()),
     }
 }
 

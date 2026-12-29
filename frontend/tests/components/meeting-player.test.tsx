@@ -1,0 +1,370 @@
+import React from 'react';
+import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+
+// The page, the player and the hook are real, and what is around them is not
+const Nothing = () => null;
+let transcript: any;
+/** What Rust knows of the recording. A list is given one by one */
+let seconds: number | null;
+let peaks: () => Promise<number[]>;
+const asked: Array<[string, any]> = [];
+const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>();
+let recording = { isRecording: false, status: 'idle' };
+const details = '../../src/components/MeetingDetails';
+const hooks = '../../src/hooks/meeting-details';
+const fakes: Record<string, () => Record<string, unknown>> = {
+  '@tauri-apps/api/core': () => ({
+    convertFileSrc: (path: string, protocol: string) => `${protocol}://localhost/${encodeURIComponent(path)}`,
+    invoke: async (command: string, args: unknown) => {
+      asked.push([command, args]);
+      if (command === 'find_meeting_sound') return seconds;
+      if (command === 'get_meeting_peaks') return peaks();
+      if (command === 'get_dictation_peaks') return [1];
+      if (command === 'get_dictation_audio') return new ArrayBuffer(44);
+      return null;
+    },
+  }),
+  '@tauri-apps/api/event': () => ({
+    listen: async (name: string, handler: (event: { payload: unknown }) => void) => {
+      handlers.set(name, (handlers.get(name) ?? new Set()).add(handler));
+      return () => { handlers.get(name)!.delete(handler); };
+    },
+  }),
+  '../../src/lib/analytics': () => ({ default: { trackPageView() {}, trackButtonClick() {} } }),
+  [`${details}/MeetingActions`]: () => ({ MeetingActions: Nothing }),
+  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: Nothing }),
+  [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: (props: any) => { transcript = props; return null; } }),
+  [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: Nothing }),
+  [`${details}/SummaryPanel`]: () => ({ SummaryPanel: Nothing }),
+  [`${details}/NotesPanel`]: () => ({ NotesPanel: Nothing }),
+  [`${details}/MeetingDetailsSplitView`]: () => ({ MeetingDetailsSplitView: (props: any) => <>{props.transcript}{props.player}</> }),
+  [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting }: any) => ({ aiSummary: null, transcripts: meeting.transcripts }) }),
+  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ summaryStatus: 'idle' }) }),
+  [`${hooks}/useTemplates`]: () => ({ useTemplates: () => ({ isLoading: false }) }),
+  [`${hooks}/useCopyOperations`]: () => ({ useCopyOperations: () => ({}) }),
+  [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),
+  '../../src/hooks/useMeetingSpeakers': () => ({ useMeetingSpeakers: () => ({ speakers: [] }) }),
+  '../../src/contexts/ConfigContext': () => ({ useConfig: () => ({ modelConfig: { provider: 'ollama', model: 'test' }, isModelConfigLoading: false }) }),
+  '../../src/contexts/RecordingStateContext': () => ({ useRecordingState: () => recording }),
+};
+const originals = await Promise.all(Object.keys(fakes).map(async (path) => [path, { ...await import(path) }] as const));
+for (const [path, exports] of originals) mock.module(path, () => ({ ...exports, ...fakes[path]() }));
+afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
+const { default: PageContent } = await import('../../src/app/meeting-details/page-content');
+const { Player } = await import('../../src/components/Dictation/Player');
+const { recordingHasStarted, takeContinued, wantToContinue } = await import('../../src/lib/continueMeeting');
+
+const storage = () => {
+  const values = new Map<string, string>();
+  return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
+};
+let frames: Map<number, () => void>;
+let nextFrame = 0;
+const globals: Record<string, () => unknown> = {
+  localStorage: storage, sessionStorage: storage,
+  ResizeObserver: () => class { observe() {} disconnect() {} },
+  requestAnimationFrame: () => (next: () => void) => { frames.set(++nextFrame, next); return nextFrame; },
+  cancelAnimationFrame: () => (id: number) => { frames.delete(id); },
+};
+const originalGlobals = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+const { createObjectURL, revokeObjectURL } = URL;
+
+/** An audio element, as far as the hook knows it. The metadata wait for `loads`. */
+let loads: Promise<unknown>;
+let isRefused: boolean;
+class Sound {
+  currentTime = 0;
+  playbackRate = 1;
+  defaultPlaybackRate = 1;
+  isPlaying = false;
+  error = null;
+  onloadedmetadata = () => {};
+  onerror = () => {};
+  address: string | null = null;
+  constructor(public props: any) {}
+  set src(address: string) {
+    this.address = address;
+    this.currentTime = 0;
+    this.playbackRate = this.defaultPlaybackRate;
+    void loads.then(() => (isRefused ? this.onerror() : this.onloadedmetadata()));
+  }
+  get paused() { return !this.isPlaying; }
+  play = async () => { this.isPlaying = true; this.props.onPlay(); };
+  // The event comes later, as in a browser
+  pause = () => {
+    if (!this.isPlaying) return;
+    this.isPlaying = false;
+    queueMicrotask(() => { if (view) this.props.onPause(); });
+  };
+  removeAttribute = (name: string) => { if (name === 'src') this.address = null; };
+  load = () => {};
+}
+let sounds: Sound[];
+let view: ReactTestRenderer | null = null;
+
+const line = (id: string, timestamp: number, endTime: number) => ({ id, text: 'word', timestamp, endTime });
+const lines = [line('a', 0, 4), line('b', 10, 14), line('c', 20, 24)];
+const page = (props: object = {}) => (
+  <PageContent
+    {...{ transcriptError: null, isLoadingTranscripts: false, hasMore: false, isLoadingMore: false, loadMoreFailed: false, totalCount: 3, loadedCount: 3 }}
+    meeting={{ id: 'meeting-1', transcripts: [] }} segments={lines} summaryData={null} initialSummary={null}
+    onRefetchTranscripts={async () => {}} onLoadMore={() => {}} {...props}
+  />
+);
+const show = (element = page()) => act(async () => {
+  if (view) view.update(element);
+  else view = create(element, { createNodeMock: ({ type, props }) => { if (type !== 'audio') return null; sounds.push(new Sound(props)); return sounds.at(-1); } });
+});
+const leave = async () => {
+  const last = view!;
+  view = null;
+  await act(async () => { last.unmount(); });
+};
+const button = (title: string) => view!.root.findAll(({ type, props }) => type === 'button' && props.title === title)[0];
+const press = (title: string) => act(async () => { button(title).props.onClick(); });
+const playFrom = (second: number) => act(async () => { transcript.onPlayFrom(second); });
+const tell = (name: string, payload: unknown = null) => act(async () => { handlers.get(name)?.forEach((handler) => handler({ payload })); });
+/** The sound goes on until this second */
+const goOn = (sound: Sound, second: number) => act(async () => {
+  sound.currentTime = second;
+  const due = [...frames.values()];
+  frames.clear();
+  due.forEach((frame) => frame());
+});
+
+beforeEach(() => {
+  [seconds, peaks, sounds, loads, isRefused, frames] = [600, async () => [0.5, 1], [], Promise.resolve(), false, new Map()];
+  recording = { isRecording: false, status: 'idle' };
+  asked.length = 0;
+  handlers.clear();
+  for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, value: value() });
+  URL.createObjectURL = () => 'blob:dictation';
+  URL.revokeObjectURL = () => {};
+});
+afterEach(async () => {
+  if (view) await leave();
+  for (const [name, original] of originalGlobals) {
+    if (original) Object.defineProperty(globalThis, name, original);
+    else Reflect.deleteProperty(globalThis, name);
+  }
+  Object.assign(URL, { createObjectURL, revokeObjectURL });
+});
+
+test('a meeting without a recording has no player, and its times are no buttons', async () => {
+  seconds = null;
+  await show();
+  expect(sounds).toHaveLength(0);
+  expect(transcript.onPlayFrom).toBeUndefined();
+  expect(view!.root.findAll(({ props }) => props.style?.['--player'])).toHaveLength(0);
+  expect(asked.map(([command]) => command)).not.toContain('get_meeting_peaks');
+});
+
+test('it can be played before its wave is there, and is asked for by the ID of the meeting only', async () => {
+  let answer = (_peaks: number[]) => {};
+  peaks = () => new Promise((done) => { answer = done; });
+  await show();
+  expect(view!.root.findAll(({ props }) => props.style?.['--player'])).not.toHaveLength(0);
+  // Nothing is read before it is wanted
+  expect(sounds[0].address).toBeNull();
+  await press('Play');
+  expect(sounds[0]).toMatchObject({ isPlaying: true, address: 'recording://localhost/meeting-1' });
+  await act(async () => { answer([1]); });
+  expect(sounds).toHaveLength(1);
+  expect(sounds[0].isPlaying).toBe(true);
+  expect(asked.filter(([command]) => command.includes('meeting_'))).toEqual([
+    ['find_meeting_sound', { meetingId: 'meeting-1' }], ['get_meeting_peaks', { meetingId: 'meeting-1', bars: 56 }],
+  ]);
+  await press('Pause');
+  expect(sounds[0].isPlaying).toBe(false);
+  expect(button('Play')).toBeDefined();
+});
+
+test('a time in the transcript plays from there, and the line that is heard is marked', async () => {
+  await show();
+  await playFrom(10);
+  expect(sounds[0]).toMatchObject({ isPlaying: true, currentTime: 10 });
+  await goOn(sounds[0], 10.5);
+  expect(transcript.heardId).toBe('b');
+  // Until the next one begins
+  await goOn(sounds[0], 18);
+  expect(transcript.heardId).toBe('b');
+  await goOn(sounds[0], 20);
+  expect(transcript.heardId).toBe('c');
+  await playFrom(0);
+  expect(sounds[0].currentTime).toBe(0);
+  await goOn(sounds[0], 0.1);
+  expect(transcript.heardId).toBe('a');
+  await act(async () => { sounds[0].props.onEnded(); });
+  expect(transcript.heardId).toBeNull();
+});
+
+test('no line is marked where the transcript is not loaded yet', async () => {
+  await show(page({ hasMore: true }));
+  await playFrom(20);
+  await goOn(sounds[0], 23);
+  expect(transcript.heardId).toBe('c');
+  await goOn(sounds[0], 300);
+  expect(transcript.heardId).toBeNull();
+});
+
+test('the speed goes round, and the next meeting has it too', async () => {
+  await show();
+  const speed = () => button('Speed').props['aria-label'];
+  expect(speed()).toBe('Speed 1x');
+  await press('Play');
+  for (const next of [1.25, 1.5, 2, 1, 1.25]) {
+    await press('Speed');
+    expect([speed(), sounds[0].playbackRate]).toEqual([`Speed ${next}x`, next]);
+  }
+  await leave();
+  await show();
+  expect(speed()).toBe('Speed 1.25x');
+  await press('Play');
+  expect(sounds[1].playbackRate).toBe(1.25);
+});
+
+test('a recording and a dictation stop it, but not the end of a dictation', async () => {
+  await show();
+  await press('Play');
+  await tell('live-dictation', { listening: null, slow: null });
+  expect(sounds[0].isPlaying).toBe(true);
+  await tell('live-dictation', { listening: { mode_name: 'Message' }, slow: null });
+  expect(sounds[0].isPlaying).toBe(false);
+  await press('Play');
+  await tell('recording-starting');
+  expect(sounds[0].isPlaying).toBe(false);
+  // Also if it was still being loaded
+  await leave();
+  let ready = (_: unknown) => {};
+  loads = new Promise((done) => { ready = done; });
+  await show();
+  await press('Play');
+  await tell('recording-starting');
+  await act(async () => { ready(null); });
+  expect(sounds[1].isPlaying).toBe(false);
+  expect(button('Play').props.disabled).toBe(false);
+});
+
+test('the button works again at once after a pause from outside, and a second press while it is loaded takes the first one back', async () => {
+  await show();
+  await press('Play');
+  // With the keys for music
+  await act(async () => { sounds[0].pause(); });
+  await press('Play');
+  expect(sounds[0].isPlaying).toBe(true);
+  await leave();
+  let ready = (_: unknown) => {};
+  loads = new Promise((done) => { ready = done; });
+  await show();
+  await press('Play');
+  expect(button('Play').props).toMatchObject({ disabled: false, 'aria-busy': true });
+  await press('Play');
+  await act(async () => { ready(null); });
+  expect(sounds[1].isPlaying).toBe(false);
+  await press('Play');
+  expect(sounds[1].isPlaying).toBe(true);
+});
+
+test('after a pause behind other windows, where nothing is drawn, the place is the right one', async () => {
+  await show();
+  await playFrom(0);
+  // Without a frame
+  sounds[0].currentTime = 21;
+  await tell('live-dictation', { listening: { mode_name: 'Message' }, slow: null });
+  const slider = () => view!.root.findByProps({ role: 'slider' }).props;
+  expect([slider()['aria-valuenow'], transcript.heardId]).toEqual([21, 'c']);
+  await act(async () => { slider().onKeyDown({ key: 'PageUp', preventDefault() {} }); });
+  expect(sounds[0].currentTime).toBe(51);
+});
+
+test('only one sound is heard, and the last wish counts', async () => {
+  const both = <>{page()}<Player id="one" seconds={9} /></>;
+  await show(both);
+  // That of the meeting comes later, when its recording is found
+  const [dictation, meeting] = sounds;
+  const start = (index: number) => act(async () => { view!.root.findAll(({ type, props }) => type === 'button' && ['Play', 'Pause'].includes(props.title))[index].props.onClick(); });
+  await start(0);
+  await start(1);
+  expect([meeting.isPlaying, dictation.isPlaying]).toEqual([false, true]);
+  await start(0);
+  expect([meeting.isPlaying, dictation.isPlaying]).toEqual([true, false]);
+  // With the keys for music
+  await act(async () => { await dictation.play(); });
+  expect([meeting.isPlaying, dictation.isPlaying]).toEqual([false, true]);
+  await leave();
+  let ready = (_: unknown) => {};
+  loads = new Promise((done) => { ready = done; });
+  await show(both);
+  await start(1);
+  await start(0);
+  await act(async () => { ready(null); });
+  expect(sounds.slice(2).map(({ isPlaying }) => isPlaying)).toEqual([false, true]);
+});
+
+test('it stops when the meeting is left, and nothing of it stays loaded', async () => {
+  await show();
+  await press('Play');
+  await leave();
+  expect(sounds[0]).toMatchObject({ isPlaying: false, address: null });
+  expect([...handlers.values()].map(({ size }) => size)).toEqual([0, 0]);
+});
+
+test('a jump before and while it is loaded counts', async () => {
+  const slider = () => view!.root.findByProps({ role: 'slider' });
+  const key = (name: string) => act(async () => { slider().props.onKeyDown({ key: name, preventDefault() {} }); });
+  await show();
+  await key('ArrowRight');
+  await press('Play');
+  expect(sounds[0]).toMatchObject({ isPlaying: true, currentTime: 5 });
+  await leave();
+  let ready = (_: unknown) => {};
+  loads = new Promise((done) => { ready = done; });
+  await show();
+  await key('ArrowRight');
+  await press('Play');
+  await key('ArrowRight');
+  await act(async () => { ready(null); });
+  expect(sounds[1]).toMatchObject({ isPlaying: true, currentTime: 10 });
+  expect(transcript.heardId).toBe('b');
+});
+
+test('a recording that cannot be played says so quietly', async () => {
+  const error = console.error;
+  console.error = () => {};
+  isRefused = true;
+  await show();
+  await press('Play');
+  console.error = error;
+  expect(JSON.stringify(view!.toJSON())).toContain('This recording cannot be played here');
+  expect(view!.root.findAllByType('audio')).toHaveLength(0);
+});
+
+test('a meeting that is being continued has no player until its new part is joined', async () => {
+  await show();
+  await playFrom(10);
+  await goOn(sounds[0], 10.5);
+  await tell('recording-starting');
+  wantToContinue({ id: 'meeting-1', title: 'Planning' });
+  recordingHasStarted();
+  recording = { isRecording: true, status: 'recording' };
+  await show();
+  expect(view!.root.findAllByType('audio')).toHaveLength(0);
+  takeContinued();
+  // With "completed" the parts are joined, but the page still has the old length
+  for (const status of ['saving', 'completed']) {
+    recording = { isRecording: false, status };
+    await show();
+    expect(view!.root.findAllByType('audio')).toHaveLength(0);
+  }
+  recording = { isRecording: false, status: 'idle' };
+  await show();
+  expect(view!.root.findAllByType('audio')).toHaveLength(1);
+  // What was clicked before does not play again by itself
+  expect([sounds.at(-1)!.isPlaying, transcript.heardId]).toEqual([false, null]);
+  // Another recording has nothing to do with it
+  recordingHasStarted();
+  recording = { isRecording: true, status: 'recording' };
+  await show();
+  expect(view!.root.findAllByType('audio')).toHaveLength(1);
+});

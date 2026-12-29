@@ -82,7 +82,7 @@ function Dictate() {
 
   let content: React.ReactNode = null;
   if (overview && !overview.supported) {
-    content = <EmptyState title="Dictation needs macOS" description="Meetily records and transcribes meetings on this computer." />;
+    content = <EmptyState title="Dictation needs macOS" description="Tandem records and transcribes meetings on this computer." />;
   } else if (!overview && !error) {
     content = <SettingsLoading>Loading the modes...</SettingsLoading>;
   } else if (!overview) {

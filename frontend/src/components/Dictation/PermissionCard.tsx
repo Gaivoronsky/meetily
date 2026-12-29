@@ -20,7 +20,7 @@ export function PermissionCard() {
     <div className="flex items-center gap-4 rounded-card border border-line bg-card px-4 py-3">
       <Accessibility aria-hidden="true" className="size-4 shrink-0 text-warn-ink" />
       <p className="flex-1">
-        Allow Meetily in Accessibility, so that it can insert your words where the cursor is. Until then they are copied.
+        Allow Tandem in Accessibility, so that it can insert your words where the cursor is. Until then they are copied.
       </p>
       <Button variant="secondary" onClick={ask}>Allow</Button>
     </div>

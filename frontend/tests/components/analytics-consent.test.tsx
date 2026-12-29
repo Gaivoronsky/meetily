@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const originals = await Promise.all([
-  '@tauri-apps/api/core', '@tauri-apps/plugin-store', '../../src/lib/analytics', '../../src/components/AnalyticsDataModal', 'sonner',
+  '@tauri-apps/api/core', '@tauri-apps/plugin-store', '../../src/lib/analytics', '../../src/components/AnalyticsDataModal', 'sonner', '../../src/contexts/SettingsContext', 'next/link',
 ].map(async (path) => [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
@@ -25,6 +25,9 @@ mock.module('../../src/lib/analytics', () => {
 });
 mock.module('../../src/components/AnalyticsDataModal', () => ({ default: Modal }));
 mock.module('sonner', () => ({ toast: { error: () => {} } }));
+const closeSettings = mock(() => {});
+mock.module('../../src/contexts/SettingsContext', () => ({ useSettings: () => ({ closeSettings }) }));
+mock.module('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }));
 const { AnalyticsContext } = await import('../../src/components/AnalyticsProvider');
 const { default: AnalyticsConsentSwitch } = await import('../../src/components/AnalyticsConsentSwitch');
 
@@ -72,4 +75,11 @@ test('while the choice is saved the switch ignores clicks, but can take the focu
   await act(async () => { finish(); });
   expect(saved).toBe(false);
   expect(control()['aria-checked']).toBe(false);
+});
+
+test('the privacy policy opens in the help, without the settings in front of it', async () => {
+  const link = view.root.findByType('a');
+  expect(link.props.href).toBe('/feedback?topic=PRIVACY_POLICY');
+  await act(async () => { link.props.onClick(); });
+  expect(closeSettings).toHaveBeenCalledTimes(1);
 });

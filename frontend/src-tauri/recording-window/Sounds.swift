@@ -295,10 +295,19 @@ final class Media {
   private static func plays(_ process: AudioObjectID) -> Bool { number(process, kAudioProcessPropertyIsRunningOutput) == 1 }
   private static func listens(_ process: AudioObjectID) -> Bool { number(process, kAudioProcessPropertyIsRunningInput) != 0 }
 
-  /// Without Meetily
+  /// Without Tandem. Its page plays in a process of WebKit, and stops by itself when a dictation begins: here it would be
+  /// played again after that.
   private static func pids(_ processes: [AudioObjectID]) -> Set<pid_t> {
-    Set(processes.compactMap { number($0, kAudioProcessPropertyPID).map(pid_t.init(bitPattern:)) }).subtracting([getpid()])
+    Set(processes.compactMap { number($0, kAudioProcessPropertyPID).map(pid_t.init(bitPattern:)) }).filter { !isOwn($0) }
   }
+
+  /// Which program macOS holds responsible for a process, such as for a part of WebKit. It has no public header.
+  private static let responsible: (@convention(c) (pid_t) -> pid_t)? = {
+    guard let symbol = dlsym(dlopen(nil, RTLD_NOW), "responsibility_get_pid_responsible_for_pid") else { return nil }
+    return unsafeBitCast(symbol, to: (@convention(c) (pid_t) -> pid_t).self)
+  }()
+
+  private static func isOwn(_ process: pid_t) -> Bool { process == getpid() || responsible?(process) == getpid() }
 
   /// Everything that has ever used sound
   private static func processes() -> [AudioObjectID] {

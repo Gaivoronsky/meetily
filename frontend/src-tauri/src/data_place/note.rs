@@ -13,7 +13,7 @@ use std::path::PathBuf;
 pub enum State {
     /// For the next start
     Wanted,
-    /// Meetily is at it, or was when it ended
+    /// Tandem is at it, or was when it ended
     Started,
     Done,
     /// Everything is as before
@@ -25,7 +25,7 @@ pub enum State {
 pub enum Kind {
     /// The data goes to the other place
     Copy,
-    /// There are other data of Meetily, which are used from now on
+    /// There are other data of Tandem, which are used from now on
     Use,
     /// Begin again in the usual folder, because the other place is not there
     Empty,

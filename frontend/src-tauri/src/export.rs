@@ -29,7 +29,7 @@ pub async fn save_meeting_file<R: Runtime>(app: AppHandle<R>, title: String, tex
 /// Opens the sharing menu of macOS. The programs read the file later, so it stays until the next one or a restart.
 #[command]
 pub async fn share_meeting(title: String, text: String) -> Result<(), String> {
-    let file = write_shared(&std::env::temp_dir().join("meetily-share"), &title, &text).map_err(|e| e.to_string())?;
+    let file = write_shared(&std::env::temp_dir().join("tandem-share"), &title, &text).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
         extern "C" {
@@ -48,7 +48,7 @@ pub async fn share_meeting(title: String, text: String) -> Result<(), String> {
 #[command]
 pub async fn drag_meeting(title: String, text: String) -> Result<(), String> {
     // lib/dragOut.ts knows the name of the folder
-    let file = write_kept(&std::env::temp_dir().join("meetily-drag"), &title, &text).map_err(|e| e.to_string())?;
+    let file = write_kept(&std::env::temp_dir().join("tandem-drag"), &title, &text).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
         extern "C" {
@@ -76,7 +76,7 @@ fn write_shared(folder: &Path, title: &str, text: &str) -> std::io::Result<PathB
 /// Opens it in a program that the user has chosen
 #[command]
 pub async fn open_meeting_in(title: String, text: String, program: String) -> Result<(), String> {
-    let file = write_opened(&std::env::temp_dir().join("meetily-open"), &title, &text).map_err(|e| e.to_string())?;
+    let file = write_opened(&std::env::temp_dir().join("tandem-open"), &title, &text).map_err(|e| e.to_string())?;
     let status = tokio::process::Command::new("/usr/bin/open").args(["-b", &program]).arg(file).status().await.map_err(|e| e.to_string())?;
     if status.success() { Ok(()) } else { Err("The program did not open.".to_string()) }
 }

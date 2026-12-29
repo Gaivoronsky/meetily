@@ -1,6 +1,6 @@
-// Made by Meetily for "Answer coding agents by voice". Its settings replace and remove this file, so do not change it.
-// It tells Meetily that a session has finished, has failed or waits for the user. It takes no answer, and nothing in
-// DeepSeek Harness waits for it: these events only report. Without Meetily it is silent. For the preview of December 2026:
+// Made by Tandem for "Answer coding agents by voice". Its settings replace and remove this file, so do not change it.
+// It tells Tandem that a session has finished, has failed or waits for the user. It takes no answer, and nothing in
+// DeepSeek Harness waits for it: these events only report. Without Tandem it is silent. For the preview of December 2026:
 // https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/core.md#agent-events
 import { spawn } from "node:child_process"
 
@@ -9,7 +9,7 @@ const COMMAND = []
 const QUIET = 1000
 
 export default {
-  name: "meetily",
+  name: "tandem",
   apply(ctx) {
     /** What is told or will be, with its timer or its hook. A hook that is stopped takes its card away. */
     const told = new Map()
@@ -38,7 +38,7 @@ export default {
           const page = ctx.get("profileContext")?.name !== "desktop"
           const hook = spawn(COMMAND[0], COMMAND.slice(1), { stdio: ["pipe", "ignore", "ignore"] })
           entry.hook = hook
-          // Meetily is gone
+          // Tandem is gone
           hook.on("error", () => {})
           hook.stdin.on("error", () => {})
           hook.on("close", () => { if (told.get(id) === entry) told.delete(id) })

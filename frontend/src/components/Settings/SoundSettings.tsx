@@ -7,7 +7,7 @@ import { RecordingDevices } from '@/components/Settings/RecordingDevices';
 import { useDictation } from '@/contexts/DictationContext';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 
-/** What Meetily hears, and what is heard of it */
+/** What Tandem hears, and what is heard of it */
 export function SoundSettings() {
   const { overview, changeSettings } = useDictation();
   const { isRecording } = useRecordingState();

@@ -32,6 +32,10 @@ interface TranscriptPanelProps {
   totalCount: number;
   loadedCount: number;
   onLoadMore: () => void;
+  /** The line that is played */
+  heardId: string | null;
+  /** Missing without a recording */
+  onPlayFrom?: (second: number) => void;
 }
 
 export function TranscriptPanel({
@@ -52,6 +56,8 @@ export function TranscriptPanel({
   totalCount,
   loadedCount,
   onLoadMore,
+  heardId,
+  onPlayFrom,
 }: TranscriptPanelProps) {
   const attendees = useMeetingAttendees(meetingId);
   return (
@@ -70,6 +76,8 @@ export function TranscriptPanel({
           totalCount={totalCount}
           loadedCount={loadedCount}
           onLoadMore={onLoadMore}
+          heardId={heardId}
+          onPlayFrom={onPlayFrom}
           emptyState={isLoading ? (
             <p role="status" className="flex items-center justify-center gap-2 text-sm">
               <Loader2 className="size-3.5 animate-spin" /> Loading the transcript...

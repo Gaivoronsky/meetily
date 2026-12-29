@@ -350,7 +350,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
         console.error('❌ Failed to setup MAIN transcript listener:', error);
         toast.error('The live transcript is not available', {
           id: 'transcript-listener-error',
-          description: 'Restart Meetily to see the text during a recording.',
+          description: 'Restart Tandem to see the text during a recording.',
           duration: Infinity,
         });
       }

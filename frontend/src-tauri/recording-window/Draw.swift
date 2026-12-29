@@ -270,7 +270,7 @@ final class Draw {
     return number
   }
 
-  /// A PNG of this part of the screen, without the windows of Meetily, with the drawing on it
+  /// A PNG of this part of the screen, without the windows of Tandem, with the drawing on it
   static func picture(of area: CGRect, on screen: NSScreen, with drawing: Drawing) async -> Data? {
     guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
       let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
@@ -317,6 +317,6 @@ public func drawSet(_ isOn: Bool, _ isDictating: Bool) {
 @_cdecl("draw_finish")
 public func drawFinish() -> Int32 { DispatchQueue.main.sync { Int32(Draw.shared.finish() ?? 0) } }
 
-/// Whether Meetily may take pictures of the screen. With `ask`, macOS shows its question the first time.
+/// Whether Tandem may take pictures of the screen. With `ask`, macOS shows its question the first time.
 @_cdecl("draw_is_allowed")
 public func drawIsAllowed(_ ask: Bool) -> Bool { ask ? CGRequestScreenCaptureAccess() : CGPreflightScreenCaptureAccess() }

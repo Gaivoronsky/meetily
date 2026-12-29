@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { ClaudeIcon } from '@/components/MeetingDetails/DiscussInClaude';
 import { SpeakerAvatars } from '@/components/SpeakerAvatars';
 import type { CurrentMeeting } from '@/components/Sidebar/SidebarProvider';
 import { Button } from '@/components/ui/button';
@@ -12,6 +13,8 @@ import { snippet } from './search';
 interface MeetingActions {
   onOpen: (meeting: CurrentMeeting) => void;
   onRename: (meeting: CurrentMeeting) => void;
+  /** Missing where the Claude app cannot be opened with a text */
+  onDiscuss?: (card: MeetingCard) => void;
   onDelete: (meeting: CurrentMeeting) => void;
 }
 
@@ -22,7 +25,7 @@ interface TimelineItemProps extends MeetingActions {
   match?: string;
 }
 
-function TimelineItem({ card, query, match, onOpen, onRename, onDelete }: TimelineItemProps) {
+function TimelineItem({ card, query, match, onOpen, onRename, onDiscuss, onDelete }: TimelineItemProps) {
   const text = match === undefined ? card.excerpt : snippet(match, query);
   return (
     // Cards outside the window are not laid out, so that hundreds of them scroll smoothly
@@ -46,6 +49,7 @@ function TimelineItem({ card, query, match, onOpen, onRename, onDelete }: Timeli
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => onRename(card)}><Pencil /> Rename</DropdownMenuItem>
+              {onDiscuss && <DropdownMenuItem onSelect={() => onDiscuss(card)}><ClaudeIcon /> Discuss in Claude</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => onDelete(card)} className="text-danger-ink focus:bg-danger-soft focus:text-danger-ink"><Trash2 /> Delete</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

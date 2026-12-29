@@ -54,7 +54,7 @@ interface ListenerProps {
 }
 
 /**
- * Meetily's own character for the places where Claude works. Not the logo or the mascot of Claude:
+ * Tandem's own character for the places where Claude works. Not the logo or the mascot of Claude:
  * those belong to Anthropic. The animations are in globals.css.
  */
 export function Listener({ isWriting = false, className }: ListenerProps) {

@@ -6,46 +6,46 @@ The **...** menu in the header of a finished meeting has what can be done with i
 
 A recording takes the microphone of **Settings > Sound**. If that is the one of the system, the stars under **Microphones** there count too (macOS): the first microphone with a star that is there is used, also after the current one was disconnected. One that is crossed out is not offered in the settings and the menu bar, and is used only if there is no other. The microphone of a closed Mac is off, so another one that is connected is used then. The start page, the menu bar and the settings show the name of the microphone that the stars choose.
 
-**Test microphone** in the same settings, and at the first start of Meetily, shows the wave of the chosen microphone and says whether a voice is heard. At the first start it begins when you allow the microphone there. The microphone is on only during the test, which ends after a minute by itself. Nothing is recorded or kept. It tests one microphone at a time: opening all of them would switch Bluetooth headphones to the sound of a phone call.
+**Test microphone** in the same settings, and at the first start of Tandem, shows the wave of the chosen microphone and says whether a voice is heard. At the first start it begins when you allow the microphone there. The microphone is on only during the test, which ends after a minute by itself. Nothing is recorded or kept. It tests one microphone at a time: opening all of them would switch Bluetooth headphones to the sound of a phone call.
 
 ## Folder of the recordings
 
-**Settings > Recording > Recordings folder** shows where new meetings are saved, `meetily-recordings` in the Movies folder at first, and **Change...** chooses another place, also for imports. Older meetings stay where they are and work as before. Meetily refuses a folder that it cannot write to.
+**Settings > Recording > Recordings folder** shows where new meetings are saved, at first `tandem-recordings` in the Movies folder, or `meetily-recordings` if you have that one from the time when the app was called Meetily, and **Change...** chooses another place, also for imports. Older meetings stay where they are and work as before. Tandem refuses a folder that it cannot write to.
 
-If the folder is not there when a recording starts, for example on a disk that is not connected, the recording goes to the usual folder, and if that fails too, to the data folder of Meetily. If the disk gets full during a recording, the sound is kept in the memory, and Meetily tries again every 30 seconds. In all these cases the recording window and Meetily itself say so at once. If there is still no space at the stop, the sound of the meeting is not complete, and Meetily says that too. An import goes to the same places, but without a message.
+If the folder is not there when a recording starts, for example on a disk that is not connected, the recording goes to the usual folder, and if that fails too, to the data folder of Tandem. If the disk gets full during a recording, the sound is kept in the memory, and Tandem tries again every 30 seconds. In all these cases the recording window and Tandem itself say so at once. If there is still no space at the stop, the sound of the meeting is not complete, and Tandem says that too. An import goes to the same places, but without a message.
 
 ## Folder with all data
 
 Everything else is in one folder: the meetings and transcripts, the dictations with their sound, the modes, the vocabulary, the settings, the models and the logs. At first it is `~/Library/Application Support/com.meetily.ai`. On macOS **Settings > Application > Meetings and transcripts > Change...** moves it, for example to a disk with more room.
 
-- You choose a folder, and the data gets a folder `Meetily` in it. Meetily says what will happen and how large the data is. Nothing changes before you confirm.
-- Meetily restarts, copies everything and checks the copy: every file with its size, and the whole database. Only then it uses the new folder. With much data this takes some minutes, and a message shows how far it is.
-- **The old folder is not deleted.** It stays where it was, with “old data” and the day in its name. Meetily tells you where it is, in a message and in the settings. When you have seen that everything is there, put it into the Trash. What you delete in Meetily after the move is still in the old folder until then.
-- If something fails, or if the Mac has no power in the middle of it, everything stays as it was, and Meetily says why.
-- Claude and commands in a terminal can use the data too. If one of them does it at that moment, Meetily waits a little, and then leaves the data where it is and says so. Close the other program and try again.
+- You choose a folder, and the data gets a folder `Tandem` in it. Data in a folder `Meetily`, as it was called before, is found too and stays there. Tandem says what will happen and how large the data is. Nothing changes before you confirm.
+- Tandem restarts, copies everything and checks the copy: every file with its size, and the whole database. Only then it uses the new folder. With much data this takes some minutes, and a message shows how far it is.
+- **The old folder is not deleted.** It stays where it was, with “old data” and the day in its name. Tandem tells you where it is, in a message and in the settings. When you have seen that everything is there, put it into the Trash. What you delete in Tandem after the move is still in the old folder until then.
+- If something fails, or if the Mac has no power in the middle of it, everything stays as it was, and Tandem says why.
+- Claude and commands in a terminal can use the data too. If one of them does it at that moment, Tandem waits a little, and then leaves the data where it is and says so. Close the other program and try again.
 - **Move back...** brings the data to the usual folder in the same way.
 
-Meetily does not take every folder, and says why:
+Tandem does not take every folder, and says why:
 
-- One that is synchronised by iCloud Drive, Dropbox, OneDrive, Google Drive, Syncthing or another service that Meetily knows. Such a service copies the database while Meetily writes into it, and that damages it.
+- One that is synchronised by iCloud Drive, Dropbox, OneDrive, Google Drive, Syncthing or another service that Tandem knows. Such a service copies the database while Tandem writes into it, and that damages it.
 - One on another computer or in the network, and disks that do not have the format APFS or Mac OS Extended. The database is not safe there.
-- One without enough room, one that Meetily cannot write to, and one that is a part of the data.
+- One without enough room, one that Tandem cannot write to, and one that is a part of the data.
 
-macOS ignores on most disks from outside who owns a file. Then every user of this Mac can read and change the data there, and Meetily says so before the move. To prevent that, select the disk in the Finder, choose **File > Get Info**, and turn off **Ignore ownership on this volume** first. Meetily also says so if other users can change a folder around the data, or read a folder with data that is there already.
+macOS ignores on most disks from outside who owns a file. Then every user of this Mac can read and change the data there, and Tandem says so before the move. To prevent that, select the disk in the Finder, choose **File > Get Info**, and turn off **Ignore ownership on this volume** first. Tandem also says so if other users can change a folder around the data, or read a folder with data that is there already.
 
-If the folder has data of Meetily already, for example because you have chosen it before, you can use that data instead. It is read and checked first. The two are never put together: what you have now stays in its own folder, and you can go back to it by choosing that folder. If its name has to change, it gets “other data” and the day, because there is no copy of it. A folder with “old data” or “other data” in its name loses these words when you use it again. To get to a folder in `~/Library`, press Command+Shift+G in the window that asks for the folder.
+If the folder has data of Tandem already, for example because you have chosen it before, you can use that data instead. It is read and checked first. The two are never put together: what you have now stays in its own folder, and you can go back to it by choosing that folder. If its name has to change, it gets “other data” and the day, because there is no copy of it. A folder with “old data” or “other data” in its name loses these words when you use it again. To get to a folder in `~/Library`, press Command+Shift+G in the window that asks for the folder.
 
-In this way another Mac can use the folder on a disk too. Keep Meetily at the same version there: when a newer one has opened the data, an older one cannot read it, and asks you to update it. The recordings and the API keys stay on the first Mac.
+In this way another Mac can use the folder on a disk too. Keep Tandem at the same version there: when a newer one has opened the data, an older one cannot read it, and asks you to update it. The recordings and the API keys stay on the first Mac.
 
 ### If the disk is not connected
 
-Quit Meetily before you unplug the disk. If the folder is not there when Meetily starts, it asks:
+Quit Tandem before you unplug the disk. If the folder is not there when Tandem starts, it asks:
 
-- **Try Again**, when the disk is connected. Meetily also goes on by itself when it finds the folder.
+- **Try Again**, when the disk is connected. Tandem also goes on by itself when it finds the folder.
 - **Quit** changes nothing.
 - **Use the Usual Folder** begins with a new, empty one on this Mac, and with the first setup. Your meetings stay on the disk. When it is there again, finish the setup and choose its folder in the settings to go back.
 
-The same question comes if the folder is empty, if macOS does not open it, if nothing can be written there, or if a newer Meetily has changed the data. Claude and the commands in a terminal say too why there is no data. macOS can ask once whether they may open files on the disk.
+The same question comes if the folder is empty, if macOS does not open it, if nothing can be written there, or if a newer Tandem has changed the data. Claude and the commands in a terminal say too why there is no data. macOS can ask once whether they may open files on the disk.
 
 ### What does not move
 
@@ -60,7 +60,18 @@ FileVault protects the disk of the Mac, not another one. Encrypt that one in the
 
 `audio.mp4` in the folder of the meeting has your microphone and the sound of the computer mixed into one. That is what players play, in both ears.
 
-If both were heard, as in a call, the file has a second track with the microphone on the left and the computer on the right. Meetily uses it to [tell you from the others](SPEAKERS.md#you-and-the-others-in-a-call), and to write down both sides when you speak at the same time. Players do not play it by themselves; some of them, and programs for editing sound, let you choose it. It makes the recording of a call about a third larger, 115 instead of 86 MB for an hour. Whoever gets the file gets this track too, and can hear in it what you said while others were louder. Without a call the file has only the mixed sound, unless it was recovered after a crash.
+If both were heard, as in a call, the file has a second track with the microphone on the left and the computer on the right. Tandem uses it to [tell you from the others](SPEAKERS.md#you-and-the-others-in-a-call), and to write down both sides when you speak at the same time. Players do not play it by themselves; some of them, and programs for editing sound, let you choose it. It makes the recording of a call about a third larger, 115 instead of 86 MB for an hour. Whoever gets the file gets this track too, and can hear in it what you said while others were louder. Without a call the file has only the mixed sound, unless it was recovered after a crash.
+
+## Listen to a meeting
+
+A finished meeting with a recording has a player at the bottom of its page. A click or a drag on the wave goes to another place. With the keyboard the arrow keys go 5 seconds back and forth, and Page Up and Page Down 30 seconds. The button at its end changes the speed: 1x, 1.25x, 1.5x, 2x and back. The next meeting has the same speed.
+
+A click on the time of a line in the transcript plays from there, and the line that is heard is marked. The transcript does not scroll by itself, so you can read another part meanwhile.
+
+- Only one sound plays in Tandem at a time. A dictation, a recording that begins, or leaving the meeting stops it. If you start it again during a recording with the sound of the computer, that recording has it too.
+- The first time, Tandem listens to the whole recording for the wave. This takes some seconds for a long meeting, and until then the lines are short. You can play it already. The wave is kept in the hidden file `.wave.json` in the folder of the meeting, and made again when the recording changes.
+- There is no player if a meeting has no sound, if its file is gone or its disk is not connected, and while the meeting is [continued](#continue-a-meeting).
+- macOS cannot play some imported formats, such as `.mkv` and `.wma`, and `.webm` only up to 16 MB. The player says so then. Everything else works with them.
 
 ## Screen and sleep
 
@@ -68,9 +79,9 @@ The Mac does not go to sleep by itself during a recording, except while it is pa
 
 ## Quit during a recording
 
-If you quit Meetily while a meeting is recorded, it asks first. **Save and Quit** stops the recording, waits until the meeting is saved and quits then. **Keep Recording** changes nothing. This is the same for **Quit** in the menu bar, Command+Q, the Dock and the end of your session; macOS says then that Meetily has interrupted the logout, so log out again after it has quit. While a meeting is being saved or a recording is discarded, there is no question, and Meetily quits when it is ready. If the meeting or its sound cannot be saved, Meetily stays open and says so.
+If you quit Tandem while a meeting is recorded, it asks first. **Save and Quit** stops the recording, waits until the meeting is saved and quits then. **Keep Recording** changes nothing. This is the same for **Quit** in the menu bar, Command+Q, the Dock and the end of your session; macOS says then that Tandem has interrupted the logout, so log out again after it has quit. While a meeting is being saved or a recording is discarded, there is no question, and Tandem quits when it is ready. If the meeting or its sound cannot be saved, Tandem stays open and says so.
 
-If Meetily is ended in another way, it still puts the end of the sound into the files of the recording, and the next start offers to recover the meeting. After a crash up to 30 seconds of the sound can be missing.
+If Tandem is ended in another way, it still puts the end of the sound into the files of the recording, and the next start offers to recover the meeting. After a crash up to 30 seconds of the sound can be missing.
 
 **Stop** does not ask: a recording that was stopped too early can be continued. The button with the bin next to **Pause** discards a recording, as **Cancel** in the [recording window](RECORDING_WINDOW.md#discard-a-recording) does.
 
@@ -96,7 +107,7 @@ If Meetily is ended in another way, it still puts the end of the sound into the 
 
 This is done on your computer, unless you choose a model of Deepgram, ElevenLabs, OpenAI or Groq in the window. They are in the list if there is a key of yours for the company. It is the same as for [dictation](DICTATION.md#voice-models), and is entered there, as the voice model of a mode.
 
-- **The sound of everybody in the meeting leaves your computer then**, not only yours, and goes to that company. The window names it before you start. You may have to ask the others first. The title, the names and your notes are not sent. What the company does with the sound is in its own terms. Deepgram would keep it and train its models with it, so Meetily asks for the opposite with every request. Deepgram can charge more for that.
+- **The sound of everybody in the meeting leaves your computer then**, not only yours, and goes to that company. The window names it before you start. You may have to ask the others first. The title, the names and your notes are not sent. What the company does with the sound is in its own terms. Deepgram would keep it and train its models with it, so Tandem asks for the opposite with every request. Deepgram can charge more for that.
 - It is only for this one meeting. The next time, the window has the model of your settings again. If a company is to write all of them, [choose that in the settings](#let-a-company-write-every-meeting). The live text and imports always stay on your computer.
 - Silence is left out, and the rest is sent in pieces of up to 10 minutes that end in a pause. OpenAI does not tell when the words were said, so it gets every remark alone, which takes longer.
 - Who has spoken is found on your computer, as always.
@@ -113,13 +124,13 @@ This is done on your computer, unless you choose a model of Deepgram, ElevenLabs
 - If **Identify speakers after recording** is on, both are done in one go: who has spoken is found on your computer, and the company writes the words. If it fails, or you do not send the sound, the speakers are identified on your computer alone, as without a company.
 - An automatic summary waits for the text of the company.
 - A new recording interrupts the preparation, which begins again afterwards. When the first part of the sound has been sent, it goes on during the recording instead, so that nothing is paid twice.
-- What is not finished when you quit Meetily is not continued.
+- What is not finished when you quit Tandem is not continued.
 
 ## Your notes
 
 While something is recorded, there is a field for your own notes above the recorder. The meeting gets them when it is saved, also after a crash if the recording is recovered. Later they are on the **Notes** tab, where they are saved while you type.
 
-The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or in the chat. But a summary can mention them. If nothing was said, a summary can be written from the notes alone.
+The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or with **Discuss in Claude**. But a summary can mention them. If nothing was said, a summary can be written from the notes alone.
 
 ## Templates of summaries
 
@@ -130,7 +141,7 @@ A template says what a summary looks like. **Settings > Summary > Template** is 
 - **Instructions** say what the whole text should be, for example a letter to the client. A template can consist of that alone.
 - **Sections** have a heading, an instruction and a form: text, a list, a table with the columns that you name, or one line.
 - A section is left out if nothing was said about it. **Keep empty sections** is for notes with a fixed form.
-- **Duplicate** in the menu of a template makes a new one out of it. If you change a template that Meetily brings, **Restore the original** takes the changes back.
+- **Duplicate** in the menu of a template makes a new one out of it. If you change a template that Tandem brings, **Restore the original** takes the changes back.
 
 The model reads the template, and writes in the language of the summary. The files are in the folder `Meetily/templates` of the application data, one for each template, and can also be written [by hand](../frontend/src-tauri/templates/README.md).
 
@@ -144,7 +155,7 @@ Every generated summary is kept. When there is more than one, a button with a cl
 
 ## Find a meeting
 
-The filter in the list of meetings chooses by date, length, speakers with a name, people who were invited in the [calendar](CALLS.md#calendar) and the template of the summary, also together with the search. In a terminal, `meetily meetings` and `meetily meeting 1` show the list and the last meeting, see [DICTATION.md](DICTATION.md#command-line).
+The filter in the list of meetings chooses by date, length, speakers with a name, people who were invited in the [calendar](CALLS.md#calendar) and the template of the summary, also together with the search. In a terminal, `tandem meetings` and `tandem meeting 1` show the list and the last meeting, see [DICTATION.md](DICTATION.md#command-line).
 
 ## Import a transcript
 
@@ -160,6 +171,8 @@ There is no sound, so only times and names that are in the file are known, and t
 
 You can also drag a meeting into the Finder, a mail or a chat (macOS): by the dots next to its title, or by its row in a list of meetings. It becomes the same Markdown file, and you can change this one. A row gives the summary as it is saved.
 
+**Discuss in Claude** (macOS) opens the Claude app with a new chat about the meeting. You read the message there and send it yourself, see [CLAUDE_SUMMARIES.md](CLAUDE_SUMMARIES.md#discuss-a-meeting-in-the-claude-app).
+
 For **Share...** the file is written to the temporary folder of the user and replaced by the next one. The files of **Open in** and those that you drag are there too. Opening another one deletes the opened ones that are older than a day, and dragging another one those that were dragged.
 
 ## Code
@@ -173,6 +186,7 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Mixed sound and second track | [tracks.rs](../frontend/src-tauri/src/audio/tracks.rs), [incremental_saver.rs](../frontend/src-tauri/src/audio/incremental_saver.rs) |
 | Retranscribing, also by a company | [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs), [cloud.rs](../frontend/src-tauri/src/dictation/cloud.rs), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
 | A company that writes every meeting | [companyAfterRecording.ts](../frontend/src/lib/companyAfterRecording.ts), [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), [MeetingWriterRow.tsx](../frontend/src/components/Settings/MeetingWriterRow.tsx), [SpeakerProgress.tsx](../frontend/src/components/MeetingDetails/SpeakerProgress.tsx) |
+| Player, its wave and the bytes of a recording | [MeetingPlayer.tsx](../frontend/src/components/MeetingDetails/MeetingPlayer.tsx), [useMeetingSound.ts](../frontend/src/hooks/meeting-details/useMeetingSound.ts), [SoundBar.tsx](../frontend/src/components/shared/SoundBar.tsx), [usePlayer.ts](../frontend/src/hooks/usePlayer.ts), [player.rs](../frontend/src-tauri/src/audio/player.rs), see [architecture.md](architecture.md#playing-a-recording) |
 | Staying awake | [awake.rs](../frontend/src-tauri/src/audio/awake.rs), [recording_manager.rs](../frontend/src-tauri/src/audio/recording_manager.rs) |
 | Quitting during a recording | [quit.rs](../frontend/src-tauri/src/quit.rs), [Quit.swift](../frontend/src-tauri/recording-window/Quit.swift), `keep_for_recovery` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs) |
 | Joining the sound, the text and the speakers | [join.rs](../frontend/src-tauri/src/audio/join.rs) |
@@ -184,4 +198,5 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Formats of sounds and videos | [constants.rs](../frontend/src-tauri/src/audio/constants.rs), [decoder.rs](../frontend/src-tauri/src/audio/decoder.rs) |
 | Import of a text | [text_import.rs](../frontend/src-tauri/src/text_import.rs) |
 | Filter | [search.ts](../frontend/src/components/Meetings/search.ts), [MeetingFilterMenu.tsx](../frontend/src/components/Meetings/MeetingFilterMenu.tsx) |
+| **Discuss in Claude** | [discussInClaude.ts](../frontend/src/lib/discussInClaude.ts), [discuss.rs](../frontend/src-tauri/src/claude/discuss.rs) |
 | Markdown file, the sharing menu, dragging and **Open in** | [export.rs](../frontend/src-tauri/src/export.rs), [meetingFile.ts](../frontend/src/lib/meetingFile.ts), [Share.swift](../frontend/src-tauri/recording-window/Share.swift), [Drag.swift](../frontend/src-tauri/recording-window/Drag.swift), [dragOut.ts](../frontend/src/lib/dragOut.ts), [Programs.swift](../frontend/src-tauri/recording-window/Programs.swift), [OpenIn.tsx](../frontend/src/components/MeetingDetails/OpenIn.tsx), [useCopyOperations.ts](../frontend/src/hooks/meeting-details/useCopyOperations.ts) |

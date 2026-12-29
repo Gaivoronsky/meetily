@@ -8,7 +8,7 @@ import type { OnboardingContainerProps } from '@/types/onboarding';
 import { ProgressBar } from './shared';
 
 /** The panel with one step of the setup. Its title and the area around it move the window. */
-export function OnboardingContainer({ step, title, description, children, footer }: OnboardingContainerProps) {
+export function OnboardingContainer({ step, picture, title, description, children, footer }: OnboardingContainerProps) {
   const { goPrevious } = useOnboarding();
   // Only macOS asks for permissions and has dictation, in the last two steps
   const totalSteps = usePlatform() === 'macos' ? 5 : 3;
@@ -30,7 +30,8 @@ export function OnboardingContainer({ step, title, description, children, footer
             <ProgressBar value={((step - 1) / totalSteps) * 100} label={`Step ${step} of ${totalSteps}`} />
           </div>
         )}
-        <header data-tauri-drag-region="deep" className={cn(step === 1 && 'pt-[15%] text-center')}>
+        <header data-tauri-drag-region="deep" className={cn(step === 1 && 'pt-[8%] text-center [@media(max-height:640px)]:pt-0')}>
+          {picture && <div className="mb-5">{picture}</div>}
           <h1 ref={titleRef} tabIndex={-1} className="text-2xl font-semibold outline-none">{title}</h1>
           <p className="mt-1 text-sm text-ink-muted">{description}</p>
         </header>

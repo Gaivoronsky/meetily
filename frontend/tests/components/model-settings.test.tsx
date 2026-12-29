@@ -143,7 +143,7 @@ test('says where the key is', async () => {
   await act(async () => view.unmount());
   apiKeysStatus = { place: 'database', error: null };
   await show();
-  expect(screen()).toContain('Kept in the database of Meetily as plain text');
+  expect(screen()).toContain('Kept in the database of Tandem as plain text');
 });
 
 test('an empty field does not say that a key is kept', async () => {
@@ -162,7 +162,7 @@ test('an empty field does not say that a key is kept', async () => {
   apiKeysStatus = { place: 'database', error: 'Not allowed.' };
   customServer = { endpoint: 'http://localhost:1/v1', model: 'small', apiKey: null };
   await choose('groq');
-  expect(screen()).toContain('Kept in the database of Meetily as plain text');
+  expect(screen()).toContain('Kept in the database of Tandem as plain text');
   await choose('custom-openai');
   expect(screen()).toContain('Will be kept in the macOS keychain');
 });

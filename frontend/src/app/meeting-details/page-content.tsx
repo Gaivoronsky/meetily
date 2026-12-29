@@ -7,14 +7,14 @@ import Analytics from '@/lib/analytics';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { errorText } from '@/lib/utils';
+import { DiscussInClaude } from '@/components/MeetingDetails/DiscussInClaude';
 import { MeetingActions } from '@/components/MeetingDetails/MeetingActions';
 import { MeetingHeader } from '@/components/MeetingDetails/MeetingHeader';
+import { MeetingPlayer } from '@/components/MeetingDetails/MeetingPlayer';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryToolbar } from '@/components/MeetingDetails/SummaryToolbar';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
-import { ChatPanel } from '@/components/MeetingDetails/ChatPanel';
 import { NotesPanel } from '@/components/MeetingDetails/NotesPanel';
-import { CLAUDE_CODE_MODELS } from '@/components/ClaudeCodeStatus';
 import { MeetingDetailsSplitView, type MeetingDetailsTab } from '@/components/MeetingDetails/MeetingDetailsSplitView';
 import type { SummaryBasis } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
@@ -27,6 +27,7 @@ import { useSummaryGeneration } from '@/hooks/meeting-details/useSummaryGenerati
 import { useTemplates } from '@/hooks/meeting-details/useTemplates';
 import { useCopyOperations } from '@/hooks/meeting-details/useCopyOperations';
 import { useMeetingOperations } from '@/hooks/meeting-details/useMeetingOperations';
+import { lineAt, useMeetingSound } from '@/hooks/meeting-details/useMeetingSound';
 import { useMeetingSpeakers } from '@/hooks/useMeetingSpeakers';
 import { useConfig } from '@/contexts/ConfigContext';
 
@@ -158,7 +159,7 @@ export default function PageContent({
     setAiSummary: meetingData.setAiSummary,
     onOpenModelSettings: handleOpenModelSettings,
     // A wide page shows the transcript next to it
-    isSummaryShown: isWide ? activeTab !== 'chat' : activeTab === 'summary',
+    isSummaryShown: isWide ? activeTab !== 'notes' : activeTab === 'summary',
   });
 
   const copyOperations = useCopyOperations({
@@ -172,6 +173,18 @@ export default function PageContent({
   const meetingOperations = useMeetingOperations({
     meeting,
   });
+
+  const sound = useMeetingSound(meeting.id);
+  const [playedFrom, setPlayedFrom] = useState<{ second: number } | null>(null);
+  const playFrom = useCallback((second: number) => setPlayedFrom({ second }), []);
+  /** The line of the transcript that is heard */
+  const [heardId, setHeardId] = useState<string | null>(null);
+  useEffect(() => {
+    if (sound) return;
+    // Otherwise the player would play it again when it comes back, for example after the meeting was continued
+    setPlayedFrom(null);
+    setHeardId(null);
+  }, [sound]);
 
   // Track page view
   useEffect(() => {
@@ -257,7 +270,8 @@ export default function PageContent({
   const toggleTitle = isTranscriptOpen ? 'Hide transcript' : 'Show transcript';
 
   return (
-    <div ref={pageRef} className="flex h-full min-w-0 flex-col">
+    // What scrolls has room for the player at its end
+    <div ref={pageRef} className="flex h-full min-w-0 flex-col" style={sound ? { '--player': '62px' } as React.CSSProperties : undefined}>
       <MeetingHeader
         meeting={meeting}
         title={meetingData.meetingTitle}
@@ -265,6 +279,7 @@ export default function PageContent({
         onDragOut={totalCount > 0 ? () => void copyOperations.handleExport('drag_meeting') : undefined}
         speakers={speakers}
       >
+        <DiscussInClaude disabled={totalCount === 0} onDiscuss={copyOperations.handleDiscuss} />
         <MeetingActions
           meetingId={meeting.id}
           title={meetingData.meetingTitle}
@@ -349,13 +364,6 @@ export default function PageContent({
             onDirtyChange={meetingData.setIsSummaryDirty}
           />
         }
-        chat={
-          <ChatPanel
-            meetingId={meeting.id}
-            defaultModel={modelConfig.provider === 'claude-code' ? modelConfig.model : CLAUDE_CODE_MODELS[0]}
-            isOpen={activeTab === 'chat'}
-          />
-        }
         notes={<NotesPanel meetingId={meeting.id} onChange={setNotes} />}
         transcriptToolbar={
           <Button
@@ -388,8 +396,18 @@ export default function PageContent({
             totalCount={totalCount}
             loadedCount={loadedCount}
             onLoadMore={onLoadMore}
+            heardId={heardId}
+            onPlayFrom={sound ? playFrom : undefined}
           />
         }
+        player={sound && (
+          <MeetingPlayer
+            meetingId={meeting.id}
+            sound={sound}
+            from={playedFrom}
+            onPosition={(second) => setHeardId(second === null ? null : lineAt(segments, second, hasMore))}
+          />
+        )}
       />
     </div>
   );

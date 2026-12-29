@@ -53,6 +53,7 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [ShortcutRow](../frontend/src/components/Settings/ShortcutRow.tsx) | A settings row with a field that takes a keyboard shortcut and shows it as keycaps |
 | [SearchSelect](../frontend/src/components/SearchSelect.tsx), [ApiKeyInput](../frontend/src/components/ApiKeyInput.tsx) | A select with search for long lists, a field for a secret |
 | [JobProgress, JobError](../frontend/src/components/shared/JobState.tsx) | A long job inside a dialog |
+| [SoundBar](../frontend/src/components/shared/SoundBar.tsx) with [usePlayer](../frontend/src/hooks/usePlayer.ts) | The one player of the app: play, a wave of thin upright lines, the time. `box` is as wide as its card, `pill` floats over a page. The hook makes sure that only one sound is heard |
 | [IconTile](../frontend/src/components/ui/icon-tile.tsx) | A colored square with an icon in menus and lists |
 | [SpeakerAvatars](../frontend/src/components/SpeakerAvatars.tsx) | Circles with first letters |
 | [Listener](../frontend/src/components/Listener.tsx) | The small character where Claude works: 32 px on an empty page, 16 px next to text. Never bigger |
@@ -68,6 +69,17 @@ The sections and their order are in [sections.ts](../frontend/src/components/Set
 
 Texts and documents write a place as `Settings > Sound > Microphones`. A [test](../frontend/tests/components/settings-sections.test.tsx) looks for each of them, and has the list of all rows.
 
+## Logo
+
+The pictures are in [scripts/logo](../scripts/logo), and [make-icons.swift](../scripts/logo/make-icons.swift) makes all icons of the app out of them. [Mark.tsx](../frontend/src/components/Mark.tsx) has the mark for the interface:
+
+- `Mark` next to text, in the color of the text. It is drawn on a grid of 14: only 14 or 28 px.
+- `LargeMark` from 64 px, with depth on dark and flat on light.
+
+In the menu bar the mark is a template picture, so that macOS gives it its color. The [dot](../frontend/src-tauri/recording-window/MenuBar.swift) in its upper right corner tells what the app does.
+
+The mark has no color of its own. Do not give it one, and do not use it as a decoration.
+
 ## Sizes
 
 | Part | Size |
@@ -77,6 +89,8 @@ Texts and documents write a place as `Settings > Sound > Microphones`. A [test](
 | Card | radius `rounded-card` (18), padding 16; rows at least 46 px high, a line between them |
 | List of cards | 8 px between cards |
 | Column of text or cards | at most 720 px wide, centered |
+| Dictations | an open one has the color of raised things and is 6 px wider on both sides than the closed ones. Its text stays where it is |
+| Player | 46 px high. A wave has a line every 3 px: 1 px wide and up to 18 px high in a card, 2 and 26 px in the floating one, which is 16 px above the lower edge |
 | Buttons, selects, fields | 28 px high, radius 8 |
 | Dialog | radius 16, padding 20 |
 | Smallest window | 860 x 560 |
@@ -84,5 +98,7 @@ Texts and documents write a place as `Settings > Sound > Microphones`. A [test](
 ## States
 
 Every list and page needs its own empty, loading and error state: one short sentence about what is there or what went wrong, and the action that helps. Loading is a small spinner (`Loader2` with `animate-spin`) with text. Disabled controls are 40% opaque. Focus is a 2 px blue ring, only for the keyboard. Long titles are cut with `truncate` and shown whole in `title`. The operating system setting to reduce motion is respected. Messages (`toast`) appear below the header, and in a meeting below its toolbar. Do not repeat in a message what the page shows itself: a changed setting, a finished summary.
+
+What floats over the lower end of a page covers nothing: the page says in the variable `--player` how much room it needs, and what scrolls there ends above it.
 
 Animations are short (150 ms, 200 ms where a height changes) and only show what changed. Pages do not fade in, but another section of the settings or another mode does. What closes keeps its content until it is closed. With reduced motion [globals.css](../frontend/src/app/globals.css) stops everything in CSS; code that calls `element.animate` asks `isMotionReduced` first.

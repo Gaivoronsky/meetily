@@ -41,7 +41,7 @@ private final class LoneKey {
   private var isSecond = false
   /// key.rs has the same
   private static let pause = 0.4
-  /// How many keys and clicks there were, without those of Meetily. It also counts what no monitor gets, such as Tab in
+  /// How many keys and clicks there were, without those of Tandem. It also counts what no monitor gets, such as Tab in
   /// Command+Tab: that is no dictation, and twice Command+Tab is not Command twice.
   private var others: UInt32 {
     guard countsOthers else { return 0 }
@@ -107,7 +107,7 @@ private final class LoneKey {
   }
 
   private func watch(_ events: NSEvent.EventTypeMask, _ handle: @escaping (NSEvent) -> Void) {
-    // The first one hears the other programs, the second one Meetily
+    // The first one hears the other programs, the second one Tandem
     let monitors = [
       NSEvent.addGlobalMonitorForEvents(matching: events, handler: handle),
       NSEvent.addLocalMonitorForEvents(matching: events) { event in
@@ -128,7 +128,7 @@ private enum Untouched {
 
   static func watch() {
     stop()
-    // Only the other programs: a click on the window of Meetily moves no cursor
+    // Only the other programs: a click on the window of Tandem moves no cursor
     monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
       if !isOwn(event) { stop() }
     }
@@ -139,7 +139,7 @@ private enum Untouched {
     monitor = nil
   }
 
-  /// While somebody hides the keyboard, Meetily does not hear its keys
+  /// While somebody hides the keyboard, Tandem does not hear its keys
   static var isSure: Bool { monitor != nil && !IsSecureEventInputEnabled() }
 
   /// The paste of a dictation, and the shortcuts of the next one

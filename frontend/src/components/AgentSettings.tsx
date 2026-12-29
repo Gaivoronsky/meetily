@@ -26,7 +26,7 @@ const MISSING: Partial<Record<AgentStatus['id'], string>> = {
   codex: 'Without them you cannot answer its questions here. Codex asks you to trust the new ones: /hooks.',
   cursor: 'Without them the card does not show its last message.',
   opencode: 'Without them a permission can only be given once here. Start OpenCode again after that.',
-  deepseek: 'Its plugin is from another version of Meetily. Start DeepSeek Harness again after that.',
+  deepseek: 'Its plugin is from another version of Tandem. Start DeepSeek Harness again after that.',
 };
 
 /** Answers to coding agents by voice, see src-tauri/src/agents. */
@@ -89,7 +89,7 @@ export function AgentSettings() {
         </SettingsRow>
       )))}
       {shown.filter(({ outdated }) => outdated).map((agent) => (
-        <SettingsRow key={agent.id} label={`Some hooks of ${agent.name} are missing`} description={MISSING[agent.id] ?? 'They are from another version of Meetily.'}>
+        <SettingsRow key={agent.id} label={`Some hooks of ${agent.name} are missing`} description={MISSING[agent.id] ?? 'They are from another version of Tandem.'}>
           <Button variant="outline" onClick={() => connect(agent, true)}>Add them</Button>
         </SettingsRow>
       ))}

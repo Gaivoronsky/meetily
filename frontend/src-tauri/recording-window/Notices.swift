@@ -46,7 +46,7 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     center?.removeDeliveredNotifications(withIdentifiers: [Self.name, Self.nextName])
   }
 
-  /// Also while Meetily itself is in front
+  /// Also while Tandem itself is in front
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void

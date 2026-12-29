@@ -9,10 +9,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// In a copy from its beginning until it is whole. A folder with this file has never been the data of Meetily, and only
+/// In a copy from its beginning until it is whole. A folder with this file has never been the data of Tandem, and only
 /// such a folder is ever deleted.
 pub const MARK: &str = "NOT FINISHED.txt";
-const MARK_TEXT: &str = "Meetily was copying its data into this folder and has not finished. It does not use this folder, so you can delete it.\n";
+const MARK_TEXT: &str = "Tandem was copying its data into this folder and has not finished. It does not use this folder, so you can delete it.\n";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -244,7 +244,7 @@ pub const OLD: &str = "old data";
 /// There is no copy of it
 pub const OTHER: &str = "other data";
 
-/// A name that nothing has yet, with the day: "Meetily (old data, 2026-12-29)"
+/// A name that nothing has yet, with the day: "Tandem (old data, 2026-12-29)"
 pub fn name_aside(path: &Path, what: &str) -> PathBuf {
     let day = chrono::Local::now().format("%Y-%m-%d");
     free_name(path, |number| format!(" ({what}, {day}{})", if number == 1 { String::new() } else { format!(", {number}") }))
@@ -317,19 +317,19 @@ mod tests {
     #[test]
     fn a_name_aside_goes_when_the_folder_is_used_again() {
         let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("Meetily");
+        let folder = dir.path().join("Tandem");
         std::fs::create_dir(&folder).unwrap();
         for what in [OLD, OTHER] {
             let aside = name_aside(&folder, what);
-            assert!(aside.file_name().unwrap().to_str().unwrap().starts_with(&format!("Meetily ({what}, 20")));
+            assert!(aside.file_name().unwrap().to_str().unwrap().starts_with(&format!("Tandem ({what}, 20")));
             std::fs::create_dir(&aside).unwrap();
             let next = name_aside(&folder, what);
             assert!(next != aside && next.to_str().unwrap().ends_with(", 2)"));
-            assert_eq!([name_in_use(&aside), name_in_use(&next)], [Some(dir.path().join("Meetily 2")), Some(dir.path().join("Meetily 2"))]);
+            assert_eq!([name_in_use(&aside), name_in_use(&next)], [Some(dir.path().join("Tandem 2")), Some(dir.path().join("Tandem 2"))]);
         }
-        assert_eq!([name_in_use(&folder), name_in_use(&dir.path().join("Meetily (mine)"))], [None, None]);
+        assert_eq!([name_in_use(&folder), name_in_use(&dir.path().join("Tandem (mine)"))], [None, None]);
         std::fs::remove_dir(&folder).unwrap();
-        assert_eq!(name_in_use(&dir.path().join("Meetily (old data, 2026-12-29)")), Some(folder));
+        assert_eq!(name_in_use(&dir.path().join("Tandem (old data, 2026-12-29)")), Some(folder));
     }
 
     #[test]

@@ -46,8 +46,8 @@ export function ClaudeSummarySettings({ title }: { title?: string }) {
       <SettingsRow
         label="Write summaries with Claude"
         description={isUsed
-          ? 'The default model, also for the chat. A single meeting can use another one. Other providers are in Settings > Summary.'
-          : 'Meetily asks the Claude Code on this computer. No API key is needed.'}
+          ? 'The default model. A single meeting can use another one. Other providers are in Settings > Summary.'
+          : 'Tandem asks the Claude Code on this computer. No API key is needed.'}
       >
         {isUsed ? (
           <ClaudeModelSelect label="Default Claude model" value={config.model} onChange={chooseModel} />

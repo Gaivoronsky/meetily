@@ -41,9 +41,9 @@ const answers: Record<string, () => unknown> = {
   get_calendar_settings: () => ({ supported: isMac, denied: false, reminds: true, shows_next: true, names_recordings: true }),
   get_agent_status: () => (isMac ? [agent] : []),
   get_silent_projects: () => [],
-  get_claude_access: () => ({ enabled: true, dictations: true, vocabulary: true, replacements: false, has_dictation: isMac, claude_code_command: 'claude mcp add meetily' }),
+  get_claude_access: () => ({ enabled: true, dictations: true, vocabulary: true, replacements: false, has_dictation: isMac, claude_code_command: 'claude mcp add tandem', claude_code_names: [], is_claude_code_lost: false, is_claude_desktop_lost: false }),
   get_audio_backend_info: () => (isMac ? ['a', 'b'].map((id) => ({ id, name: id, description: id })) : []),
-  get_command_line_tool: () => [true, '/bin/meetily'],
+  get_command_line_tool: () => [true, '/bin/tandem'],
   get_dictation_script: () => ({ path: null, problem: null }),
   list_microphones: () => ['Mac'],
   get_audio_devices: () => [],
@@ -124,7 +124,7 @@ const ROWS: Partial<Record<SettingsSection, string[]>> = {
     'Dictate', 'Extra key', 'Extra key to start and stop', 'Mouse button', 'Next mode', 'Insert and send', 'Extra key to insert and send', 'Cancel',
     'Start and stop from any app', 'Speak an answer',
   ],
-  application: ['Open Meetily at login', 'Show in the Dock', 'Notifications', 'Keep the screen on', 'Keep dictations', 'Recordings', 'Meetings and transcripts', 'Models', 'Share usage analytics'],
+  application: ['Open Tandem at login', 'Show in the Dock', 'Notifications', 'Keep the screen on', 'Keep dictations', 'Recordings', 'Meetings and transcripts', 'Models', 'Share usage analytics'],
   recording: [
     'Save audio recordings', 'Recordings folder', 'File format', 'Identify speakers after recording', 'After the recording, write it with', 'Tell the others apart while recording',
     'Remind me to inform participants', 'When a call starts', 'Remind me of meetings', 'Next meeting in the menu bar', 'Use titles and names for recordings',
@@ -135,7 +135,7 @@ const ROWS: Partial<Record<SettingsSection, string[]>> = {
     'Write summaries with Claude', 'Let Claude read meetings', 'Let Claude read dictations', 'Let Claude change the vocabulary', 'Let Claude change replacements', 'Claude Desktop', 'Claude Code in a terminal',
   ],
   other: [
-    'Dictate with a click in the menu bar', 'Keep the window open', 'Draw on the screen', 'Shorten long pauses', 'Make quiet speech louder', 'Let links control dictation', 'The command “meetily”',
+    'Dictate with a click in the menu bar', 'Keep the window open', 'Draw on the screen', 'Shorten long pauses', 'Make quiet speech louder', 'Let links control dictation', 'The command “tandem”',
     'Run a script after each dictation', 'Import old dictations', 'Import Audio & Retranscribe',
   ],
 };
@@ -154,7 +154,7 @@ test('every setting is in its section, and only there', async () => {
 test('the list has two named groups, and About at the end', async () => {
   await open('summary');
   expect(listed()).toEqual([
-    'Appearance', 'Sound', 'Shortcuts', 'Application', 'Models', 'Recording', 'Transcription', 'Summary', 'Text input', 'Agents', 'Claude', 'Other', 'About Meetily',
+    'Appearance', 'Sound', 'Shortcuts', 'Application', 'Models', 'Recording', 'Transcription', 'Summary', 'Text input', 'Agents', 'Claude', 'Other', 'About Tandem',
   ]);
   const groups = list().findAll(({ type, props }) => type === 'div' && props.role === 'group').map((group) => {
     // The name for a screen reader is the heading, which is no button
@@ -182,7 +182,7 @@ test('another section fades in at its top, and a change in the open one moves no
 test('other systems have no section without a setting', async () => {
   isMac = false;
   await open('appearance');
-  expect(listed()).toEqual(['Appearance', 'Sound', 'Application', 'Models', 'Recording', 'Transcription', 'Summary', 'Claude', 'Other', 'About Meetily']);
+  expect(listed()).toEqual(['Appearance', 'Sound', 'Application', 'Models', 'Recording', 'Transcription', 'Summary', 'Claude', 'Other', 'About Tandem']);
   for (const { id, isMacOnly } of ALL_SECTIONS) {
     await open(id);
     // What is not there is not empty: the first one is shown
@@ -190,7 +190,7 @@ test('other systems have no section without a setting', async () => {
     else expect([id, rows().length > 0]).toEqual([id, true]);
   }
   await open('application');
-  expect(rows()).toEqual(['Open Meetily at login', 'Notifications', 'Recordings', 'Meetings and transcripts', 'Models', 'Share usage analytics']);
+  expect(rows()).toEqual(['Open Tandem at login', 'Notifications', 'Recordings', 'Meetings and transcripts', 'Models', 'Share usage analytics']);
   await open('other');
   expect(rows()).toEqual(['Import Audio & Retranscribe']);
 });

@@ -89,7 +89,7 @@ final class AgentModel: ObservableObject {
   /// The card goes when the program is in front.
   func openProgram() {
     ifMeant {
-      // Its own `activate` works only while Meetily is in front
+      // Its own `activate` works only while Tandem is in front
       guard let place = program?.bundleURL else { return }
       NSWorkspace.shared.openApplication(at: place, configuration: NSWorkspace.OpenConfiguration())
     }
@@ -115,7 +115,7 @@ final class AgentModel: ObservableObject {
   }
 }
 
-/// Takes the keyboard only for its text field, and never brings Meetily to the front
+/// Takes the keyboard only for its text field, and never brings Tandem to the front
 final class AgentPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }

@@ -6,7 +6,7 @@ export interface TemplateInfo {
   description: string;
   /** There is a file of the user */
   is_own: boolean;
-  /** Meetily brings it. If it is an own one too, the user has changed it */
+  /** Tandem brings it. If it is an own one too, the user has changed it */
   is_built_in: boolean;
 }
 

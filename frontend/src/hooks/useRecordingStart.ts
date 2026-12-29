@@ -16,7 +16,7 @@ import {
 import { toast } from 'sonner';
 
 const TRANSCRIPTION_RUNTIME_START_ERROR_CODE = 'TRANSCRIPTION_RUNTIME_INITIALIZATION_FAILED';
-const TRANSCRIPTION_RUNTIME_USER_MESSAGE = 'Speech recognition could not initialize. Restart Meetily. If the problem continues, repair or reinstall the app.';
+const TRANSCRIPTION_RUNTIME_USER_MESSAGE = 'Speech recognition could not initialize. Restart Tandem. If the problem continues, repair or reinstall the app.';
 
 const isTranscriptionRuntimeStartError = (error: unknown) =>
   String(error) === TRANSCRIPTION_RUNTIME_START_ERROR_CODE;
@@ -140,7 +140,7 @@ export function useRecordingStart(
           Analytics.trackButtonClick('start_recording_blocked_downloading', 'home_page');
         } else {
           showModal?.('modelSelector', 'Transcription model setup required');
-          void recordingService.reportRefusedStart('Choose a transcription model in Meetily.');
+          void recordingService.reportRefusedStart('Choose a transcription model in Tandem.');
           Analytics.trackButtonClick('start_recording_blocked_missing', 'home_page');
         }
         setStatus(RecordingStatus.IDLE);
@@ -231,7 +231,7 @@ export function useRecordingStart(
               Analytics.trackButtonClick('start_recording_blocked_downloading', 'sidebar_auto');
             } else {
               showModal?.('modelSelector', 'Transcription model setup required');
-              void recordingService.reportRefusedStart('Choose a transcription model in Meetily.');
+              void recordingService.reportRefusedStart('Choose a transcription model in Tandem.');
               Analytics.trackButtonClick('start_recording_blocked_missing', 'sidebar_auto');
             }
             setStatus(RecordingStatus.IDLE);
@@ -327,7 +327,7 @@ export function useRecordingStart(
           Analytics.trackButtonClick('start_recording_blocked_downloading', 'sidebar_direct');
         } else {
           showModal?.('modelSelector', 'Transcription model setup required');
-          void recordingService.reportRefusedStart('Choose a transcription model in Meetily.');
+          void recordingService.reportRefusedStart('Choose a transcription model in Tandem.');
           Analytics.trackButtonClick('start_recording_blocked_missing', 'sidebar_direct');
         }
         setStatus(RecordingStatus.IDLE);

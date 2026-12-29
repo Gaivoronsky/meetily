@@ -24,7 +24,7 @@ pub struct TemplateInfo {
     /// There is a file in the folder of the user
     pub is_own: bool,
 
-    /// Meetily brings it. If it is an own one too, the file of the user counts
+    /// Tandem brings it. If it is an own one too, the file of the user counts
     pub is_built_in: bool,
 }
 
@@ -188,7 +188,7 @@ fn ids_in(dir: &Path) -> Vec<String> {
     }
 }
 
-/// IDs of the templates that Meetily brings
+/// IDs of the templates that Tandem brings
 fn built_in_ids() -> Vec<String> {
     let mut ids: Vec<String> = defaults::list_builtin_template_ids().into_iter().map(str::to_string).collect();
     let bundled_dir = BUNDLED_TEMPLATES_DIR.read().ok().and_then(|dir| dir.clone());

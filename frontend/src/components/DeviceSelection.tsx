@@ -211,7 +211,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
         description={selectedDevices.micDevice === null && preferredMicrophone
           ? `Now ${preferredMicrophone}, as chosen below`
           : 'Your voice and the room'}
-        noneFound="No microphone found. Connect one, or allow Meetily to use it in the privacy settings of the system."
+        noneFound="No microphone found. Connect one, or allow Tandem to use it in the privacy settings of the system."
         type="Input"
         devices={knownDevices}
         hidden={hidden}

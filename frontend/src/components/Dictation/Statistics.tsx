@@ -93,7 +93,7 @@ async function shareCard(facts: Array<[string, string]>, bars: number[]) {
   });
   draw.fillStyle = 'rgba(255, 255, 255, 0.6)';
   font(24);
-  draw.fillText('Meetily, last 30 days', 72, 596);
+  draw.fillText('Tandem, last 30 days', 72, 596);
   const picture = new Promise<Blob>((done, fail) => canvas.toBlob((blob) => (blob ? done(blob) : fail(new Error('No picture'))), 'image/png'));
   // WebKit wants the promise itself, or the click does not count any more
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': picture })]);

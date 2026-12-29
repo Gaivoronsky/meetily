@@ -40,7 +40,7 @@ export function DataFolderRow({ path, onOpen }: DataFolderRowProps) {
   const label = 'Meetings and transcripts';
   if (!isMac) return <FolderRow label={label} path={path} onOpen={onOpen} />;
   const former = place?.former && (
-    <>{place.is_former_other ? 'Other data of Meetily is in' : 'The data from before the move is still in'} <span className="selectable break-words">{place.former}</span>{' '}
+    <>{place.is_former_other ? 'Other data of Tandem is in' : 'The data from before the move is still in'} <span className="selectable break-words">{place.former}</span>{' '}
       <Button variant="link" className="h-auto p-0 text-xs" onClick={showFormerData}>Show in Finder</Button></>
   );
   return (
@@ -70,7 +70,7 @@ function DataFolderQuestion({ proposal, isOpen, onClose }: DataFolderQuestionPro
     setIsRestarting(true);
     setError(null);
     try {
-      // Meetily ends after this
+      // Tandem ends after this
       await invoke('change_data_folder', { folder: is_usual ? null : folder, usesFound: found !== null });
     } catch (error) {
       setError(String(error));
@@ -89,12 +89,12 @@ function DataFolderQuestion({ proposal, isOpen, onClose }: DataFolderQuestionPro
           {found ? (
             <>
               <p>This folder already has {inWords(found)}. Here you have {inWords(here)}.</p>
-              <p>The two are not put together. Meetily restarts and uses the data in this folder. What you have here stays in a folder of its own, and you can go back to it.</p>
+              <p>The two are not put together. Tandem restarts and uses the data in this folder. What you have here stays in a folder of its own, and you can go back to it.</p>
             </>
           ) : (
             <>
               <p>{size} with {inWords(here)}, the settings and the models move from <span className="selectable break-words">{from}</span>. The recordings stay in their own folder.</p>
-              <p>Meetily restarts, copies everything and checks the copy. Only then it uses the new folder. {!is_clone && 'With much data this takes some minutes. '}The old folder stays with another name until you put it into the Trash.</p>
+              <p>Tandem restarts, copies everything and checks the copy. Only then it uses the new folder. {!is_clone && 'With much data this takes some minutes. '}The old folder stays with another name until you put it into the Trash.</p>
             </>
           )}
           {open_by && (
@@ -102,7 +102,7 @@ function DataFolderQuestion({ proposal, isOpen, onClose }: DataFolderQuestionPro
               ? 'This disk ignores who owns a file. If you share this Mac, cancel, select the disk in the Finder, choose File > Get Info, and turn off “Ignore ownership on this volume” first.'
               : 'The permissions of this folder, or of one around it, let them in. If you share this Mac, cancel, select the folder in the Finder, choose File > Get Info, and change “Sharing & Permissions” first.'}</p>
           )}
-          {!is_usual && !is_clone && <p>If the folder is on a disk that you unplug, quit Meetily before that, and connect the disk before you open Meetily.</p>}
+          {!is_usual && !is_clone && <p>If the folder is on a disk that you unplug, quit Tandem before that, and connect the disk before you open Tandem.</p>}
         </div>
         {error && <JobError>{error}</JobError>}
         <DialogFooter>

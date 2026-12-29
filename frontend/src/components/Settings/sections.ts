@@ -46,7 +46,7 @@ export const SECTION_GROUPS: Array<{ name?: string; items: SectionItem[] }> = [
     ],
   },
 ];
-export const ABOUT_SECTION: SectionItem = { id: 'about', label: 'About Meetily', icon: Info };
+export const ABOUT_SECTION: SectionItem = { id: 'about', label: 'About Tandem', icon: Info };
 export const ALL_SECTIONS = [...SECTION_GROUPS.flatMap(({ items }) => items), ABOUT_SECTION];
 export const FIRST_SECTION = ALL_SECTIONS[0].id;
 

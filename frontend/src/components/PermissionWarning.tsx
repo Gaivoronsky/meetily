@@ -45,7 +45,7 @@ export function PermissionWarning({ hasMicrophone, hasSystemAudio, onRecheck, is
         <SettingsRow
           icon={<Mic className="size-4 shrink-0 text-warn-ink" />}
           label="No microphone found"
-          description="Check that it is connected, that Meetily is allowed to use it, and that no other app has taken it over."
+          description="Check that it is connected, that Tandem is allowed to use it, and that no other app has taken it over."
         >
           {isMacOS && (
             <Button variant="secondary" onClick={() => openSystemSettings('Privacy_Microphone')}>Open microphone settings</Button>
@@ -57,7 +57,7 @@ export function PermissionWarning({ hasMicrophone, hasSystemAudio, onRecheck, is
           icon={<Volume2 className="size-4 shrink-0 text-warn-ink" />}
           label="System audio is not available"
           description={isMacOS
-            ? 'Without it the other people in a call are not recorded. Allow screen recording for Meetily, or install a virtual audio device such as BlackHole 2ch and set it up in Audio MIDI Setup.'
+            ? 'Without it the other people in a call are not recorded. Allow screen recording for Tandem, or install a virtual audio device such as BlackHole 2ch and set it up in Audio MIDI Setup.'
             : 'Without it the other people in a call are not recorded.'}
         >
           {isMacOS && (

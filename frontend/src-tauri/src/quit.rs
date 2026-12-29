@@ -1,4 +1,4 @@
-//! Quitting does not lose the end of a meeting: Meetily asks while it records, and waits while a meeting is saved
+//! Quitting does not lose the end of a meeting: Tandem asks while it records, and waits while a meeting is saved
 //! or a recording is discarded.
 //!
 //! The menu bar comes here through `RunEvent::ExitRequested`. Command-Q, the Dock and the end of the session of macOS
@@ -92,7 +92,7 @@ pub fn may_quit<R: Runtime>(app: &AppHandle<R>) -> bool {
     false
 }
 
-/// Whether nothing is being recorded or saved. The new Meetily of a restart waits only for a moment.
+/// Whether nothing is being recorded or saved. The new Tandem of a restart waits only for a moment.
 pub fn is_free() -> bool {
     recording_commands::recording() == Recording::None && !quitting().is_saving(Instant::now())
 }
@@ -104,10 +104,10 @@ fn ask<R: Runtime>(app: AppHandle<R>) {
         crate::tray::focus_main_window(&app);
         let mut question = app
             .dialog()
-            .message("Meetily can stop the recording, save the meeting and quit then.")
+            .message("Tandem can stop the recording, save the meeting and quit then.")
             .title("A meeting is being recorded")
             .buttons(MessageDialogButtons::OkCancelCustom("Save and Quit".into(), "Keep Recording".into()));
-        // Without a window macOS itself shows the question, and it stays on the screen if Meetily ends meanwhile
+        // Without a window macOS itself shows the question, and it stays on the screen if Tandem ends meanwhile
         if let Some(window) = app.get_webview_window("main") {
             question = question.parent(&window);
         }

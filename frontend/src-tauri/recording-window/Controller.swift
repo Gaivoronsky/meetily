@@ -173,7 +173,7 @@ final class Controller {
   private var homeOrigin: CGPoint?
   /// See ClassicView.upperHeight
   private var upperHeight = ClassicView.lowest
-  /// For clicks outside of the big window: in other programs, and in Meetily itself
+  /// For clicks outside of the big window: in other programs, and in Tandem itself
   private var clickMonitors: [Any] = []
 
   private init() {
@@ -390,7 +390,7 @@ final class Controller {
   }
 
   private func makeClassic() -> FloatingPanel {
-    let panel = FloatingPanel(size: ClassicPanel.size, level: .statusBar, title: "Meetily recording")
+    let panel = FloatingPanel(size: ClassicPanel.size, level: .statusBar, title: "Tandem recording")
     let view = ClassicView(model: model, stage: stage)
       .padding(.bottom, ClassicPanel.bottom)
       .frame(width: ClassicPanel.size.width, height: ClassicPanel.size.height, alignment: .bottom)
@@ -420,7 +420,7 @@ final class Controller {
   }
 
   private func makeMini() -> FloatingPanel {
-    let panel = FloatingPanel(size: MiniPanel.size, level: .popUpMenu, title: "Meetily recording, small")
+    let panel = FloatingPanel(size: MiniPanel.size, level: .popUpMenu, title: "Tandem recording, small")
     panel.level = .statusBar
     let host = Host(rootView: MiniView(model: model, stage: stage).frame(width: MiniPanel.size.width, height: MiniPanel.size.height))
     panel.contentView = host

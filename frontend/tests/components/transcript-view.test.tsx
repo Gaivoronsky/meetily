@@ -30,6 +30,25 @@ test('a transcript without speakers has only times', () => {
     .toEqual([['00:01', 'Hello.'], ['00:05', 'Shall we begin?']]);
 });
 
+test('with a recording the times play from there, and the line that is heard is marked', () => {
+  const played: number[] = [];
+  let view!: ReturnType<typeof create>;
+  const draw = (heardId: string | null, onPlayFrom?: (second: number) => void) => (
+    <VirtualizedTranscriptView segments={[line(1, 'Hello.', 'spk_0'), line(65, 'Yes.'), { ...line(0, 'No time.'), hasNoTime: true }]} heardId={heardId} onPlayFrom={onPlayFrom} />
+  );
+  const heard = () => view.root.findAll(({ type, props }) => type === 'div' && props['aria-current'] === true).map(({ props }) => props.id);
+  act(() => { view = create(draw(null, (second) => { played.push(second); })); });
+  const times = () => view.root.findAllByType('button');
+  expect(times().map(({ props }) => [props.children, props['aria-label'], props.tabIndex])).toEqual([['00:01', 'Play from 00:01', -1], ['01:05', 'Play from 01:05', -1]]);
+  act(() => { times()[1].props.onClick(); });
+  expect(played).toEqual([65]);
+  expect(heard()).toEqual([]);
+  act(() => { view.update(draw('65', () => {})); });
+  expect(heard()).toEqual(['segment-65']);
+  act(() => { view.update(draw(null)); });
+  expect(times()).toEqual([]);
+});
+
 test('an empty transcript says what the page says, except while recording', () => {
   const text = (isRecording: boolean) => {
     let view!: ReturnType<typeof create>;

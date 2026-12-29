@@ -7,6 +7,8 @@
 
 pub mod access;
 pub mod commands;
+mod connection;
+pub mod discuss;
 mod extension;
 pub(crate) mod meetings;
 pub(crate) mod search;

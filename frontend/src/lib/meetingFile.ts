@@ -3,7 +3,7 @@ import type { MeetingSummary, SummaryProcessResponse, Transcript } from '@/types
 import { speakersOf, transcriptLine } from '@/lib/speakers';
 import { parseSummaryContent } from '@/lib/summary-content';
 
-// A meeting as a Markdown file, for saving, sharing, opening in a program and dragging
+// A meeting as Markdown, for saving, sharing, opening in a program, dragging and discussing it in Claude
 
 export async function loadAllTranscripts(meetingId: string): Promise<Transcript[]> {
   const read = (limit: number) => invoke<{ transcripts: Transcript[]; total_count: number }>(
@@ -26,16 +26,15 @@ export function summaryMarkdown(summary: MeetingSummary | null): string {
     .join('\n\n');
 }
 
-interface Meeting {
+export interface Meeting {
   id: string;
   title: string;
   /** null: nobody knows */
   started: string | null;
 }
 
-export async function meetingFile({ id, title, started }: Meeting, summary: string): Promise<{ title: string; text: string }> {
-  // Not a file without the transcript, if it cannot be read
-  const all = await loadAllTranscripts(id);
+/** `all` is the whole transcript. Without the private notes, which belong to the user alone. */
+export async function meetingText({ id, title, started }: Meeting, summary: string, all: Transcript[]): Promise<string> {
   const speakers = await speakersOf(id, all);
   const parts = [
     `# ${title}`,
@@ -43,14 +42,23 @@ export async function meetingFile({ id, title, started }: Meeting, summary: stri
     summary.trim() && `## Summary\n\n${summary.trim()}`,
     all.length > 0 && `## Transcript\n\n${all.map((line) => transcriptLine(line, speakers)).join('\n\n')}`,
   ];
-  return { title, text: `${parts.filter(Boolean).join('\n\n')}\n` };
+  return `${parts.filter(Boolean).join('\n\n')}\n`;
 }
 
-/** The same from a list, where the summary is not on the page */
-export async function savedMeetingFile(meeting: Meeting): Promise<{ title: string; text: string }> {
-  const { data } = await invoke<SummaryProcessResponse>('api_get_summary', { meetingId: meeting.id });
+export async function meetingFile(meeting: Meeting, summary: string): Promise<{ title: string; text: string }> {
+  // Not a file without the transcript, if it cannot be read
+  return { title: meeting.title, text: await meetingText(meeting, summary, await loadAllTranscripts(meeting.id)) };
+}
+
+/** For a list, where the summary is not on the page */
+export async function savedSummary(meetingId: string): Promise<string> {
+  const { data } = await invoke<SummaryProcessResponse>('api_get_summary', { meetingId });
   const summary = parseSummaryContent(data);
   const text = summaryMarkdown(summary);
-  if (summary && !text) throw new Error('Open the meeting and drag it from there');
-  return meetingFile(meeting, text);
+  if (summary && !text) throw new Error('Open the meeting and do it from there');
+  return text;
+}
+
+export async function savedMeetingFile(meeting: Meeting): Promise<{ title: string; text: string }> {
+  return meetingFile(meeting, await savedSummary(meeting.id));
 }

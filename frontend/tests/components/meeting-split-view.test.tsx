@@ -31,12 +31,17 @@ const Part = ({ name }: { name: string }) => {
   React.useEffect(() => { mounts += 1; }, []);
   return <output>{name}</output>;
 };
+let playerMounts = 0;
+const Player = () => {
+  React.useEffect(() => { playerMounts += 1; }, []);
+  return <audio />;
+};
 const onTabChange = mock((_tab: MeetingDetailsTab) => {});
 const element = (width: number, activeTab: MeetingDetailsTab, isTranscriptOpen = true) => (
   <MeetingDetailsSplitView
     width={width} isWide={width >= 760} isTranscriptOpen={isTranscriptOpen} activeTab={activeTab} onTabChange={onTabChange}
-    summary={<Part name="summary" />} summaryToolbar={null} chat={<Part name="chat" />} notes={<Part name="notes" />}
-    transcript={<Part name="transcript" />} transcriptToolbar={<nav />}
+    summary={<Part name="summary" />} summaryToolbar={null} notes={<Part name="notes" />}
+    transcript={<Part name="transcript" />} transcriptToolbar={<nav />} player={<Player />}
   />
 );
 const show = (...args: Parameters<typeof element>) => act(async () => {
@@ -55,16 +60,32 @@ const press = (key: string) => act(async () => { separator().props.onKeyDown({ k
 
 test('a wide page shows the transcript next to a tab, a narrow one makes it a tab, and nothing is mounted again', async () => {
   await show(900, 'transcript');
-  expect(tabs()).toEqual(['Summary*', 'Chat', 'Notes']);
+  expect(tabs()).toEqual(['Summary*', 'Notes']);
   expect(shown()).toEqual(['summary', 'transcript']);
-  await show(900, 'chat');
-  expect(shown()).toEqual(['chat', 'transcript']);
-  await show(900, 'chat', false);
-  expect(shown()).toEqual(['chat']);
+  await show(900, 'notes');
+  expect(shown()).toEqual(['notes', 'transcript']);
+  await show(900, 'notes', false);
+  expect(shown()).toEqual(['notes']);
   await show(660, 'transcript', false);
-  expect(tabs()).toEqual(['Summary', 'Chat', 'Notes', 'Transcript*']);
+  expect(tabs()).toEqual(['Summary', 'Notes', 'Transcript*']);
   expect(shown()).toEqual(['transcript']);
-  expect(mounts).toBe(4);
+  expect(mounts).toBe(3);
+});
+
+test('the player is over the summary and never over a transcript beside it, and plays on when that comes and goes', async () => {
+  playerMounts = 0;
+  const right = () => view!.root.findByType('audio').parent!.parent!.props.style.right;
+  await show(900, 'summary');
+  expect(right()).toBe('40%');
+  await press('ArrowLeft');
+  expect(right()).toBe('45%');
+  await show(900, 'summary', false);
+  expect(right()).toBe(0);
+  await show(660, 'transcript');
+  expect(right()).toBe(0);
+  await show(900, 'notes');
+  expect(right()).toBe('45%');
+  expect(playerMounts).toBe(1);
 });
 
 test('the buttons of the transcript are there once whenever it is shown', async () => {
@@ -72,7 +93,7 @@ test('the buttons of the transcript are there once whenever it is shown', async 
     await show(...args);
     return view!.root.findAllByType('nav').length;
   };
-  expect(await count(900, 'chat')).toBe(1);
+  expect(await count(900, 'notes')).toBe(1);
   expect(await count(900, 'transcript', false)).toBe(0);
   expect(await count(660, 'transcript')).toBe(1);
   expect(await count(660, 'summary')).toBe(0);

@@ -19,7 +19,7 @@ pub mod import;
 mod key;
 pub mod live;
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 mod microphones;
 pub mod mode_file;
 mod modes;

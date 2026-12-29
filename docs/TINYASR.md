@@ -4,7 +4,7 @@
 
 ## License
 
-The `tinyasr` crate and [its models](https://huggingface.co/TelegramMessenger/TinyASR) are licensed under **GPL-3.0-or-later**, and the crate is linked into the application. Meetily's own source code stays under the [MIT License](../LICENSE.md), but **an application built from this tree must be distributed under the GPL**, together with its complete source code. The license text ships with the app ([GPL-3.0.txt](../frontend/src-tauri/licenses/GPL-3.0.txt)).
+The `tinyasr` crate and [its models](https://huggingface.co/TelegramMessenger/TinyASR) are licensed under **GPL-3.0-or-later**, and the crate is linked into the application. Tandem's own source code stays under the [MIT License](../LICENSE.md), but **an application built from this tree must be distributed under the GPL**, together with its complete source code. The license text ships with the app ([GPL-3.0.txt](../frontend/src-tauri/licenses/GPL-3.0.txt)).
 
 To build without the GPL, remove the `tinyasr` dependency and `frontend/src-tauri/src/tinyasr_engine/`.
 

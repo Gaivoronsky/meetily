@@ -161,18 +161,18 @@ pub async fn change_data_folder<R: Runtime>(app: AppHandle<R>, folder: Option<Pa
     Ok(())
 }
 
-/// The next Meetily does what is wanted. If there is none, the user sees an error, and nothing may happen at a later start.
+/// The next Tandem does what is wanted. If there is none, the user sees an error, and nothing may happen at a later start.
 pub(super) fn begin_again(usual: &Usual, wanted: Note, mut program: std::process::Command) -> anyhow::Result<()> {
     wanted.save(usual)?;
     if let Err(e) = program.spawn() {
         Note { state: State::Failed, is_told: true, ..wanted }.save(usual)?;
-        return Err(e).context("Meetily cannot open again by itself, so nothing was changed");
+        return Err(e).context("Tandem cannot open again by itself, so nothing was changed");
     }
     Ok(())
 }
 
-/// Not with `request_restart` of Tauri: if Meetily was opened at login, launchd ends all of its group together with it, also
-/// the new Meetily. See AbandonProcessGroup in `man launchd.plist`.
+/// Not with `request_restart` of Tauri: if Tandem was opened at login, launchd ends all of its group together with it, also
+/// the new Tandem. See AbandonProcessGroup in `man launchd.plist`.
 fn in_own_group(program: &Path) -> std::process::Command {
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(program);

@@ -67,7 +67,7 @@ pub async fn open(data_dir: &Path) -> Result<SqliteConnection> {
     crate::data_place::check(data_dir)?;
     let file = data_dir.join("meeting_minutes.sqlite");
     if !file.exists() {
-        return Err(anyhow!("There are no meetings in Meetily yet."));
+        return Err(anyhow!("There are no meetings in Tandem yet."));
     }
     SqliteConnectOptions::new()
         .filename(file)
@@ -76,7 +76,7 @@ pub async fn open(data_dir: &Path) -> Result<SqliteConnection> {
         .pragma("query_only", "ON")
         .connect()
         .await
-        .context("Could not open the Meetily database")
+        .context("Could not open the Tandem database")
 }
 
 fn parse_time(value: &str) -> Option<DateTime<Local>> {

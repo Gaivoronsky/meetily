@@ -246,41 +246,26 @@ async fn normalize_legacy_preferences(prefs: &mut RecordingPreferences) {
     }
 }
 
-/// Get the default recordings folder based on platform
+/// Where recordings go without a choice: in the folder for films, on Windows for music, otherwise for documents
 pub fn get_default_recordings_folder() -> PathBuf {
+    // Tests must not depend on the folders of whoever runs them
+    if cfg!(test) {
+        return recordings_folder_in(&std::env::temp_dir());
+    }
     #[cfg(target_os = "windows")]
-    {
-        // Windows: %USERPROFILE%\Music\meetily-recordings
-        if let Some(music_dir) = dirs::audio_dir() {
-            music_dir.join("meetily-recordings")
-        } else {
-            // Fallback to Documents if Music folder is not available
-            dirs::document_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("meetily-recordings")
-        }
-    }
-
+    let folder = dirs::audio_dir();
     #[cfg(target_os = "macos")]
-    {
-        // macOS: ~/Movies/meetily-recordings
-        if let Some(movies_dir) = dirs::video_dir() {
-            movies_dir.join("meetily-recordings")
-        } else {
-            // Fallback to Documents if Movies folder is not available
-            dirs::document_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("meetily-recordings")
-        }
-    }
-
+    let folder = dirs::video_dir();
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        // Linux/Others: ~/Documents/meetily-recordings
-        dirs::document_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("meetily-recordings")
-    }
+    let folder = None;
+    recordings_folder_in(&folder.or_else(dirs::document_dir).unwrap_or_else(|| PathBuf::from(".")))
+}
+
+/// Whoever has the folder from before the app was called Tandem keeps it, also without a saved choice. It can be a link
+/// to a disk that is not connected.
+fn recordings_folder_in(folder: &Path) -> PathBuf {
+    let old = folder.join("meetily-recordings");
+    if std::fs::symlink_metadata(&old).is_ok() { old } else { folder.join("tandem-recordings") }
 }
 
 /// Where the folder of a meeting can be, the best place first. The folder of the user can be on a disk that is not
@@ -533,7 +518,7 @@ pub async fn select_recording_folder<R: Runtime>(
 
 /// The user learns it now and not when a recording starts.
 fn check_writable(folder: &Path) -> Result<(), String> {
-    tempfile::tempfile_in(folder).map(|_| ()).map_err(|e| format!("Meetily cannot write to this folder: {}", e))
+    tempfile::tempfile_in(folder).map(|_| ()).map_err(|e| format!("Tandem cannot write to this folder: {}", e))
 }
 
 // Backend selection commands
@@ -674,6 +659,23 @@ mod device_preference_tests {
 
     fn mic(id: &str) -> AudioDevice {
         AudioDevice::new(id.into(), DeviceType::Input)
+    }
+
+    #[test]
+    fn the_old_folder_of_the_recordings_stays_and_only_a_new_one_has_the_new_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("meetily-recordings"), dir.path().join("tandem-recordings"));
+        assert_eq!(recordings_folder_in(dir.path()), new);
+        std::fs::create_dir(&new).unwrap();
+        assert_eq!(recordings_folder_in(dir.path()), new);
+        std::fs::create_dir(&old).unwrap();
+        assert_eq!(recordings_folder_in(dir.path()), old);
+        #[cfg(unix)]
+        {
+            std::fs::remove_dir(&old).unwrap();
+            std::os::unix::fs::symlink(dir.path().join("disk that is not connected"), &old).unwrap();
+            assert_eq!(recordings_folder_in(dir.path()), old);
+        }
     }
 
     #[test]

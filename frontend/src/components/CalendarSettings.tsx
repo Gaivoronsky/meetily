@@ -6,7 +6,7 @@ import { Switch } from '@/components/ui/switch';
 
 interface CalendarState {
   supported: boolean;
-  /** macOS does not let Meetily see the calendars */
+  /** macOS does not let Tandem see the calendars */
   denied: boolean;
   reminds: boolean;
   shows_next: boolean;
@@ -47,10 +47,10 @@ export function CalendarSettings() {
     <SettingsGroup
       title="Calendar" description="Meetings of the Calendar app, also from Google if it is added there."
       footer={state.denied && isOn
-        ? <span className="text-warn-ink">Allow Meetily in System Settings, Privacy & Security, Calendars.</span>
+        ? <span className="text-warn-ink">Allow Tandem in System Settings, Privacy & Security, Calendars.</span>
         : state.names_recordings
-          ? 'Meetily only reads them. If a service on the internet writes your summaries, the names of the invited people leave this Mac.'
-          : 'Meetily only reads them. Nothing of them is stored or sent.'}
+          ? 'Tandem only reads them. If a service on the internet writes your summaries, the names of the invited people leave this Mac.'
+          : 'Tandem only reads them. Nothing of them is stored or sent.'}
     >
       <SettingsRow htmlFor="calendar-reminds" label="Remind me of meetings" description="A minute before, with a button that joins the call and records it. When the call has ended, that recording stops after a countdown.">
         <Switch id="calendar-reminds" checked={state.reminds} onCheckedChange={(reminds) => change({ reminds })} />

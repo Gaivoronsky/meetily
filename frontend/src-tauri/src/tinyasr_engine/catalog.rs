@@ -29,7 +29,7 @@ impl PackSpec {
         (self.artifact.gz_bytes as f64 / (1024.0 * 1024.0)).round() as u32
     }
 
-    /// Codes offered in the UI: Meetily's ISO 639 codes, without script and dialect variants.
+    /// Codes offered in the UI: Tandem's ISO 639 codes, without script and dialect variants.
     pub fn ui_languages(&self) -> Vec<String> {
         let mut codes: Vec<String> = Vec::new();
         for language in self.languages {

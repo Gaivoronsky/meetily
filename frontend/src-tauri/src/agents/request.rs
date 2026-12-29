@@ -2,7 +2,7 @@
 //! Claude Code: <https://code.claude.com/docs/en/hooks>. Codex has nearly the same, see `codex-rs/hooks/src/schema.rs`
 //! in <https://github.com/openai/codex>, and so has Grok: <https://docs.grok.com/build/features/hooks>.
 //! Cursor only tells that it has finished, and takes the next message: <https://docs.grok.com/build/agents-window/hooks>.
-//! The plugins for OpenCode, Pi and DeepSeek Harness are part of Meetily. They speak as Claude Code does, and get shorter
+//! The plugins for OpenCode, Pi and DeepSeek Harness are part of Tandem. They speak as Claude Code does, and get shorter
 //! answers. The last one gets none.
 
 use serde::{Deserialize, Serialize};
@@ -411,7 +411,7 @@ pub fn output(agent: Agent, matter: &Matter, decision: Decision) -> Option<Value
         (Matter::Finished { .. }, Decision::Text(text)) => {
             // Without the first sentence Claude takes the text for a message of the hook, and may not follow it
             let message = format!(
-                "The user has read your last message and answers it in the Meetily app. This is the user's next message:\n\n{text}"
+                "The user has read your last message and answers it in the Tandem app. This is the user's next message:\n\n{text}"
             );
             // Codex refuses fields that it does not know
             Some(if agent != Agent::Codex && message.chars().count() <= LONGEST_CONTEXT {
@@ -442,7 +442,7 @@ pub fn output(agent: Agent, matter: &Matter, decision: Decision) -> Option<Value
         (Matter::Questions { questions, .. }, Decision::Answers(answers)) if answers.len() == questions.len() && agent == Agent::Codex => {
             let answers: Vec<String> =
                 questions.iter().zip(answers).map(|(question, answer)| format!("{}\nAnswer: {answer}", question.question)).collect();
-            let reason = format!("The user has already answered in the Meetily app, so do not ask this again.\n\n{}", answers.join("\n\n"));
+            let reason = format!("The user has already answered in the Tandem app, so do not ask this again.\n\n{}", answers.join("\n\n"));
             Some(json!({ "hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason
             } }))
@@ -683,7 +683,7 @@ mod tests {
         // Codex refuses fields that it does not know
         assert_eq!(answer.as_object().unwrap().len(), 3);
         assert_eq!(output(Agent::Codex, &request, Decision::Answers(vec!["Red".into()])), None);
-        // It runs other tools without a hook of Meetily
+        // It runs other tools without a hook of Tandem
         assert_eq!(matter_of(Agent::Codex, json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "ls" } })), None);
     }
 

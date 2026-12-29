@@ -184,7 +184,7 @@ test('a choice about links in the settings answers their question too', async ()
 test('Home shows the keys that dictate', async () => {
   expect(await home({ shortcut: 'alt+Space' })).toBe('Dictate Press ⌥ Space');
   expect(await home({ shortcut: 'alt+Space', push_to_talk: 'MetaRight' })).toBe('Dictate Hold right ⌘');
-  // macOS does not let Meetily hear a single key yet
+  // macOS does not let Tandem hear a single key yet
   expect(await home({ shortcut: 'alt+Space', push_to_talk: 'MetaRight' }, false)).toBe('Dictate Press ⌥ Space');
   expect(await home({ push_to_talk: 'Fn*2' })).toBe('Dictate Press fn ×2');
   expect(await home({ mouse_button: 'Mouse3' })).toBe('Dictate Press middle button');

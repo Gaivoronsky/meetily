@@ -1,4 +1,4 @@
-// The sound of all other programs as from behind a door: Meetily takes it before it is heard, filters it and
+// The sound of all other programs as from behind a door: Tandem takes it before it is heard, filters it and
 // plays it itself. Needs the permission for the audio of the system, which recordings of meetings need too.
 import AVFoundation
 import CoreAudio
@@ -129,16 +129,16 @@ final class Muffle {
 
   private func start() -> Bool {
     guard let output = OtherSound.output(), let outputName = OtherSound.name(output), let own = Self.ownProcess() else { return false }
-    // The program behind it plays what Meetily plays there, and Meetily would take that again, round and round
+    // The program behind it plays what Tandem plays there, and Tandem would take that again, round and round
     if OtherSound.isVirtual(output) { return false }
-    // Everything except Meetily, which would hear itself. The programs are silent while this runs.
+    // Everything except Tandem, which would hear itself. The programs are silent while this runs.
     let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [own])
-    description.name = "Meetily"
+    description.name = "Tandem"
     description.isPrivate = true
     description.muteBehavior = .mutedWhenTapped
     guard AudioHardwareCreateProcessTap(description, &tap) == noErr else { return false }
     let parts: [String: Any] = [
-      kAudioAggregateDeviceNameKey: "Meetily Muffle",
+      kAudioAggregateDeviceNameKey: "Tandem Muffle",
       kAudioAggregateDeviceUIDKey: UUID().uuidString,
       kAudioAggregateDeviceMainSubDeviceKey: outputName,
       kAudioAggregateDeviceIsPrivateKey: true,

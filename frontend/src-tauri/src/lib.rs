@@ -65,9 +65,9 @@ pub mod quit;
 pub mod anthropic;
 pub mod groq;
 pub mod meeting_cards;
-pub mod meeting_chat;
 #[cfg(target_os = "macos")]
 mod links;
+pub mod moved;
 pub mod model_files;
 pub mod openrouter;
 pub mod parakeet_engine;
@@ -419,14 +419,6 @@ fn get_transcription_status() -> TranscriptionStatus {
     }
 }
 
-#[tauri::command]
-fn read_audio_file(file_path: String) -> Result<Vec<u8>, String> {
-    match std::fs::read(&file_path) {
-        Ok(data) => Ok(data),
-        Err(e) => Err(format!("Failed to read audio file: {}", e)),
-    }
-}
-
 // Audio level monitoring commands
 #[tauri::command]
 async fn start_audio_level_monitoring<R: Runtime>(
@@ -605,20 +597,25 @@ pub fn run() {
         builder = builder.menu(tray::app_menu);
     }
 
+    let autostart = tauri_plugin_autostart::Builder::new().args([call_detection::BACKGROUND_FLAG]);
+    // The entry of the app before it was called Tandem. On macOS `moved` looks after it.
+    #[cfg(not(target_os = "macos"))]
+    let autostart = autostart.app_name("meetily");
+
     builder
+        .register_asynchronous_uri_scheme_protocol(audio::player::SCHEME, audio::player::respond)
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_log::Builder::new().skip_logger().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_autostart::Builder::new().args([call_detection::BACKGROUND_FLAG]).build())
+        .plugin(autostart.build())
         .manage(whisper_engine::parallel_commands::ParallelProcessorState::new())
         .manage(Arc::new(RwLock::new(
             None::<notifications::manager::NotificationManager<tauri::Wry>>,
         )) as NotificationManagerState<tauri::Wry>)
         .manage(audio::init_system_audio_state())
-        .manage(meeting_chat::ChatState::default())
         .manage(summary::summary_engine::ModelManagerState(Arc::new(tokio::sync::Mutex::new(None))))
         .setup(|_app| {
             let verbose = cfg!(debug_assertions)
@@ -629,10 +626,10 @@ pub fn run() {
             match split_startup_logger(_app.handle(), app_data_dir, verbose) {
                 Ok(((level, logger), persistent)) => {
                     if tauri_plugin_log::attach_logger(level, logger).is_err() || !persistent {
-                        eprintln!("Meetily logging is unavailable or degraded.");
+                        eprintln!("Tandem logging is unavailable or degraded.");
                     }
                 }
-                Err(_) => eprintln!("Meetily logging is unavailable or degraded."),
+                Err(_) => eprintln!("Tandem logging is unavailable or degraded."),
             }
 
             log::info!("Starting application...");
@@ -682,6 +679,8 @@ pub fn run() {
             if has_news || !std::env::args().any(|arg| arg == call_detection::BACKGROUND_FLAG) {
                 show_with_theme(_app.handle());
             }
+            #[cfg(target_os = "macos")]
+            moved::start(_app.handle());
             call_detection::start(_app.handle());
             calendar::start(_app.handle());
 
@@ -817,7 +816,6 @@ pub fn run() {
             stop_recording,
             is_recording,
             get_transcription_status,
-            read_audio_file,
             doodle::doodle_sync,
             tray::stop_recording_from_any_page,
             analytics::commands::init_analytics,
@@ -895,11 +893,8 @@ pub fn run() {
             claude::commands::get_claude_access,
             summary::claude_code::get_claude_code_status,
             meeting_cards::get_meeting_cards,
-            meeting_chat::get_meeting_chat,
-            meeting_chat::ask_meeting,
-            meeting_chat::stop_meeting_chat,
-            meeting_chat::clear_meeting_chat,
             claude::commands::set_claude_access,
+            claude::discuss::discuss_in_claude,
             settings_files::take_damaged_settings,
             claude::commands::connect_claude_desktop,
             call_detection::commands::get_call_settings,
@@ -1022,6 +1017,8 @@ pub fn run() {
             api::api_get_transcript_api_key,
             api::api_delete_meeting,
             audio::join::join_meetings,
+            audio::player::find_meeting_sound,
+            audio::player::get_meeting_peaks,
             export::save_meeting_file,
             export::share_meeting,
             export::open_meeting_in,

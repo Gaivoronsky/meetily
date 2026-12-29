@@ -3,26 +3,27 @@
 <plist version="1.0">
 <dict>
     <key>NSMicrophoneUsageDescription</key>
-    <string>This application needs access to your microphone to record meetings and what you dictate.</string>
+    <string>Tandem needs access to your microphone to record meetings and what you dictate.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Meetily reminds you of the meetings in your calendars, shows the next one in the menu bar, and can name recordings and their speakers after them. It only reads the calendars.</string>
+    <string>Tandem reminds you of the meetings in your calendars, shows the next one in the menu bar, and can name recordings and their speakers after them. It only reads the calendars.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
             <key>CFBundleURLName</key>
-            <string>Meetily</string>
+            <string>Tandem</string>
             <key>CFBundleURLSchemes</key>
             <array>
+                <string>tandem</string>
                 <string>meetily</string>
             </array>
         </dict>
     </array>
     <key>NSRemovableVolumesUsageDescription</key>
-    <string>Meetily needs this if you keep its data or your recordings on this disk.</string>
+    <string>Tandem needs this if you keep its data or your recordings on this disk.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>This application needs screen recording permission to capture system audio during meetings.</string>
+    <string>Tandem needs screen recording permission to capture system audio during meetings.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>This application needs permission to capture system audio output for meeting transcription and recording.</string>
+    <string>Tandem needs permission to capture system audio output for meeting transcription and recording.</string>
     <key>com.apple.security.device.audio-input</key>
     <true/>
 </dict>

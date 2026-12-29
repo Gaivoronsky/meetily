@@ -1,6 +1,6 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-    "productName": "meetily",
+    "productName": "Tandem",
     "version": "0.5.0",
     "identifier": "com.meetily.ai",
     "build": {
@@ -12,7 +12,7 @@
     "app": {
         "windows": [
             {
-                "title": "meetily",
+                "title": "Tandem",
                 "width": 1100,
                 "height": 700,
                 "preventOverflow": true,
@@ -29,7 +29,7 @@
         "macOSPrivateApi": true,
         "security": {
             "csp": {
-                "media-src": "'self' blob:",
+                "media-src": "'self' blob: recording: http://recording.localhost",
                 "default-src": "'self'",
                 "style-src": "'self' 'unsafe-inline'",
                 "img-src": "'self' asset: http://asset.localhost https://asset.localhost data:",
@@ -88,10 +88,9 @@
     "bundle": {
         "active": true,
         "shortDescription": "Privacy-first AI meeting note taker",
-        "longDescription": "Meetily Community Edition is a free, open-source AI meeting assistant. Record meetings, transcribe audio locally and create AI summaries using local models or a provider you choose. Your recordings and transcripts stay on your device.",
+        "longDescription": "Tandem is a free, open-source AI meeting assistant, made from Meetily by Zackriya Solutions. Record meetings, transcribe audio locally and create AI summaries using local models or a provider you choose. Your recordings and transcripts stay on your device.",
         "category": "Productivity",
-        "publisher": "Meetily",
-        "homepage": "https://meetily.ai",
+        "publisher": "Tandem",
         "targets": [
             "deb",
             "appimage",
@@ -121,7 +120,10 @@
         ],
         "linux": {
             "deb": {
-                "depends": ["libvulkan1", "libpulse0", "libasound2"]
+                "depends": ["libvulkan1", "libpulse0", "libasound2"],
+                "provides": ["meetily"],
+                "conflicts": ["meetily"],
+                "replaces": ["meetily"]
             }
         },
         "macOS": {
@@ -130,7 +132,10 @@
             "hardenedRuntime": true
         },
         "windows": {
-            "signCommand": "powershell -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 -FilePath %1"
+            "signCommand": "powershell -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 -FilePath %1",
+            "wix": {
+                "upgradeCode": "293c4b6a-4aa1-5ef8-9cfd-823fc6139987"
+            }
         }
     },
     "plugins": {

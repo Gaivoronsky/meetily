@@ -7,11 +7,11 @@
 | Cohere Transcribe 2 Nano | 546 MB | 450 million |
 | Cohere Transcribe 2 | 2.3 GB | 2 billion |
 
-Both are the versions with weights of 4 bits that onnx-community has converted. Meetily was tested with Nano. Nobody has run the large one with it yet. It has the same tokenizer and wants the same kind of sound, but four times as much has to be loaded and calculated.
+Both are the versions with weights of 4 bits that onnx-community has converted. Tandem was tested with Nano. Nobody has run the large one with it yet. It has the same tokenizer and wants the same kind of sound, but four times as much has to be loaded and calculated.
 
 ## License
 
-The models are licensed under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0), and can be downloaded without an account. They are not part of the app. The code here is Meetily's own. It follows the steps of the processors in [transformers](https://github.com/huggingface/transformers), which has the same license.
+The models are licensed under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0), and can be downloaded without an account. They are not part of the app. The code here is Tandem's own. It follows the steps of the processors in [transformers](https://github.com/huggingface/transformers), which has the same license.
 
 ## Languages
 
@@ -43,13 +43,13 @@ Times of Nano on an Apple M4 Max, the best of ten runs with clear synthetic voic
 | 8 seconds | 0.2 seconds |
 | 52 seconds | 1.4 seconds |
 
-A chosen language or a detected one, every word or the clean text: the time is the same. Loading the model takes half a second. Then Meetily needs about 700 MB more memory. In a longer meeting that grows to about 1.5 GB and stays there.
+A chosen language or a detected one, every word or the clean text: the time is the same. Loading the model takes half a second. Then Tandem needs about 700 MB more memory. In a longer meeting that grows to about 1.5 GB and stays there.
 
 ## Behavior
 
 - **Settings:** Settings > Transcription > Engine > Cohere, or Settings > Models. The files come from a pinned revision on Hugging Face, and each one gets its name only after its size and SHA-256 are right. After an error the next try goes on with the files that are missing. **Cancel** deletes what was downloaded.
 - **Filler words:** the models can write every word, or leave out “um”, repeated words and false starts. Meetings, imports and new transcriptions get every word, because they show what was said. Dictations get the clean text.
-- **Long speech:** the models take 35 seconds at most. Meetily cuts longer speech at quiet places, usually after about 25 seconds.
+- **Long speech:** the models take 35 seconds at most. Tandem cuts longer speech at quiet places, usually after about 25 seconds.
 - **Silence:** as every other model here, these get only sound in which the voice detection has found a voice. Their pages say that they rarely invent words for other sound: Nano in 0.61% of the cases of a test for this.
 - **Loops:** if the text of a piece ends with the same words again and again, at least four times, they are kept only once. A piece also gets no more words than somebody can say in its time.
 - **Vocabulary:** the models do not take any words. The corrections after the transcription work as usual.

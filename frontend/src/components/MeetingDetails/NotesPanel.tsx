@@ -61,7 +61,7 @@ export function NotesPanel({ meetingId, onChange }: NotesPanelProps) {
   }, [notes, save]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 px-5 pb-5 pt-1">
+    <div className="flex min-h-0 flex-1 flex-col gap-2 px-5 pb-[calc(20px+var(--player,0px))] pt-1">
       {error && (
         <p role="alert" className="selectable flex items-center gap-3 text-warn-ink">
           {error.message} <Button size="sm" variant="secondary" onClick={error.retry}>Try again</Button>

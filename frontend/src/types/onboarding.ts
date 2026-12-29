@@ -12,6 +12,8 @@ export interface OnboardingPermissions {
 
 export interface OnboardingContainerProps {
   step: OnboardingStep;
+  /** Above the title */
+  picture?: React.ReactNode;
   title: string;
   description: React.ReactNode;
   children: React.ReactNode;

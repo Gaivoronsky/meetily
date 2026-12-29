@@ -6,7 +6,7 @@ const originals = await Promise.all([
   '@tauri-apps/plugin-updater',
   '@tauri-apps/plugin-process',
   '@tauri-apps/api/app',
-  'next/image',
+  '../../src/contexts/SettingsContext',
 ].map(async (path) => [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
@@ -15,7 +15,7 @@ const check = mock(async () => ({ available: true, version: '99.0.0' }));
 mock.module('@tauri-apps/plugin-updater', () => ({ check }));
 mock.module('@tauri-apps/plugin-process', () => ({ relaunch: mock(async () => {}) }));
 mock.module('@tauri-apps/api/app', () => ({ getVersion: async () => '0.5.0' }));
-mock.module('next/image', () => ({ default: () => null }));
+mock.module('../../src/contexts/SettingsContext', () => ({ useSettings: () => ({ closeSettings() {} }) }));
 
 const { UpdateService } = await import('../../src/services/updateService');
 const { About } = await import('../../src/components/About');
@@ -38,8 +38,11 @@ describe('updates to official Meetily builds are disabled', () => {
 
   test('the About window does not offer to check for updates', () => {
     const html = renderToStaticMarkup(createElement(About));
-    expect(html).toContain('What makes Meetily different');
+    expect(html).toContain('What makes Tandem different');
     expect(html).not.toContain('Check for Updates');
+    // Whose work it is made from, and the policy of this version instead of theirs
+    expect(html).toContain('A fork of Meetily');
+    expect(html).toContain('href="/feedback?topic=PRIVACY_POLICY"');
   });
 
   test('the app has no update server and no permission to update itself', () => {

@@ -328,9 +328,9 @@ export function RetranscribeDialog({
   };
 
   const [heading, description] = isProcessing
-    ? [withSpeakers && identifySpeakers ? 'Identifying speakers' : 'Retranscribing', 'Keep Meetily open until the new transcript is ready.']
+    ? [withSpeakers && identifySpeakers ? 'Identifying speakers' : 'Retranscribing', 'Keep Tandem open until the new transcript is ready.']
     : error
-      ? ['Retranscription failed', 'Meetily could not transcribe this recording again.']
+      ? ['Retranscription failed', 'Tandem could not transcribe this recording again.']
       : [
           withSpeakers ? 'Identify speakers' : 'Retranscribe',
           'The recording is transcribed again. The current transcript will be replaced. Speakers keep their names where they are recognized again.',

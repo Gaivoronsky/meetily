@@ -339,7 +339,7 @@ fn record(app: &AppHandle, call: &CallApp, ends_with_call: bool) {
         log::error!("The recording requested for a call did not start");
         let answering_app = app.clone();
         let failed_call = call.clone();
-        let reason = reason.unwrap_or_else(|| "Open Meetily to see why.".to_string());
+        let reason = reason.unwrap_or_else(|| "Open Tandem to see why.".to_string());
         card::show(&app, Card::Failed(call, reason), move |answer| answered(&answering_app, &failed_call, answer));
     });
 }

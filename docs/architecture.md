@@ -1,6 +1,6 @@
 # System Architecture
 
-Meetily is a self-contained desktop application built with [Tauri](https://tauri.app/). It combines a Rust-based backend with a Next.js frontend into a single, efficient, and cross-platform application.
+Tandem is a self-contained desktop application built with [Tauri](https://tauri.app/). It combines a Rust-based backend with a Next.js frontend into a single, efficient, and cross-platform application.
 
 ## High-Level Architecture Diagram
 
@@ -71,6 +71,18 @@ For audio changes, start in the relevant subsystem:
 - Mixing and speech segmentation: [pipeline.rs](../frontend/src-tauri/src/audio/pipeline.rs) and [vad.rs](../frontend/src-tauri/src/audio/vad.rs).
 - Provider dispatch and transcript emission: [transcription/](../frontend/src-tauri/src/audio/transcription/).
 
+## Playing a Recording
+
+The page of a meeting plays its recording with an `<audio>` element from the address `recording://localhost/<ID of the meeting>`, which [player.rs](../frontend/src-tauri/src/audio/player.rs) answers. It looks for the folder in the database, so no path comes from the page, and nothing but the sound of a meeting can be asked for. The scheme is in `media-src` of the CSP in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json), and not in `connect-src`: scripts cannot read the bytes.
+
+A recording can have hundreds of MB, so it never goes through the memory as a whole. WebKit asks for ranges of bytes, and every answer has the status 206. A range with an end is answered whole up to 16 MB: WebKit does not ask for the rest of it, and without all of the tables of an MP4 file nothing plays. For a recording of eight hours one of them has 5.4 MB. A range without an end gets 1 MB at a time. For `.webm` WebKit asks without a range, so such a file is given only if it has at most 16 MB.
+
+A recording with a [second track](MEETINGS.md#sound-of-a-meeting) is heard once: that track is not enabled in the file, and AVFoundation leaves it off.
+
+The wave shows how loud each part of the first track is. FFmpeg decodes it at 8 kHz and with a low priority, about two hours of sound in 4 seconds on an M-series Mac, and only the loudness of each tenth of a second stays in the memory. The result is in `.wave.json` next to the recording, with the name, the size and the time of the file that it belongs to.
+
+[usePlayer.ts](../frontend/src/hooks/usePlayer.ts) plays the sounds of meetings and dictations. It knows which element is heard, and stops it for another one, at the events `recording-starting` and `live-dictation`, and when its page goes.
+
 ## Transcription and Model Management
 
 Each engine holds one model at a time. Meetings use the one of the transcription settings, imports and [modes of dictation](DICTATION.md#voice-models) can ask for another one. All of them load theirs under the lifecycle lock in [common.rs](../frontend/src-tauri/src/audio/common.rs), and recordings and imports mark their engine there with `EngineInUse`. A dictation never replaces the model of a marked engine, see `get_engine_for_dictation` in [engine.rs](../frontend/src-tauri/src/audio/transcription/engine.rs).
@@ -85,7 +97,7 @@ Model directories and acceleration behavior depend on application configuration 
 
 ## Folder of the Data
 
-Most of what Meetily keeps is in `app_data_dir()`; [MEETINGS.md](MEETINGS.md#what-does-not-move) has what is not. On macOS the user can [move it](MEETINGS.md#folder-with-all-data). The usual folder is a symbolic link to the new one then, and nothing else in the code knows about it. A setting with the path would have to be read at every place that asks for the folder, and by the hooks of the agents and the server for Claude, whose command lines name the usual one. SQLite follows the link before it names its journal, so all programs share one, and files that are replaced as a whole are replaced in the folder, not the link itself.
+Most of what Tandem keeps is in `app_data_dir()`; [MEETINGS.md](MEETINGS.md#what-does-not-move) has what is not. On macOS the user can [move it](MEETINGS.md#folder-with-all-data). The usual folder is a symbolic link to the new one then, and nothing else in the code knows about it. A setting with the path would have to be read at every place that asks for the folder, and by the hooks of the agents and the server for Claude, whose command lines name the usual one. SQLite follows the link before it names its journal, so all programs share one, and files that are replaced as a whole are replaced in the folder, not the link itself.
 
 The change happens in [data_place/](../frontend/src-tauri/src/data_place/), at the beginning of `run` in [lib.rs](../frontend/src-tauri/src/lib.rs), before the log, the settings or the database are opened. There is no window yet, so macOS shows the questions, see [question.rs](../frontend/src-tauri/src/data_place/question.rs). Beside the usual folder are:
 
@@ -108,16 +120,22 @@ The link alone says where the data is. So a change has one step that counts, and
 
 If the user chooses data that is there already, nothing is copied. A folder with “old data” or “other data” in its name gets another one just before step 5, because the user is told to delete old data. If the change fails, it gets its name back.
 
-If the note still says `started` at the next start, `conclude` in [moving.rs](../frontend/src-tauri/src/data_place/moving.rs) looks at the link. If it leads to the new place, step 6 is done again. Otherwise nothing has changed, and what was copied is deleted. After a change Meetily looks for the folder again, so a disk that goes in the middle of it brings the question of the start too. The same question comes if the database has migrations that this version does not know: sqlx refuses it, and the app would end. Only a folder that is empty or has `NOT FINISHED.txt` is ever deleted. A copy that was complete, but is not used, stays, and the user learns where it is.
+If the note still says `started` at the next start, `conclude` in [moving.rs](../frontend/src-tauri/src/data_place/moving.rs) looks at the link. If it leads to the new place, step 6 is done again. Otherwise nothing has changed, and what was copied is deleted. After a change Tandem looks for the folder again, so a disk that goes in the middle of it brings the question of the start too. The same question comes if the database has migrations that this version does not know: sqlx refuses it, and the app would end. Only a folder that is empty or has `NOT FINISHED.txt` is ever deleted. A copy that was complete, but is not used, stays, and the user learns where it is.
 
-The other programs of Meetily call `data_place::check` before they read, so that they do not say that there are no meetings when a disk is missing. [tests.rs](../frontend/src-tauri/src/data_place/tests.rs) stops each kind of change after each step. All places are parameters there, and no test uses the real folder.
+The other programs of Tandem call `data_place::check` before they read, so that they do not say that there are no meetings when a disk is missing. [tests.rs](../frontend/src-tauri/src/data_place/tests.rs) stops each kind of change after each step. All places are parameters there, and no test uses the real folder.
+
+## Names from Before
+
+The app was called Meetily, and people have used it under that name. What macOS or other programs know it by has stayed: the identifier `com.meetily.ai`, the program `meetily` in the app, the item in the keychain, the folders and files of the data, the keys of `localStorage`, the connections `meetily` in Claude, and links with `meetily://`. A new name there would ask for all permissions again, or begin with nothing.
+
+What the app writes into places of the user has the new name, and what is there under the old one is still known: the folder of the recordings, the folder `Meetily` for moved data, the command in `~/.local/bin`, and the files of coding agents. At the start [moved.rs](../frontend/src-tauri/src/moved.rs) looks for the command, the hooks and the file for opening at login that lead to a place where the app is not any more. A [test](../frontend/tests/lib/name.test.ts) finds the old name in everything that is read, and lists where it has to be.
 
 ## Settings Files
 
 Most settings are small JSON files in the data folder. Those that Rust writes itself go to a temporary file first, so a crash leaves the old one whole. `tauri-plugin-store` writes its files directly.
 
-A damaged file gets another name beside the new one, such as `calendar.json.damaged`, the defaults are used, and Meetily says once which settings that are and where the old file is. With the defaults Claude may read nothing, the calendar is not read, and no call is recorded by itself. The audio of recordings is saved again, also if that was switched off. If the disk does not give a file of Rust at the moment, it is left alone, and nothing is saved over it. The files of the plugin are looked at before it reads them, because it begins empty and writes over a damaged file. If the disk does not give one of these at the moment, the plugin still writes over it. See [settings_files.rs](../frontend/src-tauri/src/settings_files.rs).
+A damaged file gets another name beside the new one, such as `calendar.json.damaged`, the defaults are used, and Tandem says once which settings that are and where the old file is. With the defaults Claude may read nothing, the calendar is not read, and no call is recorded by itself. The audio of recordings is saved again, also if that was switched off. If the disk does not give a file of Rust at the moment, it is left alone, and nothing is saved over it. The files of the plugin are looked at before it reads them, because it begins empty and writes over a damaged file. If the disk does not give one of these at the moment, the plugin still writes over it. See [settings_files.rs](../frontend/src-tauri/src/settings_files.rs).
 
-The recording window allows nothing and has a style and a place that people get used to. So its last readable settings are kept as `recording-window.json.last`, and come back instead of the defaults if the file is damaged. The last change can be missing then, and Meetily says so.
+The recording window allows nothing and has a style and a place that people get used to. So its last readable settings are kept as `recording-window.json.last`, and come back instead of the defaults if the file is damaged. The last change can be missing then, and Tandem says so.
 
 The settings, modes and vocabulary of dictation are not replaced by defaults. Nothing is saved over a damaged one, and the page of the dictations says so until it is repaired, see [store.rs](../frontend/src-tauri/src/dictation/store.rs). Without them no link controls it, and without the file of the script none runs.

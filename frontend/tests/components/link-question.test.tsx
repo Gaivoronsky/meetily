@@ -97,7 +97,7 @@ test('a click that was meant for a web page is no answer', async () => {
   expect(answers).not.toHaveBeenCalled();
   expect(text()).toContain('start a dictation');
   await wait();
-  // The user was somewhere else, and a page has brought Meetily to the front again
+  // The user was somewhere else, and a page has brought Tandem to the front again
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   await click('Allow');
   expect(answers).not.toHaveBeenCalled();

@@ -25,7 +25,7 @@ export function RecordingShortcut() {
         label="Start and stop from any app"
         description={ownerOf(settings.shortcut ?? '')
           ? <span className="text-warn-ink">{`Already used by ${ownerOf(settings.shortcut ?? '')}. Choose other keys.`}</span>
-          : 'Also works while Meetily is hidden.'}
+          : 'Also works while Tandem is hidden.'}
         value={settings.shortcut}
         defaultValue={DEFAULT_SHORTCUT}
         onChange={(shortcut) => change({ shortcut })}

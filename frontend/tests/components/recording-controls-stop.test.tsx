@@ -193,10 +193,10 @@ test('a start is visible and cannot be repeated until it ends', async () => {
 test('the reason of a failed recording stays until it is closed', async () => {
   const dismiss = mock(() => {});
   await act(async () => {
-    renderer = create(<RecordingControls isRecording={false} error="Restart Meetily." onDismissError={dismiss}
+    renderer = create(<RecordingControls isRecording={false} error="Restart Tandem." onDismissError={dismiss}
       onRecordingStop={() => {}} onRecordingStart={() => {}} isRecordingDisabled={false} />);
   });
-  expect(JSON.stringify(renderer!.toJSON())).toContain('Restart Meetily.');
+  expect(JSON.stringify(renderer!.toJSON())).toContain('Restart Tandem.');
   await act(async () => { renderer!.root.findAllByType('button').find(({ props }) => props['aria-label'] === 'Close alert')!.props.onClick(); });
   expect(dismiss).toHaveBeenCalledTimes(1);
 });

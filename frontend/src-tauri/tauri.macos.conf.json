@@ -2,7 +2,7 @@
   "app": {
     "windows": [
       {
-        "title": "meetily",
+        "title": "Tandem",
         "width": 1100,
         "height": 700,
         "preventOverflow": true,

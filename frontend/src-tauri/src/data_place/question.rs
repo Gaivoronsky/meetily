@@ -86,7 +86,7 @@ pub struct Alerts {
     progress: Option<(Alert, Instant)>,
 }
 
-const MOVING: &str = "Meetily is changing the folder of its data";
+const MOVING: &str = "Tandem is changing the folder of its data";
 
 impl Screen for Alerts {
     fn ask(&mut self, missing: &Missing, failure: Option<&str>, is_back: &dyn Fn() -> bool) -> Answer {
@@ -111,7 +111,7 @@ impl Screen for Alerts {
     }
 
     fn tell_busy(&mut self) {
-        if let Some(alert) = Alert::show(NOTE, "Meetily is opening already", "It moves its data, or it asks for the folder with your meetings. Its window comes when that is done.", &["OK"]) {
+        if let Some(alert) = Alert::show(NOTE, "Tandem is opening already", "It moves its data, or it asks for the folder with your meetings. Its window comes when that is done.", &["OK"]) {
             alert.answer(Duration::ZERO);
         }
     }
@@ -133,9 +133,9 @@ impl Screen for Alerts {
 fn question(missing: &Missing, failure: Option<&str>) -> (&'static str, String) {
     let title = match missing {
         Missing::Gone(_) => "The folder with your meetings is not there",
-        Missing::Empty(_) => "There are no meetings in the folder of Meetily",
+        Missing::Empty(_) => "There are no meetings in the folder of Tandem",
         Missing::Closed(..) => "The folder with your meetings does not open",
-        Missing::Newer(_) => "Your meetings need a newer Meetily",
+        Missing::Newer(_) => "Your meetings need a newer Tandem",
     };
     let failure = failure.map(|failure| format!("\n\nThe usual folder cannot be used: {failure}")).unwrap_or_default();
     (title, format!("{missing}\n\n“Use the Usual Folder” begins with a new, empty one on this Mac, and with the first setup. Your meetings stay where they are. After the setup you can go back to them in the settings.{failure}"))
@@ -150,7 +150,7 @@ fn progress(step: Step) -> String {
         // What comes next. With much data it takes as long as the copy.
         Step::Copied { .. } | Step::Checked | Step::Whole | Step::Changed => "Checking the copy.".to_string(),
     };
-    format!("{what} The old folder stays. Meetily opens when this is done.")
+    format!("{what} The old folder stays. Tandem opens when this is done.")
 }
 
 #[cfg(test)]
@@ -159,12 +159,12 @@ mod tests {
 
     #[test]
     fn the_question_says_what_an_empty_folder_means() {
-        let place = std::path::PathBuf::from("/Volumes/Disk/Meetily");
+        let place = std::path::PathBuf::from("/Volumes/Disk/Tandem");
         let (title, text) = question(&Missing::Gone(place.clone()), None);
         assert_eq!(title, "The folder with your meetings is not there");
-        assert!(text.contains("/Volumes/Disk/Meetily") && text.contains("new, empty one") && text.contains("stay where they are"), "{text}");
+        assert!(text.contains("/Volumes/Disk/Tandem") && text.contains("new, empty one") && text.contains("stay where they are"), "{text}");
         assert!(text.contains("After the setup you can go back"), "the settings do not open before: {text}");
-        assert!(question(&Missing::Newer(place.clone()), None).1.contains("Update Meetily on this Mac"));
+        assert!(question(&Missing::Newer(place.clone()), None).1.contains("Update Tandem on this Mac"));
         let (_, text) = question(&Missing::Closed(place, "Operation not permitted".into()), Some("The disk is full"));
         assert!(text.contains("Operation not permitted") && text.contains("Files and Folders") && text.ends_with("The disk is full"), "{text}");
         assert!(progress(Step::Copied { done: 1_200_000_000, all: 3_000_000_000 }).starts_with("1.2 GB of 3.0 GB are copied."));

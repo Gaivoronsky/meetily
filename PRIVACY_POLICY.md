@@ -1,10 +1,10 @@
-# Meetily Privacy Policy
+# Tandem Privacy Policy
 
-*Last updated: [Current Date]*
+*Last updated: December 2026*
 
 ## Our Privacy-First Commitment
 
-Meetily is built on the principle that your meeting data should remain private and under your control. This privacy policy explains how we handle data in our open-source meeting assistant.
+Tandem is built on the principle that your meeting data should remain private and under your control. This privacy policy explains how we handle data in our open-source meeting assistant.
 
 ## Data Processing Philosophy
 
@@ -13,8 +13,6 @@ Meetily is built on the principle that your meeting data should remain private a
 - **Audio recordings**: Never transmitted to external servers, except to a company that you choose for a meeting, for every meeting or for a dictation mode
 - **Meeting content**: Remains on your infrastructure
 - **AI summaries**: Generated locally or through your chosen LLM provider
-
-Official builds may fetch seasonal assets from meetily.ai.
 
 ### Your Data Ownership
 - You own all meeting data, transcripts, and recordings
@@ -25,7 +23,7 @@ Official builds may fetch seasonal assets from meetily.ai.
 ## Usage Analytics
 
 ### What We Collect
-Usage analytics is optional and off by default. When you choose to enable it, Meetily collects minimal, anonymized usage data:
+Usage analytics is optional and off by default. When you choose to enable it, Tandem collects minimal, anonymized usage data:
 
 **Application Usage:**
 - Feature usage patterns (which tools you use most)
@@ -48,7 +46,7 @@ We never collect:
 - ❌ LLM conversations or AI-generated content
 
 ### Why We Collect This Data
-When enabled, analytics helps us with:
+When enabled, analytics helps the makers of Meetily with:
 - **Product Quality**: Identifying and fixing bugs that impact user experience
 - **Performance Optimization**: Understanding resource usage and system bottlenecks
 - **Security**: Detecting potential security issues and vulnerabilities
@@ -57,12 +55,13 @@ When enabled, analytics helps us with:
 
 ### Analytics Implementation
 - **Provider**: PostHog (privacy-focused analytics platform)
+- **Who gets it**: The project of Meetily at PostHog. Tandem is a fork of Meetily and has no statistics of its own
 - **Default**: Off by default; analytics starts only after you enable it in settings
 - **Anonymization**: All data linked to generated user IDs only - no personal identification
 - **Data retention**: 12 months maximum, then automatically deleted
 - **Encryption**: All data encrypted in transit using industry-standard protocols
 - **Location**: Data processed in accordance with PostHog's privacy policy
-- **Access Control**: Strictly limited to core development team members
+- **Access Control**: Strictly limited to core development team members of Meetily
 
 ## Third-Party Services
 
@@ -73,6 +72,10 @@ If you choose to use external LLM providers:
 - **Google Gemini**: Subject to Google's terms. With a key of an account without billing, Google may use the texts for its products
 - **xAI Grok**: Subject to xAI's privacy policy
 - **Local Ollama**: Processed entirely on your device
+
+### Discuss in Claude (Optional)
+**Discuss in Claude** opens the Claude app with a message that has the title, the date, the summary and the transcript of the meeting, or puts the meeting on the clipboard for you to paste. Tandem sends nothing: the message goes to Anthropic when you send it there, and a long text can be uploaded by the Claude app as soon as you paste it. Your private notes are not included.
+- **Anthropic Claude**: Subject to Anthropic's privacy policy
 
 ### Voice Models of Companies (Optional)
 If you choose one for a finished meeting, the sound of everybody in it is sent there with your own key. The sound of a dictation is sent if its mode uses one, together with the words of your vocabulary. ElevenLabs gets these words only if the mode allows it. If the live text is on, Deepgram and ElevenLabs get the sound while you speak, also that of a dictation that you discard.
@@ -96,7 +99,7 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 ### Analytics Transparency
 - **Open source**: Full analytics implementation available for review in our source code
 - **Opt-in**: New and existing installs have analytics disabled until you turn it on
-- **Questions**: Contact us for any analytics-related concerns
+- **Questions**: Ask the makers of Meetily, see [below](#contact)
 
 ## Data Security
 
@@ -104,7 +107,7 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 - Data encrypted at rest using your device's security features
 - No transmission of sensitive meeting data
 - Standard file system permissions protect your data
-- On macOS you can move the data to a folder of your choice. Meetily refuses folders that it knows to be synchronised with a cloud service. The old folder stays until you delete it, also with meetings that you delete in Meetily later
+- On macOS you can move the data to a folder of your choice. Tandem refuses folders that it knows to be synchronised with a cloud service. The old folder stays until you delete it, also with meetings that you delete in Tandem later
 
 ### Open Source Transparency
 - Full source code available for security review
@@ -114,16 +117,14 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 ## Changes to This Policy
 
 We will notify users of any material changes to this privacy policy through:
-- Updates to this document in our GitHub repository
+- Updates to this document in the repository, which is also in the help of the app
 - Release notes for application updates
 - In-app notifications for significant privacy changes
 
-## Contact Us
+## Contact
 
-For privacy-related questions or concerns:
-- **GitHub Issues**: [Create an issue](https://github.com/Zackriya-Solutions/meeting-minutes/issues)
-- **Email**: [Contact form](https://www.zackriya.com/service-interest-form/)
-- **Community**: [Discord](https://discord.gg/crRymMQBFH)
+- **Tandem**: Ask the people from whom you have the app. The makers of Meetily do not support it
+- **Usage analytics**: [The issues of Meetily](https://github.com/Zackriya-Solutions/meetily/issues)
 
 ## Open Source Commitment
 
@@ -135,4 +136,4 @@ As an open-source project under MIT license, you can:
 
 ---
 
-*This privacy policy applies to Meetily v0.0.5 and later versions. For enterprise deployments, additional privacy controls may be available.*
+*This privacy policy applies to Tandem. It is made from the one of [Meetily](https://github.com/Zackriya-Solutions/meetily) by Zackriya Solutions.*

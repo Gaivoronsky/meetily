@@ -46,7 +46,7 @@ struct Desk {
     outbox: Vec<(UnixStream, String)>,
     /// Starts an answer by voice
     shortcut: Option<String>,
-    /// Sessions that show no card until Meetily ends
+    /// Sessions that show no card until Tandem ends
     silent: Vec<String>,
     /// The last message of each session of Cursor, which its hook for the end does not have: session, turn and text
     messages: Vec<(String, String, String)>,

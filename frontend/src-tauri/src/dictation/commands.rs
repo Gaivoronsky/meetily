@@ -18,7 +18,7 @@ use tauri::{command, AppHandle, Emitter, Manager, Runtime, State};
 
 /// Tells every open page to load the dictation state again
 const CHANGED: &str = "dictation-changed";
-/// Whether macOS let Meetily hear keys and insert text when the interface asked last
+/// Whether macOS let Tandem hear keys and insert text when the interface asked last
 static WAS_TRUSTED: AtomicBool = AtomicBool::new(false);
 
 fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
@@ -32,9 +32,9 @@ fn message(error: impl std::fmt::Display) -> String {
 #[derive(Serialize)]
 pub struct Overview {
     supported: bool,
-    /// macOS lets Meetily insert text
+    /// macOS lets Tandem insert text
     trusted: bool,
-    /// macOS lets Meetily take pictures of the screen
+    /// macOS lets Tandem take pictures of the screen
     sees_screen: bool,
     settings: Settings,
     modes: Modes,

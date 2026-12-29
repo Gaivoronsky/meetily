@@ -4,6 +4,7 @@ import { BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummary
 import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
+import { discussInClaude } from '@/lib/discussInClaude';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 import { loadAllTranscripts, meetingFile, summaryMarkdown } from '@/lib/meetingFile';
 import { speakersOf, transcriptLine } from '@/lib/speakers';
@@ -141,8 +142,14 @@ export function useCopyOperations({
     }
   }, [readSummary, meeting, meetingTitle]);
 
+  const handleDiscuss = useCallback(
+    () => discussInClaude({ id: meeting.id, title: meetingTitle, started: meeting.created_at }, readSummary),
+    [readSummary, meeting, meetingTitle],
+  );
+
   return {
     handleExport,
+    handleDiscuss,
     handleCopyTranscript,
     handleCopySummary,
   };

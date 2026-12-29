@@ -28,18 +28,18 @@ const ANSWER: Duration = Duration::from_secs(20);
 /// The texts are for the user. None of them has a key in it.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Error {
-    #[error("Meetily was not allowed to use its API keys in the macOS keychain. Choose Try again in Settings > Summary, and Always Allow when macOS asks.")]
+    #[error("Tandem was not allowed to use its API keys in the macOS keychain. Choose Try again in Settings > Summary, and Always Allow when macOS asks.")]
     Refused,
     #[error("The macOS keychain is locked. Unlock the keychain “login” in the app Keychain Access, then choose Try again in Settings > Summary.")]
     Locked,
     /// These two after a change: if the keys are known, there is no Try again
-    #[error("Meetily was not allowed to change its API keys in the macOS keychain. Do it again, and choose Always Allow when macOS asks.")]
+    #[error("Tandem was not allowed to change its API keys in the macOS keychain. Do it again, and choose Always Allow when macOS asks.")]
     ChangeRefused,
     #[error("The macOS keychain is locked. Unlock the keychain “login” in the app Keychain Access, then do it again.")]
     ChangeLocked,
-    #[error("The key is not in the database of Meetily any more, but the macOS keychain can still have one. {0}")]
+    #[error("The key is not in the database of Tandem any more, but the macOS keychain can still have one. {0}")]
     OnlyFromDatabase(String),
-    #[error("macOS asks whether Meetily may use its API keys. Answer that first, then try it again.")]
+    #[error("macOS asks whether Tandem may use its API keys. Answer that first, then try it again.")]
     Asking,
     #[error("The item “Meetily API keys” in the macOS keychain is damaged. Delete it in the app Keychain Access, then enter the keys again.")]
     Damaged,

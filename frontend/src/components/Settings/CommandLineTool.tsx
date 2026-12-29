@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
 
-/** Puts the command `meetily` where terminals find it, see src-tauri/src/cli.rs */
+/** Puts the command `tandem` where terminals find it, see src-tauri/src/cli.rs */
 export function CommandLineTool() {
   const [tool, setTool] = useState<{ isInstalled: boolean; path: string } | null>(null);
   const load = useCallback(async () => {
@@ -30,9 +30,9 @@ export function CommandLineTool() {
   return (
     <SettingsGroup title="Terminal">
       <SettingsRow
-        htmlFor="command-line-tool" label="The command “meetily”"
+        htmlFor="command-line-tool" label="The command “tandem”"
         description={tool.isInstalled
-          ? <>Try <span className="selectable">meetily help</span>. If a terminal does not find it, add this to ~/.zshrc: <span className="selectable break-words">export PATH=&quot;$HOME/.local/bin:$PATH&quot;</span></>
+          ? <>Try <span className="selectable">tandem help</span>. If a terminal does not find it, add this to ~/.zshrc: <span className="selectable break-words">export PATH=&quot;$HOME/.local/bin:$PATH&quot;</span></>
           : <>Dictations, meetings, words and files in a terminal. The command will be at <span className="selectable break-words">{tool.path}</span>.</>}
       >
         <Switch id="command-line-tool" checked={tool.isInstalled} onCheckedChange={change} />

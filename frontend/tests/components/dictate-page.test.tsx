@@ -180,7 +180,7 @@ test('what is about every mode stands above the open one', async () => {
   words = 0;
   await open();
   const all = screen();
-  const places = ['"tablist"', 'Allow Meetily in Accessibility', 'Try it: click into the field', '"tabpanel"'].map((part) => all.indexOf(part));
+  const places = ['"tablist"', 'Allow Tandem in Accessibility', 'Try it: click into the field', '"tabpanel"'].map((part) => all.indexOf(part));
   expect(places.every((place) => place > 0)).toBe(true);
   expect(places).toEqual([...places].sort((one, other) => one - other));
 });
@@ -203,10 +203,10 @@ test('a mode from a file is shown before it is added, with its instructions', as
 });
 
 test('a file that is no mode says so', async () => {
-  file = () => { throw 'This file is no mode of Meetily, or it was changed.'; };
+  file = () => { throw 'This file is no mode of Tandem, or it was changed.'; };
   await open();
   await choose('From a file...');
-  expect(failed.mock.calls[0]).toEqual(['The mode was not added', { description: 'This file is no mode of Meetily, or it was changed.' }]);
+  expect(failed.mock.calls[0]).toEqual(['The mode was not added', { description: 'This file is no mode of Tandem, or it was changed.' }]);
   expect(overview.modes.modes).toHaveLength(2);
 });
 

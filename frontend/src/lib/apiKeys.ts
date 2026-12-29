@@ -7,7 +7,7 @@ export interface ApiKeysStatus {
 /** `isSaved`: next to an empty field it must not sound as if there was a key. With an error, only old keys are in the database. */
 export const keysPlace = ({ place, error }: ApiKeysStatus, isSaved = true) => {
   const isInKeychain = place === 'keychain' || (!isSaved && error !== null);
-  return `${isSaved ? 'Kept' : 'Will be kept'} in ${isInKeychain ? 'the macOS keychain' : 'the database of Meetily as plain text'}`;
+  return `${isSaved ? 'Kept' : 'Will be kept'} in ${isInKeychain ? 'the macOS keychain' : 'the database of Tandem as plain text'}`;
 };
 
 /** The title of `error` */

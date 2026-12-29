@@ -144,7 +144,7 @@ pub fn watch_cursor() {
     unsafe { dictation_watch_cursor() }
 }
 
-/// Nothing was pressed since `watch_cursor`, except for the shortcuts of Meetily.
+/// Nothing was pressed since `watch_cursor`, except for the shortcuts of Tandem.
 pub fn is_untouched() -> bool {
     unsafe { dictation_is_untouched() }
 }

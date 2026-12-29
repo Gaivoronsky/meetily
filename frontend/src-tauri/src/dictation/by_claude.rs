@@ -60,7 +60,7 @@ fn check(word: &str, text: &str) -> Result<()> {
     }
     let is_plain = |text: &str, longest: usize| text.chars().count() <= longest && !text.contains(['\n', '\t']) && visible(text) == text;
     if !is_plain(word, LONGEST_WORD) || !is_plain(text, LONGEST_TEXT) {
-        bail!("The word may have at most {LONGEST_WORD} characters and the text at most {LONGEST_TEXT}, each in one line and without hidden characters. The user can make other replacements in Meetily.");
+        bail!("The word may have at most {LONGEST_WORD} characters and the text at most {LONGEST_TEXT}, each in one line and without hidden characters. The user can make other replacements in Tandem.");
     }
     if is_common(word) {
         bail!("This word is too short or too common: it would be replaced in many dictations where nobody means it. Take a longer phrase.");
@@ -94,7 +94,7 @@ fn change(data_dir: &Path, word: &str, after: Option<Entry>) -> Result<bool> {
     let after = if is_back { before.clone() } else { after };
     if before != after {
         if changes.len() >= MOST_CHANGES {
-            bail!("The user has not looked at the last {MOST_CHANGES} changes yet. They are on the page Vocabulary in Meetily.");
+            bail!("The user has not looked at the last {MOST_CHANGES} changes yet. They are on the page Vocabulary in Tandem.");
         }
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
         changes.insert(0, Change { before, after: after.clone(), at });
@@ -111,7 +111,7 @@ fn change(data_dir: &Path, word: &str, after: Option<Entry>) -> Result<bool> {
 
 /// For Claude, which leaves a damaged list to the app
 fn known(data_dir: &Path) -> Result<Vec<Change>> {
-    let known = store::load(&data_dir.join(FILE)).context("The changes that the user has not seen yet cannot be read. The user has to open the page Vocabulary in Meetily first")?;
+    let known = store::load(&data_dir.join(FILE)).context("The changes that the user has not seen yet cannot be read. The user has to open the page Vocabulary in Tandem first")?;
     Ok(known.unwrap_or_default())
 }
 

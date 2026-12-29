@@ -106,7 +106,7 @@ test('notifications that could not be loaded cannot be changed', async () => {
   expect(notifications().disabled).toBe(true);
 });
 
-test('Meetily opens at login only if the user wants it', async () => {
+test('Tandem opens at login only if the user wants it', async () => {
   await show();
   expect(checked('open-at-login')).toBe(false);
   await switchTo('open-at-login', true);

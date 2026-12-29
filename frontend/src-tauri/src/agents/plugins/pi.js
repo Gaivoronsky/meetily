@@ -1,5 +1,5 @@
-// Made by Meetily for "Answer coding agents by voice". Its settings replace and remove this file, so do not change it.
-// It tells Meetily when Pi has finished, and brings the next message back. Without Meetily it is silent.
+// Made by Tandem for "Answer coding agents by voice". Its settings replace and remove this file, so do not change it.
+// It tells Tandem when Pi has finished, and brings the next message back. Without Tandem it is silent.
 // For Pi 0.84.4 or later: https://pi.dev/docs/latest/extensions
 import { spawn } from "node:child_process"
 
@@ -23,7 +23,7 @@ export default function (pi) {
     waiting = hook
     let output = ""
     hook.stdout.setEncoding("utf8").on("data", (part) => { output += part })
-    // Meetily is gone
+    // Tandem is gone
     hook.on("error", () => {})
     hook.stdin.on("error", () => {})
     hook.on("close", () => {

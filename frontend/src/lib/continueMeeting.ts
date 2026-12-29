@@ -24,9 +24,12 @@ export function recordingHasStarted(now = Date.now()): ContinuedMeeting | null {
   return meeting;
 }
 
+/** The meeting that the running recording continues */
+export const continuedMeeting = (): ContinuedMeeting | null => JSON.parse(sessionStorage.getItem(RUNNING) ?? 'null');
+
 /** For the end of the recording. Only once. */
 export function takeContinued(): ContinuedMeeting | null {
-  const meeting = JSON.parse(sessionStorage.getItem(RUNNING) ?? 'null') as ContinuedMeeting | null;
+  const meeting = continuedMeeting();
   forgetContinued();
   return meeting;
 }

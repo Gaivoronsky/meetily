@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
-import Image from 'next/image';
 import { UpdateDialog } from "./UpdateDialog";
 import { updateService, UpdateInfo, UPDATES_ENABLED } from '@/services/updateService';
 import { SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Button } from './ui/button';
+import { LargeMark } from './Mark';
+import { PrivacyPolicyLink } from './PrivacyPolicyLink';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -15,17 +16,7 @@ const FEATURES = [
   { label: 'Any meeting', text: 'Google Meet, Zoom, Teams or in one room' },
 ];
 
-const LINKS = [
-  {
-    label: 'Built by Zackriya Solutions',
-    description: 'They also build private AI agents and products for companies.',
-    url: 'https://meetily.zackriya.com/#about',
-  },
-  {
-    label: 'Privacy policy',
-    url: 'https://github.com/Zackriya-Solutions/meeting-minutes/blob/main/PRIVACY_POLICY.md',
-  },
-];
+const ORIGINAL_PROJECT = 'https://github.com/Zackriya-Solutions/meetily';
 
 export function About() {
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
@@ -68,9 +59,9 @@ export function About() {
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2.5">
-        <Image src="/icon_128x128.png" alt="" width={64} height={64} className="-ml-1.5" />
+        <LargeMark className="mr-1.5" />
         <div className="min-w-0 flex-1">
-          <h3 className="text-lg font-semibold">Meetily</h3>
+          <h3 className="text-lg font-semibold">Tandem</h3>
           {currentVersion && <p className="selectable text-xs text-ink-muted">Version {currentVersion}</p>}
           <p className="mt-1 text-sm">Records meetings, writes down what was said and summarizes it.</p>
         </div>
@@ -82,7 +73,7 @@ export function About() {
         )}
       </div>
 
-      <SettingsGroup title="What makes Meetily different">
+      <SettingsGroup title="What makes Tandem different">
         {FEATURES.map(({ label, text }) => (
           <SettingsRow key={label} label={label}>
             <span className="text-sm text-ink-muted">{text}</span>
@@ -90,12 +81,10 @@ export function About() {
         ))}
       </SettingsGroup>
 
-      <SettingsGroup>
-        {LINKS.map(({ label, description, url }) => (
-          <SettingsRow key={url} label={label} description={description}>
-            <Button variant="outline" aria-label={`Open the website: ${label}`} onClick={() => openLink(url)}>Open</Button>
-          </SettingsRow>
-        ))}
+      <SettingsGroup footer={<PrivacyPolicyLink />}>
+        <SettingsRow label="A fork of Meetily" description="Tandem is made from Meetily, the open-source meeting assistant of Zackriya Solutions. Thank you to everybody who has built it!">
+          <Button variant="outline" aria-label="Open the project Meetily on GitHub" onClick={() => openLink(ORIGINAL_PROJECT)}>Open</Button>
+        </SettingsRow>
       </SettingsGroup>
 
       <UpdateDialog

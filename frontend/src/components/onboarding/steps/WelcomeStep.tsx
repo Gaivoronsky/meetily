@@ -1,6 +1,7 @@
 import React from 'react';
 import { Cpu, Lock, Sparkles } from 'lucide-react';
 import { useOnboarding } from '@/contexts/OnboardingContext';
+import { LargeMark } from '@/components/Mark';
 import { MainButton, OnboardingContainer } from '../OnboardingContainer';
 
 const FEATURES = [
@@ -15,7 +16,8 @@ export function WelcomeStep() {
   return (
     <OnboardingContainer
       step={1}
-      title="Welcome to Meetily"
+      picture={<LargeMark className="mx-auto size-24" />}
+      title="Welcome to Tandem"
       description="Record. Transcribe. Summarize."
       footer={(
         <>

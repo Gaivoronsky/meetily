@@ -77,7 +77,7 @@ export const CATEGORIES = [
 export type Category = typeof CATEGORIES[number]['id'];
 
 /** Below the settings that press Return after a text */
-export const WITHOUT_RETURN = 'After a text of a language model, Return is not pressed in terminals, code editors and AI chats, or where Meetily cannot tell what the program or the page is. If a mode without one hears the Mac or several speakers, it is pressed only in mail, messengers, social networks and programs for writing.';
+export const WITHOUT_RETURN = 'After a text of a language model, Return is not pressed in terminals, code editors and AI chats, or where Tandem cannot tell what the program or the page is. If a mode without one hears the Mac or several speakers, it is pressed only in mail, messengers, social networks and programs for writing.';
 
 export interface DictationModes { active: string; modes: DictationMode[] }
 
@@ -112,7 +112,7 @@ export interface DictationSettings {
   clipboard_history: boolean;
   /** Left Shift twice starts a dictation, and holding it draws on the screen */
   draws: boolean;
-  /** Links such as meetily://record may start and stop dictations */
+  /** Links such as tandem://record may start and stop dictations */
   allow_links: boolean;
   /** The user has answered whether they may, so no link asks again */
   links_asked: boolean;
@@ -140,7 +140,7 @@ export interface DictationKeys {
   isHeld: boolean;
 }
 
-/** What the user presses to dictate, or null if there is nothing. An own choice goes first, if macOS lets Meetily hear it. */
+/** What the user presses to dictate, or null if there is nothing. An own choice goes first, if macOS lets Tandem hear it. */
 export function dictationKeys({ settings, trusted }: { settings: Pick<DictationSettings, 'shortcut' | 'push_to_talk' | 'toggle_key' | 'mouse_button'>; trusted: boolean }): DictationKeys | null {
   const { push_to_talk: held, toggle_key: toggle } = settings;
   // To press a key twice and hold it is hard to explain
@@ -195,7 +195,7 @@ export interface Dictation {
   segments: string | null;
   /** The text of another program. It has no sound */
   imported: boolean;
-  /** Of Meetily, when it has written the text. Older and imported ones have none */
+  /** Of Tandem, when it has written the text. Older and imported ones have none */
   app_version: string | null;
   /** The mode was another one at this place than usually */
   tuned: boolean;

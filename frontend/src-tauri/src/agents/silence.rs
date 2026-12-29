@@ -1,4 +1,4 @@
-//! Projects whose agents show no card. Sessions are silent only until Meetily ends, see desk.rs.
+//! Projects whose agents show no card. Sessions are silent only until Tandem ends, see desk.rs.
 
 use crate::settings_files;
 use anyhow::Result;

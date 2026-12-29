@@ -1,6 +1,6 @@
 # Speakers
 
-Meetily can find who said what in a recorded meeting. It runs on your device after the meeting. While recording, the live transcript only tells your side from the other one, and [roughly the others](#the-others-while-recording) if you want that.
+Tandem can find who said what in a recorded meeting. It runs on your device after the meeting. While recording, the live transcript only tells your side from the other one, and [roughly the others](#the-others-while-recording) if you want that.
 
 ## Use
 
@@ -16,7 +16,7 @@ For an imported recording, import it first and then open it.
 
 The recording of a call keeps what your microphone heard and what the computer played apart, next to the usual sound, see [MEETINGS.md](MEETINGS.md#sound-of-a-meeting). So your voice is not compared with the others: what the microphone heard is one speaker, called **You** until you give a name, and only the others are told apart. If you and somebody else speak at the same time, both are written down, because the text of each side comes from its own sound. Two remarks can then have the same time, and the one that began first stands first.
 
-If the others came from loudspeakers, the microphone heard them again. Meetily takes this echo out before it writes down what you said. If the loudspeakers are as loud as you, words that you say at the same time can still be missing. With headphones hardly anything is lost. If two of the others speak at once, they are in one sound, and only the louder one is understood.
+If the others came from loudspeakers, the microphone heard them again. Tandem takes this echo out before it writes down what you said. If the loudspeakers are as loud as you, words that you say at the same time can still be missing. With headphones hardly anything is lost. If two of the others speak at once, they are in one sound, and only the louder one is understood.
 
 - If others spoke in your room too, turn off **I was alone at the microphone** in the window of **Identify speakers...**. Then all voices of the mixed sound are compared and written down, and nobody is "You" by himself. After a recording the speakers are found as if you were alone.
 - **You** is also in copied text, in saved files and in what the summary model gets. Give your name before you send them to somebody.
@@ -37,7 +37,7 @@ Turn on **Settings > Recording > Identify speakers after recording**. It is off 
 
 The live transcript says **You** for what the microphone has heard, **Others** for what the computer has played, and **You and others** for a phrase with both. The labels appear as soon as the computer has played a voice. Before that, and in a meeting in one room, there are none, because everybody speaks into the same microphone.
 
-Meetily only compares how loud the two sounds are, so the labels are sides and not people: a colleague next to you is "You" too, and everybody in the call is "Others", unless they are [told apart](#the-others-while-recording). With loudspeakers the microphone hears the others again, and Meetily takes care that this does not become "You". What you say while they speak can be missed instead, and is then a part of "Others". Any other voice from the computer, such as a video, is "Others" too. When it is not clear who is heard, for example a voice over music, the line says **Unknown speaker**.
+Tandem only compares how loud the two sounds are, so the labels are sides and not people: a colleague next to you is "You" too, and everybody in the call is "Others", unless they are [told apart](#the-others-while-recording). With loudspeakers the microphone hears the others again, and Tandem takes care that this does not become "You". What you say while they speak can be missed instead, and is then a part of "Others". Any other voice from the computer, such as a video, is "Others" too. When it is not clear who is heard, for example a voice over music, the line says **Unknown speaker**.
 
 The labels are only for reading along. They are not in the recording window, in copied text or in any file, and the saved meeting does not have them: there they would look like two people, and a summary would take them for that. A saved meeting has speakers only when you identify them. These come from the sound of the whole recording and not from the labels.
 

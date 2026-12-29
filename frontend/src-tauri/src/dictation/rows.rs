@@ -21,7 +21,7 @@ const MOST_FIELDS: usize = 50 * MOST;
 const LONGEST_NAME: usize = 100;
 /// What all rows together may take in the memory, with their names
 const MOST_MEMORY: usize = 1024 * 1024 * 1024;
-/// Letters of one text. Meetily also writes down files, but nobody speaks so much in ten hours.
+/// Letters of one text. Tandem also writes down files, but nobody speaks so much in ten hours.
 pub const LONGEST: usize = 1_000_000;
 const TOO_LARGE: &str = "The file is too large";
 

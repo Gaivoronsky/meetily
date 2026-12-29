@@ -66,7 +66,7 @@ test('the test tells whether a voice is heard', async () => {
   expect(shown()).toContain('Nothing is heard.');
   await level(0.3);
   await level(0.001);
-  expect(shown()).toContain('Meetily hears you.');
+  expect(shown()).toContain('Tandem hears you.');
 });
 
 test('another microphone is tested after the last one was let go', async () => {
@@ -74,7 +74,7 @@ test('another microphone is tested after the last one was let go', async () => {
   await level(0.3);
   await act(async () => { view.update(<MicrophoneTest device="Headset" />); });
   expect(calls()).toEqual([['start', null], ['stop', undefined], ['start', 'Headset']]);
-  expect(shown()).not.toContain('Meetily hears you.');
+  expect(shown()).not.toContain('Tandem hears you.');
 });
 
 test('the test ends with a recording, by itself or if there is no such microphone', async () => {

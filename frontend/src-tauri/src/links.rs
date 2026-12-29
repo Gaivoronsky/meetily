@@ -1,7 +1,7 @@
-//! Links that other programs can open, for example from a launcher or a shell: `open -g meetily://record`.
+//! Links that other programs can open, for example from a launcher or a shell: `open -g tandem://record`.
 //!
 //! A web page can open them too. So links that use the microphone or change something work only after the
-//! user has allowed them. The first one asks for that in the window of Meetily, and the answer is kept.
+//! user has allowed them. The first one asks for that in the window of Tandem, and the answer is kept.
 
 use crate::dictation::settings::Links;
 use crate::dictation::{commands, send, Message, Outcome};
@@ -20,7 +20,7 @@ enum Link {
     Again { id: String, mode: String },
     Settings,
     History,
-    /// A sound or a video, opened with Meetily
+    /// A sound or a video, opened with Tandem
     File(std::path::PathBuf),
 }
 
@@ -70,7 +70,8 @@ fn parse(url: &Url) -> Option<Link> {
         let path = url.to_file_path().ok()?;
         return path.extension().is_some_and(|extension| is_sound(&extension.to_string_lossy())).then_some(Link::File(path));
     }
-    if url.scheme() != "meetily" {
+    // The second one is from before the app was called Tandem, and works for ever
+    if !matches!(url.scheme(), "tandem" | "meetily") {
         return None;
     }
     let value = |wanted: &str| url.query_pairs().find(|(name, _)| name == wanted).map(|(_, value)| value.into_owned());
@@ -117,7 +118,7 @@ pub fn open(app: &AppHandle, urls: &[Url]) {
         match link.way(crate::dictation::links(app)) {
             Way::Follow => follow(app, link),
             Way::Ask => ask(app, link),
-            // Without a window: a page could bring Meetily to the front again and again
+            // Without a window: a page could bring Tandem to the front again and again
             Way::Drop => log::warn!("A link was not followed: links may not control dictation"),
         }
     }
@@ -253,19 +254,34 @@ mod tests {
     #[test]
     fn only_known_links_do_something() {
         let read = |url: &str| parse(&Url::parse(url).unwrap());
-        assert_eq!(read("meetily://record"), Some(Link::Record));
-        assert_eq!(read("meetily://record/"), Some(Link::Record));
-        assert_eq!(read("meetily://record/start"), Some(Link::Start));
-        assert_eq!(read("meetily://record/stop"), Some(Link::Stop));
-        assert_eq!(read("meetily://mode?key=a%20b"), Some(Link::Mode("a b".into())));
-        assert_eq!(read("meetily://again?id=1&mode=a"), Some(Link::Again { id: "1".into(), mode: "a".into() }));
-        assert_eq!(read("meetily://settings"), Some(Link::Settings));
-        assert_eq!(read("meetily://history"), Some(Link::History));
+        for app in ["tandem", "meetily"] {
+            let read = |rest: &str| read(&format!("{app}://{rest}"));
+            assert_eq!(read("record"), Some(Link::Record));
+            assert_eq!(read("record/"), Some(Link::Record));
+            assert_eq!(read("record/start"), Some(Link::Start));
+            assert_eq!(read("record/stop"), Some(Link::Stop));
+            assert_eq!(read("mode?key=a%20b"), Some(Link::Mode("a b".into())));
+            assert_eq!(read("again?id=1&mode=a"), Some(Link::Again { id: "1".into(), mode: "a".into() }));
+            assert_eq!(read("settings"), Some(Link::Settings));
+            assert_eq!(read("history"), Some(Link::History));
+            for unknown in ["mode", "again?id=1", "record/delete", "quit"] {
+                assert_eq!(read(unknown), None, "{unknown}");
+            }
+        }
         #[cfg(unix)]
         assert_eq!(read("file:///tmp/a%20b.MP3"), Some(Link::File("/tmp/a b.MP3".into())));
         assert_eq!(read("file:///etc/passwd"), None);
-        for url in ["meetily://mode", "meetily://again?id=1", "meetily://record/delete", "meetily://quit", "https://record", "meetily:record"] {
+        for url in ["https://record", "tandem:record", "meetily:record"] {
             assert_eq!(read(url), None, "{url}");
+        }
+    }
+
+    /// macOS brings only the links that are in this file.
+    #[test]
+    fn macos_knows_both_kinds_of_links() {
+        let about = include_str!("../Info.plist");
+        for app in ["tandem", "meetily"] {
+            assert!(about.contains(&format!("<string>{app}</string>")), "{app}");
         }
     }
 }

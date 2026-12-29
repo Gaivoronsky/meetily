@@ -4,7 +4,7 @@ import AppKit
 private final class DragSource: NSObject, NSDraggingSource {
   static let shared = DragSource()
 
-  /// Always a copy: the file is a temporary one. Meetily itself has no use for it.
+  /// Always a copy: the file is a temporary one. Tandem itself has no use for it.
   func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
     context == .outsideApplication ? .copy : []
   }

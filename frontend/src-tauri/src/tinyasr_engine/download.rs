@@ -43,7 +43,7 @@ pub(crate) struct RemoteFile<'a> {
 
 pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
-        .user_agent(concat!("Meetily/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Tandem/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(30))
         .build()
 }

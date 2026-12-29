@@ -22,8 +22,19 @@ interface Allowed {
 interface ClaudeAccess extends Allowed {
   /** There is dictation only on macOS */
   has_dictation: boolean;
-  /** Adds Meetily to Claude Code when run in a terminal */
+  /** Adds Tandem to Claude Code when run in a terminal, or puts an older connection right */
   claude_code_command: string;
+  /** What it is called there, usually one name or none */
+  claude_code_names: string[];
+  /** The app is not any more where the connections lead to: it was moved or renamed */
+  is_claude_code_lost: boolean;
+  is_claude_desktop_lost: boolean;
+}
+
+function aboutClaudeCode({ claude_code_names: names, is_claude_code_lost: isLost }: ClaudeAccess): React.ReactNode {
+  if (names.length > 1) return `It is connected ${names.length} times, as ${names.map((name) => `“${name}”`).join(' and ')}. This command leaves the first one.`;
+  if (isLost) return <span className="text-warn-ink">The connection “{names[0]}” leads to the old place of the app. Run this command to connect it again.</span>;
+  return names.length === 1 ? `It is connected, as “${names[0]}”. This command connects it again, if you ever need that.` : 'Run this command once.';
 }
 
 /** Lets Claude read meetings and dictations, see src-tauri/src/claude. */
@@ -38,6 +49,16 @@ export function ClaudeSettings() {
       .catch((error) => setError(String(error)));
   }, []);
   useEffect(load, [load]);
+  // The command was run in a terminal meanwhile. The switches stay as they are: one of them may be on its way to the disk.
+  useEffect(() => {
+    const refresh = () => {
+      invoke<ClaudeAccess>('get_claude_access')
+        .then(({ enabled, dictations, vocabulary, replacements, ...connections }) => setAccess((shown) => shown && { ...shown, ...connections }))
+        .catch((error) => console.error('Failed to look at the connections of Claude:', error));
+    };
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, []);
 
   const allow = async (choice: Partial<Allowed>) => {
     const next = { ...access!, ...choice };
@@ -55,6 +76,7 @@ export function ClaudeSettings() {
   const connectDesktop = async () => {
     try {
       await invoke('connect_claude_desktop');
+      setAccess((shown) => shown && { ...shown, is_claude_desktop_lost: false });
     } catch (error) {
       toast.error('Could not connect Claude Desktop', { description: String(error) });
     }
@@ -73,14 +95,14 @@ export function ClaudeSettings() {
   const isAnyAllowed = access && (access.enabled || access.dictations || access.vocabulary);
   return (
     <div className="space-y-5">
-      <ClaudeSummarySettings title="Summaries and chat" />
+      <ClaudeSummarySettings title="Summaries" />
 
       {(access || error) && (
         <SettingsGroup
           title="Claude apps"
           description="Ask Claude about your meetings and dictations in its own app."
           footer={isAnyAllowed
-            && 'Meetily does not have to be open. If you move or rename the app, connect it again.'}
+            && 'Tandem does not have to be open. If you move or rename the app, connect it again.'}
         >
           {error && (
             <SettingsError message="Could not load the Claude settings" error={error} onRetry={load} />
@@ -114,7 +136,7 @@ export function ClaudeSettings() {
                 <SettingsRow
                   htmlFor="claude-replacements"
                   label="Let Claude change replacements"
-                  description="Claude can also add, change and remove what is written instead of a word. That text goes into every program that you dictate into, without a question. Meetily tells you each change, and you can undo it on the page Vocabulary. After such a text Return is not pressed in terminals and AI chats."
+                  description="Claude can also add, change and remove what is written instead of a word. That text goes into every program that you dictate into, without a question. Tandem tells you each change, and you can undo it on the page Vocabulary. After such a text Return is not pressed in terminals and AI chats."
                 >
                   <Switch id="claude-replacements" aria-describedby="claude-replacements-about" checked={access.replacements} onCheckedChange={(replacements) => allow({ replacements })} />
                 </SettingsRow>
@@ -125,7 +147,9 @@ export function ClaudeSettings() {
             <>
               <SettingsRow
                 label="Claude Desktop"
-                description="Claude opens and asks you to install the Meetily extension. This is needed once."
+                description={access.is_claude_desktop_lost
+                  ? <span className="text-warn-ink">Claude looks for the app at its old place. Add it again and confirm the installation in Claude.</span>
+                  : 'Claude opens and asks you to install the Tandem extension. This is needed once.'}
               >
                 <Button variant="outline" onClick={connectDesktop}>Add to Claude</Button>
               </SettingsRow>
@@ -134,7 +158,7 @@ export function ClaudeSettings() {
                 label="Claude Code in a terminal"
                 description={
                   <>
-                    Run this command once.
+                    {aboutClaudeCode(access)}
                     <code className="selectable mt-1.5 block break-words rounded-md border border-line-strong bg-[var(--field)] px-2.5 py-2 text-ink">
                       {access.claude_code_command}
                     </code>

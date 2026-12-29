@@ -42,8 +42,8 @@ export function DataPlaceNotice() {
 
   const title = !is_done ? 'The folder of the data was not changed'
     : kind === 'copy' ? 'The data has moved'
-    : kind === 'use' ? 'Meetily uses the data of the other folder now'
-    : 'Meetily has begun with a new, empty folder';
+    : kind === 'use' ? 'Tandem uses the data of the other folder now'
+    : 'Tandem has begun with a new, empty folder';
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) void close(); }}>
       <DialogContent className="max-w-md">

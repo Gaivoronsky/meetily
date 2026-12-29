@@ -37,7 +37,7 @@ const KNOWN: [(&str, &str, bool); 22] = [
     ("com.apple.FaceTime", "FaceTime", false),
 ];
 
-/// Dictation, voice assistants, recorders and other note takers, Meetily included.
+/// Dictation, voice assistants, recorders and other note takers, Tandem included.
 const NOT_CALLS: [&str; 17] = [
     "com.apple",
     "com.meetily",

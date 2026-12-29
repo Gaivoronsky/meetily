@@ -1,5 +1,5 @@
 //! The change of the place itself. The data is whole in its old folder until the link leads to the new one, which happens
-//! in one step. So whatever ends Meetily, the next start finds the data, and `conclude` tidies up. The old folder is
+//! in one step. So whatever ends Tandem, the next start finds the data, and `conclude` tidies up. The old folder is
 //! never deleted. It gets another name, and the user decides.
 
 use super::database::{self, Alone};
@@ -199,9 +199,9 @@ pub fn conclude(usual: &Usual, mut note: Note, problem: Option<String>) {
         note.before = None;
         note.state = State::Done;
     } else {
-        let problem = problem.unwrap_or_else(|| "Meetily ended before it was ready.".into());
+        let problem = problem.unwrap_or_else(|| "Tandem ended before it was ready.".into());
         note.problem = Some(match tidy_up(usual, &note) {
-            Some(rest) => format!("{}. The folder {} stays, and Meetily does not use it.", problem.trim_end_matches('.'), rest.display()),
+            Some(rest) => format!("{}. The folder {} stays, and Tandem does not use it.", problem.trim_end_matches('.'), rest.display()),
             None => problem,
         });
         note.kept = None;

@@ -36,7 +36,7 @@ export function LinkQuestion() {
   }, []);
 
   // A page can open a link between the two clicks of a double click, or while the user types. So nothing counts as an
-  // answer in the first moment, also after Meetily has come to the front again.
+  // answer in the first moment, also after Tandem has come to the front again.
   useEffect(() => {
     if (!isOpen) return;
     let timer: ReturnType<typeof setTimeout>;

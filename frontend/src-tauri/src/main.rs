@@ -18,18 +18,18 @@ fn main() {
     if flag.as_ref().is_some_and(|flag| flag == app_lib::cli::FLAG) {
         let words: Vec<String> = args.map(|word| word.to_string_lossy().into_owned()).collect();
         if let Err(error) = app_lib::cli::run(&words) {
-            eprintln!("meetily: {:#}", error);
+            eprintln!("tandem: {:#}", error);
             std::process::exit(1);
         }
         return;
     }
     if flag.is_some_and(|flag| flag == app_lib::claude::SERVER_FLAG) {
         let Some(data_dir) = args.next() else {
-            eprintln!("The directory with the Meetily data is missing");
+            eprintln!("The directory with the Tandem data is missing");
             std::process::exit(2);
         };
         if let Err(error) = app_lib::claude::serve(data_dir.as_ref()) {
-            eprintln!("Meetily MCP server: {:#}", error);
+            eprintln!("Tandem MCP server: {:#}", error);
             std::process::exit(1);
         }
         return;

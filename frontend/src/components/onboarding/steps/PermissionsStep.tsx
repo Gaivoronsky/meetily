@@ -48,7 +48,7 @@ export function PermissionsStep() {
       } catch (error) {
         console.error('Failed to open System Settings:', error);
         toast.error('Could not open System Settings', {
-          description: `Open Privacy & Security > ${paneName} and allow Meetily.`,
+          description: `Open Privacy & Security > ${paneName} and allow Tandem.`,
           duration: 15000,
         });
       }
@@ -116,8 +116,8 @@ export function PermissionsStep() {
   return (
     <OnboardingContainer
       step={4}
-      title="Let Meetily listen"
-      description="Meetily records your microphone and the sound of the computer, only while you record or dictate."
+      title="Let Tandem listen"
+      description="Tandem records your microphone and the sound of the computer, only while you record or dictate."
       footer={(
         <>
           <MainButton onClick={() => complete(() => goToStep(5))} disabled={!hasMicrophone}>Continue</MainButton>

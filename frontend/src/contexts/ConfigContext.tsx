@@ -391,7 +391,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         if (event.payload.apiKey && event.payload.provider !== 'custom-openai') {
           updateProviderApiKey(event.payload.provider, event.payload.apiKey);
         }
-        // To save a key, macOS had to let Meetily read the others too
+        // To save a key, macOS had to let Tandem read the others too
         void refreshApiKeys();
       });
       return unlisten;

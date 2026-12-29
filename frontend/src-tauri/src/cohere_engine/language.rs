@@ -9,7 +9,7 @@ pub const LANGUAGES: [&str; 14] = ["ar", "de", "el", "en", "es", "fr", "it", "ja
 /// The model finds the language itself, among all of its own.
 pub const AUTOMATIC: &str = "unklang";
 
-/// What the prompt gets for the language preference of Meetily. The model can be told one language, so several of them
+/// What the prompt gets for the language preference of Tandem. The model can be told one language, so several of them
 /// ("en,de") are automatic, if it knows them all. It cannot translate: "auto-translate" is written in the spoken language.
 pub fn prompt_language(preference: Option<&str>) -> Result<&'static str, UnsupportedLanguage> {
     let wanted: Vec<&str> = preference.unwrap_or_default().split(',').map(str::trim).filter(|code| !code.is_empty()).collect();

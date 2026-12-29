@@ -3,13 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-/** What Meetily writes into the folders of OpenCode, Pi and DeepSeek Harness, see src-tauri/src/agents/install.rs */
+/** What Tandem writes into the folders of OpenCode, Pi and DeepSeek Harness, see src-tauri/src/agents/install.rs */
 const plugins = join(import.meta.dir, '../../src-tauri/src/agents/plugins');
 let folder: string;
 /** What a test has changed outside of itself */
 let undo = () => {};
 
-/** Instead of Meetily: writes down what it is told, and answers when the test says so */
+/** Instead of Tandem: writes down what it is told, and answers when the test says so */
 const HOOK = `#!/bin/sh
 printf '%s\\n' "$*" >> "$2/calls"
 cat > "$2/asked.new" && mv "$2/asked.new" "$2/asked"
@@ -221,7 +221,7 @@ test('Pi goes on in the terminal, tells errors and the questions of its extensio
   expect(sent).toEqual([]);
 });
 
-test('nobody is told by a Pi that no person sits in front of, and a missing Meetily does no harm', async () => {
+test('nobody is told by a Pi that no person sits in front of, and a missing Tandem does no harm', async () => {
   const print = await startPi({ content: [], stopReason: 'stop' }, 'print');
   print.tell('agent_settled');
   await Bun.sleep(150);
@@ -279,7 +279,7 @@ const startDeepSeek = async (services: Record<string, unknown> = { webServer: {}
 
 test('DeepSeek Harness finds the plugin through a row in the list of the user', () => {
   const row = readFileSync(join(plugins, 'deepseek.yml'), 'utf8');
-  const insert = { insert: [{ id: 'meetily', name: './meetily/plugin.mjs' }] };
+  const insert = { insert: [{ id: 'tandem', name: './tandem/plugin.mjs' }] };
   expect(Bun.YAML.parse(row)).toEqual([insert]);
   // The rows of the user stand behind it
   expect(Bun.YAML.parse(`${row}# Mine\n- id: tool-session-control\n  disabled: false\n`)).toEqual([insert, { id: 'tool-session-control', disabled: false }]);
@@ -421,7 +421,7 @@ test('a permission and a question of DeepSeek Harness are told until they are an
   expect(await asked()).toMatchObject({ session_id: 'helper', message: 'It needs your permission to use edit.' });
 });
 
-test('DeepSeek Harness is silent where nobody sits in front of it, and a missing Meetily does no harm', async () => {
+test('DeepSeek Harness is silent where nobody sits in front of it, and a missing Tandem does no harm', async () => {
   const headless = await startDeepSeek({});
   headless.run(headless.main);
   expect(headless.pass()).toBe(0);

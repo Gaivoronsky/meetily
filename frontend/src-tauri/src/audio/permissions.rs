@@ -5,7 +5,7 @@ use log::{info, warn, error};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
-/// Whether macOS lets Meetily use the microphone. A refused microphone still opens, and then sends nothing.
+/// Whether macOS lets Tandem use the microphone. A refused microphone still opens, and then sends nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MicrophoneAccess {
     Allowed,
@@ -15,7 +15,7 @@ pub enum MicrophoneAccess {
 }
 
 /// What a refused permission tells the user
-pub const MICROPHONE_REFUSED: &str = "Allow Meetily in System Settings, Privacy & Security, Microphone.";
+pub const MICROPHONE_REFUSED: &str = "Allow Tandem in System Settings, Privacy & Security, Microphone.";
 
 impl MicrophoneAccess {
     /// `AVAuthorizationStatus`. What is not known yet must not stop anybody.

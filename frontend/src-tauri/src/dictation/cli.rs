@@ -76,7 +76,7 @@ async fn open(data_dir: &Path) -> Result<SqlitePool> {
         .create_if_missing(false)
         .busy_timeout(std::time::Duration::from_secs(5))
         .pragma("query_only", "ON");
-    SqlitePool::connect_with(options).await.context("There is no data of Meetily yet. Open the app first.")
+    SqlitePool::connect_with(options).await.context("There is no data of Tandem yet. Open the app first.")
 }
 
 pub async fn list(data_dir: &Path, query: &str, count: i64) -> Result<Vec<Line>> {
@@ -138,7 +138,7 @@ pub fn links(data_dir: &Path) -> Result<Links> {
     Ok(Settings::load(data_dir)?.links())
 }
 
-/// The script that gets each dictation, for `meetily doctor`
+/// The script that gets each dictation, for `tandem doctor`
 pub fn script(data_dir: &Path) -> String {
     super::script::describe(data_dir)
 }
@@ -176,7 +176,7 @@ fn change_word(data_dir: &Path, word: &str, new: Option<Entry>, only_spellings: 
     }
     let is_same = |entry: &Entry| entry.word.to_lowercase() == word.to_lowercase();
     if only_spellings && vocabulary.0.iter().any(|entry| is_same(entry) && entry.replacement.is_some()) {
-        bail!("This word has a replacement, which stays as it is. The user can change it on the page Vocabulary in Meetily.");
+        bail!("This word has a replacement, which stays as it is. The user can change it on the page Vocabulary in Tandem.");
     }
     if only_spellings {
         by_claude::follow(data_dir, word, vocabulary.0.iter().find(|entry| is_same(entry)), new.as_ref())?;

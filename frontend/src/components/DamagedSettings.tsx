@@ -36,7 +36,7 @@ export function DamagedSettings() {
         toast.warning(files.every(({ is_restored }) => is_restored) ? 'Some settings may be older now' : 'Some settings are back to their defaults', {
           description: (
             <div className="space-y-1">
-              <p>Their files were damaged. Meetily has kept them under other names.</p>
+              <p>Their files were damaged. Tandem has kept them under other names.</p>
               {files.map(({ file, kept_as, is_restored }) => (
                 <p key={kept_as}>
                   {CONTENTS[file] ?? file}{is_restored && ', as before its last change'}: <span className="selectable [overflow-wrap:anywhere]">{kept_as}</span>

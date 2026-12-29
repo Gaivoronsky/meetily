@@ -54,7 +54,7 @@ pub enum CardEvent {
     Deny { id: u64 },
     Text { id: u64, text: String },
     Speak { id: u64 },
-    /// No more cards from this session, until Meetily ends
+    /// No more cards from this session, until Tandem ends
     SilenceSession { id: u64 },
     /// No more cards from this project
     SilenceProject { id: u64 },

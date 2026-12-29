@@ -265,11 +265,30 @@ async fn delete_meeting_with_transaction(
         .execute(&mut *transaction)
         .await?;
 
-    // 4. Finally, delete the meeting
+    // 4. Finally, delete the meeting. What refers to it with ON DELETE CASCADE goes too, also `meeting_chat`: the chats of
+    // older versions, which nothing shows or writes any more
     let result = sqlx::query("DELETE FROM meetings WHERE id = ?")
         .bind(meeting_id)
         .execute(&mut *transaction)
         .await?;
 
     Ok(result.rows_affected() > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_old_chat_stays_until_its_meeting_is_deleted() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        for id in ["a", "b"] {
+            sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES (?, '', '', '')").bind(id).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO meeting_chat (meeting_id, question, answer, model) VALUES (?, '?', '!', 'opus')").bind(id).execute(&pool).await.unwrap();
+        }
+        assert!(MeetingsRepository::delete_meeting(&pool, "a").await.unwrap());
+        let left: Vec<String> = sqlx::query_scalar("SELECT meeting_id FROM meeting_chat").fetch_all(&pool).await.unwrap();
+        assert_eq!(left, ["b"]);
+    }
 }

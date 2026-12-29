@@ -227,7 +227,7 @@ test('the step for dictation asks and sets nothing by itself, and can be left', 
   expect(dictation.settings.push_to_talk).toBeNull();
 });
 
-test('the setup tells where Meetily is without an icon in the Dock', async () => {
+test('the setup tells where Tandem is without an icon in the Dock', async () => {
   expect(JSON.stringify((await showDictation()).toJSON())).toContain('stays in the menu bar');
   dictation.settings.shows_in_dock = true;
   expect(JSON.stringify((await showDictation()).toJSON())).not.toContain('stays in the menu bar');

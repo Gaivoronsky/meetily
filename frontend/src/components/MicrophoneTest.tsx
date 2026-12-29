@@ -21,11 +21,11 @@ const SPEECH_PEAK = 0.02;
 const UPDATES_WITHOUT_SPEECH = 50;
 
 function describe(test: Test | null): string {
-  if (!test) return 'Check that Meetily hears you.';
+  if (!test) return 'Check that Tandem hears you.';
   if (test.updates === 0) return 'Opening the microphone...';
-  if (test.hasHeard) return 'Meetily hears you.';
+  if (test.hasHeard) return 'Tandem hears you.';
   return test.updates > UPDATES_WITHOUT_SPEECH
-    ? 'Nothing is heard. Try another microphone, or check its volume and the permission for Meetily in the settings of the system.'
+    ? 'Nothing is heard. Try another microphone, or check its volume and the permission for Tandem in the settings of the system.'
     : 'Say something.';
 }
 

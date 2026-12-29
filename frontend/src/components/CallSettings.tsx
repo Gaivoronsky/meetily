@@ -6,8 +6,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useCallSettings } from '@/hooks/useCallSettings';
 
 const DESCRIPTIONS = {
-  off: 'Meetily can notice when another app uses the microphone for a call.',
-  ask: 'Shows a card with a Record button when another app uses the microphone for a call. Meetily sees which app it is, but does not listen until you record. When the call has ended, a recording from the card stops after a countdown of 9 seconds.',
+  off: 'Tandem can notice when another app uses the microphone for a call.',
+  ask: 'Shows a card with a Record button when another app uses the microphone for a call. Tandem sees which app it is, but does not listen until you record. When the call has ended, a recording from the card stops after a countdown of 9 seconds.',
   automatic: 'Records every call at once, and stops 9 seconds after a card that says so. Tell the others that you record.',
 };
 

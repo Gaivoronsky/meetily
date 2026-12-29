@@ -49,7 +49,7 @@ async fn check(db: &mut SqliteConnection) -> Result<Rows> {
     }
     let rows = count(db).await?;
     if !rows.0.iter().any(|(name, _)| name == "meetings") {
-        bail!("This is no database of Meetily");
+        bail!("This is no database of Tandem");
     }
     Ok(rows)
 }
@@ -74,23 +74,23 @@ pub fn read_quickly(folder: &Path) -> Result<Rows> {
     })
 }
 
-/// Only what this version of Meetily can open
+/// Only what this version of Tandem can open
 pub fn read_known(folder: &Path) -> Result<Rows> {
     let rows = read(folder)?;
     if !is_known(folder)? {
-        bail!("The data there is from another version of Meetily, which this one cannot read. Update Meetily first.");
+        bail!("The data there is from another version of Tandem, which this one cannot read. Update Tandem first.");
     }
     Ok(rows)
 }
 
-/// A newer Meetily can have changed it so that this one does not open it, for example on another Mac with the same disk.
+/// A newer Tandem can have changed it so that this one does not open it, for example on another Mac with the same disk.
 /// The app would end at once then.
 pub fn is_known(folder: &Path) -> Result<bool> {
     let changes: Vec<(i64, Vec<u8>)> = wait_for(async {
         let mut db = open(&folder.join(DATABASE)).await?;
         let changes = sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations").fetch_all(&mut db).await;
         db.close().await?;
-        changes.context("This is no database of Meetily")
+        changes.context("This is no database of Tandem")
     })?;
     Ok(changes.iter().all(|(version, checksum)| MIGRATIONS.iter().any(|own| own.version == *version && *own.checksum == **checksum)))
 }
@@ -110,7 +110,7 @@ pub fn redirect(folder: &Path, from: &Path, to: &Path) -> Result<()> {
 
 /// Nobody else reads or writes the data as long as this exists. A connection that is open while the folder gets another
 /// name would delete or write files of the new one, see "Unlinking or renaming a database file while in use" in
-/// <https://www.sqlite.org/howtocorrupt.html>. The other programs of Meetily that are asked for something meanwhile say that the database is locked.
+/// <https://www.sqlite.org/howtocorrupt.html>. The other programs of Tandem that are asked for something meanwhile say that the database is locked.
 pub struct Alone {
     /// As in `one_change` in dictation/cli.rs, for the vocabulary
     _folder: File,
@@ -123,7 +123,7 @@ pub struct Alone {
 
 impl Alone {
     pub fn take(folder: &Path, patience: Duration) -> Result<Self> {
-        const IN_USE: &str = "Another program is using the data of Meetily at the moment, for example Claude or a command in a terminal. Close it and try again.";
+        const IN_USE: &str = "Another program is using the data of Tandem at the moment, for example Claude or a command in a terminal. Close it and try again.";
         let held = File::open(folder).with_context(|| folder.display().to_string())?;
         if !wait(patience, || held.try_lock().is_ok()) {
             bail!(IN_USE);

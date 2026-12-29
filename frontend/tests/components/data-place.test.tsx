@@ -41,7 +41,7 @@ const named = (command: string) => calls.mock.calls.filter(([name]) => name === 
 const row = <DataFolderRow path="/data" onOpen={() => {}} />;
 const place = (more: Partial<DataPlace> = {}) => { answers.get_data_place = (): DataPlace => ({ path: '/data', is_usual: true, former: null, is_former_other: false, ...more }); };
 const proposal = (more: Partial<DataProposal> = {}): DataProposal => ({
-  folder: '/Volumes/Disk/Meetily', to: '/Volumes/Disk/Meetily', from: '~/usual', is_usual: false, size: '4.2 GB', is_clone: false, open_by: null,
+  folder: '/Volumes/Disk/Tandem', to: '/Volumes/Disk/Tandem', from: '~/usual', is_usual: false, size: '4.2 GB', is_clone: false, open_by: null,
   here: { meetings: 1, dictations: 12 }, found: null, ...more,
 });
 
@@ -59,7 +59,7 @@ test('nothing changes before the user has read what will happen', async () => {
   await show(row);
   expect(buttons()).toEqual(['Change...', 'Open']);
   await click('Change...');
-  for (const part of ['/Volumes/Disk/Meetily', '~/usual', '4.2 GB with 1 meeting and 12 dictations', 'restarts', 'takes some minutes', 'until you put it into the Trash', 'before you open Meetily']) expect(text()).toContain(part);
+  for (const part of ['/Volumes/Disk/Tandem', '~/usual', '4.2 GB with 1 meeting and 12 dictations', 'restarts', 'takes some minutes', 'until you put it into the Trash', 'before you open Tandem']) expect(text()).toContain(part);
   expect(named('change_data_folder')).toEqual([]);
   await click('Cancel');
   expect(view.root.findByType(Dialog).props.open).toBe(false);
@@ -67,8 +67,8 @@ test('nothing changes before the user has read what will happen', async () => {
 
   await click('Change...');
   await click('Move and restart');
-  expect(named('change_data_folder')).toEqual([{ folder: '/Volumes/Disk/Meetily', usesFound: false }]);
-  // Meetily ends now
+  expect(named('change_data_folder')).toEqual([{ folder: '/Volumes/Disk/Tandem', usesFound: false }]);
+  // Tandem ends now
   expect(buttons()).toContain('Restarting...');
   await close();
   expect(view.root.findByType(Dialog).props.open).toBe(true);
@@ -82,7 +82,7 @@ test('data that is there is never put together with the own data', async () => {
   expect(text()).toContain('not put together');
   expect(buttons()).not.toContain('Move and restart');
   await click('Use and restart');
-  expect(named('change_data_folder')).toEqual([{ folder: '/Volumes/Disk/Meetily', usesFound: true }]);
+  expect(named('change_data_folder')).toEqual([{ folder: '/Volumes/Disk/Tandem', usesFound: true }]);
 });
 
 test('the user learns before the move that others can get at the data', async () => {
@@ -100,7 +100,7 @@ test('the user learns before the move that others can get at the data', async ()
 
 test('the way back is there only if the data is elsewhere', async () => {
   place({ is_usual: false, former: '~/usual (old data, 2026-12-29)' });
-  answers.propose_usual_data_folder = () => proposal({ folder: '/usual', to: '~/usual', from: '/Volumes/Disk/Meetily', is_usual: true });
+  answers.propose_usual_data_folder = () => proposal({ folder: '/usual', to: '~/usual', from: '/Volumes/Disk/Tandem', is_usual: true });
   await show(row);
   expect(buttons()).toEqual(['Show in Finder', 'Change...', 'Move back...', 'Open']);
   expect(text()).toContain('The data from before the move is still in ~/usual (old data, 2026-12-29)');
@@ -140,13 +140,13 @@ test('other systems only open the folder', async () => {
 });
 
 const news = (more: Partial<DataPlaceNews>) => {
-  answers.get_data_place_news = (): DataPlaceNews => ({ is_done: true, kind: 'copy', place: '/Volumes/Disk/Meetily', kept: '~/usual (old data, 2026-12-29)', problem: null, ...more });
+  answers.get_data_place_news = (): DataPlaceNews => ({ is_done: true, kind: 'copy', place: '/Volumes/Disk/Tandem', kept: '~/usual (old data, 2026-12-29)', problem: null, ...more });
 };
 
 test('after a move the user learns where both folders are, until the message is closed', async () => {
   news({});
   await show(<DataPlaceNotice />);
-  for (const part of ['The data has moved', '/Volumes/Disk/Meetily', '~/usual (old data, 2026-12-29)', 'put it into the Trash']) expect(text()).toContain(part);
+  for (const part of ['The data has moved', '/Volumes/Disk/Tandem', '~/usual (old data, 2026-12-29)', 'put it into the Trash']) expect(text()).toContain(part);
   await click('Show the old folder');
   expect(named('show_former_data')).toHaveLength(1);
   expect(named('data_place_news_read')).toHaveLength(0);
@@ -162,10 +162,10 @@ test('a move that has failed says why, and that nothing is lost', async () => {
 });
 
 test('an empty folder is never shown without a word', async () => {
-  news({ kind: 'empty', place: '~/usual', kept: '/Volumes/Disk/Meetily' });
+  news({ kind: 'empty', place: '~/usual', kept: '/Volumes/Disk/Tandem' });
   await show(<DataPlaceNotice />);
   // The settings do not open before the end of the setup
-  for (const part of ['new, empty folder', 'could not be used: /Volumes/Disk/Meetily', 'They stay in it', 'finish the first setup, and then choose it']) expect(text()).toContain(part);
+  for (const part of ['new, empty folder', 'could not be used: /Volumes/Disk/Tandem', 'They stay in it', 'finish the first setup, and then choose it']) expect(text()).toContain(part);
   expect(buttons()).toEqual(['OK']);
 });
 
@@ -187,7 +187,7 @@ test('Rust gives what the page reads', async () => {
 test('what was there before other data has its own words', async () => {
   place({ is_usual: false, former: '~/usual (old data, 2026-12-29)', is_former_other: true });
   await show(row);
-  expect(text()).toContain('Other data of Meetily is in ~/usual (old data, 2026-12-29)');
+  expect(text()).toContain('Other data of Tandem is in ~/usual (old data, 2026-12-29)');
   await click('Show in Finder');
   expect(named('show_former_data')).toHaveLength(1);
   answers.show_former_data = () => { throw 'The old folder is gone.'; };

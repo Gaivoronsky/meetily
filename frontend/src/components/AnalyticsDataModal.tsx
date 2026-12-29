@@ -69,7 +69,7 @@ export default function AnalyticsDataModal({ isOpen, onClose, onConfirmDisable }
         <DialogHeader>
           <DialogTitle>Turn off usage analytics?</DialogTitle>
           <DialogDescription>
-            Meetily sends this anonymous data while analytics is on.
+            Tandem sends this anonymous data while analytics is on.
           </DialogDescription>
         </DialogHeader>
 

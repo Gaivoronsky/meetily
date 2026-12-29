@@ -11,7 +11,7 @@ export function SlowConnection() {
       <CloudAlert aria-hidden="true" className="size-4 shrink-0 text-warn-ink" />
       <div className="flex-1">
         <p>Slow connection to {slow}</p>
-        <p className="text-ctl text-ink-muted">The sound is saved, and Meetily waits for the text. If {slow} does not answer, the model on this Mac writes it.</p>
+        <p className="text-ctl text-ink-muted">The sound is saved, and Tandem waits for the text. If {slow} does not answer, the model on this Mac writes it.</p>
       </div>
     </div>
   );

@@ -25,7 +25,7 @@ interface ShortcutRowProps {
   /** Null if there is none at first */
   defaultValue: string | null;
   onChange: (value: string | null) => void;
-  /** What else in Meetily already has these keys */
+  /** What else in Tandem already has these keys */
   ownerOf?: (shortcut: string) => string | null;
   /** While the field listens, the current shortcut must not do its work */
   onListening: (isListening: boolean) => void;

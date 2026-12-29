@@ -1,11 +1,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Check, ChevronUp, Copy, Info, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, Info, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { SpeakerBar } from '@/components/MeetingDetails/SpeakerBar';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDictation } from '@/contexts/DictationContext';
 import { dictationText, DictationSpeakersAPI, hasPictures, PENDING, segmentAt, segmentsOf, speakerKey, speakersIn, timeAgo, type Dictation } from '@/lib/dictation';
 import { speakerColor, speakerName } from '@/lib/speakers';
@@ -48,7 +47,7 @@ function Details({ dictation }: { dictation: Dictation }) {
     ]),
   ];
   return (
-    <div className="mt-3 space-y-2 border-t pt-3 text-ctl">
+    <div className="mt-2.5 space-y-2 border-t pt-3 text-ctl">
       <dl className="grid grid-cols-[110px_1fr] gap-y-1">
         {facts.map(([name, value]) => <React.Fragment key={name}><dt className="text-ink-muted">{name}</dt><dd>{value}</dd></React.Fragment>)}
       </dl>
@@ -72,6 +71,15 @@ function Details({ dictation }: { dictation: Dictation }) {
   );
 }
 
+/** Grows from no height, so that what is below slides */
+function Slide({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) {
+  return (
+    <div className={cn('grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none', isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
 interface DictationCardProps {
   dictation: Dictation;
   isOpen: boolean;
@@ -85,7 +93,7 @@ interface DictationCardProps {
   onSelect: () => void;
 }
 
-/** A dictation in the history. A click opens it below its text: sound, unprocessed text, details. */
+/** A dictation in the history. A click opens it: its sound comes below the text, and buttons beside the program and the time. */
 export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged, progress, isSelected, onSelect }: DictationCardProps) {
   const { overview } = useDictation();
   const [view, setView] = useState<'result' | 'raw' | 'segments'>('result');
@@ -172,7 +180,7 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
 
   if (isSelected !== null) {
     return (
-      <li className={cn('relative flex items-start gap-3 rounded-card border bg-card px-4 py-2.5 hover:bg-raised', isSelected ? 'border-brand-bright' : 'border-line')}>
+      <li className={cn('relative mx-1.5 flex items-start gap-3 rounded-card border bg-card px-4 py-2.5 hover:bg-raised', isSelected ? 'border-brand-bright' : 'border-line')}>
         <input
           type="checkbox" checked={isSelected} onChange={onSelect} aria-label={shownText}
           className="mt-0.5 size-4 shrink-0 accent-brand-bright after:absolute after:inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -184,15 +192,29 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
       </li>
     );
   }
+  const views = [
+    { id: 'result', name: result !== null ? mode_name : 'Text' },
+    ...(result !== null ? [{ id: 'raw', name: 'As spoken' }] : []),
+    ...(segments.length > 1 ? [{ id: 'segments', name: segments.some(({ speaker }) => speaker) ? 'Speakers' : 'Segments' }] : []),
+  ] as Array<{ id: typeof view; name: string }>;
+  const copyButton = (className?: string) => (
+    <Button variant="ghost" size="icon" title="Copy" onClick={copy} className={className}>{isCopied ? <Check className="text-ok-ink" /> : <Copy />}</Button>
+  );
   return (
-    <li className={cn('group relative rounded-card border border-line bg-card px-4 py-2.5', !isOpen && 'hover:bg-raised')}>
+    // An open card is wider. The text stays where it is, or its lines would break anew.
+    <li
+      className={cn(
+        'group relative rounded-card border py-2.5 transition-[margin,padding] duration-200 ease-out',
+        isOpen ? 'border-line-strong bg-raised px-[22px]' : 'mx-1.5 border-line bg-card px-4 hover:bg-raised',
+      )}
+    >
       {isOpen ? (
         // Not a button, so that the text can be selected
-        <p ref={(element) => { words.current = element; }} className={cn('overflow-hidden pr-16 [overflow-wrap:anywhere]', text ? 'selectable whitespace-pre-wrap' : 'italic text-ink-muted')}>{shownText}</p>
+        <p ref={(element) => { words.current = element; }} className={cn('overflow-hidden pr-8 [overflow-wrap:anywhere]', text ? 'selectable whitespace-pre-wrap' : 'italic text-ink-muted')}>{shownText}</p>
       ) : (
         <button
           ref={button} type="button" aria-expanded={false} onClick={onToggle}
-          className="block w-full pr-16 text-left after:absolute after:inset-0 after:rounded-card focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
+          className="block w-full pr-8 text-left after:absolute after:inset-0 after:rounded-card focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
         >
           <span ref={(element) => { words.current = element; }} className={cn('line-clamp-2 [overflow-wrap:anywhere]', !text && 'italic text-ink-muted')}>{shownText}</span>
         </button>
@@ -200,89 +222,90 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
       {isOpen && (
         <Button ref={button} variant="ghost" size="icon" title="Close" aria-expanded onClick={onToggle} className="absolute right-2 top-2"><ChevronUp /></Button>
       )}
-      <p className="mt-1 flex items-center gap-1.5 text-ctl text-ink-muted">
+      {!isOpen && text && copyButton(cn('absolute right-2 top-2', !isCopied && 'opacity-0 focus-visible:opacity-100 group-hover:opacity-100'))}
+      <Slide isOpen={isOpen}>
+        {isShown && (
+          <div className="pb-2 pt-2.5">
+            {error && !isPending && <p className="selectable mb-2 text-ctl text-warn-ink">{result === null && raw_text ? `Written as spoken: ${error}` : error}</p>}
+            {hasPictures(dictation) && <Pictures id={id} />}
+            {imported ? <p className="text-ctl text-ink-muted">Imported as text. There is no sound.</p> : (
+              <Player
+                id={id} seconds={duration_ms / 1000} from={from} isOpen={isOpen}
+                onPosition={(second) => setCurrent(second === null ? -1 : segmentAt(segments, second))}
+              />
+            )}
+            {view === 'segments' && !isPending && (
+              <SpeakerBar
+                speakers={speakers} className="mt-2 px-0"
+                onRename={(key, name) => changeSpeakers(DictationSpeakersAPI.rename(id, key, name))}
+                onMerge={(from, into) => changeSpeakers(DictationSpeakersAPI.merge(id, from, into))}
+              />
+            )}
+            {view === 'segments' && (
+              <ol ref={list} className="relative mt-2 max-h-72 overflow-y-auto">
+                {segments.map(({ start, text: said, speaker }, index) => (
+                  <li key={index}>
+                    <button
+                      type="button" title="Play from here" onClick={() => setFrom({ second: start })} aria-current={index === current || undefined}
+                      className={cn('flex w-full gap-3 rounded-sm px-1 py-1 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', index === current && 'bg-raised')}
+                    >
+                      <span className="shrink-0 text-ctl tabular-nums leading-[1.45rem] text-ink-muted">{formatDuration(start)}</span>
+                      {speaker && <span className="max-w-[40%] shrink-0 truncate font-medium" style={{ color: speakerColor(speakerKey(speaker)) }}>{speakerName(speakerKey(speaker), speakers)}</span>}
+                      <span className="[overflow-wrap:anywhere]">{said}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )}
+      </Slide>
+      <div className="mt-1 flex h-4 items-center gap-1.5 text-ctl text-ink-muted">
         {app_name && <><ProgramIcon id={app_id} /><span className="truncate">{app_name}</span><span aria-hidden="true">·</span></>}
-        <time dateTime={created_at} title={new Date(created_at).toLocaleString()}>{timeAgo(new Date(created_at))}</time>
-      </p>
-      {text && (
-        <Button
-          variant="ghost" size="icon" title="Copy" onClick={copy}
-          className={cn('absolute top-2', isOpen ? 'right-10' : 'right-2', !isOpen && !isCopied && 'opacity-0 focus-visible:opacity-100 group-hover:opacity-100')}
-        >
-          {isCopied ? <Check className="text-ok-ink" /> : <Copy />}
-        </Button>
-      )}
-      {/* Grows from no height, so that the cards below slide */}
-      <div className={cn('grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none', isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
-        <div className="min-h-0 overflow-hidden">
-          {isShown && (
-            <div className="pt-3">
-              {error && !isPending && <p className="selectable mb-2 text-ctl text-warn-ink">{result === null && raw_text ? `Written as spoken: ${error}` : error}</p>}
-              {hasPictures(dictation) && <Pictures id={id} />}
-              {imported ? <p className="text-ctl text-ink-muted">Imported as text. There is no sound.</p> : (
-                <Player
-                  id={id} seconds={duration_ms / 1000} from={from} isOpen={isOpen}
-                  onPosition={(second) => setCurrent(second === null ? -1 : segmentAt(segments, second))}
-                />
-              )}
-              {view === 'segments' && !isPending && (
-                <SpeakerBar
-                  speakers={speakers} className="mt-2 px-0"
-                  onRename={(key, name) => changeSpeakers(DictationSpeakersAPI.rename(id, key, name))}
-                  onMerge={(from, into) => changeSpeakers(DictationSpeakersAPI.merge(id, from, into))}
-                />
-              )}
-              {view === 'segments' && (
-                <ol ref={list} className="relative mt-2 max-h-72 overflow-y-auto">
-                  {segments.map(({ start, text: said, speaker }, index) => (
-                    <li key={index}>
-                      <button
-                        type="button" title="Play from here" onClick={() => setFrom({ second: start })} aria-current={index === current || undefined}
-                        className={cn('flex w-full gap-3 rounded-sm px-1 py-1 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', index === current && 'bg-raised')}
-                      >
-                        <span className="shrink-0 text-ctl tabular-nums leading-[1.45rem] text-ink-muted">{formatDuration(start)}</span>
-                        {speaker && <span className="max-w-[40%] shrink-0 truncate font-medium" style={{ color: speakerColor(speakerKey(speaker)) }}>{speakerName(speakerKey(speaker), speakers)}</span>}
-                        <span className="[overflow-wrap:anywhere]">{said}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-              )}
-              <div className="mt-2 flex items-center gap-1">
-                {(result !== null || segments.length > 1) && (
-                  <Tabs value={view} onValueChange={(next) => setView(next as typeof view)}>
-                    <TabsList aria-label="Text">
-                      <TabsTrigger value="result">{result !== null ? mode_name : 'Text'}</TabsTrigger>
-                      {result !== null && <TabsTrigger value="raw">As spoken</TabsTrigger>}
-                      {segments.length > 1 && <TabsTrigger value="segments">{segments.some(({ speaker }) => speaker) ? 'Speakers' : 'Segments'}</TabsTrigger>}
-                    </TabsList>
-                  </Tabs>
-                )}
-                <span className="flex-1" />
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" disabled={isBusy || isPending || imported} title={imported ? 'Without its sound it cannot be processed again' : 'Process again'}>
-                      {isBusy || isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuLabel>Process again</DropdownMenuLabel>
-                    {overview?.modes.modes.map((mode) => (
-                      <DropdownMenuItem key={mode.id} onSelect={() => again(mode.id)}>
-                        <ModeIcon mode={mode} /> <span className="flex-1">{mode.name}</span>
-                        {mode.name === mode_name && <Check className="text-brand-ink" />}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <Button variant="ghost" size="icon" title="Details" aria-pressed={hasDetails} onClick={() => setHasDetails(!hasDetails)}><Info /></Button>
-                <Button variant="ghost" size="icon" title="Delete" disabled={isBusy} onClick={onDelete}><Trash2 /></Button>
-              </div>
-              {hasDetails && <Details dictation={dictation} />}
-            </div>
-          )}
-        </div>
+        <time dateTime={created_at} title={new Date(created_at).toLocaleString()} className="shrink-0">{timeAgo(new Date(created_at))}</time>
+        {isOpen && views.length > 1 && (
+          <>
+            <span aria-hidden="true">·</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger title="Which text is shown" className="flex min-w-0 items-center gap-0.5 rounded-sm hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <span className="truncate">{views.find(({ id }) => id === view)?.name}</span><ChevronDown className="size-3.5 shrink-0" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {views.map(({ id, name }) => (
+                  <DropdownMenuItem key={id} onSelect={() => setView(id)}>
+                    <span className="flex-1">{name}</span>{id === view && <Check className="text-brand-ink" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        )}
+        {isOpen && (
+          // Higher than the line, which must not grow when they come
+          <div className="-my-1.5 -mr-1.5 ml-auto flex shrink-0 gap-1 pl-2 duration-200 ease-out animate-in fade-in">
+            <Button variant="ghost" size="icon" title="Delete" disabled={isBusy} onClick={onDelete}><Trash2 /></Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" disabled={isBusy || isPending || imported} title={imported ? 'Without its sound it cannot be processed again' : 'Process again'}>
+                  {isBusy || isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel>Process again</DropdownMenuLabel>
+                {overview?.modes.modes.map((mode) => (
+                  <DropdownMenuItem key={mode.id} onSelect={() => again(mode.id)}>
+                    <ModeIcon mode={mode} /> <span className="flex-1">{mode.name}</span>
+                    {mode.name === mode_name && <Check className="text-brand-ink" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button variant="ghost" size="icon" title="Details" aria-pressed={hasDetails} onClick={() => setHasDetails(!hasDetails)}><Info /></Button>
+            {text && copyButton()}
+          </div>
+        )}
       </div>
+      <Slide isOpen={isOpen && hasDetails}>{isShown && hasDetails && <Details dictation={dictation} />}</Slide>
     </li>
   );
 }

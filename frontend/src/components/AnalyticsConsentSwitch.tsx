@@ -9,6 +9,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Analytics } from '@/lib/analytics';
 import AnalyticsDataModal from './AnalyticsDataModal';
+import { PrivacyPolicyLink } from './PrivacyPolicyLink';
 
 const ANALYTICS_DEFAULT_OFF_MIGRATION_KEY = 'analyticsDefaultOffMigrationV1';
 
@@ -147,28 +148,11 @@ export default function AnalyticsConsentSwitch() {
     // Keep analytics enabled, no state change needed
   };
 
-  const handlePrivacyPolicyClick = async () => {
-    try {
-      await invoke('open_external_url', { url: 'https://github.com/Zackriya-Solutions/meeting-minutes/blob/main/PRIVACY_POLICY.md' });
-    } catch (error) {
-      console.error('Failed to open privacy policy link:', error);
-      toast.error('Could not open the link', { description: String(error) });
-    }
-  };
-
   return (
     <>
       <SettingsGroup
         title="Privacy"
-        footer={
-          <button
-            type="button"
-            onClick={handlePrivacyPolicyClick}
-            className="rounded-sm text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Privacy policy
-          </button>
-        }
+        footer={<PrivacyPolicyLink />}
       >
         <SettingsRow
           htmlFor="usage-analytics"

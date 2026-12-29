@@ -44,6 +44,11 @@ export interface VirtualizedTranscriptViewProps {
     totalCount?: number;
     loadedCount?: number;
     onLoadMore?: () => void;
+
+    /** The line of the recording that is played */
+    heardId?: string | null;
+    /** The times play the recording from there */
+    onPlayFrom?: (second: number) => void;
 }
 
 // Threshold for enabling virtualization (below this, use simple rendering)
@@ -78,24 +83,33 @@ const NO_SPEAKERS: MeetingSpeaker[] = [];
 
 const WELCOME = (
     <>
-        <p className="text-lg font-semibold text-ink">Welcome to meetily!</p>
+        <p className="text-lg font-semibold text-ink">Welcome to Tandem!</p>
         <p className="mt-1 text-xs">Start recording to see live transcription</p>
     </>
 );
 
-function SegmentTime({ timestamp, confidence }: { timestamp: number; confidence?: number }) {
-    const className = "shrink-0 rounded-sm text-xs tabular-nums text-ink-muted";
-    if (confidence === undefined) return <span className={className}>{formatDuration(timestamp)}</span>;
+function SegmentTime({ timestamp, confidence, isHeard, onPlayFrom }: { timestamp: number; confidence?: number; isHeard: boolean; onPlayFrom?: (second: number) => void }) {
+    const className = cn("shrink-0 rounded-sm text-xs tabular-nums", isHeard ? "text-ink" : "text-ink-muted");
+    if (confidence === undefined && !onPlayFrom) return <span className={className}>{formatDuration(timestamp)}</span>;
+    // Not a stop for Tab: there is one in every line, before the buttons of the recorder or the player
+    const button = {
+        tabIndex: -1,
+        className: cn(className, "hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"),
+        ...(onPlayFrom && { "aria-label": `Play from ${formatDuration(timestamp)}`, onClick: () => onPlayFrom(timestamp) }),
+    };
+    if (confidence === undefined) return <button type="button" title="Play from here" {...button}>{formatDuration(timestamp)}</button>;
     return (
         <Tooltip>
-            {/* Not a stop for Tab: there is one in every line, before the buttons of the recorder */}
-            <TooltipTrigger tabIndex={-1} className={cn(className, "hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}>
+            <TooltipTrigger {...button}>
                 {formatDuration(timestamp)}
             </TooltipTrigger>
             <TooltipContent><ConfidenceIndicator confidence={confidence} /></TooltipContent>
         </Tooltip>
     );
 }
+
+/** A thin line at the edge of the row that is played */
+const HEARD = "relative before:absolute before:bottom-0 before:-left-2.5 before:w-0.5 before:rounded-full before:bg-ink-muted";
 
 // Memoized transcript segment component
 const TranscriptSegment = memo(function TranscriptSegment({
@@ -106,6 +120,8 @@ const TranscriptSegment = memo(function TranscriptSegment({
     confidence,
     speakerLabel,
     color,
+    isHeard,
+    onPlayFrom,
 }: {
     id: string;
     timestamp: number;
@@ -115,13 +131,15 @@ const TranscriptSegment = memo(function TranscriptSegment({
     /** Set on the first segment of a speaker's remark */
     speakerLabel?: string;
     color?: string;
+    isHeard: boolean;
+    onPlayFrom?: (second: number) => void;
 }) {
     const displayText = cleanStopWords(text) || text.trim();
-    const time = !hasNoTime && <SegmentTime timestamp={timestamp} confidence={confidence} />;
+    const time = !hasNoTime && <SegmentTime timestamp={timestamp} confidence={confidence} isHeard={isHeard} onPlayFrom={onPlayFrom} />;
 
     return (
         // Padding, because the list measures the row without its margin
-        <div id={`segment-${id}`} className={speakerLabel ? "pt-4" : "pt-2"}>
+        <div id={`segment-${id}`} aria-current={isHeard || undefined} className={cn(speakerLabel ? "pt-4" : "pt-2", isHeard && HEARD, isHeard && (speakerLabel ? "before:top-4" : "before:top-2"))}>
             {speakerLabel ? (
                 <div className="mb-0.5 flex items-baseline justify-between gap-3">
                     <p title={speakerLabel} className="truncate text-xs font-semibold text-ink-muted" style={{ color }}>{speakerLabel}</p>
@@ -132,7 +150,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
             )}
             <p className="selectable break-words text-sm">
                 {/* Not on the paragraph: it would lie over the time */}
-                {displayText ? <span className="opacity-80">{displayText}</span> : <span className="text-ink-muted">Silence</span>}
+                {displayText ? <span className={cn("transition-opacity duration-150 ease-out", !isHeard && "opacity-80")}>{displayText}</span> : <span className="text-ink-muted">Silence</span>}
             </p>
         </div>
     );
@@ -155,6 +173,8 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     totalCount = 0,
     loadedCount = 0,
     onLoadMore,
+    heardId = null,
+    onPlayFrom,
 }) => {
     // Create scroll ref first - shared between virtualizer and auto-scroll hook
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -267,12 +287,14 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
             hasNoTime={segment.hasNoTime}
             text={getDisplayText(segment)}
             confidence={showConfidence ? segment.confidence : undefined}
+            isHeard={segment.id === heardId}
+            onPlayFrom={onPlayFrom}
             {...speakerProps(segments, index, speakers)}
         />
     );
 
     return (
-        <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto px-5 pb-4 pt-2">
+        <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto px-5 pb-[calc(16px+var(--player,0px))] pt-2">
             {segments.length === 0 ? (
                 <div className="my-auto py-8 text-center text-ink-muted">
                     {isRecording ? (

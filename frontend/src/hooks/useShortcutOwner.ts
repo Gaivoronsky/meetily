@@ -24,7 +24,7 @@ export function useShortcutOwner(own: string): (shortcut: string) => string | nu
   };
 }
 
-/** While a field waits for new keys, no shortcut of Meetily may take them. */
+/** While a field waits for new keys, no shortcut of Tandem may take them. */
 export function pauseAllShortcuts(paused: boolean) {
   for (const command of ['pause_dictation_shortcuts', 'pause_recording_shortcut']) {
     invoke(command, { paused }).catch((error) => console.error('Failed to pause the shortcuts:', error));

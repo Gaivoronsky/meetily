@@ -97,7 +97,7 @@ pub struct Dictation {
     /// The text of another program, without a sound. The command line can read a database from before this column.
     #[sqlx(default)]
     pub imported: bool,
-    /// Of Meetily, when it has written the text. Older dictations have none.
+    /// Of Tandem, when it has written the text. Older dictations have none.
     #[sqlx(default)]
     pub app_version: Option<String>,
     /// Where it began, see `Modes::place` and `NOWHERE`. Only for "Process again", so nobody else is told.
@@ -134,7 +134,7 @@ pub const PENDING: &str = "pending";
 /// After a start nothing is being written any more.
 pub async fn end_pending(pool: &SqlitePool) -> sqlx::Result<()> {
     sqlx::query("UPDATE dictations SET error = ? WHERE error = ?")
-        .bind("Meetily was closed before this was written. Process it again.")
+        .bind("Tandem was closed before this was written. Process it again.")
         .bind(PENDING)
         .execute(pool)
         .await?;

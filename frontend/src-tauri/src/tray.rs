@@ -124,10 +124,14 @@ pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     // Pass can_record=true initially, will be updated by update_tray_menu immediately
     let menu = build_menu(app, RecordingState::Stopped, true)?;
 
-    TrayIconBuilder::with_id("main-tray")
+    let builder = TrayIconBuilder::with_id("main-tray");
+    #[cfg(target_os = "macos")]
+    let builder = builder.icon(MARK).icon_as_template(true);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.icon(app.default_window_icon().unwrap().clone());
+    builder
         .menu(&menu)
-        .tooltip("Meetily")
-        .icon(app.default_window_icon().unwrap().clone())
+        .tooltip("Tandem")
         .on_menu_event(|app, event| handle_menu_event(app, event.id.as_ref()))
         .on_tray_icon_event(|tray, event| {
             let is_click = matches!(event, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. });
@@ -291,18 +295,58 @@ pub fn show_status<R: Runtime>(app: &AppHandle<R>, status: Option<Status>, is_st
     let wanted = WANTED.get_or_init(|| {
         let (wanted, changes) = watch::channel((None, is_still));
         let app = app.clone();
+        #[cfg(not(target_os = "macos"))]
         let icon = app.default_window_icon().map(|icon| shrink(icon.rgba(), icon.width(), icon.height()));
         tauri::async_runtime::spawn(follow(changes, move |dot| {
-            let (Some(tray), Some((icon, width, height))) = (app.tray_by_id("main-tray"), &icon) else { return };
-            let mut pixels = icon.clone();
-            draw_dot(&mut pixels, *width, *height, dot);
-            if let Err(e) = tray.set_icon(Some(tauri::image::Image::new_owned(pixels, *width, *height))) {
+            let Some(tray) = app.tray_by_id("main-tray") else { return };
+            #[cfg(target_os = "macos")]
+            let drawn = show_mark(&tray, dot);
+            #[cfg(not(target_os = "macos"))]
+            let drawn = icon.as_ref().map_or(Ok(()), |(icon, width, height)| {
+                let mut pixels = icon.clone();
+                draw_dot(&mut pixels, *width, *height, dot, &ON_ICON);
+                tray.set_icon(Some(tauri::image::Image::new_owned(pixels, *width, *height)))
+            });
+            if let Err(e) = drawn {
                 log::error!("Tray: Failed to change the icon: {}", e);
             }
         }));
         wanted
     });
     wanted.send_replace((status, is_still));
+}
+
+/// The mark of the app. As a template picture macOS draws it light or dark, as the menu bar needs it.
+#[cfg(target_os = "macos")]
+const MARK: tauri::image::Image<'static> = tauri::include_image!("icons/menu_bar.png");
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn menu_bar_show(item: *const std::ffi::c_void, mark: *const u8, dot: *const u8, side: i32);
+}
+
+/// A template picture has no colors. So with a dot the mark and the dot go to recording-window/MenuBar.swift one by one.
+#[cfg(target_os = "macos")]
+fn show_mark<R: Runtime>(tray: &tauri::tray::TrayIcon<R>, dot: Dot) -> tauri::Result<()> {
+    if dot.size == 0.0 {
+        return tray.set_icon_with_as_template(Some(MARK), true);
+    }
+    let side = MARK.width();
+    let [mark, dot] = mark_and_dot(MARK.rgba(), side, dot);
+    tray.with_inner_tray_icon(move |tray| {
+        if let Some(item) = tray.ns_status_item() {
+            unsafe { menu_bar_show(objc2::rc::Retained::as_ptr(&item).cast(), mark.as_ptr(), dot.as_ptr(), side as i32) };
+        }
+    })
+}
+
+/// The mark with the gap for the dot, and the dot alone
+#[cfg(target_os = "macos")]
+fn mark_and_dot(mark: &[u8], side: u32, dot: Dot) -> [Vec<u8>; 2] {
+    let (mut mark, mut alone) = (mark.to_vec(), vec![0; mark.len()]);
+    draw_dot(&mut mark, side, side, Dot { opacity: 0.0, ..dot }, &ON_MARK);
+    draw_dot(&mut alone, side, side, dot, &ON_MARK);
+    [mark, alone]
 }
 
 /// The dot on its way from one status to the next
@@ -380,7 +424,8 @@ async fn follow(mut wanted: watch::Receiver<(Option<Status>, bool)>, draw: impl 
     }
 }
 
-/// The icon of the app has 1024 pixels on macOS, and every picture is packed on the main thread. The menu bar shows 36.
+/// The icon of the app has 1024 pixels, and every picture is packed on the main thread.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn shrink(pixels: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
     let factor = (height / 72).max(1);
     let (small_width, small_height) = (width / factor, height / factor);
@@ -400,14 +445,28 @@ fn shrink(pixels: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
     (small, small_width, small_height)
 }
 
-/// In the lower right corner, with a gap around it, so that it stands out from the icon
-fn draw_dot(pixels: &mut [u8], width: u32, height: u32, dot: Dot) {
+/// Where the middle of the dot is, and its size, as parts of the side of the picture
+struct Place {
+    x: f32,
+    y: f32,
+    radius: f32,
+}
+
+/// In the lower right corner of the icon of the app
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const ON_ICON: Place = Place { x: 0.7, y: 0.7, radius: 0.23 };
+/// The mark leaves its upper right corner free.
+#[cfg(target_os = "macos")]
+const ON_MARK: Place = Place { x: 0.82, y: 0.19, radius: 0.18 };
+
+/// With a gap around it, so that it stands out from the icon
+fn draw_dot(pixels: &mut [u8], width: u32, height: u32, dot: Dot, place: &Place) {
     if dot.size == 0.0 {
         return;
     }
-    let full = width.min(height) as f32 * 0.23;
-    let (radius, gap) = (full * dot.size, full * dot.size * 1.3);
-    let (x0, y0) = (width as f32 - full * 1.3, height as f32 - full * 1.3);
+    let radius = width.min(height) as f32 * place.radius * dot.size;
+    let gap = radius * 1.3;
+    let (x0, y0) = (width as f32 * place.x, height as f32 * place.y);
     for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
         let (x, y) = ((index as u32 % width) as f32 + 0.5, (index as u32 / width) as f32 + 0.5);
         let distance = ((x - x0).powi(2) + (y - y0).powi(2)).sqrt();
@@ -748,7 +807,7 @@ fn build_menu<R: Runtime>(
         .item(&MenuItemBuilder::with_id("help", "Help").build(app)?)
         .item(&MenuItemBuilder::with_id("report", "Report a Problem...").build(app)?)
         .item(&PredefinedMenuItem::separator(app)?)
-        .item(&MenuItemBuilder::new(format!("Meetily {}", app.package_info().version)).enabled(false).build(app)?)
+        .item(&MenuItemBuilder::new(format!("Tandem {}", app.package_info().version)).enabled(false).build(app)?)
         .item(&MenuItemBuilder::with_id("quit", "Quit").build(app)?)
         .build()
 }
@@ -770,7 +829,7 @@ pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         own.insert_items(&[&settings_item(app, "Settings...")?, &PredefinedMenuItem::separator(app)?], 2)?;
     }
     if let Some(help) = items.iter().find(|item| item.id() == HELP_SUBMENU_ID).and_then(|item| item.as_submenu()) {
-        help.append(&MenuItemBuilder::with_id("help", "Meetily Help").build(app)?)?;
+        help.append(&MenuItemBuilder::with_id("help", "Tandem Help").build(app)?)?;
         help.append(&MenuItemBuilder::with_id("report", "Report a Problem...").build(app)?)?;
     }
     Ok(menu)
@@ -827,7 +886,7 @@ mod tests {
     fn the_dot_covers_only_its_corner() {
         let draw = |size, opacity| {
             let mut pixels = [9u8, 9, 9, 255].repeat(32 * 32);
-            draw_dot(&mut pixels, 32, 32, Dot { color: [1.0, 2.0, 3.0], size, opacity });
+            draw_dot(&mut pixels, 32, 32, Dot { color: [1.0, 2.0, 3.0], size, opacity }, &ON_ICON);
             move |x: usize, y: usize| <[u8; 4]>::try_from(&pixels[(y * 32 + x) * 4..][..4]).unwrap()
         };
         let whole = draw(1.0, 1.0);
@@ -844,6 +903,24 @@ mod tests {
         assert_eq!((half(22, 22), half(22, 14)), ([1, 2, 3, 255], [9, 9, 9, 255]));
         let none = draw(0.0, 1.0);
         assert!((0..32 * 32).all(|index| none(index % 32, index / 32) == [9, 9, 9, 255]));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mark_leaves_room_for_the_dot_and_has_no_color_of_its_own() {
+        let side = MARK.width();
+        assert_eq!((side, MARK.height()), (36, 36));
+        let red = Dot::of(Some(Status::Recording), Dot::default());
+        let [mark, dot] = mark_and_dot(MARK.rgba(), side, red);
+        let at = |pixels: &[u8], x: usize, y: usize| <[u8; 4]>::try_from(&pixels[(y * 36 + x) * 4..][..4]).unwrap();
+        // A side of the lower ring, far from the dot
+        assert_eq!((at(&mark, 30, 24), at(&dot, 30, 24)), ([0, 0, 0, 255], [0; 4]));
+        assert_eq!(at(&dot, 29, 6), [255, 69, 58, 255]);
+        // The gap cuts the corner of the upper ring
+        assert_eq!((at(MARK.rgba(), 22, 9)[3], at(&mark, 22, 9)[3], at(&dot, 22, 9)[3]), (255, 0, 0));
+        // The rest of the mark is as it was, most of it
+        let covered = |pixels: &[u8]| pixels.chunks(4).filter(|pixel| pixel[3] > 127).count();
+        assert!(covered(&mark) * 10 > covered(MARK.rgba()) * 8, "{} of {}", covered(&mark), covered(MARK.rgba()));
     }
 
     #[test]

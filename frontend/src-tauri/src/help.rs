@@ -1,10 +1,10 @@
-//! The documents of docs/ that tell how to use Meetily, for the page Help. They are a part of the app: so they fit this
+//! The documents of docs/ that tell how to use Tandem, for the page Help. They are a part of the app: so they fit this
 //! version, and need no network.
 
 use tauri::command;
 
 /// By the names that they have in the links to each other. lib/help.ts has the same.
-const DOCUMENTS: [(&str, &str); 8] = [
+const DOCUMENTS: [(&str, &str); 9] = [
     ("DICTATION", include_str!("../../../docs/DICTATION.md")),
     ("RECORDING_WINDOW", include_str!("../../../docs/RECORDING_WINDOW.md")),
     ("MEETINGS", include_str!("../../../docs/MEETINGS.md")),
@@ -13,6 +13,7 @@ const DOCUMENTS: [(&str, &str); 8] = [
     ("AGENTS_BY_VOICE", include_str!("../../../docs/AGENTS_BY_VOICE.md")),
     ("CLAUDE_SUMMARIES", include_str!("../../../docs/CLAUDE_SUMMARIES.md")),
     ("CLAUDE_CONNECTION", include_str!("../../../docs/CLAUDE_CONNECTION.md")),
+    ("PRIVACY_POLICY", include_str!("../../../PRIVACY_POLICY.md")),
 ];
 
 /// Only for those who work on the code

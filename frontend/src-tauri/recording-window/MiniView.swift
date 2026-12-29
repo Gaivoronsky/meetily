@@ -80,7 +80,7 @@ struct MiniView: View {
   private var status: String {
     if state.kind == .dictation { return state.phase == .processing ? state.message ?? "The dictation is being written" : warning ?? "Dictating" }
     return switch state.phase {
-    case .idle, .failed: "Meetily does not record"
+    case .idle, .failed: "Tandem does not record"
     case .starting: "The recording starts"
     case .recording: state.micSilent ? "Recording, the microphone is silent" : "Recording"
     case .paused: "Recording paused"

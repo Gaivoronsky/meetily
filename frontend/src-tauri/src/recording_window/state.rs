@@ -10,7 +10,7 @@ const BEGUN_LIMIT: Duration = Duration::from_secs(120);
 const FAILURE_SHOWN: Duration = Duration::from_secs(8);
 /// The interface saves the meeting after the recording has stopped.
 const SAVING_LIMIT: Duration = Duration::from_secs(90);
-const NO_REASON: &str = "Open Meetily to see why.";
+const NO_REASON: &str = "Open Tandem to see why.";
 const NEXT_WAITS: &str = "The next one starts when this is saved";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -363,7 +363,7 @@ mod tests {
         let mut clock = Clock::after(&[Event::StartRequested]);
         assert_eq!(clock.on(refused.clone()).0, Phase::Failed);
         assert_eq!(clock.state.message(), Some("No model"));
-        // The user started it in Meetily and sees the reason there
+        // The user started it in Tandem and sees the reason there
         assert_eq!(Clock::new().on(refused.clone()).0, Phase::Idle);
         assert_eq!(Clock::after(&[Event::StartRequested, Event::CancelRequested]).on(refused).0, Phase::Idle);
     }

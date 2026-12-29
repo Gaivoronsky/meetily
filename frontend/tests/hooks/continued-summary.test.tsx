@@ -20,7 +20,6 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: Nothing }),
   [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: Nothing }),
   [`${details}/SummaryPanel`]: () => ({ SummaryPanel: (props: any) => { panel = props; return null; } }),
-  [`${details}/ChatPanel`]: () => ({ ChatPanel: Nothing }),
   [`${details}/NotesPanel`]: () => ({ NotesPanel: ({ onChange }: any) => { noteText = onChange; return null; } }),
   [`${details}/MeetingDetailsSplitView`]: () => ({ MeetingDetailsSplitView: (props: any) => <>{props.summary}{props.notes}</> }),
   [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting }: any) => ({ ...data, transcripts: meeting.transcripts }) }),
@@ -28,6 +27,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${hooks}/useTemplates`]: () => ({ useTemplates: (template: any) => { templateOfSummary = template; return { isLoading: false }; } }),
   [`${hooks}/useCopyOperations`]: () => ({ useCopyOperations: () => ({}) }),
   [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),
+  [`${hooks}/useMeetingSound`]: () => ({ useMeetingSound: () => null }),
   '../../src/hooks/useMeetingSpeakers': () => ({ useMeetingSpeakers: () => ({ speakers: [] }) }),
   '../../src/contexts/ConfigContext': () => ({ useConfig: () => ({ modelConfig: { provider: 'ollama', model: 'test' }, isModelConfigLoading: false }) }),
 };

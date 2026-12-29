@@ -38,7 +38,7 @@ function DictationExtras({ overview }: { overview: DictationOverview }) {
         </SettingsRow>
         <SettingsRow
           htmlFor="draws" label="Draw on the screen"
-          description={`Tap Left Shift twice to start, and hold it to draw while you speak. What you draw on comes into the text as a picture.${drawingNeeds ? ` Works after you allow Meetily in ${drawingNeeds}.` : ''}`}
+          description={`Tap Left Shift twice to start, and hold it to draw while you speak. What you draw on comes into the text as a picture.${drawingNeeds ? ` Works after you allow Tandem in ${drawingNeeds}.` : ''}`}
         >
           <Switch id="draws" checked={settings.draws} onCheckedChange={letDraw} />
         </SettingsRow>
@@ -54,7 +54,7 @@ function DictationExtras({ overview }: { overview: DictationOverview }) {
       </SettingsGroup>
 
       <SettingsGroup title="Links">
-        <SettingsRow htmlFor="allow-links" label="Let links control dictation" description="For launchers, scripts and the command line: meetily://record. Web pages can open links too.">
+        <SettingsRow htmlFor="allow-links" label="Let links control dictation" description="For launchers, scripts and the command line: tandem://record. Web pages can open links too.">
           <Switch id="allow-links" checked={settings.allow_links} onCheckedChange={(allow_links) => changeSettings({ allow_links, links_asked: true })} />
         </SettingsRow>
       </SettingsGroup>

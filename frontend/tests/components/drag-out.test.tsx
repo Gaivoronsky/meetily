@@ -99,7 +99,7 @@ test('on other systems the link stays a link', async () => {
 });
 
 test('its own file is not offered for import', () => {
-  expect(isDraggedOut(['/private/var/folders/x/T/meetily-drag/meeting-1/Weekly.md'])).toBe(true);
+  expect(isDraggedOut(['/private/var/folders/x/T/tandem-drag/meeting-1/Weekly.md'])).toBe(true);
   expect(isDraggedOut(['/Users/me/meeting.mp3'])).toBe(false);
   expect(isDraggedOut(undefined)).toBe(false);
 });

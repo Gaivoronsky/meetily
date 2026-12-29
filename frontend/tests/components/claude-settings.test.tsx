@@ -16,6 +16,7 @@ let fail: string | null;
 let agents: any[];
 let silent: Array<{ path: string; name: string }>;
 let hasDictation: boolean;
+let connections: { claude_code_command: string; claude_code_names: string[]; is_claude_code_lost: boolean; is_claude_desktop_lost: boolean };
 /** While the access is being saved */
 let saving: Promise<void>;
 /** While an agent is asked for its version */
@@ -31,7 +32,7 @@ const invoke = mock(async (command: string, args?: any): Promise<unknown> => {
   if (command === 'get_silent_projects') return structuredClone(silent);
   if (command === 'end_silence_of_project') silent = silent.filter(({ path }) => path !== args.path);
   return command === 'get_claude_access'
-    ? { enabled: false, dictations: false, vocabulary: false, replacements: false, has_dictation: hasDictation, claude_code_command: 'claude mcp add meetily' } : null;
+    ? { enabled: false, dictations: false, vocabulary: false, replacements: false, has_dictation: hasDictation, ...connections } : null;
 });
 const emit = mock(async (_event: string, _payload?: unknown) => {});
 const showError = mock((_title: string, _options?: unknown) => {});
@@ -54,6 +55,7 @@ beforeEach(async () => {
   agents = [];
   silent = [];
   hasDictation = true;
+  connections = { claude_code_command: 'claude mcp add tandem', claude_code_names: [], is_claude_code_lost: false, is_claude_desktop_lost: false };
   saving = Promise.resolve();
   connecting = Promise.resolve();
   fail = null;
@@ -72,7 +74,7 @@ test('ways to connect appear only after access is allowed', async () => {
   expect(text()).not.toContain('claude mcp add');
   await act(async () => { view.root.findByProps({ id: 'claude-access' }).props.onCheckedChange(true); });
   expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { access: { enabled: true, dictations: false, vocabulary: false, replacements: false } });
-  expect(text()).toContain('claude mcp add meetily');
+  expect(text()).toContain('claude mcp add tandem');
   expect(allow().props['aria-checked']).toBe(true);
 });
 
@@ -80,11 +82,30 @@ test('dictations and the vocabulary are allowed one by one, also without the mee
   const change = (id: string, isOn: boolean) => act(async () => { view.root.findByProps({ id }).props.onCheckedChange(isOn); });
   await change('claude-dictations', true);
   expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { access: { enabled: false, dictations: true, vocabulary: false, replacements: false } });
-  expect(text()).toContain('claude mcp add meetily');
+  expect(text()).toContain('claude mcp add tandem');
   await change('claude-vocabulary', true);
   await change('claude-dictations', false);
   expect(invoke).toHaveBeenLastCalledWith('set_claude_access', { access: { enabled: false, dictations: false, vocabulary: true, replacements: false } });
   expect(allow().props['aria-checked']).toBe(false);
+});
+
+test('a connection to the old place of the app is told, and how to connect again', async () => {
+  const comeBack = () => act(async () => { globalThis.window.dispatchEvent(new Event('focus')); });
+  await act(async () => { view.root.findByProps({ id: 'claude-access' }).props.onCheckedChange(true); });
+  expect(text()).toContain('Run this command once.');
+  connections = { claude_code_command: 'claude mcp remove meetily', claude_code_names: ['meetily'], is_claude_code_lost: true, is_claude_desktop_lost: true };
+  await comeBack();
+  for (const part of ['leads to the old place of the app', 'claude mcp remove meetily', 'looks for the app at its old place']) expect(text()).toContain(part);
+  // It has not read the switches again, which were off there
+  expect(allow().props['aria-checked']).toBe(true);
+  await act(async () => { view.root.findAll((node) => node.type === 'button' && node.props.children === 'Add to Claude')[0].props.onClick(); });
+  expect(text()).not.toContain('looks for the app at its old place');
+  connections = { ...connections, is_claude_code_lost: false, is_claude_desktop_lost: false };
+  await comeBack();
+  expect(text()).toContain('It is connected, as “meetily”');
+  connections = { ...connections, claude_code_names: ['tandem', 'meetily'] };
+  await comeBack();
+  expect(text()).toContain('It is connected 2 times, as “tandem” and “meetily”. This command leaves the first one.');
 });
 
 test('replacements need their own switch, which goes with the vocabulary', async () => {
@@ -153,7 +174,7 @@ test('every agent that is there says what it can do and what an older version la
   expect(text()).toContain('a permission can only be given once here');
   expect(text()).toContain('you answer in its own page. It is a preview');
   expect(text()).toContain('Start DeepSeek Harness again after that');
-  expect(text()).toContain('They are from another version of Meetily.');
+  expect(text()).toContain('They are from another version of Tandem.');
 });
 
 test('a project that became silent on the card can show its cards again', async () => {

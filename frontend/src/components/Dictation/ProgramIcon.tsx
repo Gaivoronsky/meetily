@@ -17,8 +17,15 @@ function load(id: string): Promise<string | null> {
   return icon;
 }
 
+interface ProgramIconProps {
+  id: string | null;
+  className?: string;
+  /** Instead of the plain window for a program that is not installed */
+  fallback?: React.ReactNode;
+}
+
 /** The icon of an installed program by its bundle identifier. */
-export function ProgramIcon({ id, className }: { id: string | null; className?: string }) {
+export function ProgramIcon({ id, className, fallback }: ProgramIconProps) {
   const [icon, setIcon] = useState<string | null>(null);
   useEffect(() => {
     let isCurrent = true;
@@ -30,5 +37,5 @@ export function ProgramIcon({ id, className }: { id: string | null; className?: 
   const size = cn('size-3.5 shrink-0', className);
   return icon
     ? <img src={`data:image/png;base64,${icon}`} alt="" className={size} />
-    : <AppWindow aria-hidden="true" className={cn(size, 'text-ink-faint')} />;
+    : fallback ?? <AppWindow aria-hidden="true" className={cn(size, 'text-ink-faint')} />;
 }

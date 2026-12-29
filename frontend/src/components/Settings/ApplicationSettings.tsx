@@ -105,7 +105,7 @@ export function ApplicationSettings() {
         {calls.settings ? (
           <SettingsRow
             htmlFor="open-at-login"
-            label="Open Meetily at login"
+            label="Open Tandem at login"
             description="Starts in the background, with an icon in the menu bar."
           >
             <Switch
@@ -115,10 +115,10 @@ export function ApplicationSettings() {
             />
           </SettingsRow>
         ) : (
-          <SettingsError message="Could not load whether Meetily opens at login" error={calls.error ?? ''} onRetry={calls.load} />
+          <SettingsError message="Could not load whether Tandem opens at login" error={calls.error ?? ''} onRetry={calls.load} />
         )}
         {dictation?.overview?.supported && (
-          <SettingsRow htmlFor="shows-in-dock" label="Show in the Dock" description="Otherwise Meetily lives only in the menu bar.">
+          <SettingsRow htmlFor="shows-in-dock" label="Show in the Dock" description="Otherwise Tandem lives only in the menu bar.">
             <Switch
               id="shows-in-dock" checked={dictation.overview.settings.shows_in_dock}
               onCheckedChange={(shows_in_dock) => dictation.changeSettings({ shows_in_dock })}

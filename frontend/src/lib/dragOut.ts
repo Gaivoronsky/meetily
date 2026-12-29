@@ -16,5 +16,5 @@ export async function dragOut(event: Pick<DragEvent, 'preventDefault'>, read: ()
   }
 }
 
-/** Its own file comes over the window of Meetily first, which has no use for it. The folder is that of `drag_meeting`. */
-export const isDraggedOut = (paths: string[] = []) => paths.some((path) => path.includes('/meetily-drag/'));
+/** Its own file comes over the window of Tandem first, which has no use for it. The folder is that of `drag_meeting`. */
+export const isDraggedOut = (paths: string[] = []) => paths.some((path) => path.includes('/tandem-drag/'));

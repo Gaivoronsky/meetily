@@ -68,7 +68,7 @@ export function SummaryPanel({
   }
   if (!hasSummary) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto pb-[var(--player,0px)]">
         <EmptyStateSummary
           onGenerate={onGenerate}
           hasModel={hasModel}
@@ -92,7 +92,7 @@ export function SummaryPanel({
       )}
       <div className="min-h-0 flex-1 overflow-auto">
         {/* 54 px on both sides are the place for the menu of a block in the editor */}
-        <div className="mx-auto w-full max-w-[828px] pb-10 pt-2">
+        <div className="mx-auto w-full max-w-[828px] pb-[calc(40px+var(--player,0px))] pt-2">
           {isFirstPartOnly && !isGenerating && (
             <div className="mx-[54px] mb-4 flex items-center gap-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">
               <p className="min-w-0 flex-1">

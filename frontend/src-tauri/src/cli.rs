@@ -1,4 +1,4 @@
-//! Dictation in a terminal: `meetily history`, `meetily record` and so on. See docs/DICTATION.md
+//! Dictation in a terminal: `tandem history`, `tandem record` and so on. See docs/DICTATION.md
 //!
 //! It reads the files of the app and works without it. What needs the microphone or changes the mode goes to the
 //! app as a link, which it follows only if the user allows links.
@@ -24,7 +24,7 @@ pub const FLAG: &str = "--cli";
 const LONGEST_FILE: Duration = Duration::from_secs(60 * 60);
 
 const HELP: &str = "\
-Usage: meetily <command>
+Usage: tandem <command>
 
   history [count] [--json]     The last dictations, newest first
   search <words> [--json]      Dictations with these words
@@ -89,13 +89,13 @@ pub fn run(args: &[String]) -> Result<()> {
         ["export", "meetings", folder] if !is_json => println!("{}", many(runtime.block_on(write_meetings(&app.data_dir, folder.as_ref()))? as i64, "file")),
         ["doctor"] => print!("{}", runtime.block_on(doctor(&app.data_dir, crate::agents::commands::states(&app.data_dir)))),
         ["mcp"] => crate::claude::serve(&app.data_dir)?,
-        ["settings"] => app.open("meetily://settings".as_ref())?,
-        ["record"] => app.control("meetily://record", "")?,
-        ["start"] => app.control("meetily://record/start", "")?,
-        ["stop"] => app.control("meetily://record/stop", "")?,
+        ["settings"] => app.open("tandem://settings".as_ref())?,
+        ["record"] => app.control("tandem://record", "")?,
+        ["start"] => app.control("tandem://record/start", "")?,
+        ["stop"] => app.control("tandem://record/stop", "")?,
         ["mode", name @ ..] if !name.is_empty() => {
             let (id, name) = find_mode(&dictation::modes(&app.data_dir)?, &name.join(" "))?;
-            app.control(tauri::Url::parse_with_params("meetily://mode", [("key", id)])?.as_str(), &name)?;
+            app.control(tauri::Url::parse_with_params("tandem://mode", [("key", id)])?.as_str(), &name)?;
         }
         ["again", which, mode @ ..] => {
             let id = runtime.block_on(dictation::with_sound(&app.data_dir, which))?;
@@ -104,11 +104,11 @@ pub fn run(args: &[String]) -> Result<()> {
             // A launcher passes an empty word if nothing was typed
             let wanted = mode.join(" ");
             let (mode, name) = if wanted.trim().is_empty() { active()? } else { find_mode(&modes, &wanted)? };
-            let link = tauri::Url::parse_with_params("meetily://again", [("id", id), ("mode", mode)])?;
+            let link = tauri::Url::parse_with_params("tandem://again", [("id", id), ("mode", mode)])?;
             app.control(link.as_str(), &format!("It is written again in the mode “{name}”. The new text will replace the old one."))?;
         }
         ["transcribe", file] => println!("{}", transcribe(&app, file, &runtime)?),
-        _ => bail!("Unknown command. See: meetily help"),
+        _ => bail!("Unknown command. See: tandem help"),
     }
     Ok(())
 }
@@ -127,7 +127,7 @@ fn find_mode(modes: &[(String, String, bool)], wanted: &str) -> Result<(String, 
     };
     match found.as_slice() {
         [(id, name, _)] => Ok((id.clone(), name.clone())),
-        [] => bail!("There is no such mode. See: meetily modes"),
+        [] => bail!("There is no such mode. See: tandem modes"),
         several => bail!("Several modes begin like that: {}", printable(&several.iter().map(|(_, name, _)| name.as_str()).collect::<Vec<_>>().join(", "))),
     }
 }
@@ -305,7 +305,7 @@ fn transcribe(app: &App, file: &str, runtime: &tokio::runtime::Runtime) -> Resul
     let name = path.file_name().context("This is not a file")?.to_string_lossy().into_owned();
     let is_known = path.extension().is_some_and(|extension| crate::links::is_sound(&extension.to_string_lossy()));
     if !is_known {
-        bail!("Meetily does not know this kind of file");
+        bail!("Tandem does not know this kind of file");
     }
     let started = chrono::Utc::now().to_rfc3339();
     app.open(path.as_os_str())?;
@@ -339,10 +339,10 @@ impl App {
     fn control(&self, link: &str, done: &str) -> Result<()> {
         let links = dictation::links(&self.data_dir)?;
         if links == Links::Refused {
-            bail!("Links may not control dictation. Switch it on in Meetily: Settings > Other");
+            bail!("Links may not control dictation. Switch it on in Tandem: Settings > Other");
         }
         self.open(link.as_ref())?;
-        let told = if links == Links::NotAsked { "Links may not control dictation yet. Meetily asks for it in its window." } else { done };
+        let told = if links == Links::NotAsked { "Links may not control dictation yet. Tandem asks for it in its window." } else { done };
         if !told.is_empty() {
             println!("{}", printable(told));
         }
@@ -363,55 +363,224 @@ fn identifier(about: &Path) -> Option<String> {
     Some(rest.split_once("</string>")?.0.to_string())
 }
 
-/// Where the command is: a small script, because the app can only be started at its own place
-fn script_path() -> Result<PathBuf> {
-    Ok(dirs::home_dir().context("There is no home folder")?.join(".local/bin/meetily"))
+/// The command, and what it was called before the app got its name. That one works for ever where it is.
+const COMMAND: &str = "tandem";
+const OLD_COMMAND: &str = "meetily";
+
+/// Where commands are: small scripts, because the app can only be started at its own place
+fn script_folder() -> Result<PathBuf> {
+    Ok(dirs::home_dir().context("There is no home folder")?.join(".local/bin"))
 }
 
-fn script() -> Result<String> {
-    let program = std::fs::canonicalize(std::env::current_exe()?)?;
+/// `id` is that of the app, so that another one with data of its own does not take the command over.
+fn script(program: &Path, id: &str) -> String {
     let program = program.to_string_lossy().replace('\'', r"'\''");
-    Ok(format!("#!/bin/sh\n# Made by Meetily\nexec '{program}' {FLAG} \"$@\"\n"))
+    format!("#!/bin/sh\n# Made by Tandem for {id}\nexec '{program}' {FLAG} \"$@\"\n")
+}
+
+/// The program that a script of the app starts, and the ID of the app if the script has it. Nothing if it is not exactly
+/// as the app has written it.
+fn leads_to(script: &str) -> Option<(PathBuf, Option<&str>)> {
+    let (head, start) = script.strip_prefix("#!/bin/sh\n# Made by ")?.split_once('\n')?;
+    let id = if head == "Meetily" { None } else { Some(head.strip_prefix("Tandem for ")?) };
+    let program = start.strip_prefix("exec '")?.strip_suffix(&format!("' {FLAG} \"$@\"\n"))?.replace(r"'\''", "'");
+    Some((PathBuf::from(program), id))
+}
+
+/// Also if it was changed by hand
+fn is_own(script: &str) -> bool {
+    script.contains("# Made by Tandem") || script.contains("# Made by Meetily")
+}
+
+fn write_script(path: &Path, text: &str) -> Result<()> {
+    std::fs::create_dir_all(path.parent().context("The command has no folder")?)?;
+    std::fs::write(path, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+/// After the app was moved or renamed its commands lead to it again. Whoever has the old command gets the new one too, which
+/// is the one that the help tells about. Only what the app has written is changed, and only if its program is gone.
+pub fn repair_scripts(folder: &Path, place: &crate::moved::Place, id: &str) -> Result<()> {
+    let read = |name: &str| {
+        let path = folder.join(name);
+        // Somebody can have a link there
+        std::fs::symlink_metadata(&path).is_ok_and(|about| about.is_file()).then(|| std::fs::read_to_string(path).ok()).flatten()
+    };
+    let own = script(place.program, id);
+    let mut has_old = false;
+    for name in [OLD_COMMAND, COMMAND] {
+        let Some(text) = read(name) else { continue };
+        let Some((program, of)) = leads_to(&text) else { continue };
+        let is_lost = of.map_or_else(|| place.has_replaced(&program), |of| of == id && crate::moved::is_gone(&program));
+        if is_lost {
+            write_script(&folder.join(name), &own)?;
+        }
+        has_old |= name == OLD_COMMAND && (is_lost || program == place.program);
+    }
+    let is_free = std::fs::symlink_metadata(folder.join(COMMAND)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if has_old && is_free {
+        write_script(&folder.join(COMMAND), &own)?;
+    }
+    Ok(())
+}
+
+/// Whether the command starts this app
+fn is_installed(folder: &Path, program: &Path) -> bool {
+    let leads_here = |name| std::fs::read_to_string(folder.join(name)).is_ok_and(|text| leads_to(&text).is_some_and(|(found, _)| found == program));
+    leads_here(COMMAND) || leads_here(OLD_COMMAND)
+}
+
+/// Only its own files are replaced or deleted.
+fn install(folder: &Path, program: &Path, id: &str, installed: bool) -> Result<()> {
+    let path = folder.join(COMMAND);
+    match std::fs::read_to_string(&path) {
+        Ok(text) if !is_own(&text) => bail!("There is another program at {}", path.display()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => bail!("There is another program at {}", path.display()),
+        _ => {}
+    }
+    // Not one that starts another app of the same kind, which is still there
+    let is_free = |path: &Path| {
+        std::fs::read_to_string(path).is_ok_and(|text| is_own(&text) && leads_to(&text).is_none_or(|(other, _)| other == program || crate::moved::is_gone(&other)))
+    };
+    let old = folder.join(OLD_COMMAND);
+    if installed {
+        write_script(&path, &script(program, id))?;
+        return if is_free(&old) { write_script(&old, &script(program, id)) } else { Ok(()) };
+    }
+    for path in [old, path].iter().filter(|path| is_free(path)) {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
 }
 
 /// Whether the command starts this app, and where it is
 #[tauri::command]
 pub async fn get_command_line_tool() -> Result<(bool, String), String> {
-    let read = || anyhow::Ok((std::fs::read_to_string(script_path()?).is_ok_and(|text| script().is_ok_and(|own| own == text)), script_path()?));
+    let read = || anyhow::Ok((is_installed(&script_folder()?, &crate::moved::program()?), script_folder()?.join(COMMAND)));
     read().map(|(is_there, path)| (is_there, path.to_string_lossy().into_owned())).map_err(|e| e.to_string())
 }
 
-/// Only its own file is replaced or deleted.
 #[tauri::command]
-pub async fn set_command_line_tool(installed: bool) -> Result<(), String> {
-    let change = || {
-        let path = script_path()?;
-        match std::fs::read_to_string(&path) {
-            Ok(text) if !text.contains("# Made by Meetily") => bail!("There is another program at {}", path.display()),
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => bail!("There is another program at {}", path.display()),
-            _ => {}
-        }
-        if !installed {
-            return match std::fs::remove_file(&path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-                _ => Ok(()),
-            };
-        }
-        std::fs::create_dir_all(path.parent().context("The command has no folder")?)?;
-        std::fs::write(&path, script()?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
-        }
-        Ok(())
-    };
+pub async fn set_command_line_tool(app: tauri::AppHandle, installed: bool) -> Result<(), String> {
+    let change = || install(&script_folder()?, &crate::moved::program()?, &app.config().identifier, installed);
     change().map_err(|e| e.to_string())
+}
+
+/// See `repair_scripts`
+pub fn repair(place: &crate::moved::Place, id: &str) -> Result<()> {
+    repair_scripts(&script_folder()?, place, id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const OLD_SCRIPT: &str = "#!/bin/sh\n# Made by Meetily\nexec '/Applications/It'\\''s old.app/Contents/MacOS/meetily' --cli \"$@\"\n";
+
+    /// The folder of the commands, and a program that is there
+    fn commands() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let (bin, program) = (dir.path().join("bin"), dir.path().join("Applications/Tandem.app/Contents/MacOS/meetily"));
+        for path in [bin.join("x"), program.clone()] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        std::fs::write(&program, "").unwrap();
+        (dir, bin, program)
+    }
+
+    #[test]
+    fn a_script_is_known_only_as_it_was_written() {
+        let program = Path::new("/Applications/It's \"new\".app/Contents/MacOS/meetily");
+        assert_eq!(leads_to(&script(program, "org.example.app")), Some((program.to_path_buf(), Some("org.example.app"))));
+        assert_eq!(leads_to(OLD_SCRIPT), Some(("/Applications/It's old.app/Contents/MacOS/meetily".into(), None)));
+        for other in ["", "#!/bin/sh\necho mine\n", &OLD_SCRIPT.replace("exec", "echo; exec"), &format!("{OLD_SCRIPT}echo done\n"), &OLD_SCRIPT.replace("Meetily", "me")] {
+            assert_eq!(leads_to(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_old_command_follows_the_app_and_the_new_one_comes_beside_it() {
+        let (dir, bin, program) = commands();
+        let place = crate::moved::Place { program: &program };
+        let read = |name: &str| std::fs::read_to_string(bin.join(name)).ok();
+        // Nobody has switched it on
+        repair_scripts(&bin, &place, "org.example.app").unwrap();
+        assert_eq!([read(COMMAND), read(OLD_COMMAND)], [None, None]);
+
+        let old = script(&dir.path().join("Applications/Old.app/Contents/MacOS/meetily"), "x").replace("Tandem for x", "Meetily");
+        std::fs::write(bin.join(OLD_COMMAND), &old).unwrap();
+        repair_scripts(&bin, &place, "org.example.app").unwrap();
+        let own = Some(script(&program, "org.example.app"));
+        assert_eq!([read(COMMAND), read(OLD_COMMAND)], [own.clone(), own.clone()]);
+        assert!(is_installed(&bin, &program));
+        #[cfg(unix)]
+        assert!(std::process::Command::new(bin.join(OLD_COMMAND)).status().is_ok(), "it can be run");
+
+        // It leads there already, but somebody else has the new name
+        std::fs::write(bin.join(COMMAND), "#!/bin/sh\n").unwrap();
+        repair_scripts(&bin, &place, "org.example.app").unwrap();
+        assert_eq!(read(COMMAND).as_deref(), Some("#!/bin/sh\n"));
+        assert!(install(&bin, &program, "org.example.app", true).is_err());
+        std::fs::remove_file(bin.join(COMMAND)).unwrap();
+        install(&bin, &program, "org.example.app", false).unwrap();
+        assert_eq!([read(COMMAND), read(OLD_COMMAND)], [None, None]);
+        install(&bin, &program, "org.example.app", true).unwrap();
+        assert_eq!([read(COMMAND), read(OLD_COMMAND)], [own, None]);
+    }
+
+    #[test]
+    fn a_command_that_is_not_lost_or_not_its_own_stays() {
+        let (dir, bin, program) = commands();
+        let place = crate::moved::Place { program: &program };
+        let there = dir.path().join("Applications/Other.app/Contents/MacOS/meetily");
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        std::fs::write(&there, "").unwrap();
+        let gone = dir.path().join("Applications/Gone.app/Contents/MacOS/meetily");
+        let cases = [
+            // Another app of the same kind is still there
+            script(&there, "x").replace("Tandem for x", "Meetily"),
+            script(&there, "org.example.app"),
+            // It has other data
+            script(&gone, "org.example.other"),
+            // It was not in the folder with this app, so it can be another one
+            script(&dir.path().join("Elsewhere/Gone.app/Contents/MacOS/meetily"), "x").replace("Tandem for x", "Meetily"),
+            // Changed by hand
+            format!("{}echo done\n", script(&gone, "org.example.app")),
+        ];
+        for text in cases {
+            std::fs::write(bin.join(OLD_COMMAND), &text).unwrap();
+            repair_scripts(&bin, &place, "org.example.app").unwrap();
+            assert_eq!(std::fs::read_to_string(bin.join(OLD_COMMAND)).unwrap(), text);
+            assert!(!bin.join(COMMAND).exists(), "{text}");
+        }
+        // The switch in the settings leaves the command of an app that is still there alone too
+        for name in [OLD_COMMAND, COMMAND] {
+            let text = script(&there, "org.example.other");
+            std::fs::write(bin.join(name), &text).unwrap();
+            install(&bin, &program, "org.example.app", false).unwrap();
+            assert_eq!(std::fs::read_to_string(bin.join(name)).unwrap(), text);
+        }
+        install(&bin, &program, "org.example.app", true).unwrap();
+        assert_eq!(std::fs::read_to_string(bin.join(OLD_COMMAND)).unwrap(), script(&there, "org.example.other"));
+        assert!(is_installed(&bin, &program));
+        install(&bin, &program, "org.example.app", false).unwrap();
+        assert!(bin.join(OLD_COMMAND).exists() && !bin.join(COMMAND).exists());
+        #[cfg(unix)]
+        {
+            let real = dir.path().join("mine");
+            let text = script(&gone, "org.example.app");
+            std::fs::write(&real, &text).unwrap();
+            std::fs::remove_file(bin.join(OLD_COMMAND)).unwrap();
+            std::os::unix::fs::symlink(&real, bin.join(OLD_COMMAND)).unwrap();
+            repair_scripts(&bin, &place, "org.example.app").unwrap();
+            assert_eq!(std::fs::read_to_string(&real).unwrap(), text);
+        }
+    }
 
     #[test]
     fn one_word_is_not_many() {
@@ -506,12 +675,12 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         assert!(doctor(empty.path(), Vec::new()).await.contains("Database     ! There are no meetings"));
         // The home folder has the name of the user
-        let missing = dirs::home_dir().unwrap().join("no folder of Meetily");
-        assert!(doctor(&missing, Vec::new()).await.contains("Data         ~/no folder of Meetily\n"));
+        let missing = dirs::home_dir().unwrap().join("no folder of Tandem");
+        assert!(doctor(&missing, Vec::new()).await.contains("Data         ~/no folder of Tandem\n"));
         // Its disk is not connected
         let link = empty.path().join("data");
         std::os::unix::fs::symlink(missing, &link).unwrap();
-        assert!(doctor(&link, Vec::new()).await.contains("Data         ! The folder with the data of Meetily is not there: ~/no folder of Meetily."));
+        assert!(doctor(&link, Vec::new()).await.contains("Data         ! The folder with the data of Tandem is not there: ~/no folder of Tandem."));
     }
 
     #[test]

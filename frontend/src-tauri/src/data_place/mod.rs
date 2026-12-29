@@ -1,5 +1,5 @@
 //! The folder with all data. On macOS the user can choose another place for it, such as a second disk. The data lies there
-//! in a folder "Meetily", and the usual folder becomes a link to it. So nothing else has to know where the data is, and
+//! in a folder "Tandem", and the usual folder becomes a link to it. So nothing else has to know where the data is, and
 //! the paths in the settings of Claude and of the agents stay right. SQLite follows a link before it names its files.
 //!
 //! The link alone says where the data is, and it changes in one step, see moving.rs. That happens only here, at the start,
@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 const DATABASE: &str = "meeting_minutes.sqlite";
 
-/// The usual folder of the data, which can be a link, and what Meetily keeps beside it
+/// The usual folder of the data, which can be a link, and what Tandem keeps beside it
 #[derive(Debug, Clone)]
 pub(crate) struct Usual(PathBuf);
 
@@ -81,20 +81,20 @@ pub(crate) enum Missing {
     Empty(PathBuf),
     /// macOS does not open it
     Closed(PathBuf, String),
-    /// This version of Meetily cannot read it. Only the app looks for that, see `obstacle`.
+    /// This version of Tandem cannot read it. Only the app looks for that, see `obstacle`.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Newer(PathBuf),
 }
 
 impl std::fmt::Display for Missing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // `meetily doctor` shows it, and that can go to others
+        // `tandem doctor` shows it, and that can go to others
         let shown = |place: &Path| crate::agents::short_path(&place.to_string_lossy());
         match self {
-            Self::Gone(place) => write!(f, "The folder with the data of Meetily is not there: {}. Is its disk connected?", shown(place)),
-            Self::Empty(place) => write!(f, "The folder of Meetily has no meetings in it: {}", shown(place)),
-            Self::Closed(place, reason) => write!(f, "The folder with the data of Meetily does not open: {} ({reason}). If macOS refuses it, allow it in System Settings > Privacy & Security > Files and Folders.", shown(place)),
-            Self::Newer(place) => write!(f, "Another version of Meetily has changed the data, and this one cannot read it: {}. Update Meetily on this Mac.", shown(place)),
+            Self::Gone(place) => write!(f, "The folder with the data of Tandem is not there: {}. Is its disk connected?", shown(place)),
+            Self::Empty(place) => write!(f, "The folder of Tandem has no meetings in it: {}", shown(place)),
+            Self::Closed(place, reason) => write!(f, "The folder with the data of Tandem does not open: {} ({reason}). If macOS refuses it, allow it in System Settings > Privacy & Security > Files and Folders.", shown(place)),
+            Self::Newer(place) => write!(f, "Another version of Tandem has changed the data, and this one cannot read it: {}. Update Tandem on this Mac.", shown(place)),
         }
     }
 }
@@ -108,7 +108,7 @@ pub fn check(data_dir: &Path) -> anyhow::Result<()> {
     }
     #[cfg(target_os = "macos")]
     if std::fs::File::open(usual.beside(LOCK)).is_ok_and(|lock| matches!(lock.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))) {
-        anyhow::bail!("Meetily is moving its data to another folder. Try it again when Meetily is open.");
+        anyhow::bail!("Tandem is moving its data to another folder. Try it again when Tandem is open.");
     }
     Ok(())
 }
@@ -157,7 +157,7 @@ mod begin {
     pub trait Screen {
         /// `is_back` tells that the question is not needed any more. `failure` is from the last answer.
         fn ask(&mut self, missing: &Missing, failure: Option<&str>, is_back: &dyn Fn() -> bool) -> Answer;
-        /// Another Meetily moves the data at the moment, or asks for the folder
+        /// Another Tandem moves the data at the moment, or asks for the folder
         fn tell_busy(&mut self);
         fn show(&mut self, step: Step);
     }
@@ -210,18 +210,18 @@ mod begin {
             }
             // For the rest of the time as any other. macOS changes the kind of a lock that one has.
             if let Some(Err(e)) = lock.as_ref().map(File::lock_shared) {
-                eprintln!("Meetily has no lock on its data: {e}");
+                eprintln!("Tandem has no lock on its data: {e}");
             }
         }
         Ok(lock)
     }
 
-    /// Programs that clean up delete a link whose disk is not there. Without it Meetily would begin with nothing.
+    /// Programs that clean up delete a link whose disk is not there. Without it Tandem would begin with nothing.
     fn relink(usual: &Usual) {
         let is_gone = std::fs::symlink_metadata(&usual.0).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
         if let Some(place) = Note::load(usual).filter(|_| is_gone).and_then(|note| note.place().cloned()) {
             if let Err(e) = std::os::unix::fs::symlink(place, &usual.0) {
-                eprintln!("The link to the data of Meetily is gone and cannot be made: {e}");
+                eprintln!("The link to the data of Tandem is gone and cannot be made: {e}");
             }
         }
     }
@@ -244,7 +244,7 @@ mod begin {
                     moving::carry_out(usual, Note::wanted(usual, Kind::Empty, None), Duration::ZERO, &mut |_| {});
                     failure = Note::load(usual).and_then(|note| note.problem);
                 }
-                Answer::UseUsual => failure = Some("Another Meetily is open.".into()),
+                Answer::UseUsual => failure = Some("Another Tandem is open.".into()),
             }
         }
         Ok(())

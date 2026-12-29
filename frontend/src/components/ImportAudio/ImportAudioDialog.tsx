@@ -212,9 +212,9 @@ export function ImportAudioDialog({
   const isComplete = status === 'complete';
   const isChoosing = !isProcessing && !isComplete && !error;
   const [heading, description] = isProcessing
-    ? ['Importing audio', 'Keep Meetily open until the transcript is ready.']
+    ? ['Importing audio', 'Keep Tandem open until the transcript is ready.']
     : error
-      ? ['Import failed', 'Meetily could not import this file.']
+      ? ['Import failed', 'Tandem could not import this file.']
       : isComplete
         ? ['Import complete', 'Opening the meeting...']
         : ['Import audio', 'Make a meeting with a transcript from an audio or video file.'];

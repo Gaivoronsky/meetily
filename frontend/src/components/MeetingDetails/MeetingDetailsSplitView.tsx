@@ -12,11 +12,10 @@ const MAX_RATIO = 0.5;
 /** Room for the tabs and the toolbar */
 const MIN_SUMMARY_WIDTH = 440;
 
-export type MeetingDetailsTab = 'transcript' | 'summary' | 'chat' | 'notes';
+export type MeetingDetailsTab = 'transcript' | 'summary' | 'notes';
 
 const TABS: Array<{ value: MeetingDetailsTab; label: string }> = [
   { value: 'summary', label: 'Summary' },
-  { value: 'chat', label: 'Chat' },
   { value: 'notes', label: 'Notes' },
   { value: 'transcript', label: 'Transcript' },
 ];
@@ -44,11 +43,12 @@ interface MeetingDetailsSplitViewProps {
   summary: ReactNode;
   /** Right of the tabs while the summary is shown */
   summaryToolbar: ReactNode;
-  chat: ReactNode;
   notes: ReactNode;
   transcript: ReactNode;
   /** Above the transcript */
   transcriptToolbar: ReactNode;
+  /** Floats over the lower end, and never over a transcript that has its own place */
+  player: ReactNode;
   /** Width of the page */
   width: number;
   /** The transcript has its own place on the right. Otherwise it is one of the tabs. */
@@ -62,10 +62,10 @@ interface MeetingDetailsSplitViewProps {
 export function MeetingDetailsSplitView({
   summary,
   summaryToolbar,
-  chat,
   notes,
   transcript,
   transcriptToolbar,
+  player,
   width,
   isWide,
   isTranscriptOpen,
@@ -118,7 +118,7 @@ export function MeetingDetailsSplitView({
   // A wide page shows the transcript anyway, and the summary next to it
   const shownTab = isWide && activeTab === 'transcript' ? 'summary' : activeTab;
   const hasTranscriptPane = isWide && isTranscriptOpen;
-  // All parts stay mounted: they hold edits, a typed question and the place in the transcript
+  // All parts stay mounted: they hold edits and the place in the transcript
   const panel = (isShown: boolean) => cn('mt-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden', isShown ? 'flex' : 'hidden');
 
   return (
@@ -126,7 +126,7 @@ export function MeetingDetailsSplitView({
       ref={containerRef}
       value={shownTab}
       onValueChange={(value) => onTabChange(value as MeetingDetailsTab)}
-      className={cn('flex min-h-0 min-w-0 flex-1', !isWide && 'flex-col')}
+      className={cn('relative flex min-h-0 min-w-0 flex-1', !isWide && 'flex-col')}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
@@ -145,9 +145,6 @@ export function MeetingDetailsSplitView({
         </div>
         <TabsContent value="summary" forceMount tabIndex={-1} className={panel(shownTab === 'summary')}>
           {summary}
-        </TabsContent>
-        <TabsContent value="chat" forceMount tabIndex={-1} className={panel(shownTab === 'chat')}>
-          {chat}
         </TabsContent>
         <TabsContent value="notes" forceMount tabIndex={-1} className={panel(shownTab === 'notes')}>
           {notes}
@@ -175,7 +172,7 @@ export function MeetingDetailsSplitView({
         forceMount
         tabIndex={-1}
         className={cn(panel(hasTranscriptPane || shownTab === 'transcript'), hasTranscriptPane && 'flex-none')}
-        style={hasTranscriptPane ? { width: `${ratio * 100}%` } : undefined}
+        style={hasTranscriptPane ? { width: `${ratio * 100}%`, '--player': '0px' } as React.CSSProperties : undefined}
         {...(isWide && { role: 'region', 'aria-label': 'Transcript' })}
       >
         {hasTranscriptPane && (
@@ -186,6 +183,8 @@ export function MeetingDetailsSplitView({
         )}
         {transcript}
       </TabsContent>
+      {/* Always at the same place in the tree, or it would stop when the transcript comes or goes */}
+      <div className="absolute bottom-0 left-0" style={{ right: hasTranscriptPane ? `${ratio * 100}%` : 0 }}>{player}</div>
     </Tabs>
   );
 }
