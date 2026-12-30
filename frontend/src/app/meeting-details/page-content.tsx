@@ -53,6 +53,7 @@ export default function PageContent({
   totalCount,
   loadedCount,
   onLoadMore,
+  shownId,
 }: {
   meeting: any;
   summaryData: MeetingSummary | null;
@@ -71,6 +72,8 @@ export default function PageContent({
   totalCount: number;
   loadedCount: number;
   onLoadMore: () => void;
+  /** The line of the transcript that the address leads to */
+  shownId: string | null;
 }) {
   // State
   const [customPrompt, setCustomPrompt] = useState<string>('');
@@ -114,7 +117,7 @@ export default function PageContent({
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
   // A summary that is written again for a continued meeting keeps its form
   const templates = useTemplates(initialSummary?.first_part_only?.template_id);
-  const { speakers, rename, merge } = useMeetingSpeakers(meeting.id, segments, onRefetchTranscripts);
+  const { speakers, people, name: nameSpeaker, renamePerson, merge } = useMeetingSpeakers(meeting.id, segments, onRefetchTranscripts);
 
   // Callback to register the modal open function
   const handleRegisterModalOpen = useCallback((openFn: () => void) => {
@@ -263,6 +266,7 @@ export default function PageContent({
         onRename={meetingData.renameMeeting}
         onDragOut={totalCount > 0 ? () => void copyOperations.handleExport('drag_meeting') : undefined}
         speakers={speakers}
+        isAtLine={shownId !== null}
       >
         {SIDES.map(({ id, label, icon: Icon }) => {
           const news = id === 'summary' && side !== id ? summaryNews : null;
@@ -291,6 +295,7 @@ export default function PageContent({
           title={meetingData.meetingTitle}
           folderPath={meeting.folder_path}
           hasTranscript={totalCount > 0}
+          hasSpeakers={speakers.length > 0}
           onCopyTranscript={copyTranscript}
           onExport={copyOperations.handleExport}
           onOpenFolder={meetingOperations.handleOpenMeetingFolder}
@@ -374,7 +379,9 @@ export default function PageContent({
             isShort={isShort}
             segments={segments}
             speakers={speakers}
-            onRenameSpeaker={rename}
+            people={people}
+            onNameSpeaker={nameSpeaker}
+            onRenamePerson={renamePerson}
             onMergeSpeakers={merge}
             isLoading={isLoadingTranscripts}
             error={transcriptError}
@@ -386,6 +393,7 @@ export default function PageContent({
             loadedCount={loadedCount}
             onLoadMore={onLoadMore}
             heardId={heardId}
+            shownId={shownId}
             onPlayFrom={sound ? playFrom : undefined}
           />
         }

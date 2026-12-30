@@ -5,6 +5,7 @@ use super::ffmpeg::find_ffmpeg_path;
 use super::retranscription::{find_audio_file, MeetingInUse};
 use super::tracks;
 use crate::database::repositories::{meeting::MeetingsRepository, summary::SummaryProcessesRepository};
+use crate::diarization::commands::update_transcripts_json;
 use crate::state::AppState;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
@@ -83,9 +84,13 @@ async fn join(pool: &SqlitePool, meeting: &str, added: &str) -> Result<Joined> {
     if let Some(files) = files {
         files.throw_away_old();
     }
+    // From the database, and not from both files: in those the speakers have other numbers, and maybe older names
+    if let Err(e) = update_transcripts_json(pool, meeting).await {
+        log::warn!("The text next to the sound was not joined: {}", e);
+    }
     if let (Some(old), Some(new)) = (&old.folder_path, &new.folder_path) {
-        if let Err(e) = join_notes(Path::new(old), Path::new(new), offset, whole) {
-            log::warn!("The files next to the sound were not joined: {}", e);
+        if let Err(e) = join_notes(Path::new(old), Path::new(new), whole) {
+            log::warn!("What is known about the sound was not joined: {}", e);
         }
         put_away(Path::new(new));
     }
@@ -234,7 +239,7 @@ async fn move_text(pool: &SqlitePool, meeting: &str, added: &str, offset: f64) -
         let Some(number) = number(key) else { continue };
         let new = format!("spk_{}", number + first_free);
         sqlx::query("UPDATE transcripts SET speaker = ? WHERE meeting_id = ? AND speaker = ?").bind(&new).bind(added).bind(key).execute(&mut *transaction).await?;
-        sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name) SELECT ?, ?, display_name FROM meeting_speakers WHERE meeting_id = ? AND speaker_key = ?")
+        sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name, person_id) SELECT ?, ?, display_name, person_id FROM meeting_speakers WHERE meeting_id = ? AND speaker_key = ?")
             .bind(meeting).bind(&new).bind(added).bind(key).execute(&mut *transaction).await?;
     }
     let moved = sqlx::query("UPDATE transcripts SET meeting_id = ?, audio_start_time = audio_start_time + ?, audio_end_time = audio_end_time + ? WHERE meeting_id = ?")
@@ -253,37 +258,20 @@ async fn move_text(pool: &SqlitePool, meeting: &str, added: &str, offset: f64) -
     Ok(())
 }
 
-/// The copy of the text next to the sound, and what is known about it
-fn join_notes(old: &Path, new: &Path, offset: f64, length: Option<f64>) -> Result<()> {
-    let read = |folder: &Path, name: &str| -> Result<Value> { Ok(serde_json::from_slice(&std::fs::read(folder.join(name))?)?) };
-    let write = |name: &str, value: &Value| -> Result<()> {
-        let file = old.join(format!(".{name}.tmp"));
-        std::fs::write(&file, serde_json::to_vec_pretty(value)?)?;
-        Ok(std::fs::rename(file, old.join(name))?)
-    };
-    if let Ok(mut about) = read(old, "metadata.json") {
-        if let Some(length) = length {
-            about["duration_seconds"] = json!(length);
-            about["audio_file"] = json!("audio.mp4");
-        }
-        if let (None, Some(program)) = (about.get("program"), crate::meeting_program::of_recording(new)) {
-            about["program"] = json!(program);
-        }
-        write("metadata.json", &about)?;
+/// What is known about the sound, in the file next to it
+fn join_notes(old: &Path, new: &Path, length: Option<f64>) -> Result<()> {
+    let file = old.join("metadata.json");
+    let Some(mut about) = std::fs::read(&file).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok()) else { return Ok(()) };
+    if let Some(length) = length {
+        about["duration_seconds"] = json!(length);
+        about["audio_file"] = json!("audio.mp4");
     }
-    let (mut whole, added) = (read(old, "transcripts.json")?, read(new, "transcripts.json")?);
-    let segments = whole["segments"].as_array_mut().context("The file has an unknown form")?;
-    for mut segment in added["segments"].as_array().cloned().unwrap_or_default() {
-        for time in ["audio_start_time", "audio_end_time"] {
-            if let Some(seconds) = segment[time].as_f64() {
-                segment[time] = json!(seconds + offset);
-            }
-        }
-        segments.push(segment);
+    if let (None, Some(program)) = (about.get("program"), crate::meeting_program::of_recording(new)) {
+        about["program"] = json!(program);
     }
-    let count = segments.len();
-    whole["total_segments"] = json!(count);
-    write("transcripts.json", &whole)
+    let unfinished = old.join(".metadata.json.tmp");
+    std::fs::write(&unfinished, serde_json::to_vec_pretty(&about)?)?;
+    Ok(std::fs::rename(unfinished, file)?)
 }
 
 #[cfg(test)]
@@ -309,7 +297,9 @@ mod tests {
             sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker) VALUES (?, ?, ?, '', ?, ?, 1, ?)")
                 .bind(id).bind(meeting).bind(text).bind(start).bind(start + 1.0).bind(speaker).execute(&pool).await.unwrap();
         }
-        sqlx::query("INSERT INTO meeting_speakers VALUES ('old', 'spk_0', 'Anna'), ('new', 'spk_1', 'Boris')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO people (id, name, created_at, updated_at) VALUES ('person-a', 'Anna', '', ''), ('person-b', 'Boris', '', '')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name, person_id) VALUES ('old', 'spk_0', 'Anna', 'person-a'), ('new', 'spk_1', 'Boris', 'person-b')")
+            .execute(&pool).await.unwrap();
         pool
     }
 
@@ -335,6 +325,9 @@ mod tests {
             line("Four", 10.0, Some("spk_3"), Some("Boris")), line("Five", 12.0, None, None),
         ];
         assert_eq!(lines(&pool).await, expected);
+        // They are still the same people
+        let people: Vec<(String, String)> = sqlx::query_as("SELECT speaker_key, person_id FROM meeting_speakers ORDER BY speaker_key").fetch_all(&pool).await.unwrap();
+        assert_eq!(people, [("spk_0", "person-a"), ("spk_3", "person-b")].map(|(key, person)| (key.to_string(), person.to_string())));
         let left: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, app_name FROM meetings").fetch_all(&pool).await.unwrap();
         assert_eq!(left, [("old".to_string(), Some("Zoom".to_string()))]);
         assert!(join(&pool, "old", "new").await.is_err() && join(&pool, "old", "old").await.is_err());
@@ -435,23 +428,33 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn the_file_with_the_text_has_the_names_and_the_new_part() {
+        let pool = database().await;
+        let folder = tempfile::tempdir().unwrap();
+        // The new part has no folder here, because that would go to the Trash
+        sqlx::query("UPDATE meetings SET folder_path = ? WHERE id = 'old'").bind(folder.path().to_str()).execute(&pool).await.unwrap();
+        let file = folder.path().join("transcripts.json");
+        std::fs::write(&file, json!({"segments": [{"text": "One", "speaker": "Ana"}], "total_segments": 1}).to_string()).unwrap();
+        join(&pool, "old", "new").await.unwrap();
+        let text: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let lines: Vec<_> = text["segments"].as_array().unwrap().iter().map(|line| (line["text"].as_str().unwrap(), line["audio_start_time"].as_f64().unwrap(), line["speaker"].as_str())).collect();
+        assert_eq!(lines, [("One", 1.0, Some("Anna")), ("Two", 5.0, Some("Speaker 2")), ("Three", 8.0, Some("Speaker 3")), ("Four", 10.0, Some("Boris")), ("Five", 12.0, None)]);
+    }
+
     #[test]
-    fn the_files_next_to_the_sound_are_joined() {
+    fn what_is_known_about_the_sound_is_joined() {
         let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        for (folder, start) in [(&old, 1.0), (&new, 2.0)] {
-            let text = json!({"segments": [{"text": "x", "audio_start_time": start, "audio_end_time": start + 1.0}], "total_segments": 1});
-            std::fs::write(folder.path().join("transcripts.json"), text.to_string()).unwrap();
+        for folder in [&old, &new] {
             std::fs::write(folder.path().join("metadata.json"), json!({"meeting_name": "Plan", "duration_seconds": 3.0, "audio_file": "audio.m4a"}).to_string()).unwrap();
         }
-        join_notes(old.path(), new.path(), 3.0, Some(5.0)).unwrap();
+        join_notes(old.path(), new.path(), Some(5.0)).unwrap();
         let read = |name: &str| -> Value { serde_json::from_slice(&std::fs::read(old.path().join(name)).unwrap()).unwrap() };
         assert_eq!(read("metadata.json"), json!({"meeting_name": "Plan", "duration_seconds": 5.0, "audio_file": "audio.mp4"}));
-        let text = read("transcripts.json");
-        assert_eq!((&text["total_segments"], &text["segments"][1]["audio_start_time"], &text["segments"][1]["audio_end_time"]), (&json!(2), &json!(5.0), &json!(6.0)));
         // The first program stays, also in meetings without sound
         for name in ["Zoom", "Slack"] {
             std::fs::write(new.path().join("metadata.json"), json!({"program": {"id": "x", "name": name}}).to_string()).unwrap();
-            join_notes(old.path(), new.path(), 3.0, None).unwrap();
+            join_notes(old.path(), new.path(), None).unwrap();
             assert_eq!(read("metadata.json"), json!({"meeting_name": "Plan", "duration_seconds": 5.0, "audio_file": "audio.mp4", "program": {"id": "x", "name": "Zoom"}}));
         }
     }

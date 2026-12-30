@@ -70,6 +70,7 @@ mod links;
 pub mod moved;
 pub mod model_files;
 pub mod openrouter;
+pub mod people;
 pub mod parakeet_engine;
 pub mod tinyasr_engine;
 pub mod cohere_engine;
@@ -859,10 +860,15 @@ pub fn run() {
             cohere_engine::commands::cohere_delete_model,
             // Speakers of saved meetings
             diarization::commands::get_meeting_speakers,
-            diarization::commands::rename_meeting_speaker,
+            diarization::commands::name_meeting_speaker,
             diarization::commands::merge_meeting_speakers,
             diarization::commands::has_speaker_models,
             diarization::commands::download_speaker_models,
+            people::get_people,
+            people::get_person_meetings,
+            people::rename_person,
+            people::merge_people,
+            people::delete_person,
             claude::commands::get_claude_access,
             summary::claude_code::get_claude_code_status,
             meeting_cards::get_meeting_cards,

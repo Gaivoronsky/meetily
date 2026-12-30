@@ -35,7 +35,7 @@ use tokio_util::sync::CancellationToken;
 pub struct Turn {
     pub start_s: f64,
     pub end_s: f64,
-    /// `spk_0`, `spk_1`, ... in the order of first speech, or `user::USER`.
+    /// `spk_0`, `spk_1`, ... in the order of first speech, `user::USER`, or `assign::UNKNOWN`.
     pub key: String,
 }
 

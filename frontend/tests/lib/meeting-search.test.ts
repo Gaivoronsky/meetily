@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { findMeetings, firstMatches, snippet, splitByQuery } from '../../src/components/Meetings/search';
+import { findMeetings, firstMatches, snippet, splitByQuery, splitByWords } from '../../src/components/Meetings/search';
 import type { MeetingCard } from '../../src/hooks/useMeetingCards';
 
 const card = (id: string, title: string, program: MeetingCard['program'] = null): MeetingCard => ({ id, title, program, started: null, seconds: 0, speakers: [], excerpt: null, template: null, attendees: [] });
@@ -28,6 +28,25 @@ test('matches are marked as they are written, and signs of the query are only te
   expect(splitByQuery('Text', '')).toEqual(['Text']);
 });
 
+test('a search by words marks each of them, also in another form', () => {
+  /** The words that are marked */
+  const marked = (text: string, query: string) => {
+    const pieces = splitByWords(text, query);
+    expect(pieces.join('')).toBe(text);
+    return pieces.filter((_, index) => index % 2 === 1);
+  };
+  expect(splitByWords('The plan, and the Budget.', 'budget plan')).toEqual(['The ', 'plan', ', and the ', 'Budget', '.']);
+  expect(marked('Сроков нет, срок прошёл', 'сроки')).toEqual(['Сроков', 'срок']);
+  expect(marked('Ещё еще', 'еще')).toEqual(['Ещё', 'еще']);
+  // The same letters at the beginning are not enough, and inside of a word they mean nothing
+  expect(marked('Кот, который спит', 'кот')).toEqual(['Кот']);
+  expect(marked('An airplane and a plan', 'plan')).toEqual(['plan']);
+  expect(marked('We decided on a decision', 'decided')).toEqual(['decided']);
+  expect(marked('It is an IT thing', 'it')).toEqual(['It', 'IT']);
+  expect(marked('Anything', ' ? ')).toEqual([]);
+  expect(splitByWords('Anything', '')).toEqual(['Anything']);
+});
+
 test('the match is near the beginning of the snippet, after a whole word', () => {
   const context = `...${'длинное начало '.repeat(6)}потом Евро растёт`;
   const short = snippet(context, 'евро');
@@ -43,7 +62,7 @@ test('the filter knows dates, lengths, named speakers and who was invited', asyn
   const { attendeeNames, filterMeetings, isFiltering, NO_FILTER, speakerNames } = await import('../../src/components/Meetings/search');
   const now = Date.parse('2026-12-29T12:00:00Z');
   const card = (id: string, started: string | null, minutes: number, names: Array<string | null>, template: string | null = null, attendees: string[] = []) => (
-    { id, template, attendees, program: null, title: id, started, seconds: minutes * 60, excerpt: null, speakers: names.map((name, index) => ({ key: `spk_${index}`, name, seconds: 1 })) }
+    { id, template, attendees, program: null, title: id, started, seconds: minutes * 60, excerpt: null, speakers: names.map((name, index) => ({ key: `spk_${index}`, name, seconds: 1, person_id: null })) }
   );
   const cards = [card('new', '2026-12-28T10:00:00Z', 15, ['Boris', null]), card('old', '2026-12-01T10:00:00Z', 61, ['Anna', 'Boris'], null, ['Vera', 'Anna']), card('unknown', null, 30, [], 'retro')];
   const ids = (filter: Partial<typeof NO_FILTER>) => filterMeetings(cards, { ...NO_FILTER, ...filter }, now).map(({ id }) => id);

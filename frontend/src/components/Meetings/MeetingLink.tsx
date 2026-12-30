@@ -5,10 +5,17 @@ import { dragOut } from '@/lib/dragOut';
 import { savedMeetingFile } from '@/lib/meetingFile';
 import { splitByQuery } from './search';
 
-export function Highlighted({ text, query }: { text: string; query: string }) {
+interface HighlightedProps {
+  text: string;
+  query: string;
+  /** Finds the query in the text. Every second piece is marked */
+  split?: (text: string, query: string) => string[];
+}
+
+export function Highlighted({ text, query, split = splitByQuery }: HighlightedProps) {
   return (
     <>
-      {splitByQuery(text, query).map((piece, index) => (
+      {split(text, query).map((piece, index) => (
         index % 2 === 1 ? <mark key={index} className="rounded-[3px] bg-warn-soft text-warn-ink">{piece}</mark> : piece
       ))}
     </>

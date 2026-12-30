@@ -1,6 +1,8 @@
 //! Meetings from other programs, as text: transcripts of Otter, Granola, Zoom and others, subtitles, and our own files.
 //! There is no sound, so only times and speakers that are written in the file are known.
 
+use crate::database::repositories::person::PeopleRepository;
+use crate::database::repositories::speaker::SpeakersRepository;
 use crate::state::AppState;
 use anyhow::{bail, Context, Result};
 use regex::Regex;
@@ -139,8 +141,8 @@ async fn save(pool: &SqlitePool, title: &str, time: chrono::DateTime<chrono::Utc
         .bind(line.start.zip(line.end).map(|(start, end)| end - start)).bind(speaker).execute(&mut *transaction).await?;
     }
     for (index, name) in keys.iter().enumerate().filter(|(index, name)| **name != format!("Speaker {}", index + 1)) {
-        sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name) VALUES (?, ?, ?)")
-            .bind(&id).bind(format!("spk_{index}")).bind(name).execute(&mut *transaction).await?;
+        let person = PeopleRepository::find_or_add(&mut transaction, name).await?;
+        SpeakersRepository::add_name(&mut transaction, &id, &format!("spk_{index}"), name, person.as_deref()).await?;
     }
     transaction.commit().await?;
     Ok(Imported { id, title: title.to_string(), lines: lines.len() })
@@ -237,11 +239,23 @@ mod tests {
         ).fetch_all(&pool).await.unwrap();
         assert_eq!(lines[0], ("One".into(), None, "spk_0".into(), None));
         assert_eq!(lines[3], ("Four".into(), None, "spk_1".into(), Some("Anna".into())));
+        // "Speaker 1" is nobody
+        let people = || sqlx::query_scalar::<_, String>("SELECT name FROM people").fetch_all(&pool);
+        assert_eq!(people().await.unwrap(), ["Anna"]);
+        // The next file has the same person, and the two sides of a call, who are nobody
+        std::fs::write(&file, "Me: One\nanna: Two\nThem: Three\nMe: Four\nanna: Five\nThem: Six\n").unwrap();
+        let next = import(&pool, &file).await.unwrap();
+        assert_eq!(people().await.unwrap(), ["Anna"]);
+        let speakers = SpeakersRepository::list(&pool, &next.id).await.unwrap();
+        let first = SpeakersRepository::list(&pool, &imported.id).await.unwrap();
+        assert!(first[1].person_id.is_some());
+        let known: Vec<_> = speakers.iter().map(|speaker| (speaker.name.as_deref(), &speaker.person_id)).collect();
+        assert_eq!(known, [(Some("Me"), &None), (Some("Anna"), &first[1].person_id), (Some("Them"), &None)]);
         std::fs::write(&file, "\n\n").unwrap();
         assert!(import(&pool, &file).await.is_err());
         std::fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
         assert!(import(&pool, &file).await.is_err());
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meetings").fetch_one(&pool).await.unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(count, 2);
     }
 }

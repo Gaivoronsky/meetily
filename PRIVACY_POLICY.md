@@ -14,6 +14,7 @@ Tandem is built on the principle that your meeting data should remain private an
 - **Meeting content**: Stays on your device, unless you choose one of the services below
 - **AI summaries**: Generated locally or through your chosen LLM provider
 - **Program of a call**: On macOS a meeting keeps the name and the identifier of the program in which its call was held, for example Zoom. It keeps no title of a window and no address. This stays on your device, and neither shared files nor Claude get it
+- **People**: Tandem keeps a list of those to whom you have given a name in a meeting, and shows what each of them has said. It is made from your transcripts and stays on your device. Shared files, Claude and a provider that you choose for summaries get the names in a transcript, and nothing else of this list
 
 ### Your Data Ownership
 - You own all meeting data, transcripts, and recordings

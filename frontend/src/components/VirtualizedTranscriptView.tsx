@@ -3,6 +3,7 @@
 import React, { useRef, useReducer, startTransition, useEffect, memo } from "react";
 import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import { useAutoScroll } from "@/hooks/useAutoScroll";
+import { useShownLine } from "@/hooks/useShownLine";
 import { useTranscriptStreaming } from "@/hooks/useTranscriptStreaming";
 import { ConfidenceIndicator } from "./ConfidenceIndicator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -47,6 +48,8 @@ export interface VirtualizedTranscriptViewProps {
 
     /** The line of the recording that is played */
     heardId?: string | null;
+    /** The line to go to when it is loaded. It is marked for a moment, like the one that is played */
+    shownId?: string | null;
     /** The times play the recording from there */
     onPlayFrom?: (second: number) => void;
 }
@@ -88,8 +91,8 @@ const WELCOME = (
     </>
 );
 
-function SegmentTime({ timestamp, confidence, isHeard, onPlayFrom }: { timestamp: number; confidence?: number; isHeard: boolean; onPlayFrom?: (second: number) => void }) {
-    const className = cn("shrink-0 rounded-sm text-xs tabular-nums", isHeard ? "text-ink" : "text-ink-muted");
+function SegmentTime({ timestamp, confidence, isMarked, onPlayFrom }: { timestamp: number; confidence?: number; isMarked: boolean; onPlayFrom?: (second: number) => void }) {
+    const className = cn("shrink-0 rounded-sm text-xs tabular-nums", isMarked ? "text-ink" : "text-ink-muted");
     if (confidence === undefined && !onPlayFrom) return <span className={className}>{formatDuration(timestamp)}</span>;
     // Not a stop for Tab: there is one in every line, before the buttons of the recorder or the player
     const button = {
@@ -108,8 +111,8 @@ function SegmentTime({ timestamp, confidence, isHeard, onPlayFrom }: { timestamp
     );
 }
 
-/** A thin line at the edge of the row that is played */
-const HEARD = "relative before:absolute before:bottom-0 before:-left-2.5 before:w-0.5 before:rounded-full before:bg-ink-muted";
+/** A thin line at the edge of the row that is played, or that the page has just gone to */
+const MARK = "relative before:absolute before:bottom-0 before:-left-2.5 before:w-0.5 before:rounded-full before:bg-ink-muted";
 
 // Memoized transcript segment component
 const TranscriptSegment = memo(function TranscriptSegment({
@@ -120,7 +123,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
     confidence,
     speakerLabel,
     color,
-    isHeard,
+    isMarked,
     onPlayFrom,
 }: {
     id: string;
@@ -131,15 +134,15 @@ const TranscriptSegment = memo(function TranscriptSegment({
     /** Set on the first segment of a speaker's remark */
     speakerLabel?: string;
     color?: string;
-    isHeard: boolean;
+    isMarked: boolean;
     onPlayFrom?: (second: number) => void;
 }) {
     const displayText = cleanStopWords(text) || text.trim();
-    const time = !hasNoTime && <SegmentTime timestamp={timestamp} confidence={confidence} isHeard={isHeard} onPlayFrom={onPlayFrom} />;
+    const time = !hasNoTime && <SegmentTime timestamp={timestamp} confidence={confidence} isMarked={isMarked} onPlayFrom={onPlayFrom} />;
 
     return (
         // Padding, because the list measures the row without its margin
-        <div id={`segment-${id}`} aria-current={isHeard || undefined} className={cn(speakerLabel ? "pt-4" : "pt-2", isHeard && HEARD, isHeard && (speakerLabel ? "before:top-4" : "before:top-2"))}>
+        <div id={`segment-${id}`} aria-current={isMarked || undefined} className={cn(speakerLabel ? "pt-4" : "pt-2", isMarked && MARK, isMarked && (speakerLabel ? "before:top-4" : "before:top-2"))}>
             {speakerLabel ? (
                 <div className="mb-0.5 flex items-baseline justify-between gap-3">
                     <p title={speakerLabel} className="truncate text-xs font-semibold text-ink-muted" style={{ color }}>{speakerLabel}</p>
@@ -150,7 +153,7 @@ const TranscriptSegment = memo(function TranscriptSegment({
             )}
             <p className="selectable break-words text-sm">
                 {/* Not on the paragraph: it would lie over the time */}
-                {displayText ? <span className={cn("transition-opacity duration-150 ease-out", !isHeard && "opacity-80")}>{displayText}</span> : <span className="text-ink-muted">Silence</span>}
+                {displayText ? <span className={cn("transition-opacity duration-150 ease-out", !isMarked && "opacity-80")}>{displayText}</span> : <span className="text-ink-muted">Silence</span>}
             </p>
         </div>
     );
@@ -174,6 +177,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     loadedCount = 0,
     onLoadMore,
     heardId = null,
+    shownId = null,
     onPlayFrom,
 }) => {
     // Create scroll ref first - shared between virtualizer and auto-scroll hook
@@ -280,6 +284,14 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     // Use simple rendering for small lists, virtualization for large lists
     const useVirtualization = segments.length >= VIRTUALIZATION_THRESHOLD;
 
+    const { markedId, onScroll } = useShownLine({
+        shownId,
+        segments,
+        // It measures a short list too, and draws this again when the list gets a height or loses it
+        isVisible: Boolean(virtualizer.scrollRect?.height),
+        virtualizer: useVirtualization ? virtualizer : undefined,
+    });
+
     const renderSegment = (segment: TranscriptSegmentData, index: number) => (
         <TranscriptSegment
             id={segment.id}
@@ -287,14 +299,14 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
             hasNoTime={segment.hasNoTime}
             text={getDisplayText(segment)}
             confidence={showConfidence ? segment.confidence : undefined}
-            isHeard={segment.id === heardId}
+            isMarked={segment.id === heardId || segment.id === markedId}
             onPlayFrom={onPlayFrom}
             {...speakerProps(segments, index, speakers)}
         />
     );
 
     return (
-        <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto px-[var(--transcript-side,20px)] pb-[calc(16px+var(--player,0px))] pt-2">
+        <div ref={scrollRef} onScroll={onScroll} className="flex h-full flex-col overflow-y-auto px-[var(--transcript-side,20px)] pb-[calc(16px+var(--player,0px))] pt-2">
             {segments.length === 0 ? (
                 <div className="my-auto py-8 text-center text-ink-muted">
                     {isRecording ? (

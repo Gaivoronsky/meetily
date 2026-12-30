@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ChevronLeft, GripVertical } from 'lucide-react';
 import { EditableTitle } from '@/components/EditableTitle';
 import { MeetingProgram } from '@/components/Meetings/MeetingProgram';
@@ -12,7 +13,15 @@ import type { MeetingSpeaker } from '@/lib/speakers';
 import { dayLabel, meetingLength, timeOfDay } from '@/lib/time';
 import type { Program } from '@/types';
 
-export function BackToMeetings() {
+/** Only the page of a person opens a meeting at a line, and this goes back there. */
+function BackToPerson() {
+  const router = useRouter();
+  return <Button variant="glass" size="icon" title="Back" aria-label="Back" onClick={() => router.back()}><ChevronLeft /></Button>;
+}
+
+/** `isAtLine`: the address of the page has a line of the transcript */
+export function BackButton({ isAtLine }: { isAtLine: boolean }) {
+  if (isAtLine) return <BackToPerson />;
   return (
     <Button asChild variant="glass" size="icon">
       <Link href="/meetings" title="Back to meetings" aria-label="Back to meetings"><ChevronLeft /></Link>
@@ -43,11 +52,13 @@ interface MeetingHeaderProps {
   /** The mouse has begun to drag the meeting. Missing if there is nothing in it. */
   onDragOut?: () => void;
   speakers: MeetingSpeaker[];
+  /** For the way back, see `BackButton` */
+  isAtLine?: boolean;
   /** Buttons on the right */
   children: React.ReactNode;
 }
 
-export function MeetingHeader({ meeting, title, onRename, onDragOut, speakers, children }: MeetingHeaderProps) {
+export function MeetingHeader({ meeting, title, onRename, onDragOut, speakers, isAtLine = false, children }: MeetingHeaderProps) {
   const { cards } = useMeetingCards();
   const isMac = usePlatform() === 'macos';
   const seconds = cards?.find(({ id }) => id === meeting.id)?.seconds;
@@ -60,7 +71,7 @@ export function MeetingHeader({ meeting, title, onRename, onDragOut, speakers, c
   return (
     <PageHeader
       className="border-b pl-3"
-      leading={<BackToMeetings />}
+      leading={<BackButton isAtLine={isAtLine} />}
       title={(
         <span className="flex items-center gap-0.5">
           <EditableTitle title={title} onSave={onRename} label="Meeting title" className="h-5 min-w-0" />

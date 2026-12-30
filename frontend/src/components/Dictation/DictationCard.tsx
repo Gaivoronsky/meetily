@@ -173,8 +173,10 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
   const changeSpeakers = async (changed: Promise<Dictation>) => {
     try {
       onChanged(await changed);
+      return true;
     } catch (reason) {
       toast.error('Could not change the speakers', { description: String(reason) });
+      return false;
     }
   };
 
@@ -237,7 +239,8 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
             {view === 'segments' && !isPending && (
               <SpeakerBar
                 speakers={speakers} className="mt-2 px-0"
-                onRename={(key, name) => changeSpeakers(DictationSpeakersAPI.rename(id, key, name))}
+                // Without people there is a name or none
+                onName={(key, who) => changeSpeakers(DictationSpeakersAPI.rename(id, key, who.kind === 'name' ? who.name : ''))}
                 onMerge={(from, into) => changeSpeakers(DictationSpeakersAPI.merge(id, from, into))}
               />
             )}

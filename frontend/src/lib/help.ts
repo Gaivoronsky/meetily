@@ -10,7 +10,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   { id: 'DICTATION', title: 'Dictation', description: 'Write by voice in any program: keys, modes, models, vocabulary and history.', isMacOnly: true },
   { id: 'RECORDING_WINDOW', title: 'Recording window', description: 'The small window over all programs, its styles and its keys.', isMacOnly: true },
   { id: 'MEETINGS', title: 'Meetings', description: 'Microphone, folders, notes, templates, continuing, importing and sharing.' },
-  { id: 'SPEAKERS', title: 'Speakers', description: 'Who said what in a meeting.' },
+  { id: 'SPEAKERS', title: 'Speakers', description: 'Who said what in a meeting, and the people of all meetings.' },
   { id: 'CALLS', title: 'Calls and calendar', description: 'Offers to record when a call starts, and reminders of meetings.', isMacOnly: true },
   { id: 'AGENTS_BY_VOICE', title: 'Coding agents', description: 'Answer Claude Code, Codex and others by voice.', isMacOnly: true },
   { id: 'CLAUDE_SUMMARIES', title: 'Summaries by Claude', description: 'Summaries with your Claude account, and talking about a meeting in the Claude app.' },

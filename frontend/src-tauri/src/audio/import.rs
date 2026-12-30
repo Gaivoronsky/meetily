@@ -1221,7 +1221,7 @@ mod tests {
             },
         ];
 
-        let speakers = [crate::database::repositories::speaker::MeetingSpeaker { key: "spk_0".into(), name: Some("Anna".into()), seconds: 1.0 }];
+        let speakers = [crate::database::repositories::speaker::MeetingSpeaker { key: "spk_0".into(), name: Some("Anna".into()), seconds: 1.0, person_id: Some("person-a".into()) }];
         let result = write_transcripts_json(dir.path(), &segments, &speakers);
         assert!(result.is_ok(), "write_transcripts_json failed: {:?}", result);
 
@@ -1236,6 +1236,7 @@ mod tests {
         assert_eq!(parsed["segments"][0]["text"], "Hello world");
         assert_eq!(parsed["segments"][1]["text"], "Second segment");
         assert_eq!(parsed["segments"][0]["speaker"], "Anna");
+        assert!(!content.contains("person"));
         assert!(parsed["segments"][1].get("speaker").is_none());
         assert_eq!(parsed["segments"][0]["sequence_id"], 0);
         assert_eq!(parsed["segments"][1]["sequence_id"], 1);

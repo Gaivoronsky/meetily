@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { Who } from '@/lib/people';
 import type { Transcript } from '@/types';
 
 // Speakers of a saved meeting, matching src-tauri/src/database/repositories/speaker.rs
@@ -10,6 +11,8 @@ export interface MeetingSpeaker {
   name: string | null;
   /** Seconds of speech */
   seconds: number;
+  /** null without a name, for names like "You" and after the person was deleted, and always in the list of meetings */
+  person_id: string | null;
 }
 
 /** --speaker-0 to --speaker-9 in globals.css, for both themes */
@@ -41,10 +44,10 @@ const liveVoiceKey = (voice: number) => `spk_${voice + 2}`;
  * people, if the user wants the others to be told apart.
  */
 export const LIVE_SPEAKERS: MeetingSpeaker[] = [
-  { key: 'spk_0', name: 'You', seconds: 0 },
-  { key: 'spk_1', name: 'Others', seconds: 0 },
-  { key: 'spk_2', name: 'You and others', seconds: 0 },
-  ...Array.from({ length: LIVE_VOICES }, (_, index) => ({ key: liveVoiceKey(index + 1), name: `Speaker ${index + 1}`, seconds: 0 })),
+  { key: 'spk_0', name: 'You', seconds: 0, person_id: null },
+  { key: 'spk_1', name: 'Others', seconds: 0, person_id: null },
+  { key: 'spk_2', name: 'You and others', seconds: 0, person_id: null },
+  ...Array.from({ length: LIVE_VOICES }, (_, index) => ({ key: liveVoiceKey(index + 1), name: `Speaker ${index + 1}`, seconds: 0, person_id: null })),
 ];
 const LIVE_KEYS: Record<string, string | undefined> = { microphone: 'spk_0', system: 'spk_1', both: 'spk_2' };
 
@@ -101,8 +104,12 @@ export function textWithSpeaker(
 
 export const SpeakersAPI = {
   list: (meetingId: string) => invoke<MeetingSpeaker[]>('get_meeting_speakers', { meetingId }),
-  rename: (meetingId: string, speakerKey: string, name: string) => (
-    invoke<MeetingSpeaker[]>('rename_meeting_speaker', { meetingId, speakerKey, name })
+  /**
+   * If this person is another speaker of the meeting already, both become one, but not if the name or the person is the same
+   * as before. A name that was only text makes somebody of the speaker, also if it is the same.
+   */
+  name: (meetingId: string, speakerKey: string, who: Who) => (
+    invoke<MeetingSpeaker[]>('name_meeting_speaker', { meetingId, speakerKey, who })
   ),
   merge: (meetingId: string, fromKey: string, intoKey: string) => (
     invoke<MeetingSpeaker[]>('merge_meeting_speakers', { meetingId, fromKey, intoKey })

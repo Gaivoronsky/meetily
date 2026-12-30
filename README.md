@@ -29,7 +29,7 @@ Tandem is a desktop app. It turns speech into text on your computer, unless you 
 
 There is more, some of it [only on a Mac](#what-works-where):
 
-- [Speakers](docs/SPEAKERS.md): who said what, with names that you give.
+- [Speakers](docs/SPEAKERS.md): who said what, with names that you give, and [people](docs/SPEAKERS.md#people): what each of them has said in all meetings.
 - [Calls and calendar](docs/CALLS.md): Tandem can offer to record when a call starts, and remind you of the next meeting.
 - [Recording window](docs/RECORDING_WINDOW.md): a small window over all programs that shows and controls a recording or a dictation.
 - [Meetings later](docs/MEETINGS.md): continue one, import sounds, videos and transcripts, write the text again with another model, share it as a Markdown file.
@@ -119,7 +119,7 @@ The first nine are also in the help of the app.
 | --- | --- |
 | [Dictation](docs/DICTATION.md) | Keys, modes, models, vocabulary, history, command line |
 | [Meetings](docs/MEETINGS.md) | Folders, the text of a recording, notes, templates, continuing, importing, sharing |
-| [Speakers](docs/SPEAKERS.md) | Who said what, and how exact that is |
+| [Speakers](docs/SPEAKERS.md) | Who said what, how exact that is, and the people of all meetings |
 | [Calls and calendar](docs/CALLS.md) | Offers to record, reminders |
 | [Recording window](docs/RECORDING_WINDOW.md) | Its styles, its keys and its notices |
 | [Coding agents by voice](docs/AGENTS_BY_VOICE.md) | Which agents, what they can ask, and the rules |

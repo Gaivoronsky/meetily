@@ -272,7 +272,7 @@ export function speakersIn(segments: DictationSegment[]): MeetingSpeaker[] {
   for (const { speaker, name, start, end } of segments) {
     if (!speaker) continue;
     const key = speakerKey(speaker);
-    const known = speakers.get(key) ?? { key, name: name ?? null, seconds: 0 };
+    const known = speakers.get(key) ?? { key, name: name ?? null, seconds: 0, person_id: null };
     speakers.set(key, { ...known, seconds: known.seconds + end - start });
   }
   return [...speakers.values()];

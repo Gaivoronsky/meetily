@@ -79,7 +79,8 @@ pub async fn open(data_dir: &Path) -> Result<SqliteConnection> {
         .context("Could not open the Tandem database")
 }
 
-fn parse_time(value: &str) -> Option<DateTime<Local>> {
+/// The database has times in two forms.
+pub(crate) fn parse_time(value: &str) -> Option<DateTime<Local>> {
     DateTime::parse_from_rfc3339(value)
         .map(|time| time.with_timezone(&Local))
         .or_else(|_| {
@@ -111,7 +112,8 @@ pub async fn list(connection: &mut SqliteConnection, period: Period) -> Result<V
     .await?;
     let mut speakers: HashMap<String, Vec<MeetingSpeaker>> = HashMap::new();
     for (meeting_id, key, name, seconds) in speaker_rows {
-        speakers.entry(meeting_id).or_default().push(MeetingSpeaker { key, name, seconds });
+        // Not read: Claude needs only the name, and may ask before the app has opened an older database and added the people
+        speakers.entry(meeting_id).or_default().push(MeetingSpeaker { key, name, seconds, person_id: None });
     }
 
     let mut meetings: Vec<Meeting> = rows
@@ -220,7 +222,8 @@ pub mod tests {
                 .bind(i.to_string()).bind(meeting).bind(text).bind(start).bind(start + 5.0).bind(speaker)
                 .execute(&mut db).await.unwrap();
         }
-        sqlx::query("INSERT INTO meeting_speakers VALUES ('old', 'spk_0', 'Анна')").execute(&mut db).await.unwrap();
+        sqlx::query("INSERT INTO people (id, name, created_at, updated_at) VALUES ('person-a', 'Анна', '', '')").execute(&mut db).await.unwrap();
+        sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name, person_id) VALUES ('old', 'spk_0', 'Анна', 'person-a')").execute(&mut db).await.unwrap();
         sqlx::query("UPDATE meetings SET app_id = 'us.zoom.xos', app_name = 'Zoom' WHERE id = 'old'").execute(&mut db).await.unwrap();
         dir
     }

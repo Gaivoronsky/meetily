@@ -37,7 +37,7 @@ graph TD
 *   **Tauri Core:** Manages the window, handles events, and gives the frontend its commands.
 *   **Audio Engine:** Captures audio from the microphone and system, processes it, and prepares it for transcription.
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper, Parakeet, TinyASR or Cohere Transcribe) to transcribe the captured audio. Whisper can use a [graphics card](GPU_ACCELERATION.md), the others run on the processor.
-*   **Database:** A local SQLite database that stores meeting metadata, transcripts, summaries and dictations. The sound is in files. On macOS the API keys are not in it but in the [login keychain](DICTATION.md#api-keys).
+*   **Database:** A local SQLite database that stores meeting metadata, transcripts, people, summaries and dictations. The sound is in files. On macOS the API keys are not in it but in the [login keychain](DICTATION.md#api-keys).
 *   **Summary Engine:** Asks a language model for the summary: a built-in one, Ollama, the user's Claude Code, or a company or server with a key. See [summary/](../frontend/src-tauri/src/summary/).
 
 ## Frontend and Native Communication
@@ -117,6 +117,28 @@ The files of Whisper and of the built-in language models come from pinned Huggin
 The built-in language model runs in the helper process `llama-helper`. The app ends it when nobody has used it for the time of **Settings > Models > Keep the model ready** (macOS, 1 minute at first), on other systems after 5 minutes, see [sidecar.rs](../frontend/src-tauri/src/summary/summary_engine/sidecar.rs).
 
 Model directories and acceleration behavior depend on application configuration and the compiled backend. Read the current initialization and loading code instead of hardcoding storage paths or assuming a fallback without a graphics card. See the [build instructions](BUILDING.md) and [Graphics cards](GPU_ACCELERATION.md).
+
+## People
+
+The lines of a meeting have only a key for their speaker, such as `spk_0` in `transcripts.speaker`. A row of `meeting_speakers` gives a key its name in that meeting (`display_name`) and leads with `person_id` to the table `people`. A person is an ID and a name, and two can have the same one. See [person.rs](../frontend/src-tauri/src/database/repositories/person.rs) and [speaker.rs](../frontend/src-tauri/src/database/repositories/speaker.rs).
+
+- `person_id` is empty for names that mean nobody, such as "You" and "Speaker 2", and after the person was deleted. `is_person` has the rule, which does not look at capitals. The migration that adds the people has the same one in SQL, and `isPerson` in [people.ts](../frontend/src/lib/people.ts) in the interface. The tests of all three have the same names.
+- Whatever only needs a name reads `display_name`: files, summaries, the filter of the meetings and Claude. So a new name of a person is written into all rows of that person, in one transaction, and nothing of this changes when a person is deleted.
+- What a person has said is not stored again. It is looked up in the lines of all meetings.
+
+### The file with the text
+
+`transcripts.json` in the folder of a recording is a copy of the text for the user. The app reads the database. The recorder and an import write the first one. From then on only `update_transcripts_json` in [commands.rs](../frontend/src-tauri/src/diarization/commands.rs) does it: after a speaker was named or merged, after a new transcription and after a meeting was continued, and in the background for all meetings of a person who has another name now. There is one lock for all of them. Whoever has it reads the lines and names only then, so two never write one file, and the last one has the newest names. Without the folder nothing is written.
+
+### Speakers of a new text
+
+If a meeting is transcribed again without a search for speakers, its old lines tell who speaks when. [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs) reads them before the work begins and gives them to the new parts as turns, as if they had been found in the sound. So the same code cuts the new text where the speaker changed: by the words if the model tells their times, otherwise by the sound, see [assign.rs](../frontend/src-tauri/src/diarization/assign.rs).
+
+- Where two old lines overlap, the shorter one counts.
+- In a call each side has its own sound. `by_side` decides for each speaker, and not for each line, which side that is: the one whose new parts cover more of what this speaker has said. A line goes to the side of its speaker, or to the only side that says something at that time.
+- An old line without a speaker is a turn too, with the key `UNKNOWN`. Otherwise its words would go to a neighbour. In a call it is one of the side whose new parts cover more of it, or of both if they cover the same.
+
+The keys stay the same then, and a speaker without a line goes. After a search for speakers the keys mean other people, and `carry_names` gives name and person only to a new speaker who clearly is an old one: at the same times each of the two has more of the other than of anybody else, and it is at least 30 percent of what the old one said. The old names are read in the transaction that writes the new lines, after its first write: a name that is given while the meeting is transcribed again is not lost.
 
 ## Folder of the Data
 

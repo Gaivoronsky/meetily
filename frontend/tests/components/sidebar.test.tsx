@@ -14,11 +14,13 @@ let section: string | null = null;
 const openSettings = mock((_section?: string) => {});
 const Nothing = () => null;
 const replace = (index: number, parts: object) => mock.module(paths[index], () => ({ ...originals[index], ...parts }));
-replace(0, { usePathname: () => '/' });
-replace(1, { default: ({ children }: { children: React.ReactNode }) => <a>{children}</a> });
+let pathname = '/';
+replace(0, { usePathname: () => pathname });
+replace(1, { default: ({ children, ...props }: React.ComponentProps<'a'>) => <a {...props}>{children}</a> });
 replace(2, { useConfig: () => ({ isModelsInSidebar }) });
 replace(3, { useSettings: () => ({ section, openSettings }) });
-replace(4, { useDictation: () => ({ overview: null }) });
+let overview: { supported: boolean } | null = null;
+replace(4, { useDictation: () => ({ overview }) });
 replace(5, { default: Nothing });
 replace(6, { RecordingIndicator: Nothing });
 replace(7, { useSidebar: () => ({ doodlePath: null, doodleDate: null }) });
@@ -50,4 +52,18 @@ test('the models are in the sidebar only if the user wants them there', async ()
   section = 'summary';
   await show();
   expect([isActive(0), isActive(1)]).toEqual([false, true]);
+});
+
+test('the people come after the meetings on every system, and are marked on the page of a person too', async () => {
+  const links = () => view.root.findAllByType('a').map(({ props }) => props.href);
+  for (const supported of [true, false]) {
+    overview = { supported };
+    await show();
+    expect(links()[links().indexOf('/meetings') + 1]).toBe('/people');
+    await act(async () => { view.unmount(); });
+  }
+  // The address of a person has only another query
+  pathname = '/people';
+  await show();
+  expect(view.root.findAllByProps({ 'aria-current': 'page' }).filter(({ type }) => type === 'a').map(({ props }) => props.href)).toEqual(['/people']);
 });

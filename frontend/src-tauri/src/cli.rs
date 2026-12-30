@@ -666,6 +666,7 @@ mod tests {
         assert!(!String::from_utf8_lossy(&dictations).contains(dictation::tests::SECRET));
         let versions: Vec<_> = read(dictations).iter().map(|dictation| dictation["app_version"].clone()).collect();
         assert_eq!(versions, [json!(null), json!("0.5.0"), json!(null)]);
+        assert!(!String::from_utf8_lossy(&meetings).contains("person"));
         let meetings = read(meetings);
         assert_eq!((meetings[1]["id"].as_str(), meetings[1]["lines"][0]["speaker"].as_str()), (Some("old"), Some("Анна")));
     }

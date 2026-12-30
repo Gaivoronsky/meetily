@@ -55,10 +55,10 @@ const { SelectContent, SelectItem } = await import('../../src/components/ui/sele
 const { LanguageRow, ModelRow } = await import('../../src/components/shared/TranscriptionOptions');
 const { RetranscribeDialog } = await import('../../src/components/MeetingDetails/RetranscribeDialog');
 
-async function show(withSpeakers = true): Promise<ReactTestRenderer> {
+async function show(withSpeakers = true, hasSpeakers = false): Promise<ReactTestRenderer> {
   let view!: ReactTestRenderer;
   await act(async () => {
-    view = create(<RetranscribeDialog open onOpenChange={() => {}} meetingId="m" meetingFolderPath="/meetings/m" withSpeakers={withSpeakers} />);
+    view = create(<RetranscribeDialog open onOpenChange={() => {}} meetingId="m" meetingFolderPath="/meetings/m" withSpeakers={withSpeakers} hasSpeakers={hasSpeakers} />);
   });
   return view;
 }
@@ -102,6 +102,15 @@ test('the question is only there if the recording can answer it', async () => {
   expect(alone(await show(false))).toBeUndefined();
   isCall = false;
   expect(alone(await show())).toBeUndefined();
+});
+
+test('it says what becomes of the speakers', async () => {
+  expect(text(await show(false))).not.toContain('names');
+  const view = await show(false, true);
+  expect(text(view)).toContain('The speakers and their names stay.');
+  await act(async () => { view.root.find((node) => node.props.id === 'identify-speakers' && node.props.onCheckedChange).props.onCheckedChange(true); });
+  expect(text(view)).toContain('Speakers keep their names where they are recognized again.');
+  expect(text(view)).not.toContain('The speakers and their names stay.');
 });
 
 test('the sound stays here unless a company is chosen for this meeting', async () => {

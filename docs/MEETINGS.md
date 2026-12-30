@@ -142,7 +142,7 @@ If Tandem is ended in another way, it still puts the end of the sound into the f
 
 - First the new part is saved as a meeting of its own, and only then the two are joined. If that fails, for example because the old meeting was deleted meanwhile, both stay as they are, and a message says so.
 - The sound of the first part from before, and the folder of the new part, go to the Trash of macOS. On other systems they stay in their folders.
-- If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. Those with a name keep it, see [SPEAKERS.md](SPEAKERS.md). The model on your computer writes the whole text then, also of a part that [a company](#let-a-company-write-every-meeting) has written. If it is off, only the text of the new part is [written once more](#the-text-of-a-recording).
+- If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. A name that you have given is kept where the same speaker [is found again](SPEAKERS.md#what-a-new-transcript-keeps). The model on your computer writes the whole text then, also of a part that [a company](#let-a-company-write-every-meeting) has written. If it is off, only the text of the new part is [written once more](#the-text-of-a-recording).
 - Your notes of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar).
 - If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays. Without automatic summaries, **Settings > Summary > Write it again after a meeting is continued** does this only for meetings that have a summary. It is off by default: a model on the internet gets the whole meeting then without a click.
 - A summary that you have changed by hand is never replaced without a question. The button **Summary** gets a dot, the summary says that it is about the first part only, and **Write it again** makes a new one. This is the same if both settings are off, or if the first summary was still being written.
@@ -152,7 +152,7 @@ If Tandem is ended in another way, it still puts the end of the sound into the f
 
 ## Retranscribe
 
-**Retranscribe...** writes the text of a recording again, with another model or language, and **Identify speakers...** also finds who said what, see [SPEAKERS.md](SPEAKERS.md). The old transcript stays until the new one is complete, also after **Cancel** and if something fails. The text of a running recording comes from the mixed sound, where the louder one covers the other. If a call has the [second track](#sound-of-a-meeting), the new text comes from both sounds apart, so words that were talked over come back.
+**Retranscribe...** writes the text of a recording again, with another model or language, and **Identify speakers...** also finds who said what, see [SPEAKERS.md](SPEAKERS.md). Without a search for speakers the new text has the speakers of the old one, with their names. After a search a name is kept only where the same speaker is found again. [Both have limits](SPEAKERS.md#what-a-new-transcript-keeps). The old transcript stays until the new one is complete, also after **Cancel** and if something fails. The text of a running recording comes from the mixed sound, where the louder one covers the other. If a call has the [second track](#sound-of-a-meeting), the new text comes from both sounds apart, so words that were talked over come back.
 
 ### Retranscribe with a model of a company
 
@@ -206,13 +206,13 @@ Every generated summary is kept. When there is more than one, a button with a cl
 
 ## Find a meeting
 
-The filter in the list of meetings chooses by date, length, speakers with a name, people who were invited in the [calendar](CALLS.md#calendar) and the template of the summary, also together with the search. The search looks in the titles, in what was said, and in the names of the [programs](#program-of-a-call). In a terminal, `tandem meetings` and `tandem meeting 1` show the list and the last meeting, see [DICTATION.md](DICTATION.md#command-line).
+The filter in the list of meetings chooses by date, length, speakers with a name, people who were invited in the [calendar](CALLS.md#calendar) and the template of the summary, also together with the search. The search looks in the titles, in what was said, and in the names of the [programs](#program-of-a-call). What one person has said in all meetings is in [**People**](SPEAKERS.md#people), with a search of its own. In a terminal, `tandem meetings` and `tandem meeting 1` show the list and the last meeting, see [DICTATION.md](DICTATION.md#command-line).
 
 ## Import a transcript
 
 **+ > Import a transcript** in the list of meetings takes a text from another program: subtitles (`.srt`, `.vtt`), a text with lines such as `[00:12] Anna: ...` or `Anna: ...`, the exports with the name and the time above each remark, and the files of **Save as Markdown...**. Sounds and videos have their own import, which also takes the screen recordings of QuickTime (`.mov`) and the voice messages of messengers (`.ogg`, `.opus`).
 
-There is no sound, so only times and names that are in the file are known, and the meeting cannot be continued. Its date is that of the file. A name before a colon counts as a speaker if it comes more than once.
+There is no sound, so only times and names that are in the file are known, and the meeting cannot be continued. Its date is that of the file. A name before a colon counts as a speaker if it comes more than once. Whoever has a name there is in [**People**](SPEAKERS.md#people) too.
 
 ## Share and save
 

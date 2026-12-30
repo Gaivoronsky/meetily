@@ -613,6 +613,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn claude_gets_the_names_of_people_and_no_more() {
+        let (dir, server) = server().await;
+        Access { enabled: true, ..Default::default() }.save(dir.path()).unwrap();
+        let search = SearchMeetings { query: "релиз".into(), from: None, to: None, speaker: None, meeting_id: None, limit: None };
+        let answers = [
+            server.list_meetings(Parameters(list(None, None, None))).await,
+            server.search_meetings(Parameters(search)).await,
+            server.get_meeting(Parameters(GetMeeting { meeting_id: "old".into(), offset: None })).await,
+        ];
+        for answer in answers {
+            let whole = serde_json::to_string(&answer).unwrap();
+            assert!(whole.contains("Анна") && !whole.contains("person"), "{whole}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_long_meeting_is_read_in_parts_without_gaps() {
         let (dir, server) = server().await;
         let mut db = sqlx::SqlitePool::connect(dir.path().join("meeting_minutes.sqlite").to_str().unwrap()).await.unwrap().acquire().await.unwrap();

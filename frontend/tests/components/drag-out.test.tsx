@@ -11,7 +11,7 @@ let summary: unknown;
 let platform = 'macos';
 const invoke = mock(async (command: string, _args?: Record<string, any>): Promise<unknown> => {
   if (command === 'api_get_meeting_transcripts') return { transcripts: [{ text: 'Shall we begin?', timestamp: '', audio_start_time: 1, speaker: 'spk_0' }], total_count: 1 };
-  if (command === 'get_meeting_speakers') return [{ key: 'spk_0', name: 'Anna', seconds: 5 }];
+  if (command === 'get_meeting_speakers') return [{ key: 'spk_0', name: 'Anna', seconds: 5, person_id: 'person-a' }];
   if (command === 'api_get_summary') return { status: 'completed', data: summary };
   return null;
 });

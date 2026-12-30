@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, setSystemTime, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { MeetingMetadata, PaginatedTranscriptsResponse } from '../../src/types';
 
@@ -19,8 +19,8 @@ afterAll(() => mock.module('@tauri-apps/api/core', () => originalCore));
 
 let state: ReturnType<typeof usePaginatedTranscripts>;
 let renderer: ReactTestRenderer | undefined;
-function View({ meetingId }: { meetingId: string | null }) {
-  state = usePaginatedTranscripts({ meetingId });
+function View({ meetingId, lineId }: { meetingId: string | null; lineId?: string | null }) {
+  state = usePaginatedTranscripts({ meetingId, lineId });
   return <output>{state.metadata?.id}:{state.transcripts.map(t => t.text).join(',')}</output>;
 }
 beforeEach(() => {
@@ -32,10 +32,11 @@ afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
   renderer = undefined;
 });
-async function show(meetingId: string | null) {
+async function show(meetingId: string | null, lineId?: string | null) {
   await act(async () => {
-    if (renderer) renderer.update(<View meetingId={meetingId} />);
-    else renderer = create(<View meetingId={meetingId} />);
+    const view = <View meetingId={meetingId} lineId={lineId} />;
+    if (renderer) renderer.update(view);
+    else renderer = create(view);
   });
 }
 function request(command: 'metadata' | 'transcripts', meetingId: string, index = 0) {
@@ -169,5 +170,105 @@ describe('paginated transcript request ownership', () => {
     renderer = undefined;
     await resolve(stale, metadata('A'));
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe('a line that the address leads to', () => {
+  const offsets = (meetingId = 'A') => requests.filter(r => r.command === 'api_get_meeting_transcripts' && r.args.meetingId === meetingId).map(r => r.args.offset);
+  /** The lines from this one on, of a meeting with so many */
+  const lines = (offset: number, total: number): PaginatedTranscriptsResponse => {
+    const count = Math.min(100, total - offset);
+    return {
+      transcripts: Array.from({ length: count }, (_, index) => ({ id: `line-${offset + index}`, text: 'Hello', timestamp: '', audio_start_time: offset + index })),
+      total_count: total, has_more: offset + count < total,
+    };
+  };
+  /** Answers every request for lines until there is no new one */
+  async function answer(total: number, meetingId = 'A') {
+    for (let next = 0; next < requests.length; next++) {
+      const { command, args } = requests[next];
+      if (command === 'api_get_meeting_transcripts' && args.meetingId === meetingId) await resolve(requests[next], lines(args.offset as number, total));
+    }
+  }
+  async function open(lineId: string, total: number) {
+    await show('A', lineId);
+    await resolve(request('metadata', 'A'), metadata('A'));
+    await answer(total);
+  }
+  // The clock stands still: the pages come faster than somebody can scroll
+  beforeEach(() => { setSystemTime(new Date('2026-12-30T12:00:00Z')); });
+  afterEach(() => { setSystemTime(); });
+
+  test('is looked for page after page, and no page after it is loaded', async () => {
+    await open('line-250', 500);
+    expect(offsets()).toEqual([0, 100, 200]);
+    expect(state.transcripts.some(({ id }) => id === 'line-250')).toBe(true);
+    expect([state.hasMore, state.isLoadingMore]).toEqual([true, false]);
+  });
+
+  test('needs nothing more in the first page', async () => {
+    await open('line-99', 500);
+    expect(offsets()).toEqual([0]);
+  });
+
+  test('ends the search at the last page if there is no such line any more', async () => {
+    await open('gone', 250);
+    expect(offsets()).toEqual([0, 100, 200]);
+    expect([state.loadedCount, state.hasMore, state.error, state.loadMoreFailed]).toEqual([250, false, null, false]);
+  });
+
+  test('is not looked for any more after a page that could not be read', async () => {
+    await show('A', 'line-450');
+    await resolve(request('metadata', 'A'), metadata('A'));
+    await resolve(request('transcripts', 'A'), lines(0, 500));
+    await act(async () => { request('transcripts', 'A', 1).reject(new Error('Database is locked')); });
+    expect(offsets()).toEqual([0, 100]);
+    expect([state.error, state.loadMoreFailed, state.loadedCount]).toEqual([null, true, 100]);
+    // The user asks for this page, not for all of them
+    setSystemTime(new Date('2026-12-30T12:01:00Z'));
+    await act(async () => { void state.loadMore(); });
+    await resolve(request('transcripts', 'A', 2), lines(100, 500));
+    expect(offsets()).toEqual([0, 100, 100]);
+    expect(state.loadedCount).toBe(200);
+  });
+
+  test('is looked for once the meeting could be read', async () => {
+    await show('A', 'line-150');
+    await resolve(request('metadata', 'A'), metadata('A'));
+    await act(async () => { request('transcripts', 'A').reject(new Error('Database is locked')); });
+    expect(state.error).not.toBeNull();
+    await act(async () => { void state.refetch(); });
+    await resolve(request('metadata', 'A', 1), metadata('A'));
+    await answer(500);
+    expect(offsets()).toEqual([0, 0, 100]);
+  });
+
+  test('can be another one while the meeting is open', async () => {
+    await open('line-150', 500);
+    await show('A', 'line-20');
+    expect(offsets()).toEqual([0, 100]);
+    await show('A', 'line-320');
+    await answer(500);
+    expect(offsets()).toEqual([0, 100, 200, 300]);
+    expect(requests.filter(({ command }) => command === 'api_get_meeting_metadata')).toHaveLength(1);
+  });
+
+  test('is not looked for again when the meeting is read again', async () => {
+    await open('line-150', 500);
+    await act(async () => { void state.refetch(); });
+    await resolve(request('metadata', 'A', 1), metadata('A'));
+    await answer(500);
+    expect(offsets()).toEqual([0, 100, 0]);
+  });
+
+  test('of another meeting waits for the first page of that one', async () => {
+    await load('B', true);
+    await show('A', 'line-150');
+    expect(offsets()).toEqual([]);
+    await resolve(request('metadata', 'A'), metadata('A'));
+    expect(offsets()).toEqual([0]);
+    await answer(500);
+    expect(offsets()).toEqual([0, 100]);
+    expect(offsets('B')).toEqual([0]);
   });
 });

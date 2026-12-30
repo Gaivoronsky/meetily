@@ -5,13 +5,14 @@ use crate::audio::decoder::decode_audio_file;
 use crate::audio::phrases;
 use crate::audio::vad::SpeechSegment;
 use crate::database::repositories::speaker::{SpeakersRepository, Spoken};
+use crate::diarization::commands::update_transcripts_json;
 use crate::diarization::user::{Call, USER};
 use crate::diarization::{assign, find_speakers, Progress, Turn};
 use crate::dictation::cloud;
 use crate::dictation::text::without_inventions;
 use crate::tinyasr_engine::engine::join_words;
 use crate::tinyasr_engine::TinyAsrSession;
-use super::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse, create_transcript_segments, split_segment_at_silence, write_transcripts_json};
+use super::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse, create_transcript_segments, split_segment_at_silence};
 use super::constants::AUDIO_EXTENSIONS;
 use super::tracks::{self, Tracks};
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
@@ -273,6 +274,15 @@ async fn run_retranscription<R: Runtime>(
         }
     }
 
+    let from = after_recording.unwrap_or(0.0);
+    // If nobody looks for the speakers, the old lines tell who they are
+    let old_lines = if speakers.is_none() {
+        let state = app.try_state::<AppState>().ok_or_else(|| anyhow!("App state not available"))?;
+        lines_before(state.db_manager.pool(), &meeting_id, from).await?
+    } else {
+        Vec::new()
+    };
+
     // Determine which provider to use (default to whisper)
     let batch_engine = BatchEngine::from_provider(provider.as_deref());
 
@@ -317,7 +327,6 @@ async fn run_retranscription<R: Runtime>(
     .await
     .map_err(|e| anyhow!("Resample task panicked: {}", e))?;
     info!("Converted to 16kHz mono format: {} samples", audio_samples.len());
-    let from = after_recording.unwrap_or(0.0);
     without_start(&mut audio_samples, from);
     let audio_samples = Arc::new(audio_samples);
 
@@ -409,11 +418,16 @@ async fn run_retranscription<R: Runtime>(
     };
     let transcribing_from = if speakers.is_none() { 25 } else { SPEAKERS_FOUND_PERCENT };
 
-    let user_turns = speakers.map(|_| Turn { start_s: 0.0, end_s: f64::INFINITY, key: USER.to_string() });
     let user_segments = call.map(|call| call.user).unwrap_or_default();
     let who = if speakers.is_some() { with_user(turns.clone(), &user_segments) } else { Vec::new() };
-    let mut parts = parts_of(user_segments, user_turns.into_iter().collect());
-    parts.extend(parts_of(speech_segments, turns.into()));
+    let mut parts = if speakers.is_some() {
+        let user_turn = Turn { start_s: 0.0, end_s: f64::INFINITY, key: USER.to_string() };
+        let mut parts = parts_of(user_segments, Arc::new([user_turn]));
+        parts.extend(parts_of(speech_segments, turns.into()));
+        parts
+    } else {
+        parts_with_old_speakers(user_segments, speech_segments, old_lines)
+    };
     parts.sort_by(|a, b| a.speech.start_timestamp_ms.total_cmp(&b.speech.start_timestamp_ms));
 
     let mut note = None;
@@ -490,6 +504,49 @@ async fn texts_before(pool: &sqlx::SqlitePool, meeting_id: &str, from: f64) -> R
     .fetch_all(pool)
     .await?;
     Ok(lines.into_iter().map(|(text, start, end)| TranscribedText { text, start_ms: start * 1000.0, end_ms: end * 1000.0, speaker: None }).collect())
+}
+
+/// Who speaks when in the lines that the meeting has now, from this second on. They can overlap.
+async fn lines_before(pool: &sqlx::SqlitePool, meeting_id: &str, from: f64) -> Result<Vec<Turn>> {
+    let lines: Vec<(Option<String>, f64, f64)> = sqlx::query_as(
+        "SELECT speaker, audio_start_time, audio_end_time FROM transcripts
+         WHERE meeting_id = ? AND audio_start_time >= ? AND audio_end_time IS NOT NULL ORDER BY audio_start_time",
+    )
+    .bind(meeting_id)
+    .bind(from)
+    .fetch_all(pool)
+    .await?;
+    let turn = |(speaker, start, end): (Option<String>, f64, f64)| Turn {
+        start_s: start - from,
+        end_s: end - from,
+        key: speaker.unwrap_or_else(|| assign::UNKNOWN.to_string()),
+    };
+    Ok(lines.into_iter().map(turn).collect())
+}
+
+/// Nobody looks for the speakers, so in each part speaks whoever spoke at that time in the old lines. In a call each side has
+/// its own sound, and an old line tells nothing about that of the other one. `user` is empty if it is not a call.
+fn parts_with_old_speakers(user: Vec<SpeechSegment>, others: Vec<SpeechSegment>, old_lines: Vec<Turn>) -> Vec<Part> {
+    let times = |parts: &[SpeechSegment]| parts.iter().map(seconds_of).collect::<Vec<_>>();
+    let (of_user, of_others) = if user.is_empty() { (Vec::new(), old_lines) } else { assign::by_side(old_lines, &times(&user), &times(&others)) };
+    let with_turns = |speech: Vec<SpeechSegment>, lines: Vec<Turn>| {
+        speech.into_iter().map(move |speech| Part { turns: turns_in(&speech, &lines), speech })
+    };
+    with_turns(user, of_user).chain(with_turns(others, of_others)).collect()
+}
+
+/// Who speaks in this part, as these lines say. Nothing if they know nobody there: then its text is that of a meeting without
+/// speakers.
+fn turns_in(part: &SpeechSegment, lines: &[Turn]) -> Arc<[Turn]> {
+    let (start, end) = seconds_of(part);
+    let gap = assign::NEAREST_TURN_MAX_GAP_S;
+    let near: Vec<Turn> = lines.iter().filter(|line| line.start_s <= end + gap && line.end_s >= start - gap).cloned().collect();
+    let is_known = near.iter().any(|line| line.key != assign::UNKNOWN);
+    if is_known { assign::without_overlap(near).into() } else { Vec::new().into() }
+}
+
+fn seconds_of(part: &SpeechSegment) -> (f64, f64) {
+    (part.start_timestamp_ms / 1000.0, part.end_timestamp_ms / 1000.0)
 }
 
 /// Whether the new text has clearly less in it. Then words were lost. A few letters are only another spelling.
@@ -708,46 +765,15 @@ async fn save_transcripts<R: Runtime>(
     let meeting_id = &result.meeting_id;
     emit_progress(app, meeting_id, "saving", 80, "Saving transcripts...");
 
-    // Create transcript segments with proper timestamps from VAD
-    let timed_texts: Vec<(String, f64, f64)> =
-        all_transcripts.iter().map(|t| (t.text.clone(), t.start_ms, t.end_ms)).collect();
-    let mut segments = create_transcript_segments(&timed_texts);
-    let user = all_transcripts.iter().position(|text| text.speaker.as_deref() == Some(USER));
-    let speaker_keys =
-        assign::number_by_appearance(all_transcripts.into_iter().map(|t| t.speaker).collect());
-    for (segment, speaker) in segments.iter_mut().zip(speaker_keys) {
-        segment.speaker = speaker;
-    }
-    let user = user.and_then(|index| segments.get(index)?.speaker.clone());
-
     // Save to database
     let app_state = app
         .try_state::<AppState>()
         .ok_or_else(|| anyhow!("App state not available"))?;
 
-    // Wrap delete+insert+update in a transaction to prevent data loss
     let pool = app_state.db_manager.pool();
     let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
-    // Not in the transaction: one that begins with reading fails if someone else writes before it does
-    let mut spoken_before = SpeakersRepository::spoken(&mut conn, meeting_id)
-        .await
-        .map_err(|e| anyhow!("Failed to read the speakers: {}", e))?;
-    if speakers.is_some_and(|request| !request.is_user_alone) {
-        SpeakersRepository::forget_user(&mut spoken_before);
-    }
-    let mut tx = sqlx::Connection::begin(&mut *conn)
-        .await
-        .map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
-
-    replace_lines(&mut tx, meeting_id, &segments, &spoken_before, from).await?;
-    if let Some(user) = user {
-        SpeakersRepository::name_user(&mut tx, meeting_id, &user)
-            .await
-            .map_err(|e| anyhow!("Failed to name the user: {}", e))?;
-    }
-
-    tx.commit().await
-        .map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;
+    let segments = save_lines(&mut conn, meeting_id, all_transcripts, speakers, from).await?;
+    drop(conn);
 
     info!(
         "Updated {} transcripts for meeting {} in transaction",
@@ -758,10 +784,8 @@ async fn save_transcripts<R: Runtime>(
     // Write updated transcripts.json and metadata.json to the meeting folder
     emit_progress(app, meeting_id, "saving", 90, "Writing transcript files...");
 
-    let meeting_speakers = SpeakersRepository::list(pool, meeting_id).await.unwrap_or_default();
-    // The file has all of the meeting
-    let segments = if from > 0.0 { all_segments(pool, meeting_id).await? } else { segments };
-    if let Err(e) = write_transcripts_json(folder_path, &segments, &meeting_speakers) {
+    // All of the meeting, with the names of this moment
+    if let Err(e) = update_transcripts_json(pool, meeting_id).await {
         warn!("Failed to write transcripts.json: {}", e);
     }
 
@@ -786,8 +810,50 @@ async fn save_transcripts<R: Runtime>(
     Ok(())
 }
 
-/// These are the lines of the meeting from this second on.
-async fn replace_lines(connection: &mut sqlx::SqliteConnection, meeting_id: &str, segments: &[TranscriptSegment], spoken_before: &[Spoken], from: f64) -> Result<()> {
+/// These are the lines of the meeting from this second on, and their speakers. If `speakers` were looked for, they get new
+/// keys, and the names go on to whoever spoke at the same times. Otherwise both are those of the old lines.
+async fn save_lines(connection: &mut sqlx::SqliteConnection, meeting_id: &str, texts: Vec<TranscribedText>, speakers: Option<SpeakerRequest>, from: f64) -> Result<Vec<TranscriptSegment>> {
+    // Create transcript segments with proper timestamps from VAD
+    let timed_texts: Vec<(String, f64, f64)> = texts.iter().map(|text| (text.text.clone(), text.start_ms, text.end_ms)).collect();
+    let mut segments = create_transcript_segments(&timed_texts);
+    let user = texts.iter().position(|text| text.speaker.as_deref() == Some(USER));
+    let mut keys: Vec<Option<String>> = texts.into_iter().map(|text| text.speaker.filter(|key| key != assign::UNKNOWN)).collect();
+    if speakers.is_some() {
+        keys = assign::number_by_appearance(keys);
+    }
+    for (segment, key) in segments.iter_mut().zip(keys) {
+        segment.speaker = key;
+    }
+
+    // Wrap delete+insert+update in a transaction to prevent data loss
+    let mut tx = sqlx::Connection::begin(connection).await.map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
+    let spoken_before = match speakers {
+        Some(request) => Some(spoken_until_now(&mut tx, meeting_id, &request).await.map_err(|e| anyhow!("Failed to read the speakers: {}", e))?),
+        None => None,
+    };
+    replace_lines(&mut tx, meeting_id, &segments, spoken_before.as_deref(), from).await?;
+    if let Some(user) = user.and_then(|index| segments.get(index)?.speaker.as_deref()) {
+        SpeakersRepository::name_user(&mut tx, meeting_id, user).await.map_err(|e| anyhow!("Failed to name the user: {}", e))?;
+    }
+    tx.commit().await.map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;
+    Ok(segments)
+}
+
+/// Who spoke when, with the newest names: from here to the end of the transaction nobody else can give one, or put two people
+/// together. It would be lost.
+async fn spoken_until_now(transaction: &mut sqlx::SqliteConnection, meeting_id: &str, request: &SpeakerRequest) -> Result<Vec<Spoken>, sqlx::Error> {
+    // Changes nothing. A transaction that begins with reading fails if someone else writes before it does
+    sqlx::query("UPDATE meetings SET updated_at = updated_at WHERE id = ?").bind(meeting_id).execute(&mut *transaction).await?;
+    let mut spoken = SpeakersRepository::spoken(transaction, meeting_id).await?;
+    if !request.is_user_alone {
+        SpeakersRepository::forget_user(&mut spoken);
+    }
+    Ok(spoken)
+}
+
+/// These are the lines of the meeting from this second on. `spoken_before` is there if the speakers were looked for: then
+/// the keys mean other people than before.
+async fn replace_lines(connection: &mut sqlx::SqliteConnection, meeting_id: &str, segments: &[TranscriptSegment], spoken_before: Option<&[Spoken]>, from: f64) -> Result<()> {
     sqlx::query("DELETE FROM transcripts WHERE meeting_id = ? AND COALESCE(audio_start_time, 0.0) >= ?")
         .bind(meeting_id)
         .bind(from)
@@ -812,26 +878,11 @@ async fn replace_lines(connection: &mut sqlx::SqliteConnection, meeting_id: &str
         .await
         .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;
     }
-    // The first part of a continued meeting keeps its speakers, and the new lines have none
-    if from == 0.0 {
-        SpeakersRepository::carry_names(connection, meeting_id, spoken_before)
-            .await
-            .map_err(|e| anyhow!("Failed to keep the speaker names: {}", e))?;
+    match spoken_before {
+        Some(before) => SpeakersRepository::carry_names(connection, meeting_id, before).await,
+        None => SpeakersRepository::drop_unused(connection, meeting_id).await,
     }
-    Ok(())
-}
-
-async fn all_segments(pool: &sqlx::SqlitePool, meeting_id: &str) -> Result<Vec<TranscriptSegment>> {
-    let lines: Vec<(String, String, String, Option<f64>, Option<f64>, Option<f64>, Option<String>)> = sqlx::query_as(
-        "SELECT id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time",
-    )
-    .bind(meeting_id)
-    .fetch_all(pool)
-    .await?;
-    let segment = |(id, text, timestamp, audio_start_time, audio_end_time, duration, speaker)| TranscriptSegment {
-        id, text, timestamp, audio_start_time, audio_end_time, duration, speaker,
-    };
-    Ok(lines.into_iter().map(segment).collect())
+    .map_err(|e| anyhow!("Failed to keep the speaker names: {}", e))
 }
 
 /// Overall progress when the speakers are known and transcription starts.
@@ -1460,6 +1511,7 @@ pub async fn is_retranscription_in_progress_command() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::repositories::speaker::Who;
 
     #[test]
     fn test_create_transcript_segments_empty() {
@@ -1786,16 +1838,319 @@ mod tests {
                 .bind(text).bind(text).bind(start).bind(end).bind(speaker).execute(&pool).await.unwrap();
         }
         for (key, name) in [("spk_0", "Anna"), ("spk_1", "Boris")] {
-            SpeakersRepository::rename(&pool, "m", key, name).await.unwrap();
+            SpeakersRepository::name(&pool, "m", key, &Who::Name { name: name.into() }).await.unwrap();
         }
         let mut connection = pool.acquire().await.unwrap();
-        let before = SpeakersRepository::spoken(&mut connection, "m").await.unwrap();
-        let new = create_transcript_segments(&[("The whole recording.".to_string(), 90_500.0, 92_000.0)]);
-        replace_lines(&mut connection, "m", &new, &before, 90.0).await.unwrap();
+        save_lines(&mut connection, "m", vec![line("The whole recording.", 90.5)], None, 90.0).await.unwrap();
         drop(connection);
         assert_eq!(all_segments(&pool, "m").await.unwrap().iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), ["We have a plan.", "Yes.", "The whole recording."]);
         let names: Vec<_> = SpeakersRepository::list(&pool, "m").await.unwrap().into_iter().map(|speaker| speaker.name).collect();
         assert_eq!(names, [Some("Boris".to_string()), Some("Anna".to_string())]);
+    }
+
+    /// A meeting with these lines: who speaks, and from when to when
+    async fn meeting(lines: &[(Option<&str>, f64, f64)], names: &[(&str, &str)]) -> sqlx::SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        add_meeting(&pool, lines, names).await;
+        pool
+    }
+
+    /// To a new database
+    async fn add_meeting(pool: &sqlx::SqlitePool, lines: &[(Option<&str>, f64, f64)], names: &[(&str, &str)]) {
+        sqlx::migrate!("./migrations").run(pool).await.unwrap();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('m', '', '', '')").execute(pool).await.unwrap();
+        for (index, (speaker, start, end)) in lines.iter().enumerate() {
+            sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker) VALUES (?, 'm', 'Old', '', ?, ?, 1.0, ?)")
+                .bind(index.to_string()).bind(start).bind(end).bind(speaker).execute(pool).await.unwrap();
+        }
+        for (key, name) in names {
+            SpeakersRepository::name(pool, "m", key, &Who::Name { name: name.to_string() }).await.unwrap();
+        }
+    }
+
+    fn sound(times: &[(f64, f64)]) -> Vec<SpeechSegment> {
+        times.iter().map(|(start, end)| part(*start, end - start, 0.1, &turns(&[])).speech).collect()
+    }
+
+    /// A word in every half a second of these parts, in lines
+    fn words_in(parts: &[Part]) -> Vec<TranscribedText> {
+        let texts = |Part { speech, turns }: &Part| {
+            let words: Vec<_> = (0..speech.samples.len() / 8000).map(|i| word("New", i as f32 / 2.0, (i + 1) as f32 / 2.0)).collect();
+            remarks_of(&words, speech.start_timestamp_ms, turns)
+        };
+        parts.iter().flat_map(texts).collect()
+    }
+
+    /// The meeting is transcribed again and saved, and nobody looks for speakers. The times are those of the whole recording.
+    async fn write_again(pool: &sqlx::SqlitePool, times: &[(f64, f64)], from: f64) {
+        let old_lines = lines_before(pool, "m", from).await.unwrap();
+        let times: Vec<_> = times.iter().map(|(start, end)| (start - from, end - from)).collect();
+        let mut texts = words_in(&parts_with_old_speakers(Vec::new(), sound(&times), old_lines));
+        texts.iter_mut().for_each(|text| text.shift(from));
+        save_lines(&mut *pool.acquire().await.unwrap(), "m", texts, None, from).await.unwrap();
+    }
+
+    async fn all_segments(pool: &sqlx::SqlitePool, meeting_id: &str) -> Result<Vec<TranscriptSegment>> {
+        let lines: Vec<(String, String, String, Option<f64>, Option<f64>, Option<f64>, Option<String>)> = sqlx::query_as(
+            "SELECT id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker FROM transcripts WHERE meeting_id = ? ORDER BY audio_start_time",
+        )
+        .bind(meeting_id)
+        .fetch_all(pool)
+        .await?;
+        let segment = |(id, text, timestamp, audio_start_time, audio_end_time, duration, speaker)| TranscriptSegment {
+            id, text, timestamp, audio_start_time, audio_end_time, duration, speaker,
+        };
+        Ok(lines.into_iter().map(segment).collect())
+    }
+
+    /// Who speaks from which second on, in the whole meeting
+    async fn speakers_of_lines(pool: &sqlx::SqlitePool) -> Vec<(f64, String)> {
+        let lines = all_segments(pool, "m").await.unwrap();
+        lines.into_iter().map(|line| (line.audio_start_time.unwrap(), line.speaker.unwrap_or("nobody".to_string()))).collect()
+    }
+
+    fn lines(lines: &[(f64, &str)]) -> Vec<(f64, String)> {
+        lines.iter().map(|(start, speaker)| (*start, speaker.to_string())).collect()
+    }
+
+    async fn rows(pool: &sqlx::SqlitePool) -> Vec<(String, String, Option<String>)> {
+        sqlx::query_as("SELECT speaker_key, display_name, person_id FROM meeting_speakers ORDER BY speaker_key").fetch_all(pool).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn without_looking_for_speakers_the_old_ones_stay() {
+        // Not in the order of the keys, and "You" stays like every other name
+        let old = [(Some("spk_1"), 1.0, 4.0), (Some("spk_0"), 5.0, 9.0), (Some("spk_2"), 11.0, 14.0)];
+        let pool = meeting(&old, &[("spk_0", "Boris"), ("spk_1", "Anna"), ("spk_2", "You")]).await;
+        let before = rows(&pool).await;
+        assert!(before[0].2.is_some() && before[1].2.is_some());
+        write_again(&pool, &[(1.25, 3.75), (5.0, 8.5), (11.0, 13.0), (30.0, 31.0)], 0.0).await;
+        assert_eq!(speakers_of_lines(&pool).await, lines(&[(1.25, "spk_1"), (5.0, "spk_0"), (11.0, "spk_2"), (30.0, "nobody")]));
+        assert_eq!(rows(&pool).await, before);
+
+        // The file in the folder of the recording has them too, but nothing of the people
+        let dir = tempfile::tempdir().unwrap();
+        sqlx::query("UPDATE meetings SET folder_path = ?1, created_at = ?2, updated_at = ?2").bind(dir.path().to_str()).bind(chrono::Utc::now()).execute(&pool).await.unwrap();
+        update_transcripts_json(&pool, "m").await.unwrap();
+        let file = std::fs::read_to_string(dir.path().join("transcripts.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&file).unwrap();
+        let names: Vec<_> = json["segments"].as_array().unwrap().iter().map(|line| line["speaker"].as_str()).collect();
+        assert_eq!(names, [Some("Anna"), Some("Boris"), Some("You"), None]);
+        assert!(!file.contains("person"));
+    }
+
+    #[tokio::test]
+    async fn after_looking_for_speakers_the_names_go_on() {
+        let old = [(Some("spk_0"), 1.0, 4.0), (Some("spk_1"), 5.0, 9.0)];
+        let said = |speaker: &str, start_s: f64| TranscribedText { speaker: Some(speaker.into()), end_ms: start_s * 1000.0 + 3000.0, ..line("New", start_s) };
+        for (is_user_alone, user) in [(true, "You"), (false, "Anna")] {
+            let pool = meeting(&old, &[("spk_0", "You"), ("spk_1", "Anna")]).await;
+            let person = rows(&pool).await[1].2.clone();
+            // The voices have other numbers now, and the keys are in the order of the lines
+            let texts = if is_user_alone { vec![said(USER, 1.0), said("spk_4", 5.0)] } else { vec![said("spk_1", 1.0), said("spk_0", 5.0)] };
+            let speakers = Some(SpeakerRequest { count: None, is_user_alone });
+            save_lines(&mut *pool.acquire().await.unwrap(), "m", texts, speakers, 0.0).await.unwrap();
+            assert_eq!(speakers_of_lines(&pool).await, lines(&[(1.0, "spk_0"), (5.0, "spk_1")]));
+            let rows = rows(&pool).await;
+            // Several people were at the microphone, so nobody is "You"
+            assert_eq!(rows.first().map(|row| row.1.as_str()), Some(user));
+            assert_eq!(rows.last(), Some(&("spk_1".to_string(), "Anna".to_string(), person)));
+        }
+    }
+
+    #[tokio::test]
+    async fn what_changes_while_the_new_lines_wait_is_in_them() {
+        let dir = tempfile::tempdir().unwrap();
+        // Two connections, and whoever comes second waits for the first one
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("test.sqlite")).create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal).busy_timeout(std::time::Duration::from_secs(120));
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(2).connect_with(options).await.unwrap();
+        add_meeting(&pool, &[(Some("spk_0"), 1.0, 4.0), (Some("spk_1"), 5.0, 8.0), (Some("spk_2"), 9.0, 12.0)], &[("spk_0", "Ana"), ("spk_1", "Boris")]).await;
+
+        let mut other = pool.begin().await.unwrap();
+        // Ana and Anna are put together, Boris is deleted from the people, and the third speaker gets a name
+        for change in [
+            "INSERT INTO people (id, name, created_at, updated_at) VALUES ('a', 'Anna', '', '')",
+            "UPDATE meeting_speakers SET person_id = 'a', display_name = 'Anna' WHERE speaker_key = 'spk_0'",
+            "DELETE FROM people WHERE id <> 'a'",
+            "INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name) VALUES ('m', 'spk_2', 'Carol')",
+        ] {
+            sqlx::query(change).execute(&mut *other).await.unwrap();
+        }
+        let waiting = pool.clone();
+        let saving = tokio::spawn(async move {
+            let texts = [("spk_4", 1.0), ("spk_1", 5.0), ("spk_0", 9.0)];
+            let texts = texts.map(|(speaker, start_s)| TranscribedText { speaker: Some(speaker.into()), end_ms: start_s * 1000.0 + 3000.0, ..line("New", start_s) });
+            let speakers = Some(SpeakerRequest { count: None, is_user_alone: true });
+            save_lines(&mut *waiting.acquire().await.unwrap(), "m", texts.into(), speakers, 0.0).await
+        });
+        // Long enough to read something too early. If it is not, the test sees less, but never fails without a reason
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!saving.is_finished());
+        other.commit().await.unwrap();
+        saving.await.unwrap().unwrap();
+        let expected = [("spk_0", "Anna", Some("a")), ("spk_1", "Boris", None), ("spk_2", "Carol", None)];
+        assert_eq!(rows(&pool).await, expected.map(|(key, name, person)| (key.to_string(), name.to_string(), person.map(str::to_string))));
+        assert_eq!(speakers_of_lines(&pool).await, lines(&[(1.0, "spk_0"), (5.0, "spk_1"), (9.0, "spk_2")]));
+    }
+
+    /// Who speaks from when to when in the text of these parts: by the times of the words, and by those of the sound
+    fn told_by_both(parts: &[Part]) -> [Vec<(String, f64, f64)>; 2] {
+        let by_words = words_in(parts).into_iter().map(|text| (text.speaker.unwrap_or_default(), text.start_ms / 1000.0, text.end_ms / 1000.0));
+        let by_sound = cut_at_changes(parts.to_vec()).into_iter().map(|Part { speech, turns }| {
+            let (start, end) = (speech.start_timestamp_ms / 1000.0, speech.end_timestamp_ms / 1000.0);
+            (assign::speaker_at(start, end, &turns).unwrap_or_default().to_string(), start, end)
+        });
+        [by_words.collect(), by_sound.collect()]
+    }
+
+    #[test]
+    fn a_new_text_is_cut_where_the_speaker_changed_before() {
+        let speakers = |old: &[(f64, f64, &str)], part: (f64, f64)| {
+            told_by_both(&parts_with_old_speakers(Vec::new(), sound(&[part]), turns(old).to_vec())).map(|lines| lines.into_iter().map(|line| line.0).collect::<Vec<_>>())
+        };
+        // One phrase, because the pauses between them are short
+        let cases = [
+            (vec![(1.0, 10.0, "Boris"), (10.3, 11.8, "Anna"), (12.1, 20.0, "Boris")], vec!["Boris", "Anna", "Boris"]),
+            (vec![(1.0, 6.0, "Boris"), (6.2, 10.0, "Anna"), (10.3, 12.0, "Boris"), (12.2, 16.0, "Carol")], vec!["Boris", "Anna", "Boris", "Carol"]),
+            // One of them has most of it
+            (vec![(1.0, 14.0, "Boris"), (14.3, 15.5, "Anna"), (16.0, 20.0, "Boris")], vec!["Boris", "Anna", "Boris"]),
+            // The old text is that of a call, but the recording has only one sound now
+            (vec![(1.0, 20.0, "Boris"), (5.0, 7.0, "Anna")], vec!["Boris", "Anna", "Boris"]),
+        ];
+        for (old, expected) in cases {
+            let end = old.iter().map(|line| line.1).fold(0.0, f64::max);
+            assert_eq!(speakers(&old, (1.0, end)), [expected.clone(), expected]);
+        }
+    }
+
+    #[test]
+    fn in_a_call_each_side_has_its_own_old_lines() {
+        let told = |old: &[(f64, f64, &str)], user: &[(f64, f64)], others: &[(f64, f64)]| {
+            let [by_words, by_sound] = told_by_both(&parts_with_old_speakers(sound(user), sound(others), turns(old).to_vec()));
+            assert_eq!(by_words, by_sound);
+            by_words.into_iter().map(|(speaker, start, _)| (start, speaker)).collect::<Vec<_>>()
+        };
+        // A short remark comes with some silence around it
+        assert_eq!(told(&[(1.0, 20.0, "Boris"), (5.0, 5.5, "Anna")], &[(1.0, 20.0)], &[(4.25, 6.25)]), lines(&[(1.0, "Boris"), (4.25, "Anna")]));
+        // A long part had several lines, and none of them is much of it. Carol speaks for a while at the same time
+        let long = [(1.0, 25.0, "Boris"), (25.0, 49.0, "Boris"), (49.0, 60.0, "Boris"), (5.0, 7.0, "Anna"), (10.0, 20.0, "Carol")];
+        assert_eq!(told(&long, &[(1.0, 60.0)], &[(5.0, 7.0), (10.0, 20.0)]), lines(&[(1.0, "Boris"), (5.0, "Anna"), (10.0, "Carol")]));
+        // Words that come back were in no old line. They are not of the one who was heard instead
+        assert_eq!(told(&[(1.0, 20.0, "Boris")], &[(1.0, 20.0)], &[(5.0, 7.0)]), lines(&[(1.0, "Boris"), (5.0, "")]));
+        // Where neither side says anything now, a line belongs to none
+        assert_eq!(told(&[(1.0, 4.0, "Boris"), (4.5, 5.0, "Anna")], &[(1.0, 4.0)], &[(5.5, 8.5)]), lines(&[(1.0, "Boris"), (5.5, "")]));
+    }
+
+    /// Who speaks in the parts of a call, first in those of the user, by the times of the words and by those of the sound
+    fn assert_sides(old: &[(f64, f64, &str)], user: &[(f64, f64)], others: &[(f64, f64)], expected: &[&str]) {
+        for lines in told_by_both(&parts_with_old_speakers(sound(user), sound(others), turns(old).to_vec())) {
+            assert_eq!(lines.iter().map(|line| line.0.as_str()).collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
+    fn a_short_word_of_the_user_takes_no_line_of_the_others() {
+        // Boris is the user in all of these calls. He says a word while Carol speaks, and her line is only a piece of a part
+        assert_sides(&[(1.0, 10.3, "Anna"), (10.3, 15.0, "Carol"), (11.0, 13.0, "Boris")], &[(11.0, 13.0)], &[(1.0, 15.0)], &["Boris", "Anna", "Carol"]);
+    }
+
+    #[test]
+    fn a_short_word_of_the_others_takes_no_line_of_the_user() {
+        let old = [(1.0, 5.0, "Boris"), (5.6, 9.8, "Boris"), (10.4, 14.0, "Boris"), (14.6, 20.0, "Boris"), (11.8, 12.3, "Anna")];
+        assert_sides(&old, &[(1.0, 20.0)], &[(11.0, 13.0)], &["Boris", "Anna"]);
+        // Two of the others while he speaks on
+        assert_sides(&[(1.0, 20.0, "Boris"), (5.0, 8.0, "Anna"), (8.2, 11.0, "Carol")], &[(1.0, 20.0)], &[(5.0, 11.0)], &["Boris", "Anna", "Carol"]);
+    }
+
+    #[test]
+    fn who_only_listens_is_still_the_user() {
+        // Boris never speaks alone: he says a word in every turn of the others
+        let old = [
+            (1.0, 6.0, "Anna"), (6.3, 11.0, "Carol"), (11.2, 17.0, "Anna"), (17.3, 22.0, "Carol"),
+            (3.0, 3.5, "Boris"), (8.0, 8.4, "Boris"), (14.0, 14.6, "Boris"), (19.0, 19.5, "Boris"),
+        ];
+        let user = [(2.25, 4.25), (7.2, 9.2), (13.3, 15.3), (18.25, 20.25)];
+        assert_sides(&old, &user, &[(1.0, 22.0)], &["Boris", "Boris", "Boris", "Boris", "Anna", "Carol", "Anna", "Carol"]);
+    }
+
+    #[test]
+    fn both_sides_can_speak_nearly_all_the_time() {
+        let user = [(1.5, 10.0), (10.6, 21.0), (21.5, 30.0), (30.7, 39.5)];
+        let others = [(1.0, 8.0, "Anna"), (8.0, 14.0, "Carol"), (14.0, 20.0, "Anna"), (20.6, 26.0, "Carol"), (26.0, 33.0, "Anna"), (33.0, 40.0, "Carol")];
+        let old: Vec<_> = user.iter().map(|&(start, end)| (start, end, "Boris")).chain(others).collect();
+        let expected = ["Boris", "Boris", "Boris", "Boris", "Anna", "Carol", "Anna", "Carol", "Anna", "Carol"];
+        assert_sides(&old, &user, &[(1.0, 20.0), (20.6, 40.0)], &expected);
+    }
+
+    #[test]
+    fn an_unknown_line_of_a_call_takes_nothing_from_anybody() {
+        // Words of the others that nobody knew, next to Anna and while Boris speaks on. Both sides cover all of the line
+        let old = [(1.0, 20.0, "Boris"), (2.0, 4.5, "Anna"), (5.0, 7.0, assign::UNKNOWN)];
+        assert_sides(&old, &[(1.0, 20.0)], &[(2.0, 4.5), (5.0, 7.0)], &["Boris", "Anna", assign::UNKNOWN]);
+        // Boris says a short word meanwhile, with some silence around it
+        let old = [(1.0, 10.0, "Boris"), (21.8, 22.2, "Boris"), (15.0, 25.0, assign::UNKNOWN), (26.0, 30.0, "Anna")];
+        assert_sides(&old, &[(1.0, 10.0), (21.0, 23.0)], &[(15.0, 25.0), (26.0, 30.0)], &["Boris", "Boris", assign::UNKNOWN, "Anna"]);
+        // The same with a line of his side that nobody knew
+        let old = [(1.0, 14.5, "Boris"), (15.0, 25.0, assign::UNKNOWN), (21.8, 22.2, "Anna"), (26.0, 30.0, "Anna")];
+        assert_sides(&old, &[(1.0, 14.5), (15.0, 25.0)], &[(21.0, 23.0), (26.0, 30.0)], &["Boris", assign::UNKNOWN, "Anna", "Anna"]);
+        // Anna is one of the others, but where only the user's side says anything, it is a line of that side
+        let old = [(1.0, 20.0, "Boris"), (5.0, 7.0, "Anna"), (10.0, 18.0, "Anna"), (30.0, 33.0, "Anna")];
+        assert_sides(&old, &[(1.0, 20.0), (30.0, 33.0)], &[(5.0, 7.0), (10.0, 18.0)], &["Boris", "Anna", "Anna", "Anna"]);
+    }
+
+    #[test]
+    fn the_numbers_of_the_speakers_decide_nothing() {
+        // Both sides cover all that Carol and Boris, the user, have said. He has said less
+        for [anna, boris, carol] in [["a", "b", "c"], ["a", "c", "b"], ["b", "a", "c"], ["b", "c", "a"], ["c", "a", "b"], ["c", "b", "a"]] {
+            let old = [(1.0, 10.0, anna), (12.2, 20.0, anna), (10.3, 12.0, carol), (11.0, 11.4, boris)];
+            assert_sides(&old, &[(10.2, 12.2)], &[(1.0, 20.0)], &[boris, anna, carol, anna]);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_line_stays_unknown() {
+        let old = [(Some("spk_0"), 80.0, 89.9), (None, 90.2, 95.0), (None, 95.4, 100.0), (None, 100.5, 104.0)];
+        for parts in [vec![(80.0, 90.0), (90.2, 95.2), (95.4, 99.9), (100.5, 104.0)], vec![(80.0, 104.0)]] {
+            let pool = meeting(&old, &[("spk_0", "Anna")]).await;
+            for _ in 0..3 {
+                write_again(&pool, &parts, 0.0).await;
+                let (known, unknown): (Vec<_>, Vec<_>) = speakers_of_lines(&pool).await.into_iter().partition(|(_, speaker)| speaker == "spk_0");
+                assert_eq!(known, lines(&[(80.0, "spk_0")]));
+                assert_eq!(unknown.first(), Some(&(if parts.len() > 1 { 90.2 } else { 90.0 }, "nobody".to_string())));
+            }
+        }
+    }
+
+    #[test]
+    fn without_known_speakers_the_parts_are_as_before() {
+        let (user, others) = (sound(&[(1.0, 60.0)]), sound(&[(5.0, 7.0), (61.0, 90.0)]));
+        let times = |parts: &[Part]| parts.iter().map(|part| (part.speech.start_timestamp_ms, part.speech.end_timestamp_ms, part.turns.len())).collect::<Vec<_>>();
+        for old in [vec![], vec![(1.0, 25.0, assign::UNKNOWN), (5.0, 7.0, assign::UNKNOWN), (61.0, 90.0, assign::UNKNOWN)]] {
+            let parts = parts_with_old_speakers(user.clone(), others.clone(), turns(&old).to_vec());
+            assert_eq!(times(&parts), [(1000.0, 60_000.0, 0), (5000.0, 7000.0, 0), (61_000.0, 90_000.0, 0)]);
+        }
+        // So the lines still end after sentences where nobody is known, also next to a part with a speaker
+        let parts = parts_with_old_speakers(Vec::new(), others, turns(&[(5.0, 7.0, "Anna"), (61.0, 90.0, assign::UNKNOWN)]).to_vec());
+        assert_eq!(times(&parts), [(5000.0, 7000.0, 1), (61_000.0, 90_000.0, 0)]);
+    }
+
+    #[tokio::test]
+    async fn a_name_without_a_line_goes() {
+        let pool = meeting(&[(Some("spk_0"), 1.0, 4.0), (Some("spk_1"), 5.5, 9.0)], &[("spk_0", "Anna"), ("spk_1", "Boris")]).await;
+        write_again(&pool, &[(5.5, 9.0)], 0.0).await;
+        assert_eq!(rows(&pool).await.into_iter().map(|(key, name, _)| (key, name)).collect::<Vec<_>>(), [("spk_1".to_string(), "Boris".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_continued_meeting_gets_speakers_only_from_there() {
+        // Anna ends the first part just before the second one begins
+        let old = [(Some("spk_0"), 80.0, 89.9), (Some("spk_1"), 95.0, 99.0), (None, 100.0, 104.0)];
+        let pool = meeting(&old, &[("spk_0", "Anna"), ("spk_1", "Boris")]).await;
+        let before = rows(&pool).await;
+        write_again(&pool, &[(90.0, 91.0), (95.0, 99.0), (102.0, 104.0)], 90.0).await;
+        assert_eq!(speakers_of_lines(&pool).await, lines(&[(80.0, "spk_0"), (90.0, "nobody"), (95.0, "spk_1"), (102.0, "nobody")]));
+        assert_eq!(rows(&pool).await, before);
     }
 
     #[tokio::test]

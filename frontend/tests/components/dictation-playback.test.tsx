@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { newMode, PENDING, type Dictation } from '../../src/lib/dictation';
 
-const modules = ['@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/contexts/DictationContext', '../../src/components/Dictation/languageModel', '../../src/components/ui/dropdown-menu'];
+const modules = ['@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/contexts/DictationContext', '../../src/components/Dictation/languageModel', '../../src/components/ui/dropdown-menu', '../../src/components/ui/popover', 'sonner'];
 const originals = await Promise.all(modules.map(async (name) => ({ ...await import(name) })));
 const globals = ['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver'] as const;
 const originalGlobals = globals.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
@@ -16,11 +16,14 @@ afterAll(() => {
 const handlers = new Map<string, (event: { payload: unknown }) => void>();
 let stored: Dictation[];
 const asked: Array<[string, unknown]> = [];
+/** Why a dictation cannot be changed */
+let refusal: string | null = null;
 mock.module('@tauri-apps/api/core', () => ({
   ...originals[0],
   invoke: async (command: string, args?: unknown) => {
     if (command.endsWith('_speaker') || command.endsWith('_speakers')) {
       asked.push([command, args]);
+      if (refusal) throw refusal;
       return talk('Anna');
     }
     if (command === 'get_dictation_peaks') return [0.5, 1];
@@ -48,6 +51,10 @@ mock.module('../../src/components/ui/dropdown-menu', () => ({
   DropdownMenuTrigger: ({ children, asChild, ...props }: any) => (asChild ? children : <button {...props}>{children}</button>),
   DropdownMenuItem: ({ children, onSelect }: any) => <button role="menuitem" onClick={onSelect}>{children}</button>,
 }));
+const Popover = ({ children }: { open: boolean; onOpenChange: (open: boolean) => void; children: React.ReactNode }) => <>{children}</>;
+mock.module('../../src/components/ui/popover', () => ({ Popover, PopoverTrigger: Pass, PopoverContent: Pass }));
+const showError = mock((_text: string, _more?: unknown) => {});
+mock.module('sonner', () => ({ ...originals[6], toast: { ...originals[6].toast, error: showError } }));
 const { DictationCard } = await import('../../src/components/Dictation/DictationCard');
 const { useDictations } = await import('../../src/components/Dictation/useDictations');
 const { SpeakerBar } = await import('../../src/components/MeetingDetails/SpeakerBar');
@@ -149,14 +156,42 @@ test('a speaker of a dictation gets a name, and two can be one person', async ()
   const names = () => view.root.findAll((node) => node.type === 'button' && node.props.title === 'Play from here').map((row) => row.findAllByType('span')[1].props.children);
   expect(names()).toEqual(['Speaker 1', 'Speaker 2']);
   const bar = () => view.root.findByType(SpeakerBar).props;
-  expect(bar().speakers).toEqual([{ key: 'spk_0', name: null, seconds: 2 }, { key: 'spk_1', name: null, seconds: 2 }]);
-  await act(async () => { await bar().onRename('spk_0', 'Anna'); });
+  expect(bar().speakers).toEqual([{ key: 'spk_0', name: null, seconds: 2, person_id: null }, { key: 'spk_1', name: null, seconds: 2, person_id: null }]);
+  await act(async () => { await bar().onName('spk_0', { kind: 'name', name: 'Anna' }); });
   await act(async () => { view.update(draw()); });
   expect(names()).toEqual(['Anna', 'Speaker 2']);
+  await act(async () => { await bar().onName('spk_0', { kind: 'nobody' }); });
   await act(async () => { await bar().onMerge('spk_1', 'spk_0'); });
   expect(asked).toEqual([
-    ['rename_dictation_speaker', { id: 'one', speaker: '1', name: 'Anna' }], ['merge_dictation_speakers', { id: 'one', from: '2', into: '1' }],
+    ['rename_dictation_speaker', { id: 'one', speaker: '1', name: 'Anna' }], ['rename_dictation_speaker', { id: 'one', speaker: '1', name: '' }],
+    ['merge_dictation_speakers', { id: 'one', from: '2', into: '1' }],
   ]);
+  // Its speakers are no people
+  expect(bar().people).toBeUndefined();
+});
+
+test('the window of a speaker keeps what was typed until the dictation has changed', async () => {
+  asked.length = 0;
+  const other = Object.assign(new EventTarget(), { focus() {} });
+  const createNodeMock = ({ type }: React.ReactElement) => (type === 'ol' ? list : type === 'audio' ? element : other);
+  await act(async () => { view = create(<DictationCard dictation={talk()} isOpen onToggle={() => {}} onDelete={() => {}} onChanged={() => {}} isSelected={null} onSelect={() => {}} />, { createNodeMock }); });
+  await choose('Speakers');
+  const first = () => view.root.findAllByType(Popover)[0];
+  const save = () => act(async () => { first().findByType('form').props.onSubmit({ preventDefault() {} }); });
+  act(() => { first().props.onOpenChange(true); });
+  act(() => { first().findByType('input').props.onChange({ target: { value: 'Anna' } }); });
+  refusal = 'The speakers of this dictation have changed meanwhile.';
+  await save();
+  const merge = first().findAllByType('button').find((node) => texts(node) === 'Speaker 2')!;
+  await act(async () => { merge.props.onClick(); });
+  expect(showError.mock.calls).toEqual([
+    ['Could not change the speakers', { description: refusal }], ['Could not change the speakers', { description: refusal }],
+  ]);
+  expect([first().props.open, first().findByType('input').props.value]).toEqual([true, 'Anna']);
+  refusal = null;
+  await save();
+  expect(first().props.open).toBe(false);
+  expect(asked.map(([command]) => command)).toEqual(['rename_dictation_speaker', 'merge_dictation_speakers', 'rename_dictation_speaker']);
 });
 
 test('a card that closes keeps its content until it has slid away, but is quiet at once', async () => {

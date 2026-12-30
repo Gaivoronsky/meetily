@@ -42,7 +42,7 @@ Search ignores case and finds other forms of a word in Russian and English. In o
 
 ## Privacy
 
-Meetings and dictations stay in the Tandem database; no copy is made. The parts that Claude reads for an answer are sent to Anthropic as part of the conversation, like any other text in it. When you turn a switch off, the next request is refused at once.
+Meetings and dictations stay in the Tandem database; no copy is made. The parts that Claude reads for an answer are sent to Anthropic as part of the conversation, like any other text in it. Of the [people](SPEAKERS.md#people) in Tandem Claude gets only the names in the meetings. When you turn a switch off, the next request is refused at once.
 
 What a language model was asked for a dictation, with the text that you had copied or selected, is never given to Claude. If a mode has rewritten a selected text, the result is the text of the dictation, and Claude can read that.
 

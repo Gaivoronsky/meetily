@@ -202,7 +202,7 @@ test('only what a preset has makes a place different', () => {
 test('the speakers of a dictation look like those of a meeting', () => {
   const said = (start: number, end: number, speaker: string | null, name?: string) => ({ start, end, text: 'Yes.', speaker, name });
   expect(speakersIn([said(0, 2, '2', 'Anna'), said(2, 3, '1'), said(4, 5, '2', 'Anna')])).toEqual([
-    { key: 'spk_1', name: 'Anna', seconds: 3 }, { key: 'spk_0', name: null, seconds: 1 },
+    { key: 'spk_1', name: 'Anna', seconds: 3, person_id: null }, { key: 'spk_0', name: null, seconds: 1, person_id: null },
   ]);
   expect(speakersIn([said(0, 2, null)])).toEqual([]);
 });

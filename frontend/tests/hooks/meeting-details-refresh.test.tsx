@@ -22,11 +22,12 @@ afterAll(() => {
 
 let selectedMeeting = 'meeting-a';
 let source: string | null = null;
+let shownLine: string | null = null;
 let isAutoSummary = false;
 let rewritesContinued = false;
 mock.module('next/navigation', () => ({
   usePathname: () => '/meeting-details', useRouter: () => ({}),
-  useSearchParams: () => new URLSearchParams({ id: selectedMeeting, ...(source && { source }) }),
+  useSearchParams: () => new URLSearchParams({ id: selectedMeeting, ...(source && { source }), ...(shownLine && { line: shownLine }) }),
 }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({
   ...originalRecordingState, useRecordingState: () => ({ isRecording: false }),
@@ -41,7 +42,7 @@ mock.module('../../src/lib/summary-language-preferences', () => ({
 }));
 const metadata = (id: string) => ({ id, title: id, created_at: '2026-09-01', updated_at: '2026-09-01' });
 let readMetadata: (id: string) => Promise<unknown>;
-let readTranscripts: (id: string) => Promise<unknown>;
+let readTranscripts: (id: string, offset: number) => Promise<unknown>;
 const transcriptPage = {
   transcripts: [{ id: 'transcript', text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1, has_more: false,
 };
@@ -55,7 +56,7 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   if (command === 'doodle_sync') return null;
   if (command === 'api_get_summary') return { ...savedSummary, meeting_id: args!.meetingId };
   if (command === 'api_get_meeting_metadata') return readMetadata(args!.meetingId as string);
-  if (command === 'api_get_meeting_transcripts') return readTranscripts(args!.meetingId as string);
+  if (command === 'api_get_meeting_transcripts') return readTranscripts(args!.meetingId as string, args!.offset as number);
   if (command === 'api_get_model_config') return { model: 'test' };
   if (command === 'api_process_transcript') return { process_id: 'attempt-b' };
   if (command === 'api_cancel_summary') return { cancelled: true };
@@ -74,6 +75,7 @@ let data: ReturnType<typeof useMeetingData>;
 let refresh: () => Promise<void>;
 let mounts = 0;
 let page: { transcript: string; autoSummary: boolean };
+let shownId: string | null;
 let program: unknown;
 const showText = (text: string) => {
   readTranscripts = async () => ({ ...transcriptPage, transcripts: [{ ...transcriptPage.transcripts[0], text }] });
@@ -90,6 +92,7 @@ function SummaryView(props: any) {
   transcriptError = props.transcriptError;
   page = { transcript: props.segments[0]?.text, autoSummary: props.shouldAutoGenerate };
   program = props.meeting.program;
+  shownId = props.shownId;
   useEffect(() => { mounts += 1; }, []);
   return <output>{props.meeting.id}:{summaryState.summaryStatus}:{JSON.stringify(data.aiSummary)}</output>;
 }
@@ -113,7 +116,7 @@ beforeEach(() => {
     value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   });
   selectedMeeting = 'meeting-a';
-  source = null;
+  [source, shownLine] = [null, null];
   [isAutoSummary, rewritesContinued] = [false, false];
   notes = '';
   queue = new SpeakerQueue({ start: async () => {}, cancel: async () => {}, isBusy: async () => false }, () => {}, 1);
@@ -414,4 +417,34 @@ test('a meeting that got a new part is loaded again while it is open', async () 
   await act(async () => { window.dispatchEvent(new Event('meeting-continued')); });
   expect(mounts).toBe(2);
   expect(page.transcript).toBe('Both parts');
+});
+
+test('the address leads to a line, also to another one while the meeting is open', async () => {
+  const offsets: number[] = [];
+  readTranscripts = async (_id, offset) => {
+    offsets.push(offset);
+    return { transcripts: [{ id: `line-${offset}`, text: 'Hello', timestamp: '', audio_start_time: offset }], total_count: 5, has_more: offset < 4 };
+  };
+  shownLine = 'line-1';
+  await show();
+  expect([shownId, offsets, mounts]).toEqual(['line-1', [0, 1], 1]);
+  shownLine = 'line-3';
+  await show();
+  expect([shownId, offsets, mounts]).toEqual(['line-3', [0, 1, 2, 3], 1]);
+  shownLine = null;
+  await show();
+  expect([shownId, offsets.length, mounts]).toEqual([null, 4, 1]);
+});
+
+test('the way back is the same one while a meeting is loading, and if that failed', async () => {
+  const wayBack = () => renderer!.root.findAllByProps({ title: 'Back' }).length > 0;
+  for (const read of [() => new Promise(() => {}), async () => { throw new Error('Database unavailable'); }]) {
+    readMetadata = read;
+    for (shownLine of ['line-1', null]) {
+      await show();
+      expect(wayBack()).toBe(shownLine !== null);
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+    }
+  }
 });

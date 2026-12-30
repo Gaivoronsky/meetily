@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { invoke } from "@tauri-apps/api/core";
 import { AlertCircle, Loader2 } from "lucide-react";
-import { BackToMeetings } from "@/components/MeetingDetails/MeetingHeader";
+import { BackButton } from "@/components/MeetingDetails/MeetingHeader";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { useConfig } from "@/contexts/ConfigContext";
@@ -27,27 +27,31 @@ interface MeetingDetailsResponse {
 }
 
 /** The page before a meeting is shown. */
-function EmptyPage({ children }: { children: React.ReactNode }) {
+function EmptyPage({ isAtLine = false, children }: { isAtLine?: boolean; children: React.ReactNode }) {
   return (
     <div className="flex h-full flex-col">
-      <PageHeader className="border-b pl-3" leading={<BackToMeetings />} />
+      <PageHeader className="border-b pl-3" leading={<BackButton isAtLine={isAtLine} />} />
       <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">{children}</div>
     </div>
   );
 }
 
-const LOADING = (
-  <EmptyPage>
-    <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
-      <Loader2 className="size-4 animate-spin" /> Loading the meeting...
-    </p>
-  </EmptyPage>
-);
+function LoadingPage({ isAtLine }: { isAtLine?: boolean }) {
+  return (
+    <EmptyPage isAtLine={isAtLine}>
+      <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
+        <Loader2 className="size-4 animate-spin" /> Loading the meeting...
+      </p>
+    </EmptyPage>
+  );
+}
 
 function MeetingDetailsContent() {
   const searchParams = useSearchParams();
   const meetingId = searchParams.get('id');
   const source = searchParams.get('source'); // Check if navigated from recording
+  /** Where to open the transcript */
+  const lineId = searchParams.get('line');
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
   const { isAutoSummary, rewritesContinued } = useConfig(); // Get auto-summary toggle state
   const speakerQueue = useSpeakerQueue();
@@ -77,7 +81,7 @@ function MeetingDetailsContent() {
     loadMoreFailed,
     refetch,
     error: transcriptError,
-  } = usePaginatedTranscripts({ meetingId: meetingId || '' });
+  } = usePaginatedTranscripts({ meetingId: meetingId || '', lineId });
 
   // Check if gemma3:1b model is available in Ollama
   const checkForGemmaModel = useCallback(async (): Promise<boolean> => {
@@ -307,7 +311,7 @@ function MeetingDetailsContent() {
   // An open meeting stays, because it can hold unsaved edits: the transcript shows the error itself
   if (error && !meetingDetails) {
     return (
-      <EmptyPage>
+      <EmptyPage isAtLine={lineId !== null}>
         <AlertCircle aria-hidden="true" strokeWidth={1.5} className="mb-3 size-8 text-ink-faint" />
         <p role="alert" className="text-sm font-medium text-ink">{error}</p>
         <div className="mt-4 flex gap-2">
@@ -329,7 +333,7 @@ function MeetingDetailsContent() {
 
   // Show loading spinner while initial data loads
   if (isLoading || !meetingDetails || meetingDetails.id !== meetingId) {
-    return LOADING;
+    return <LoadingPage isAtLine={lineId !== null} />;
   }
 
   return <PageContent
@@ -356,6 +360,7 @@ function MeetingDetailsContent() {
     totalCount={totalCount}
     loadedCount={loadedCount}
     onLoadMore={loadMore}
+    shownId={lineId}
   />;
 }
 
@@ -373,7 +378,7 @@ function Reloading() {
 
 export default function MeetingDetails() {
   return (
-    <Suspense fallback={LOADING}>
+    <Suspense fallback={<LoadingPage />}>
       <Reloading />
     </Suspense>
   );

@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BookA, Boxes, CircleHelp, Home, MessageSquareText, NotebookText, Settings } from 'lucide-react';
+import { BookA, Boxes, CircleHelp, Home, MessageSquareText, NotebookText, Settings, Users } from 'lucide-react';
 import Logo from '@/components/Logo';
 import { IconTile } from '@/components/ui/icon-tile';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -42,6 +42,7 @@ export default function Sidebar() {
         {hasDictation && page('/dictate', 'Dictate', <IconTile icon={MessageSquareText} color="blue" />)}
         {page('/meetings', 'Meetings', <IconTile icon={NotebookText} color="blue" />,
           pathname === '/meetings' || pathname === '/meeting-details')}
+        {page('/people', 'People', <IconTile icon={Users} color="blue" />)}
         {hasDictation && page('/vocabulary', 'Vocabulary', <IconTile icon={BookA} color="blue" />)}
         {isModelsInSidebar && (
           <button type="button" onClick={() => openSettings('models')} className={item(section === 'models')}>

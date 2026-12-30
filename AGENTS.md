@@ -65,6 +65,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 | TinyASR models, languages, and inference (GPL dependency) | [tinyasr_engine/](frontend/src-tauri/src/tinyasr_engine/), [TINYASR.md](docs/TINYASR.md) |
 | Cohere Transcribe models, spectrogram, and inference | [cohere_engine/](frontend/src-tauri/src/cohere_engine/), [COHERE.md](docs/COHERE.md) |
 | Speakers and both sides of saved meetings, "You" and "Others" in live ones | [diarization/](frontend/src-tauri/src/diarization/), [sources.rs](frontend/src-tauri/src/audio/sources.rs), [SPEAKERS.md](docs/SPEAKERS.md) |
+| People: who a named speaker is, their list and pages, renaming, putting together and deleting | [person.rs](frontend/src-tauri/src/database/repositories/person.rs), [people.rs](frontend/src-tauri/src/people.rs), [app/people/](frontend/src/app/people/), [components/People/](frontend/src/components/People/), [SPEAKERS.md](docs/SPEAKERS.md#people), [architecture.md](docs/architecture.md#people) |
 | Checks of downloaded Whisper and built-in language models | [model_files.rs](frontend/src-tauri/src/model_files.rs) |
 | Folder with all data, which can be moved (macOS) | [data_place/](frontend/src-tauri/src/data_place/), [MEETINGS.md](docs/MEETINGS.md#folder-with-all-data), [architecture.md](docs/architecture.md#folder-of-the-data) |
 | Damaged settings files | [settings_files.rs](frontend/src-tauri/src/settings_files.rs), [architecture.md](docs/architecture.md#settings-files) |

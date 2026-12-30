@@ -8,6 +8,8 @@ interface UsePaginatedTranscriptsProps {
     meetingId: string | null;
     /** Optional initial timestamp (in seconds) from URL for loading the correct page */
     initialTimestamp?: number;
+    /** Pages are loaded until this line is there */
+    lineId?: string | null;
 }
 
 interface UsePaginatedTranscriptsReturn {
@@ -48,6 +50,7 @@ function convertTranscriptsToSegments(transcripts: Transcript[]): TranscriptSegm
 export function usePaginatedTranscripts({
     meetingId,
     initialTimestamp,
+    lineId,
 }: UsePaginatedTranscriptsProps): UsePaginatedTranscriptsReturn {
     const [metadata, setMetadata] = useState<MeetingMetadata | null>(null);
     const [transcripts, setTranscripts] = useState<Transcript[]>([]);
@@ -63,6 +66,8 @@ export function usePaginatedTranscripts({
     const requestIdRef = useRef(0);
     const isLoadingRef = useRef(false);
     const lastLoadTimeRef = useRef(0); // Debounce protection
+    /** The last line that was looked for, with or without success */
+    const soughtLineRef = useRef<string | null>(null);
 
     const isCurrentRequest = useCallback((requestId: number) =>
         requestIdRef.current === requestId && activeMeetingIdRef.current === meetingId,
@@ -154,19 +159,12 @@ export function usePaginatedTranscripts({
         }
     }, [meetingId, isCurrentRequest]);
 
-    // Load next page with debounce protection
-    const loadMore = useCallback(async () => {
+    const loadNextPage = useCallback(async () => {
         const requestId = requestIdRef.current;
         if (!isCurrentRequest(requestId)) return;
-        const now = Date.now();
-        // Debounce: require at least 100ms between calls
-        if (now - lastLoadTimeRef.current < 100) {
-            return;
-        }
-
         if (isLoadingRef.current || !hasMore || !meetingId || isLoading) return;
 
-        lastLoadTimeRef.current = now;
+        lastLoadTimeRef.current = Date.now();
         isLoadingRef.current = true;
         setIsLoadingMore(true);
         setLoadMoreFailed(false);
@@ -179,6 +177,13 @@ export function usePaginatedTranscripts({
             }
         }
     }, [hasMore, meetingId, loadTranscriptsAtOffset, isLoading, isCurrentRequest]);
+
+    // Load next page with debounce protection
+    const loadMore = useCallback(async () => {
+        // Debounce: require at least 100ms between calls
+        if (Date.now() - lastLoadTimeRef.current < 100) return;
+        await loadNextPage();
+    }, [loadNextPage]);
 
     // Force refetch of data (e.g., after retranscription)
     const refetch = useCallback(async () => {
@@ -208,6 +213,16 @@ export function usePaginatedTranscripts({
             activeMeetingIdRef.current = null;
         };
     }, [meetingId, reset, refetch]);
+
+    // Look for a line, page after page. Only once: after that the user decides what is loaded.
+    useEffect(() => {
+        if (!lineId) soughtLineRef.current = null;
+        // Right after a change of the meeting the state is still that of the one before
+        if (!lineId || soughtLineRef.current === lineId || metadata?.id !== meetingId || isLoading || isLoadingMore || error) return;
+        const isMissing = !transcripts.some(({ id }) => id === lineId);
+        if (isMissing && hasMore && !loadMoreFailed) void loadNextPage();
+        else soughtLineRef.current = lineId;
+    }, [lineId, meetingId, metadata, transcripts, hasMore, isLoading, isLoadingMore, loadMoreFailed, error, loadNextPage]);
 
     // Convert to segments (memoized)
     const segments = useMemo(() =>

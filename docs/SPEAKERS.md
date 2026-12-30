@@ -1,16 +1,83 @@
 # Speakers
 
-Tandem can find who said what in a recorded meeting. It runs on your device after the meeting. While recording, the live transcript only tells your side from the other one, and [roughly the others](#the-others-while-recording) if you want that.
+Tandem can find who said what in a recorded meeting. It runs on your device after the meeting. While recording, the live transcript only tells your side from the other one, and [roughly the others](#the-others-while-recording) if you want that. Whoever gets a name is in [People](#people), with everything that they have said in all meetings.
 
 ## Use
 
 1. Open a saved meeting and select **Identify speakers...** in the **...** menu of the header.
 2. Select the number of people if you know it. Automatic detection sometimes finds too many.
-3. Select **Start**. The recording is transcribed again, so the current transcript is replaced. A name stays with the speaker who has most of the same times as before. The first use downloads 36 MB of models.
+3. Select **Start**. The recording is transcribed again, so the current transcript is replaced. A name that you have given is kept where the same speaker [is found again](#what-a-new-transcript-keeps). The first use downloads 36 MB of models.
 
-Every speaker gets a color and a label above the transcript. Select the label to give a name, or to merge two labels that are the same person. If [titles and names of the calendar](CALLS.md#calendar) are used for recordings, the invited people are offered there. Names are used in the transcript, in copied text, in `transcripts.json`, and in the text that the summary model receives. A [dictation](DICTATION.md#history) with speakers has the same labels.
+Every speaker gets a color and a label above the transcript. Select the label to [say who it is](#names). Names are used in the transcript, in copied text, in saved files, in `transcripts.json`, and in the text that the summary model receives. A [dictation](DICTATION.md#history) with speakers has the same labels, but a name there is only text and belongs to nobody in [People](#people).
 
 For an imported recording, import it first and then open it.
+
+## Names
+
+Select the label of a speaker and type a name. Whoever gets a name is a person from then on, with a page in [People](#people).
+
+- While you type, Tandem offers up to six people whose name has these letters, with the number of their meetings. After them come those who were invited, if [titles and names of the calendar](CALLS.md#calendar) are used for recordings. Before you type, you see who was invited, and who else has the name that is there. Somebody who is in this meeting already is not offered.
+- A name that Tandem knows means that person, also if you write it with other capitals. If several people have the name, it is the one who was in a meeting last. Choose another one from the list.
+- **Another person called Anna** makes somebody new with the same name.
+- If the speaker is a person already, and you type a name that nobody has, Tandem asks what you mean. **Rename everywhere** corrects the name of this person in all meetings. **Somebody else** makes a new person, and only this meeting changes. The question also comes if you change only the capitals.
+- **The name of somebody who is in this meeting already makes one speaker out of two.** The window says so before you save it, and that this cannot be undone. If it is somebody else, select **Another person called Anna** instead.
+- An empty name takes the name away: the label says “Speaker 2” again. The person stays in **People**.
+- **Same person as:** is for one person who was taken for two speakers. The speaker whom you select there gets everything and keeps the name, or gets the name of this one if there was none. If both are the same person already, the window offers **Put both together**.
+
+Two speakers who have become one cannot be separated again by hand. Only a new search with **Identify speakers...** can find both.
+
+## People
+
+**People** in the sidebar has everybody who got a name in a meeting. You do not have to add anybody. Names that you gave before there was this page are there too: the update has made a person of every one, and a name that is written the same way in several meetings is one person. “Anna” and “anna” are two: if they are one, use [**Same person as...**](#rename-put-together-delete). If one name belongs to different people, select the speaker in a meeting of the second one and then **Another person called Anna**. In the other meetings of this second Anna choose the new entry from the list. Do not select **Another person called Anna** there again: that makes one more Anna. The names in an [imported transcript](MEETINGS.md#import-a-transcript) count as well.
+
+**You**, **Me**, **Them**, **Others** and names like **Speaker 2** are nobody, also with other capitals. If you want to be there too, give the speaker **You** your name.
+
+Two people can have the same name. The filter in the list of meetings and [Claude](CLAUDE_CONNECTION.md) know only the names, so these two are one for them.
+
+The list begins with whoever was in the newest meeting, and says in how many meetings everybody has spoken. **Search** looks for a name. If you delete the only meeting of a person, the person stays, at the end of the list and with “no meetings”, until you delete them too.
+
+### The page of a person
+
+Select a person to see in how many meetings they have spoken, for how long, and when the last one was. Below is all that they have said, the newest meeting first. A long meeting shows the first 20 remarks and **Show all**, and after 30 meetings there is **Show more**.
+
+- **What was said** at the top looks for words. It finds the remarks that have all of them, in Russian and English also in other forms.
+- A click on a remark opens the meeting at this line, and marks it for a moment. The arrow at the top of the meeting leads back to the same place and the same search.
+
+### Rename, put together, delete
+
+These are in the **...** menu of a person, in the list and on the page:
+
+| | What it does | Names in the meetings and in `transcripts.json` |
+| --- | --- | --- |
+| **Rename** | Gives the person another name | All of them change |
+| **Same person as...** | Makes one person out of two. The one whom you choose stays, with that name | Those of the other one change |
+| **Delete** | Takes the person out of **People** | They stay, as text |
+
+- **Summaries that are written already keep the old name.** A new summary has the new one.
+- Putting two people together and deleting one cannot be undone. The window says so before.
+- Another person can have the new name already. Both stay two people then, and the window says so.
+- If two people whom you put together were in the same meeting, it still has two speakers, now with one name. Select one of them there and then **Put both together**.
+- After **Delete** you can select the speaker in one of the meetings where the name still is, and save it as it is. That makes a new person if nobody else has this name, otherwise the speaker is whoever has it. The other meetings do not come back to that person by themselves.
+- The files `transcripts.json` are written in the background. If the folder of a meeting is not there at that moment, for example because its disk is not connected, its file keeps the old name until Tandem writes it again. If you quit Tandem right after a new name, that can happen to some of the files too. The app shows the new one.
+
+### Where this is kept
+
+The people are in the database on this computer, like the transcripts. Claude, copied text, saved and shared files, and summaries get the names in the transcript, and nothing else about the people.
+
+## What a new transcript keeps
+
+**Retranscribe...** and **Identify speakers...** write the whole text again. What stays of the speakers and their names depends on whether speakers are looked for:
+
+- **Without a search for speakers**, if the switch **Identify speakers** in the window is off, the new text has the speakers of the old one. Tandem goes by the times at which they spoke, and cuts the new text where the speaker changed. Where nobody was known before, nobody is known now.
+- **With a search for speakers** the voices are compared again, and the search can find other speakers than before. A name is kept only where one new speaker clearly is the old one: that one has the largest part of what the old one said, at least 30 percent, and more of it than of what anybody else said. If two people come out as one speaker, only one name stays. If what one person said is spread over several speakers, one of them gets the name, or none. You can give a lost name again, and the person is still in **People**.
+
+There are more limits:
+
+- If the new text has nothing at the times of a person, the name goes from this meeting. The person stays in **People**.
+- Whisper, Parakeet, Cohere Transcribe and the model of OpenAI do not tell when each word was said. With them a remark of less than a second, with hardly a pause around it, can go to whoever spoke before or after it. If it was the only one of that person, the name goes too. With TinyASR and the other companies the limit is smaller: words of less than 0.4 seconds in the middle of a remark of somebody else go to that one.
+- In a call, two short remarks of both sides at nearly the same time can be mixed up, if one of the two people has said nothing else.
+- If you and one of the others in a call were made one speaker, that speaker belongs to one side. After **Retranscribe...** without a search the lines on the other side can be without a speaker, or go to whoever spoke before or after them.
+- With a search for speakers, somebody whose only line lies inside a long line of another one can lose the name.
 
 ## You and the others in a call
 
@@ -84,13 +151,13 @@ Real rooms and other microphones were not measured.
 
 ## How it works
 
-Speech is split into turns (pyannote segmentation 3.0), voices are compared (3D-Speaker CAM++), and similar ones are grouped into speakers. TinyASR reports when each word was said, so its text is split between speakers by word. For Whisper, Parakeet and Cohere the audio is cut where the speaker changes.
+Speech is split into turns (pyannote segmentation 3.0), voices are compared (3D-Speaker CAM++), and similar ones are grouped into speakers. TinyASR reports when each word was said, so its text is split between speakers by word. For Whisper, Parakeet and Cohere the audio is cut where the speaker changes. Without a search for speakers the lines of the old text take the place of the turns, see [architecture.md](architecture.md#speakers-of-a-new-text).
 
 In a call only the sound of the computer goes through these steps. In the sound of the microphone every tone is compared with the computer, ten seconds after ten seconds: how late the echo is, and how loud it usually is. What is not much louder than that is taken out. Where a voice is left (Silero VAD), and not only a faint rest of the others, the user speaks. Then both sounds are transcribed apart, and the remarks are put in the order in which they began.
 
 While a recording runs, only the last two steps are done, line after line, on a thread of its own, on macOS with a low priority. Of a line at most the first and the last five seconds are used. If its likeness to the mean of a voice is 0.5 or more, it belongs to that voice; under 0.35 for all of them it is somebody new. Two voices whose means have a likeness of 0.7 become one.
 
-Voice embeddings exist only while a recording runs or is processed. The database stores a number for the speaker of every line and the names you give.
+Voice embeddings exist only while a recording runs or is processed. The database stores a number for the speaker of every line, the names you give and the people who have them, see [architecture.md](architecture.md#people).
 
 | Part | Location |
 | --- | --- |
@@ -100,7 +167,10 @@ Voice embeddings exist only while a recording runs or is processed. The database
 | Both sides of a call, and the echo | [user.rs](../frontend/src-tauri/src/diarization/user.rs), [echo.rs](../frontend/src-tauri/src/diarization/echo.rs), [tracks.rs](../frontend/src-tauri/src/audio/tracks.rs) |
 | Turns to words and segments | [assign.rs](../frontend/src-tauri/src/diarization/assign.rs) |
 | Models and checksums | [models.rs](../frontend/src-tauri/src/diarization/models.rs) |
-| Names and merging | [speaker.rs](../frontend/src-tauri/src/database/repositories/speaker.rs) |
+| Names and merging in a meeting | [speaker.rs](../frontend/src-tauri/src/database/repositories/speaker.rs), [useMeetingSpeakers.ts](../frontend/src/hooks/useMeetingSpeakers.ts) |
+| People of all meetings | [person.rs](../frontend/src-tauri/src/database/repositories/person.rs), [people.rs](../frontend/src-tauri/src/people.rs), [people.ts](../frontend/src/lib/people.ts), [usePeople.ts](../frontend/src/hooks/usePeople.ts) |
+| The page **People** and that of a person | [page.tsx](../frontend/src/app/people/page.tsx), [People/](../frontend/src/components/People/) |
+| Speakers of the old text for a new one | `parts_with_old_speakers` in [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs), `by_side` in [assign.rs](../frontend/src-tauri/src/diarization/assign.rs) |
 | Automatic work after a recording | [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), [SpeakerQueueContext.tsx](../frontend/src/contexts/SpeakerQueueContext.tsx) |
 | Interface | [SpeakerBar.tsx](../frontend/src/components/MeetingDetails/SpeakerBar.tsx), [SpeakerOffer.tsx](../frontend/src/components/MeetingDetails/SpeakerOffer.tsx), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
 

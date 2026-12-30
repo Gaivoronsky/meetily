@@ -20,19 +20,28 @@ export function EmptyState({ title, description, children }: EmptyStateProps) {
   );
 }
 
-/** Stands for the meetings while they are being loaded, or when that failed. */
-export function MeetingsPending({ error, reload }: { error: string | null; reload: () => void }) {
+interface PendingProps {
+  /** Such as "meetings" */
+  what: string;
+  error: string | null;
+  reload: () => void;
+}
+
+/** Stands for a list while it is being loaded, or when that failed. */
+export function Pending({ what, error, reload }: PendingProps) {
   if (error === null) {
     return (
       // Usually it takes a moment: the text appears only if it takes longer
       <p role="status" className="flex items-center justify-center gap-2 py-16 text-ink-muted animate-in fade-in fill-mode-both delay-300">
-        <Loader2 className="size-3.5 animate-spin" /> Loading meetings...
+        <Loader2 className="size-3.5 animate-spin" /> Loading {what}...
       </p>
     );
   }
   return (
-    <EmptyState title="Could not load the meetings" description={<span className="selectable break-words">{error}</span>}>
+    <EmptyState title={`Could not load the ${what}`} description={<span className="selectable break-words">{error}</span>}>
       <Button variant="secondary" onClick={reload}>Try again</Button>
     </EmptyState>
   );
 }
+
+export const MeetingsPending = (props: Omit<PendingProps, 'what'>) => <Pending what="meetings" {...props} />;

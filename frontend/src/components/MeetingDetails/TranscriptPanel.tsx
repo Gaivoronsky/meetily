@@ -4,6 +4,7 @@ import { AlertCircle, AudioLines, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { useMeetingAttendees } from '@/hooks/useMeetingAttendees';
+import type { Person, Who } from '@/lib/people';
 import type { MeetingSpeaker } from '@/lib/speakers';
 import type { TranscriptSegmentData } from '@/types';
 import { SpeakerBar } from './SpeakerBar';
@@ -19,8 +20,11 @@ interface TranscriptPanelProps {
   isShort: boolean;
   segments: TranscriptSegmentData[];
   speakers: MeetingSpeaker[];
-  onRenameSpeaker: (key: string, name: string) => Promise<void>;
-  onMergeSpeakers: (fromKey: string, intoKey: string) => Promise<void>;
+  /** Null until they are loaded */
+  people: Person[] | null;
+  onNameSpeaker: (key: string, who: Who) => Promise<boolean>;
+  onRenamePerson: (id: string, name: string) => Promise<boolean>;
+  onMergeSpeakers: (fromKey: string, intoKey: string) => Promise<boolean>;
   /** The first lines are being read again, for example after new speakers */
   isLoading: boolean;
   /** They could not be read again */
@@ -34,6 +38,8 @@ interface TranscriptPanelProps {
   onLoadMore: () => void;
   /** The line that is played */
   heardId: string | null;
+  /** The line that the address leads to */
+  shownId: string | null;
   /** Missing without a recording */
   onPlayFrom?: (second: number) => void;
 }
@@ -45,7 +51,9 @@ export function TranscriptPanel({
   isShort,
   segments,
   speakers,
-  onRenameSpeaker,
+  people,
+  onNameSpeaker,
+  onRenamePerson,
   onMergeSpeakers,
   isLoading,
   error,
@@ -57,6 +65,7 @@ export function TranscriptPanel({
   loadedCount,
   onLoadMore,
   heardId,
+  shownId,
   onPlayFrom,
 }: TranscriptPanelProps) {
   const attendees = useMeetingAttendees(meetingId);
@@ -64,7 +73,10 @@ export function TranscriptPanel({
     <div className="flex h-full min-w-0 flex-col">
       <SpeakerProgress meetingId={meetingId} />
       <SpeakerOffer meetingId={meetingId} title={title} folderPath={folderPath} isUseful={!isShort && !segments.some(({ speaker }) => speaker)} />
-      <SpeakerBar speakers={speakers} attendees={attendees} onRename={onRenameSpeaker} onMerge={onMergeSpeakers} />
+      <SpeakerBar
+        speakers={speakers} attendees={attendees} people={people ?? undefined}
+        onName={onNameSpeaker} onRenamePerson={onRenamePerson} onMerge={onMergeSpeakers}
+      />
       <div className="min-h-0 flex-1">
         <VirtualizedTranscriptView
           segments={segments}
@@ -77,6 +89,7 @@ export function TranscriptPanel({
           loadedCount={loadedCount}
           onLoadMore={onLoadMore}
           heardId={heardId}
+          shownId={shownId}
           onPlayFrom={onPlayFrom}
           emptyState={isLoading ? (
             <p role="status" className="flex items-center justify-center gap-2 text-sm">

@@ -5,6 +5,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 // The page, the player and the hook are real, and what is around them is not
 const Nothing = () => null;
 let transcript: any;
+/** What the page tells the header about its address */
+let isAtLine: boolean;
 /** What the page gives the view with its parts */
 let parts: any;
 let generation: object = {};
@@ -36,7 +38,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
     },
   }),
   [`${details}/MeetingActions`]: () => ({ MeetingActions: Nothing }),
-  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: (props: any) => props.children }),
+  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: (props: any) => { isAtLine = props.isAtLine; return props.children; } }),
   [`${details}/DiscussInClaude`]: () => ({ DiscussInClaude: Nothing }),
   [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: (props: any) => { transcript = props; return null; } }),
   [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: Nothing }),
@@ -113,7 +115,7 @@ const lines = [line('a', 0, 4), line('b', 10, 14), line('c', 20, 24)];
 const page = (props: object = {}) => (
   <PageContent
     {...{ transcriptError: null, isLoadingTranscripts: false, hasMore: false, isLoadingMore: false, loadMoreFailed: false, totalCount: 3, loadedCount: 3 }}
-    meeting={{ id: 'meeting-1', transcripts: [] }} segments={lines} summaryData={null} initialSummary={null}
+    meeting={{ id: 'meeting-1', transcripts: [] }} segments={lines} summaryData={null} initialSummary={null} shownId={null}
     onRefetchTranscripts={async () => {}} onLoadMore={() => {}} {...props}
   />
 );
@@ -154,6 +156,13 @@ afterEach(async () => {
     else Reflect.deleteProperty(globalThis, name);
   }
   Object.assign(URL, { createObjectURL, revokeObjectURL });
+});
+
+test('the header knows whether the address leads to a line, for the way back', async () => {
+  await show();
+  expect(isAtLine).toBe(false);
+  await show(page({ shownId: 'b' }));
+  expect(isAtLine).toBe(true);
 });
 
 test('a meeting opens with its transcript alone, also with a summary, and the buttons open and close the rest', async () => {

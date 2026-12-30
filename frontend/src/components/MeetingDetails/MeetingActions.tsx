@@ -25,6 +25,7 @@ interface MeetingActionsProps {
   title: string;
   folderPath?: string | null;
   hasTranscript: boolean;
+  hasSpeakers: boolean;
   onCopyTranscript: () => void;
   onExport: (command: ExportCommand, program?: string) => Promise<void>;
   onOpenFolder: () => Promise<void>;
@@ -37,6 +38,7 @@ export function MeetingActions({
   title,
   folderPath,
   hasTranscript,
+  hasSpeakers,
   onCopyTranscript,
   onExport,
   onOpenFolder,
@@ -109,6 +111,7 @@ export function MeetingActions({
           meetingId={meetingId}
           meetingFolderPath={folderPath}
           withSpeakers={withSpeakers}
+          hasSpeakers={hasSpeakers}
           onComplete={onRefetchTranscripts}
         />
       )}

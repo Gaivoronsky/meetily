@@ -1,10 +1,13 @@
 //! Which speaker said which part of a transcript.
 use super::Turn;
 use crate::audio::vad::SpeechSegment;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
+/// `Turn::key` where nobody knows who speaks. Without such a turn the words would go to a speaker next to them.
+pub const UNKNOWN: &str = "unknown";
 /// A word this far from any turn has no known speaker.
-const NEAREST_TURN_MAX_GAP_S: f64 = 1.0;
+pub const NEAREST_TURN_MAX_GAP_S: f64 = 1.0;
 /// Words of one speaker surrounded by another count as a separate remark only from this length:
 /// shorter ones are usually timing noise.
 const MIN_REMARK_S: f64 = 0.4;
@@ -59,6 +62,94 @@ pub fn speaker_at(start_s: f64, end_s: f64, turns: &[Turn]) -> Option<&str> {
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .or(nearest)
         .map(|(key, _)| key)
+}
+
+/// Lines of a transcript as turns. Where two overlap, the shorter one counts: it is a remark while somebody else speaks on.
+pub fn without_overlap(lines: Vec<Turn>) -> Vec<Turn> {
+    fill(Vec::new(), lines)
+}
+
+/// Adds the lines where nobody speaks yet, the shorter ones first.
+fn fill(mut turns: Vec<Turn>, mut lines: Vec<Turn>) -> Vec<Turn> {
+    lines.sort_by(|a, b| (a.end_s - a.start_s).total_cmp(&(b.end_s - b.start_s)));
+    for line in lines {
+        let mut free = Vec::new();
+        let mut start_s = line.start_s;
+        for turn in turns.iter().filter(|turn| turn.end_s > line.start_s && turn.start_s < line.end_s) {
+            free.push((start_s, turn.start_s));
+            start_s = turn.end_s;
+        }
+        free.push((start_s, line.end_s));
+        free.retain(|(start_s, end_s)| start_s < end_s);
+        turns.extend(free.into_iter().map(|(start_s, end_s)| Turn { start_s, end_s, key: line.key.clone() }));
+        turns.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
+    }
+    turns
+}
+
+/// The lines of the user of a call and those of the others, as turns. `user` and `others` are the times at which each side
+/// says something now.
+///
+/// A speaker is on one side, the one that covers more of all the lines with this key. One side does not say two things at
+/// once, so what another speaker of a side has already does not count for it. So the surest speakers come first, and whoever
+/// speaks only during the words of the other side comes last. An unknown line can be of anybody: it goes to the side that
+/// covers more of it, and to both if they cover the same.
+pub fn by_side(lines: Vec<Turn>, user: &[(f64, f64)], others: &[(f64, f64)]) -> (Vec<Turn>, Vec<Turn>) {
+    /// Seconds. Less is not a difference
+    const SAME: f64 = 0.01;
+    let (unknown, known): (Vec<Turn>, Vec<Turn>) = lines.into_iter().partition(|line| line.key == UNKNOWN);
+    let mut by_key: BTreeMap<String, Vec<Turn>> = BTreeMap::new();
+    for line in known {
+        by_key.entry(line.key.clone()).or_default().push(line);
+    }
+    // And how many seconds more the side of the user covers
+    let mut speakers: Vec<(Vec<Turn>, f64)> =
+        by_key.into_values().map(|lines| { let more = covered(&lines, user) - covered(&lines, others); (lines, more) }).collect();
+    // Of two who are equally sure, whoever says less comes first. Otherwise a short word could lose its side to a longer line around it
+    let compare = |(one, one_more): &(Vec<Turn>, f64), (other, other_more): &(Vec<Turn>, f64)| {
+        let sureness = |more: &f64| (more.abs() / SAME).round();
+        sureness(one_more).total_cmp(&sureness(other_more)).then(length(other).total_cmp(&length(one)))
+    };
+    let (mut of_user, mut of_others) = (Vec::new(), Vec::new());
+    while let Some(surest) = (0..speakers.len()).max_by(|a, b| compare(&speakers[*a], &speakers[*b])) {
+        let (lines, more) = speakers.swap_remove(surest);
+        // If there is no difference, the parts around the lines are more likely theirs if they are short
+        let is_user = if more.abs() > SAME { more > 0.0 } else { around(&lines, user) < around(&lines, others) };
+        let taken: Vec<_> = lines.iter().map(|line| (line.start_s, line.end_s)).collect();
+        for (lines, more) in &mut speakers {
+            let seconds = covered(lines, &taken);
+            *more += if is_user { -seconds } else { seconds };
+        }
+        for line in lines {
+            // Where only one side says anything, it is that one, and without any the line tells nothing
+            let line = [line];
+            match (covered(&line, user) > 0.0, covered(&line, others) > 0.0) {
+                (false, false) => {}
+                (true, by_others) if is_user || !by_others => of_user.extend(line),
+                _ => of_others.extend(line),
+            }
+        }
+    }
+    // Of an unknown line only the times tell the side. It takes nothing from anybody who is known there
+    let more = |line: &Turn| { let line = std::slice::from_ref(line); covered(line, user) - covered(line, others) };
+    let unknown_of_user = unknown.iter().filter(|line| more(line) > -SAME).cloned().collect();
+    let unknown_of_others = unknown.iter().filter(|line| more(line) < SAME).cloned().collect();
+    (fill(without_overlap(of_user), unknown_of_user), fill(without_overlap(of_others), unknown_of_others))
+}
+
+fn length(lines: &[Turn]) -> f64 {
+    lines.iter().map(|line| line.end_s - line.start_s).sum()
+}
+
+/// Seconds of the lines that are in these times
+fn covered(lines: &[Turn], times: &[(f64, f64)]) -> f64 {
+    lines.iter().flat_map(|line| times.iter().map(|time| overlap((line.start_s, line.end_s), *time))).sum()
+}
+
+/// Seconds of the parts in which the lines are
+fn around(lines: &[Turn], parts: &[(f64, f64)]) -> f64 {
+    let lengths = |line: &Turn| parts.iter().filter(|part| overlap((line.start_s, line.end_s), **part) > 0.0).map(|(start, end)| end - start).sum::<f64>();
+    lines.iter().map(lengths).sum()
 }
 
 pub fn ends_sentence(word: &str) -> bool {
@@ -259,6 +350,19 @@ mod tests {
         assert_eq!(speaker_at(3.5, 4.0, &turns), None);
         assert_eq!(speaker_at(5.5, 5.8, &turns), Some("b"));
         assert_eq!(speaker_at(1.0, 1.5, &[]), None);
+    }
+
+    #[test]
+    fn of_two_lines_at_once_the_shorter_one_counts() {
+        let lines = vec![turn(0.0, 20.0, "a"), turn(5.0, 6.0, "b"), turn(5.5, 9.0, "c"), turn(19.0, 22.0, "b"), turn(30.0, 31.0, "a"), turn(30.0, 31.0, "a")];
+        let expected = [
+            turn(0.0, 5.0, "a"), turn(5.0, 6.0, "b"), turn(6.0, 9.0, "c"), turn(9.0, 19.0, "a"), turn(19.0, 22.0, "b"), turn(30.0, 31.0, "a"),
+        ];
+        assert_eq!(without_overlap(lines), expected);
+        assert!(without_overlap(Vec::new()).is_empty());
+        // What is added gets only the time that is left, also if it is shorter
+        let filled = fill(vec![turn(2.0, 5.0, "a")], vec![turn(1.0, 3.0, "b"), turn(3.0, 4.0, "b"), turn(8.0, 9.0, "b")]);
+        assert_eq!(filled, [turn(1.0, 2.0, "b"), turn(2.0, 5.0, "a"), turn(8.0, 9.0, "b")]);
     }
 
     #[test]

@@ -35,6 +35,8 @@ interface RetranscribeDialogProps {
   meetingFolderPath: string | null;
   /** Whether speaker identification is selected when the dialog opens */
   withSpeakers?: boolean;
+  /** Whether the current transcript has speakers */
+  hasSpeakers?: boolean;
   onComplete?: () => void;
 }
 
@@ -73,6 +75,7 @@ export function RetranscribeDialog({
   meetingId,
   meetingFolderPath,
   withSpeakers = false,
+  hasSpeakers = false,
   onComplete,
 }: RetranscribeDialogProps) {
   const { selectedLanguage, transcriptModelConfig } = useConfig();
@@ -316,7 +319,8 @@ export function RetranscribeDialog({
       ? ['Retranscription failed', 'Tandem could not transcribe this recording again.']
       : [
           withSpeakers ? 'Identify speakers' : 'Retranscribe',
-          'The recording is transcribed again. The current transcript will be replaced. Speakers keep their names where they are recognized again.',
+          `The recording is transcribed again. The current transcript will be replaced.${
+            identifySpeakers ? ' Speakers keep their names where they are recognized again.' : hasSpeakers ? ' The speakers and their names stay.' : ''}`,
         ];
 
   return (
