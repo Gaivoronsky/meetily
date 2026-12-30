@@ -1,6 +1,6 @@
 # Workflows
 
-These workflows were made for Meetily. They build the app on the computers of GitHub. All of them are started by hand, and nothing runs after a push or for a pull request. Tandem itself is published as source code only, so you do not need them to use or to change it.
+These workflows were made for Meetily. They build the app on the computers of GitHub. All of them are started by hand, and nothing runs after a push or for a pull request. The download of Tandem for macOS is built on a Mac and not here, so you do not need them to use or to change it.
 
 **This repository has no secrets.** Everything that signs an app needs some, so it fails here. Builds without a signature need nothing. What follows was read from the files. It does not say when a workflow has last run through.
 

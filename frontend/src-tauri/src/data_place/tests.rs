@@ -886,6 +886,82 @@ fn data_from_before_the_app_got_its_name_is_found_and_new_data_is_not_called_lik
     assert!(format!("{:#}", find(&disk).unwrap_err()).contains("in this folder already"));
 }
 
+/// The database as the app that Tandem was made from makes it. Tandem has all of its migrations, and more.
+fn first_app() -> sqlx::migrate::Migrator {
+    let known = crate::database::manager::MIGRATIONS.iter().filter(|migration| migration.version <= 20251229000000);
+    sqlx::migrate::Migrator { migrations: known.cloned().collect(), ..sqlx::migrate::Migrator::DEFAULT }
+}
+
+fn opens(app: &sqlx::migrate::Migrator, folder: &Path) -> Result<(), sqlx::migrate::MigrateError> {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(folder.join(DATABASE)).create_if_missing(true);
+        let db = sqlx::SqlitePool::connect_with(options).await.unwrap();
+        let result = app.run(&db).await;
+        db.close().await;
+        result
+    })
+}
+
+/// As docs/MEETINGS.md tells it to people who come from that app, or from a Tandem with another identifier
+#[test]
+fn the_meetings_of_another_app_come_with_a_copy_and_it_keeps_its_own() {
+    let mac = Mac::new();
+    let sql = |folder: &Path, text: &str| {
+        let output = Command::new("/usr/bin/sqlite3").args(["-cmd", ".timeout 60000"]).arg(folder.join(DATABASE)).arg(text).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let theirs = mac.root.join("Application Support/com.meetily.ai");
+    fs::create_dir(&theirs).unwrap();
+    opens(&first_app(), &theirs).unwrap();
+    sql(&theirs, "INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES ('1', 'Theirs', '2025-12-20 12:00:00', '', '/Movies/meetily-recordings/Theirs');
+        INSERT INTO settings (id, provider, model, whisperModel, openaiApiKey) VALUES ('1', 'openai', 'x', 'y', 'their key')");
+
+    let refusal = format!("{:#}", propose(&mac.usual, Some(&theirs), &mac.root).unwrap_err());
+    assert!(refusal.contains("another app") && refusal.contains("choose the copy"), "{refusal}");
+    // As the Finder does it
+    let copy = mac.root.join("Application Support/com.meetily.ai copy");
+    assert!(Command::new("/bin/cp").arg("-R").args([&theirs, &copy]).status().unwrap().success());
+    let proposal = serde_json::to_value(propose(&mac.usual, Some(&copy), &mac.root).unwrap()).unwrap();
+    assert_eq!((&proposal["found"]["meetings"], &proposal["here"]["meetings"]), (&1.into(), &2.into()));
+    confirm(&mac.usual, Some(&copy), true, &mac.root).unwrap().save(&mac.usual).unwrap();
+    drop(mac.start(&mut User::nobody()).unwrap());
+    assert_eq!((mac.note().state, mac.usual.link()), (State::Done, Some(copy.clone())));
+    assert_whole(&mac.note().kept.unwrap());
+
+    // The app opens it. The key goes into the keychain after that, and the recordings are where they were.
+    opens(&crate::database::manager::MIGRATIONS, &mac.usual.0).unwrap();
+    let is_there = || {
+        assert_eq!(titles(&mac.usual.0), ["Theirs"]);
+        assert_eq!(sql(&mac.usual.0, "SELECT folder_path FROM meetings; SELECT openaiApiKey FROM settings"), "/Movies/meetily-recordings/Theirs\ntheir key");
+    };
+    is_there();
+    // The way into its own folder
+    mac.change(Kind::Copy, None);
+    assert_eq!((mac.note().state, mac.usual.link()), (State::Done, None), "{:?}", mac.note().problem);
+    is_there();
+
+    // Without the copy the other app would not open any more
+    assert!(matches!(opens(&first_app(), &mac.usual.0), Err(sqlx::migrate::MigrateError::VersionMissing(20261228000000))));
+    opens(&first_app(), &theirs).unwrap();
+    assert_eq!(sql(&theirs, "SELECT title FROM meetings"), "Theirs");
+}
+
+#[test]
+fn data_that_another_app_has_moved_is_not_shared_with_it() {
+    let mac = with_other_data();
+    let link = mac.root.join("Application Support/com.example.old");
+    symlink(mac.other(), &link).unwrap();
+    for chosen in [mac.other(), mac.root.join("Other disk"), link.clone()] {
+        let refusal = format!("{:#}", target::find(&mac.usual, &chosen, &mac.root).unwrap_err());
+        assert!(refusal.contains("another app"), "{refusal}");
+    }
+    // Its own link is another matter
+    fs::remove_file(&link).unwrap();
+    mac.change(Kind::Use, Some(mac.other()));
+    assert!(format!("{:#}", target::find(&mac.usual, &mac.other(), &mac.root).unwrap_err()).contains("in this folder already"));
+}
+
 /// The documents tell the user to delete old data
 #[test]
 fn data_that_is_in_use_or_nowhere_else_is_not_called_old() {

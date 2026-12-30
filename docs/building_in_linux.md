@@ -35,6 +35,8 @@ Both look for a graphics card, build the [helper for the built-in model](BUILDIN
 
 `build-gpu.sh` sets `NO_STRIP=true`, because the AppImage could not be made otherwise.
 
+A Tandem that was built before version 0.6 had [another identifier](BUILDING.md#another-identifier), so a new one does not see its meetings. They stay where they are. If you build with the old identifier, put `NO_STRIP=true` before the command. The `.deb` takes the place of that app, and also of the original [Meetily](https://github.com/Zackriya-Solutions/meetily) if that is installed.
+
 ## Graphics cards
 
 Without the tools of the maker of the card, Tandem is built for the processor only. That is the usual case, and needs nothing more.

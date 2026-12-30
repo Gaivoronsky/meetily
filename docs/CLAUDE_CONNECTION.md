@@ -21,6 +21,8 @@ For a talk about one meeting it is not needed: [**Discuss in Claude**](CLAUDE_SU
 
 In Claude Code a new connection is called `tandem`. One from the time when the app was called Meetily is called `meetily` and keeps that name, also when you connect it again, because what you have allowed its tools in Claude is bound to it. The page in the settings looks into the settings of Claude Code for that, and only for that. If it cannot read them, its command has the old name, which Claude Code refuses if it is there already. So there are never two connections without a word. In Claude Desktop the extension is shown as Tandem and has the inner name of the older one, so that it takes its place. If Claude keeps the older one, remove that in the settings of Claude and add Tandem again.
 
+If there are two Tandems with their own meetings on a Mac, Claude Desktop has one extension for both, and reads the meetings of the one that you have added last. Claude Code can have both: give the second one another name in the command, such as `tandem-2`. If the other Tandem is gone, for example because the new one has taken its place, remove its connection first with `claude mcp remove --scope user tandem`. Otherwise Claude Code goes on reading the old meetings.
+
 ## What Claude can do
 
 | Tool | Purpose | Switch |

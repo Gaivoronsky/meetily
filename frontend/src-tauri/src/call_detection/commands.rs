@@ -1,6 +1,7 @@
 //! Tauri commands of the call settings.
 
 use super::settings::{MutedApp, Settings};
+use crate::moved::other_at_login;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{command, AppHandle, Manager, Runtime};
@@ -42,7 +43,7 @@ pub async fn get_call_settings<R: Runtime>(app: AppHandle<R>) -> Result<CallSett
         enabled: settings.enabled,
         automatic: settings.automatic,
         muted: settings.muted,
-        open_at_login: app.autolaunch().is_enabled().unwrap_or(false),
+        open_at_login: app.autolaunch().is_enabled().unwrap_or(false) && other_at_login(&app).is_none(),
     })
 }
 
@@ -63,6 +64,9 @@ pub(super) fn mute<R: Runtime>(app: &AppHandle<R>, id: &str, name: &str) -> Resu
 
 #[command]
 pub async fn set_open_at_login<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
+    if let Some(other) = other_at_login(&app) {
+        return if enabled { Err(format!("Another app does that already: {}. Switch it off there first.", other.display())) } else { Ok(()) };
+    }
     let autolaunch = app.autolaunch();
     if enabled { autolaunch.enable() } else { autolaunch.disable() }
         .map_err(|e| format!("Failed to change the login item: {}", e))

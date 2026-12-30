@@ -135,8 +135,8 @@ fn get_ffmpeg_archive_for_target(target: &str) -> Result<(&'static str, &'static
         ("ffmpeg-8.0.1-essentials_build.zip", "e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673")
     } else if target.contains("apple") {
         if target.contains("aarch64") {
-            // Apple Silicon (M1/M2/M3)
-            ("ffmpeg80arm.zip", "0d4efcaf6a098430a708e0af694a84792938921fa126162787ae98c6151d7a95")
+            // Apple Silicon (M1/M2/M3), from scripts/ffmpeg/build-macos.sh
+            ("ffmpeg-8.0.1-macos-arm64.zip", "a32a311c5ed9cc7ee5efccdc10ee80fb106cf548ab966200447f08d5d4285581")
         } else {
             // Intel Mac
             ("ffmpeg-8.0.1.zip", "470e482f6e290eac92984ac12b2d67bad425b1e5269fd75fb6a3536c16e824e4")

@@ -15,8 +15,16 @@ pub fn is_gone(program: &Path) -> bool {
     matches!(program.try_exists(), Ok(false))
 }
 
+/// The app with this program, if it is there and has another identifier: a second Tandem, or the one that it was made from.
+/// It has data of its own, and what leads to it stays with it.
+pub fn other_app(program: &Path, id: &str) -> Option<PathBuf> {
+    let app = bundle(program).filter(|_| program.exists())?;
+    let is_other = crate::cli::identifier(&app.join("Contents/Info.plist")).is_some_and(|found| found != id);
+    is_other.then(|| app.to_path_buf())
+}
+
 /// "/Applications/Tandem.app" for "/Applications/Tandem.app/Contents/MacOS/meetily"
-fn bundle(program: &Path) -> Option<&Path> {
+pub fn bundle(program: &Path) -> Option<&Path> {
     program.ancestors().nth(3).filter(|folder| folder.extension().is_some_and(|extension| extension == "app"))
 }
 
@@ -57,12 +65,35 @@ pub fn start(app: &tauri::AppHandle) {
     });
 }
 
+/// Another app that opens at login with the file of this one. All Tandems have the same name, and the file has it too.
+#[cfg(target_os = "macos")]
+pub fn other_at_login(app: &tauri::AppHandle<impl tauri::Runtime>) -> Option<PathBuf> {
+    let file = login_items().ok()?.join(format!("{}.plist", app.package_info().name));
+    other_in(&file, &app.config().identifier)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn other_at_login(_app: &tauri::AppHandle<impl tauri::Runtime>) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn other_in(file: &Path, id: &str) -> Option<PathBuf> {
+    let (_, program) = login_item(&std::fs::read_to_string(file).ok()?)?;
+    other_app(&program, id)
+}
+
+#[cfg(target_os = "macos")]
+fn login_items() -> anyhow::Result<PathBuf> {
+    use anyhow::Context;
+    Ok(dirs::home_dir().context("There is no home folder")?.join("Library/LaunchAgents"))
+}
+
 /// macOS starts what stands in these files. They have the name that the app had when it was switched on in the settings.
 #[cfg(target_os = "macos")]
 fn repair_login_item(app: &tauri::AppHandle, place: &Place) -> anyhow::Result<()> {
-    use anyhow::Context;
     use tauri_plugin_autostart::ManagerExt;
-    let folder = dirs::home_dir().context("There is no home folder")?.join("Library/LaunchAgents");
+    let folder = login_items()?;
     let own = folder.join(format!("{}.plist", app.package_info().name));
     let lost = lost_login_items(&folder, place, &own)?;
     if lost.is_empty() {
@@ -125,6 +156,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_second_tandem_goes_on_opening_at_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let (other, file) = (app_at(dir.path(), "Second.app", "com.example.old"), dir.path().join("Tandem.plist"));
+        assert_eq!(other_in(&file, "org.example.app"), None, "nobody opens at login");
+        std::fs::write(&file, item("Tandem", &other)).unwrap();
+        assert_eq!(other_in(&file, "org.example.app"), Some(dir.path().join("Second.app")));
+        // This one, also from another place, as before
+        assert_eq!(other_in(&file, "com.example.old"), None);
+        // It is gone
+        std::fs::remove_file(&other).unwrap();
+        assert_eq!(other_in(&file, "org.example.app"), None);
+        // A build that is in no app
+        std::fs::write(&file, item("Tandem", &std::env::current_exe().unwrap())).unwrap();
+        assert_eq!(other_in(&file, "org.example.app"), None);
+    }
+
     /// As the plugin writes it
     fn item(name: &str, program: &Path) -> String {
         format!(
@@ -180,4 +228,14 @@ mod tests {
         write("Tandem.plist", item("Tandem", Path::new("/usr/bin/true")));
         assert_eq!(lost(), [""; 0]);
     }
+}
+
+/// The program of an app that is there
+#[cfg(test)]
+pub(crate) fn app_at(folder: &Path, name: &str, id: &str) -> PathBuf {
+    let contents = folder.join(name).join("Contents");
+    std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+    std::fs::write(contents.join("Info.plist"), format!("<dict><key>CFBundleIdentifier</key><string>{id}</string></dict>")).unwrap();
+    std::fs::write(contents.join("MacOS/meetily"), "").unwrap();
+    contents.join("MacOS/meetily")
 }

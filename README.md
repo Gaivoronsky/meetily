@@ -74,53 +74,24 @@ Recordings, transcripts, dictations and settings are files on your computer. Tan
 
 ## Install
 
-There is no download. You build Tandem from the source code, which takes a while the first time.
-
 ### macOS
 
-If you had this app when it was called Meetily, read [how to keep your meetings](docs/BUILDING.md#if-you-had-the-app-when-it-was-called-meetily) first.
+The download is for Macs with Apple silicon and macOS 14.2 or later.
 
-1. Install [Xcode](https://developer.apple.com/xcode/) itself, not only its command line tools. Open it once, so that it can finish its installation.
-2. Install [Homebrew](https://brew.sh), and do what its installer names as the next steps at its end.
-3. Choose Xcode for building. The installer of Homebrew chooses the command line tools, and with them the build fails:
+1. Download the disk image, whose name ends with `.dmg`, from the [latest release](https://github.com/Gaivoronsky/tandem/releases/latest).
+2. Open it, and drag Tandem into the folder Applications.
+3. Open Tandem there, and [allow its first start](#the-first-start).
 
-   ```bash
-   sudo xcode-select -s /Applications/Xcode.app
-   ```
+It is also possible to [build Tandem from the source code](docs/BUILDING.md#macos). Do you have meetings in the original [Meetily](https://github.com/Zackriya-Solutions/meetily), or in a Tandem that you have built before? Tandem does not see them by itself, but it can [go on with a copy](docs/MEETINGS.md#meetings-of-another-app).
 
-4. Install the tools. Homebrew can ask before it begins:
+#### The first start
 
-   ```bash
-   brew install cmake node
-   ```
+**Apple has not checked this app.** That needs a paid membership, which Tandem does not have. So macOS cannot tell who has made the app or whether it is harmful, and it refuses the first start. Apple [advises against](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac) opening such apps. If you trust this repository, you can allow it:
 
-   The installer of Rust asks too. Its first choice is the right one:
-
-   ```bash
-   npm install -g pnpm@9.15.9
-   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-   ```
-
-5. Get the source code and build it. Newer versions of Rust than 1.99.1 do not work yet, so the folder of Tandem gets this one:
-
-   ```bash
-   . "$HOME/.cargo/env"
-   git clone https://github.com/Gaivoronsky/tandem.git
-   cd tandem
-   rustup toolchain install 1.99.1
-   rustup override set 1.99.1
-   cd frontend
-   pnpm install --frozen-lockfile
-   ./build-gpu.sh
-   ```
-
-6. Show `Tandem.app` in the Finder, and put it into the folder Applications. It is there even if the disk image, the last step of the build, fails:
-
-   ```bash
-   open ../target/release/bundle/macos
-   ```
-
-The build downloads the packages for JavaScript and Rust, ONNX Runtime and FFmpeg. [Building Tandem](docs/BUILDING.md) has the details.
+1. Open Tandem once. macOS says that it cannot check the app. Choose **Done** there, not **Move to Trash**.
+2. Choose **Apple menu > System Settings**, then **Privacy & Security**, and scroll down to **Security**.
+3. Select **Open Anyway**. The button is there for about an hour after you have tried to open the app.
+4. macOS warns once more. Confirm that you want to open Tandem, and enter the password with which you log in to your Mac.
 
 At the first start macOS asks for these permissions, each after a click in the setup:
 
@@ -130,9 +101,15 @@ At the first start macOS asks for these permissions, each after a click in the s
 | System audio | The other people in a call. Dictation works without it, unless a mode also takes the sound of the Mac |
 | Accessibility | Putting the dictated text where the cursor is, and keys that work alone, such as Right Command. Without it the text is copied |
 
+#### Updates
+
+Tandem has no automatic updates and does not look for new versions. GitHub can tell you about them: choose **Watch > Custom > Releases** at the top of [this page](https://github.com/Gaivoronsky/tandem).
+
+To update, quit Tandem and put the new one into Applications in place of the old one. Your meetings and settings stay. But without the membership macOS takes every version for another app. So it can refuse the first start again, asks for the permissions again, and asks once whether Tandem may use its API keys in the keychain.
+
 ### Windows and Linux
 
-See [Building on Windows](docs/BUILDING.md#windows) and [Building on Linux](docs/building_in_linux.md).
+There is no download for these. You build Tandem from the source code, see [Building on Windows](docs/BUILDING.md#windows) and [Building on Linux](docs/building_in_linux.md).
 
 ## Documents
 
@@ -161,7 +138,7 @@ Tell about bugs and wishes in the [issues](https://github.com/Gaivoronsky/tandem
 
 The source code is under the [MIT License](LICENSE.md). It has the copyright notice of Zackriya Solutions, who made a large part of it, and this notice has to stay in every copy.
 
-A **built app** is another matter. It contains [TinyASR](docs/TINYASR.md#license), which is under the GPL 3.0 or later, and an FFmpeg that is under the GPL too. You can use such an app as you like. If you give it to somebody else, you have to do that under the GPL: with its license, and with the complete source code of what you have built. The files in this repository stay under the MIT License.
+A **built app**, also the one to download, is another matter. It contains [TinyASR](docs/TINYASR.md#license), which is under the GPL 3.0 or later. You can use such an app as you like. If you give it to somebody else, you have to do that under the GPL: with its license, and with the complete source code of what you have built. The files in this repository stay under the MIT License. An app also has [FFmpeg](https://github.com/Gaivoronsky/tandem/releases/tag/ffmpeg-1) in it, on a Mac under the LGPL and on Windows and Linux under the GPL. The licenses of all others whose work is in the download are in the app, in `Contents/Resources/licenses`.
 
 ## Where it comes from, and thanks
 

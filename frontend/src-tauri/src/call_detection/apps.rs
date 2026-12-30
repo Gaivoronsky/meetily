@@ -49,8 +49,9 @@ const KNOWN: [(&str, &str, bool); 22] = [
 ];
 
 /// Dictation, voice assistants, recorders and other note takers, Tandem included.
-const NOT_CALLS: [&str; 17] = [
+const NOT_CALLS: [&str; 18] = [
     "com.apple",
+    "io.github.gaivoronsky.tandem",
     "com.meetily",
     "com.superduper.superwhisper",
     "com.goodsnooze",
@@ -144,6 +145,10 @@ mod tests {
     fn dictation_services_and_unknown_background_programs_are_not_calls() {
         for bundle in ["com.apple.CoreSpeech", "com.superduper.superwhisper", "com.meetily.tinyasr", "notion.id.helper", "org.daemon", ""] {
             assert_eq!(name(bundle), None, "{}", bundle);
+        }
+        // Also if macOS knows their names
+        for bundle in ["io.github.gaivoronsky.tandem", "com.meetily.ai"] {
+            assert_eq!(identify(bundle, |_| Some("Tandem".into())), None, "{bundle}");
         }
         // Safari is not running here, so another app records through WebKit.
         assert_eq!(name("com.apple.WebKit.GPU"), None);

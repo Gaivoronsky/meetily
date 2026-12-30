@@ -61,11 +61,28 @@ test('a built app has the license with everybody who has the copyright', () => {
   expect(JSON.parse(read('frontend/src-tauri/tauri.conf.json')).bundle.resources).toContain('licenses/*.txt');
 });
 
+/** People also build it with other identifiers, because their data and permissions hang on them. So the code asks the configuration. */
+test('the code knows no identifier of the app, and the documents name the one of today', () => {
+  const { identifier } = JSON.parse(read('frontend/src-tauri/tauri.conf.json'));
+  const known = files.filter((file) => /\.(?:rs|swift|js|tsx?)$/.test(file) && /io\.github\.gaivoronsky|com\.meetily/.test(shown(file)));
+  // What these apps record is no call
+  expect(known).toEqual(['frontend/src-tauri/src/call_detection/apps.rs']);
+  expect(shown(known[0])).toContain(`"${identifier}"`);
+  for (const document of ['BUILDING', 'MEETINGS']) expect(read(`docs/${document}.md`)).toContain(`/Application Support/${identifier}\``);
+});
+
+/** Without it Tauri writes 10.13 into the app, and an older macOS would try to open it instead of saying what it needs */
+test('the app asks for the macOS that it is built for, and the documents name the same', () => {
+  const { minimumSystemVersion } = JSON.parse(read('frontend/src-tauri/tauri.conf.json')).bundle.macOS;
+  expect(read('frontend/src-tauri/.cargo/config.toml')).toContain(`MACOSX_DEPLOYMENT_TARGET = { value = "${minimumSystemVersion}"`);
+  for (const document of ['README.md', 'docs/BUILDING.md']) expect(read(document)).toContain(`macOS ${minimumSystemVersion} or later`);
+});
+
 /** With another value people would lose their data or permissions, or be asked for them again. See docs/architecture.md, "Names from Before". */
 test('what installed apps are known by has not changed', () => {
   const tauri = (file: string) => read(`frontend/src-tauri/${file}`);
   const config = JSON.parse(tauri('tauri.conf.json'));
-  expect([config.productName, config.identifier, config.mainBinaryName]).toEqual(['Tandem', 'com.meetily.ai', undefined]);
+  expect([config.productName, config.identifier, config.mainBinaryName]).toEqual(['Tandem', 'io.github.gaivoronsky.tandem', undefined]);
   // From this macOS and Linux have the name of the program
   expect(tauri('Cargo.toml')).toStartWith('[package]\nname = "meetily"\n');
   // Windows takes another app for a new one if this changes, and Linux both for owners of one file

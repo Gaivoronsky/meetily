@@ -299,6 +299,9 @@ pub fn install(agent: Agent, file: &Path, program: &Path, data_dir: &Path, knows
         if !found.is_empty() && !found.contains(super::HOOK_FLAG) {
             bail!("There is another file in the place of the plugin");
         }
+        if let Some(other) = other_app(&found, program, data_dir) {
+            bail!("Another app is connected here: {}. Switch it off there first.", other.display());
+        }
         if agent != Agent::DeepSeek {
             return write_text(&place, &plugin);
         }
@@ -385,11 +388,23 @@ pub fn repair(agent: Agent, file: &Path, program: &Path, data_dir: &Path) -> Res
     Ok(true)
 }
 
+/// The words of the command in a plugin
+fn words(line: &str) -> Option<Vec<String>> {
+    serde_json::from_str(line.strip_prefix("const COMMAND = ")?).ok()
+}
+
+/// The app of a plugin, if that is a Tandem with other data that is still there. The agent has one place for all of them.
+fn other_app(plugin: &str, program: &Path, data_dir: &Path) -> Option<PathBuf> {
+    let words = plugin.lines().find_map(words)?;
+    let (other, other_data) = (PathBuf::from(words.first()?), Path::new(words.get(2)?));
+    let is_other = other != program && other_data != data_dir && other.exists();
+    is_other.then(|| crate::moved::bundle(&other).unwrap_or(&other).to_path_buf())
+}
+
 fn repaired_plugin(agent: Agent, text: &str, program: &Path, data_dir: &Path) -> String {
     let own = plugin_command(agent, program, data_dir);
     let lost = text.lines().find(|line| {
-        let words = line.strip_prefix("const COMMAND = ").and_then(|words| serde_json::from_str::<Vec<String>>(words).ok());
-        words.and_then(|words| words.into_iter().next()).is_some_and(|old| {
+        words(line).and_then(|words| words.into_iter().next()).is_some_and(|old| {
             plugin_command(agent, old.as_ref(), data_dir) == **line && crate::moved::is_gone(old.as_ref())
         })
     });
@@ -705,6 +720,31 @@ mod tests {
             uninstall(agent, &file, data).unwrap();
             uninstall(agent, &file, data).unwrap();
             assert!(!file.exists() && file.parent().unwrap().exists() != (agent == Agent::OpenCode));
+        }
+    }
+
+    #[test]
+    fn the_plugin_of_a_second_tandem_is_not_replaced() {
+        let (program, data) = (Path::new(PROGRAM), Path::new(DATA));
+        for agent in [Agent::OpenCode, Agent::Pi, Agent::DeepSeek] {
+            let dir = tempfile::tempdir().unwrap();
+            let (file, other) = (dir.path().join(file_name(agent, NAME)), dir.path().join("Second.app"));
+            std::fs::write(&other, "").unwrap();
+            install(agent, &file, &other, Path::new("/other"), true).unwrap();
+            let place = plugin_file(agent, &file, NAME);
+            let before = std::fs::read_to_string(&place).unwrap();
+            let refusal = install(agent, &file, program, data, true).unwrap_err().to_string();
+            assert!(refusal.contains("Second.app"), "{refusal}");
+            assert!(!repair(agent, &file, program, data).unwrap());
+            assert_eq!(std::fs::read_to_string(&place).unwrap(), before);
+            // This app is in its place now, with data of its own
+            install(agent, &file, &other, data, true).unwrap();
+            assert_eq!(installed(agent, &file, &other, data).unwrap(), Installed::Yes);
+            // Or it is gone
+            install(agent, &file, &other, Path::new("/other"), true).unwrap();
+            std::fs::remove_file(&other).unwrap();
+            install(agent, &file, program, data, true).unwrap();
+            assert_eq!(installed(agent, &file, program, data).unwrap(), Installed::Yes);
         }
     }
 

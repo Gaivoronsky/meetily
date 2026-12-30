@@ -1,6 +1,6 @@
 [package]
 name = "meetily"
-version = "0.5.0"
+version = "0.6.0"
 description = "Records meetings, writes down what was said and summarizes it. On a Mac it also writes what you dictate into any program."
 authors = ["Sujith S", "Gaivoronsky"]
 license = "MIT"

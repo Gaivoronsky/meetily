@@ -44,7 +44,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 - Use `perf_debug!()` and `perf_trace!()` for hot-path logging that should disappear in release builds. Keep pipeline and worker diagnostics aggregated rather than adding per-chunk logs.
 - Reuse `AudioBufferPool` where applicable instead of adding avoidable audio-buffer allocations.
 - Use Tauri path APIs for application files; do not hardcode platform-specific paths. Preserve platform permission handling.
-- Texts say Tandem. In small letters `meetily` is a name that installed apps depend on (identifiers, files, keys, the program): keep it, see [Names from Before](docs/architecture.md#names-from-before).
+- Texts say Tandem. In small letters `meetily` is a name that installed apps depend on (files, keys, the program): keep it, see [Names from Before](docs/architecture.md#names-from-before).
 - Use "microphone" and "system" consistently for audio-device roles. Keep errors user-friendly and logs diagnostic without exposing private meeting content.
 
 ## Source Map
@@ -74,7 +74,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 | Program in which the call of a meeting was held (macOS) | [meeting_program.rs](frontend/src-tauri/src/meeting_program.rs), [MEETINGS.md](docs/MEETINGS.md#program-of-a-call) |
 | Window that shows and controls a recording (macOS) | [recording_window/](frontend/src-tauri/src/recording_window/), [recording-window/](frontend/src-tauri/recording-window/) in Swift, [RECORDING_WINDOW.md](docs/RECORDING_WINDOW.md) |
 | Dictation into other programs (macOS) | [dictation/](frontend/src-tauri/src/dictation/), [DICTATION.md](docs/DICTATION.md) |
-| Command, hooks and opening at login after the app was moved or renamed (macOS) | [moved.rs](frontend/src-tauri/src/moved.rs), [architecture.md](docs/architecture.md#names-from-before) |
+| Command, hooks and opening at login after the app was moved or renamed, or with a second app (macOS) | [moved.rs](frontend/src-tauri/src/moved.rs), [architecture.md](docs/architecture.md#two-apps-on-one-mac) |
 | Command line (macOS) | [cli.rs](frontend/src-tauri/src/cli.rs), [DICTATION.md](docs/DICTATION.md#command-line), commands for Raycast in [launchers/](scripts/launchers/) |
 | Meetings from the calendar (macOS) | [calendar/](frontend/src-tauri/src/calendar/), [meeting_events.rs](frontend/src-tauri/src/meeting_events.rs), [CALLS.md](docs/CALLS.md#calendar) |
 | Answers to coding agents by voice (macOS) | [agents/](frontend/src-tauri/src/agents/), [AGENTS_BY_VOICE.md](docs/AGENTS_BY_VOICE.md) |

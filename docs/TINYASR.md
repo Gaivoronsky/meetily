@@ -8,7 +8,7 @@ The `tinyasr` crate and [its models](https://huggingface.co/TelegramMessenger/Ti
 
 The project has changed its license since: in December 2026 its repository and the page of the models name the Apache License 2.0. Tandem still uses the crate 0.1.0 and models from before that, so nothing changes here until both are updated.
 
-An application without the GPL would have to do without the `tinyasr` dependency, `frontend/src-tauri/src/tinyasr_engine/` and what uses it. It would also need another FFmpeg: the one that the build downloads is under the GPL too.
+An application without the GPL would have to do without the `tinyasr` dependency, `frontend/src-tauri/src/tinyasr_engine/` and what uses it. On Windows and Linux it would also need another FFmpeg: the ones that the build downloads there are under the GPL too.
 
 ## When to use it
 

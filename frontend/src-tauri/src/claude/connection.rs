@@ -72,17 +72,18 @@ fn settings_file() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(dirs::home_dir).map(|folder| folder.join(".claude.json"))
 }
 
-/// Those that lead to an app with these data
+/// Those that lead to an app with these data. Its folder has the name of the identifier.
 fn servers(settings: &str, data_dir: &Path) -> Result<Vec<Server>> {
     let settings: Value = serde_json::from_str(settings).context("The settings of Claude Code are not valid JSON")?;
     let Some(all) = settings["mcpServers"].as_object() else { return Ok(Vec::new()) };
+    let id = data_dir.file_name().unwrap_or_default().to_string_lossy();
     let found = all.iter().filter_map(|(name, server)| {
         let program = Path::new(server["command"].as_str()?);
         let arguments: Vec<&str> = server["args"].as_array()?.iter().filter_map(Value::as_str).collect();
         let is_own = match arguments.as_slice() {
             [flag, of] => *flag == SERVER_FLAG && Path::new(of) == data_dir,
             // The command in the terminal, see cli.rs
-            ["mcp"] => program.file_name().is_some_and(|name| name == NAME || name == OLD_NAME),
+            ["mcp"] => program.file_name().is_some_and(|name| name == NAME || name == OLD_NAME) && crate::cli::other_app(program, &id).is_none(),
             _ => false,
         };
         // Only a whole path tells where it is
@@ -149,6 +150,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let there = dir.path().join("Tandem.app");
         std::fs::write(&there, "").unwrap();
+        // The command of a second Tandem, which has other meetings
+        let second = dir.path().join("tandem");
+        let program = crate::moved::app_at(dir.path(), "Second.app", "com.example.old");
+        std::fs::write(&second, format!("#!/bin/sh\n# Made by Tandem for com.example.old\nexec '{}' --cli \"$@\"\n", program.display())).unwrap();
         let server = |program: &str, args: &[&str]| json!({ "type": "stdio", "command": program, "args": args, "env": {} });
         let settings = json!({ "projects": { "/a": {} }, "mcpServers": {
             "meetily": server("/nowhere/Old.app/Contents/MacOS/meetily", &["--mcp", DATA]),
@@ -157,6 +162,7 @@ mod tests {
             "short": server("meetily", &["mcp"]),
             "other data": server(there.to_str().unwrap(), &["--mcp", "/other"]),
             "other": server("/usr/bin/other", &["mcp"]),
+            "second": server(second.to_str().unwrap(), &["mcp"]),
             "far away": { "type": "http", "url": "https://example.com/mcp" },
         } });
         let mut found = servers(&settings.to_string(), Path::new(DATA)).unwrap();

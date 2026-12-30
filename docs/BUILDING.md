@@ -1,6 +1,6 @@
 # Building Tandem from source
 
-There is no download of Tandem, so everybody builds it. Development and tests happen on a Mac with Apple silicon. What is written here about Windows comes from the scripts and the workflows. Nobody has tried it with the current state.
+For Macs with Apple silicon there is a [download](../README.md#install). For everything else, and to change Tandem, you build it. Development and tests happen on a Mac with Apple silicon. What is written here about Windows comes from the scripts and the workflows. Nobody has tried it with the current state.
 
 ## What you need
 
@@ -32,41 +32,100 @@ pnpm install --frozen-lockfile
 
 - The packages of JavaScript and Rust. Some of those of Rust come from GitHub.
 - ONNX Runtime, which runs Parakeet, Cohere Transcribe and the models that tell speakers apart.
-- FFmpeg, from the release `ffmpeg-1` of this repository, with a check of its SHA-256. It is kept in `frontend/src-tauri/binaries/`, and the build starts it once to see whether it works.
+- FFmpeg, from the release `ffmpeg-1` of this repository, with a check of its SHA-256. It is kept in `frontend/src-tauri/binaries/`, and the build starts it once to see whether it works. Delete it there to get a newer one. The one for Macs with Apple silicon is made with [build-macos.sh](../scripts/ffmpeg/build-macos.sh), without the code of other projects.
 
 The folder `target` in the repository can grow to tens of gigabytes.
 
 ## macOS
 
-Tandem needs macOS 14.2 or later. Install Xcode itself: a part of the build uses `xcodebuild`, which the command line tools do not have. Open it once, so that it can finish its installation. Then choose it with `sudo xcode-select -s /Applications/Xcode.app`: the installer of Homebrew chooses the command line tools, also if Xcode is there. `xcode-select -p` shows what is chosen.
+Tandem needs macOS 14.2 or later. These are all steps on a Mac that has none of the tools. The first build takes a while. If you have built Tandem before version 0.6, read about [its identifier](#another-identifier) first. Otherwise the new app does not see your meetings.
 
-With the tools and packages from above, run in `frontend/`:
+1. Install [Xcode](https://developer.apple.com/xcode/) itself, not only its command line tools. Open it once, so that it can finish its installation.
+2. Install [Homebrew](https://brew.sh), and do what its installer names as the next steps at its end.
+3. Choose Xcode for building. The installer of Homebrew chooses the command line tools, and with them the build fails:
 
-```bash
-./build-gpu.sh
-```
+   ```bash
+   sudo xcode-select -s /Applications/Xcode.app
+   ```
 
-The script builds the [helper](#the-helper-for-the-built-in-model), puts it into its place and builds the app. Metal is always on. The results are in `target/release/bundle/` of the repository: `macos/Tandem.app`, and a disk image in `dmg/`. The disk image is made with the Finder, so macOS can ask whether the terminal may control it. If only the disk image fails, use the app.
+4. Install the tools. Homebrew can ask before it begins:
+
+   ```bash
+   brew install cmake node
+   ```
+
+   The installer of Rust asks too. Its first choice is the right one:
+
+   ```bash
+   npm install -g pnpm@9.15.9
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   ```
+
+5. Get the source code and build it. Newer versions of Rust than 1.99.1 do not work yet, so the folder of Tandem gets this one:
+
+   ```bash
+   . "$HOME/.cargo/env"
+   git clone https://github.com/Gaivoronsky/tandem.git
+   cd tandem
+   rustup toolchain install 1.99.1
+   rustup override set 1.99.1
+   cd frontend
+   pnpm install --frozen-lockfile
+   ./build-gpu.sh
+   ```
+
+6. Show `Tandem.app` in the Finder, and put it into the folder Applications. It is there even if the disk image, the last step of the build, fails:
+
+   ```bash
+   open ../target/release/bundle/macos
+   ```
+
+A part of the build uses `xcodebuild`, which the command line tools do not have. `xcode-select -p` shows what is chosen.
+
+`build-gpu.sh` builds the [helper](#the-helper-for-the-built-in-model), puts it into its place and builds the app. Metal is always on. The results are in `target/release/bundle/` of the repository: `macos/Tandem.app`, and a disk image in `dmg/`. The disk image is made with the Finder, so macOS can ask whether the terminal may control it. If only the disk image fails, use the app.
 
 `./dev-gpu.sh` does the same for development: it starts the app, and changes of the code are taken over.
+
+### A release
+
+[release-macos.sh](../scripts/release-macos.sh) makes the disk image for a release from the last commit, in a folder of its own: signed ad hoc, with the licenses of everybody whose work is in it, and without the folders of your computer. It checks the result and publishes nothing.
+
+```bash
+scripts/release-macos.sh ~/Desktop
+```
+
+Mark the release on GitHub as the latest one, and those with FFmpeg as pre-releases. The README links to the latest.
 
 ### Signature and permissions
 
 The app gets a signature without a certificate (ad hoc). macOS binds the permissions and the API keys in the keychain to the signature. So after each new build you have to allow the microphone, the system audio and Accessibility again, and macOS asks once for the keychain. If you have a certificate, set `APPLE_SIGNING_IDENTITY` to its name for the build, as the workflows do. Then they stay.
 
-### If you had the app when it was called Meetily
+### Another identifier
 
-Your meetings, settings, keys and permissions can stay, and so does your folder for recordings:
+macOS binds the data folder, the API keys and the permissions to the identifier of an app. That of Tandem is `io.github.gaivoronsky.tandem`, in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json). Before version 0.6 it was `com.meetily.ai`, the one of the original project.
 
-1. Build Tandem with the identifier of the old app and with the same signature. macOS binds the data folder, the API keys and the permissions to them. The identifier here is `com.meetily.ai`, in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json).
-2. Put Tandem into the same folder, delete the old app, and only then open Tandem.
+If you have built Tandem before and want to keep everything as it is, build it with the identifier that you had. Run this in `frontend/`, with the [helper](#the-helper-for-the-built-in-model) in its place:
+
+```bash
+pnpm tauri build --config '{"identifier":"com.meetily.ai"}'
+```
+
+- It works in the same way with any other one, such as `com.example.old`, and with `pnpm tauri dev`. Do it for every new version.
+- On Windows the quotes can get lost. Write `{"identifier":"com.meetily.ai"}` into a file there, and give its path after `--config`.
+- On Windows and Linux this command builds for the processor only. For a graphics card add its feature at the end, for example `-- --features vulkan`.
+- `build-gpu.sh` does not take an identifier. Without this option the app begins with nothing. The old data stays where it is, and the next build with the old identifier finds it again.
+- Do not use `com.meetily.ai` on a Mac that also has the original [Meetily](https://github.com/Zackriya-Solutions/meetily). Both would have one data folder, and that app cannot read the database after Tandem has changed it.
+
+To change to the new identifier, or from the original app to Tandem, [go on with a copy of the meetings](MEETINGS.md#meetings-of-another-app).
+
+#### If your app is still called Meetily
+
+Build Tandem with the identifier of that app, and with the same signature. Put Tandem into the same folder, delete the old app, and only then open Tandem. Your meetings, settings, keys and permissions stay, and so does your folder for recordings.
 
 At its first start Tandem connects its command in the terminal, its hooks in coding agents and opening at login again. Two things need you:
 
 - Codex asks you to trust the changed hooks: `/hooks`.
 - Claude does not find the app any more. **Settings > Claude** says so, and has a button and a command to connect it again.
-
-The [installers of the original project](https://github.com/Zackriya-Solutions/meetily/releases) are for its own app, which has nothing of what Tandem adds.
 
 ## Windows
 
@@ -88,6 +147,8 @@ The two files know Visual Studio 2022 and 2019. For the Build Tools of 2022 they
 
 - `dev-gpu.ps1` and `build-gpu.ps1` always use Vulkan, and do not build the helper.
 - `build.bat`, `build.ps1` and `build_backup.bat` are older, and do not build it either. `build.ps1` wants a key for [updates](#updates), which Tandem does not have.
+
+A Tandem that was built before version 0.6 had [another identifier](#another-identifier), so a new one does not see its meetings. They stay where they are. The `.msi` takes the place of that app, and also of the original [Meetily](https://github.com/Zackriya-Solutions/meetily) if that is installed.
 
 A build is made for the processor of the computer that has built it. For installers that work elsewhere, see [what the workflows do](../.github/workflows/WORKFLOWS_OVERVIEW.md#installers-for-other-processors).
 
@@ -142,9 +203,11 @@ A development build writes its log to the terminal and to `logs-dev/` in the dat
 
 | System | Data folder |
 | --- | --- |
-| macOS | `~/Library/Application Support/com.meetily.ai`. It can be a link to [another place](MEETINGS.md#folder-with-all-data) |
-| Windows | `%APPDATA%\com.meetily.ai` |
-| Linux | `${XDG_DATA_HOME:-$HOME/.local/share}/com.meetily.ai` |
+| macOS | `~/Library/Application Support/io.github.gaivoronsky.tandem`. It can be a link to [another place](MEETINGS.md#folder-with-all-data) |
+| Windows | `%APPDATA%\io.github.gaivoronsky.tandem` |
+| Linux | `${XDG_DATA_HOME:-$HOME/.local/share}/io.github.gaivoronsky.tandem` |
+
+An app with [another identifier](#another-identifier) has that one as the name of its folder.
 
 - In a development build the tools of the web view show what the interface does.
 - For problems with sound, look in the log for the summaries of the pipeline and of the transcription: lost samples, the length of phrases, what waits, and errors.

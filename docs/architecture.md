@@ -122,15 +122,15 @@ Model directories and acceleration behavior depend on application configuration 
 
 Most of what Tandem keeps is in `app_data_dir()`; [MEETINGS.md](MEETINGS.md#what-does-not-move) has what is not. On macOS the user can [move it](MEETINGS.md#folder-with-all-data). The usual folder is a symbolic link to the new one then, and nothing else in the code knows about it. A setting with the path would have to be read at every place that asks for the folder, and by the hooks of the agents and the server for Claude, whose command lines name the usual one. SQLite follows the link before it names its journal, so all programs share one, and files that are replaced as a whole are replaced in the folder, not the link itself.
 
-The change happens in [data_place/](../frontend/src-tauri/src/data_place/), at the beginning of `run` in [lib.rs](../frontend/src-tauri/src/lib.rs), before the log, the settings or the database are opened. There is no window yet, so macOS shows the questions, see [question.rs](../frontend/src-tauri/src/data_place/question.rs). Beside the usual folder are:
+The change happens in [data_place/](../frontend/src-tauri/src/data_place/), at the beginning of `run` in [lib.rs](../frontend/src-tauri/src/lib.rs), before the log, the settings or the database are opened. There is no window yet, so macOS shows the questions, see [question.rs](../frontend/src-tauri/src/data_place/question.rs). Beside the usual folder, whose name is the [identifier](BUILDING.md#another-identifier), are:
 
 | File | Use |
 | --- | --- |
-| `com.meetily.ai.place.json` | What the user wants, and what became of it. See [note.rs](../frontend/src-tauri/src/data_place/note.rs) |
-| `com.meetily.ai.lock` | The app has a shared lock on it as long as it runs. Who moves the data has it alone |
-| `com.meetily.ai.new` | The new folder or link, only during a change |
-| `com.meetily.ai (old data, <day>)` | The data from before a move. Only the user deletes it |
-| `com.meetily.ai (other data, <day>)` | The data from before the user has chosen other data. There is no copy of it |
+| `io.github.gaivoronsky.tandem.place.json` | What the user wants, and what became of it. See [note.rs](../frontend/src-tauri/src/data_place/note.rs) |
+| `io.github.gaivoronsky.tandem.lock` | The app has a shared lock on it as long as it runs. Who moves the data has it alone |
+| `io.github.gaivoronsky.tandem.new` | The new folder or link, only during a change |
+| `io.github.gaivoronsky.tandem (old data, <day>)` | The data from before a move. Only the user deletes it |
+| `io.github.gaivoronsky.tandem (other data, <day>)` | The data from before the user has chosen other data. There is no copy of it |
 
 The link alone says where the data is. So a change has one step that counts, and it can be interrupted at any time:
 
@@ -149,9 +149,26 @@ The other programs of Tandem call `data_place::check` before they read, so that 
 
 ## Names from Before
 
-The app was called Meetily, and people have used it under that name. What macOS or other programs know it by has stayed: the identifier `com.meetily.ai`, the program `meetily` in the app, the item in the keychain, the folders and files of the data, the keys of `localStorage`, the connections `meetily` in Claude, and links with `meetily://`. A new name there would ask for all permissions again, or begin with nothing.
+The app was called Meetily, and people have used it under that name. What other programs know it by has stayed: the program `meetily` in the app, the name of the item in the keychain, files in the data folder, the folder `Meetily` for templates, the keys of `localStorage`, the extension and older connections `meetily` in Claude, and links with `meetily://`. With a new name there an app that is built with [its old identifier](BUILDING.md#another-identifier) would begin with nothing or lose a connection.
+
+The identifier was `com.meetily.ai` too, that of the original project. Since version 0.6, the first one to download, it is `io.github.gaivoronsky.tandem`. The code takes it only from the configuration. An app with a new identifier is a new app for macOS, with its own data, keys and permissions.
 
 What the app writes into places of the user has the new name, and what is there under the old one is still known: the folder of the recordings, the folder `Meetily` for moved data, the command in `~/.local/bin`, and the files of coding agents. At the start [moved.rs](../frontend/src-tauri/src/moved.rs) looks for the command, the hooks and the file for opening at login that lead to a place where the app is not any more. A [test](../frontend/tests/lib/name.test.ts) finds the old name in everything that is read, and lists where it has to be.
+
+## Two Apps on One Mac
+
+The original app and Tandem, or two Tandems with different identifiers, can be on one Mac. What has the identifier in its name or its path is separate: the data folder and its lock, the item in the keychain, the permissions, the memory of the web view, the socket for coding agents and the check that the app is open only once. The rest has the same name for all of them:
+
+| What | What happens |
+| --- | --- |
+| Opening at login (`Tandem.plist`), the command `tandem`, the plugins for OpenCode, Pi and DeepSeek Harness | They belong to the app that they start. As long as it is there, another one neither replaces nor deletes them, and says so when the user switches them on. See `other_app` in [moved.rs](../frontend/src-tauri/src/moved.rs) and [install.rs](../frontend/src-tauri/src/agents/install.rs) |
+| Hooks in the settings of the other agents, connections in Claude Code | Each one names its data folder, so both can stand there |
+| The extension in Claude Desktop | One for all: the last one counts |
+| Links with `tandem://` | macOS chooses the app |
+| The folder of the recordings | Every meeting gets a new folder, also in the same minute with the same name |
+| The microphone | What another Tandem records is never taken for a call, see [macos.rs](../frontend/src-tauri/src/call_detection/macos.rs) |
+| Templates of summaries, settings of the notifications | Shared |
+| Data | The folder of another app is refused, see [target.rs](../frontend/src-tauri/src/data_place/target.rs). Its database could not be read by that app any more. [A copy](MEETINGS.md#meetings-of-another-app) is taken |
 
 ## Settings Files
 

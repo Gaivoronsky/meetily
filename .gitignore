@@ -77,3 +77,6 @@ experiments/
 target/
 
 frontend/src-tauri/binaries/
+
+# Made for a release by scripts/release-macos.sh
+frontend/src-tauri/licenses/third-party.txt

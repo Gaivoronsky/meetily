@@ -187,7 +187,7 @@ The settings of the mode say where your words go. If the connection breaks or a 
 
 ## API keys
 
-All keys, those for voice models and those of Settings > Summary, are in one item of the login keychain with the name “Meetily API keys”. It has kept this name since the app was called Meetily. Only Tandem may read it without a question. Its service is the identifier of the app, so a build with another identifier has an item of its own.
+All keys, those for voice models and those of Settings > Summary, are in one item of the login keychain with the name “Meetily API keys”. It has kept this name since the app was called Meetily. Only Tandem may read it without a question. Its service is the identifier of the app, `io.github.gaivoronsky.tandem`, so an app with another identifier has an item of its own. Keychain Access shows it under **Where**.
 
 - **Questions of macOS**: usually there are none. macOS can ask once after an update, if it takes the new version for another app. That is so for builds that are not signed by a developer team of Apple. “Always Allow” ends it. Without any key nothing is asked.
 - **After a refusal**, or with a locked keychain, Tandem says that it does not know the keys, not that there are none. “Try again” in Settings > Summary, or a key that you save, lets macOS ask again. Until then nothing asks. While a question is open, dictations and summaries wait for the answer, but not after its first 20 seconds. Then the model on this Mac writes the dictation. If the language model needs the key, the text stays as it was said.
@@ -309,7 +309,7 @@ Command+comma opens the settings while Tandem is in front.
 | `tandem://again?id=<id>&mode=<id>` | Writes the sound of an earlier dictation once more, in this mode. The new text replaces the old one in the history, as with “Process again”, and the window says when it is there. The ID of a dictation is in `tandem history --json` |
 | `tandem://settings`, `tandem://history` | Opens the settings or the dictations |
 
-Links that begin with `meetily://`, as they did when the app was called Meetily, do the same.
+Links that begin with `meetily://`, as they did when the app was called Meetily, do the same. If there are two Tandems on a Mac, macOS decides which one opens the links. The [command](#command-line) always asks its own.
 
 Any web page can open a link. So the first one that wants to use the microphone, change the mode or write something again brings Tandem to the front with a question, which says what the link wants. After **Allow** it is followed, and so are all later ones, also those of web pages. After **Don't allow**, Esc or the cross no link is followed and none asks again: nothing happens then, because a page could open the same link over and over. "Let links control dictation" in the settings changes the answer.
 
@@ -321,7 +321,7 @@ From a shell, `open -g` keeps the program in front.
 
 ## Command line
 
-Settings > Other > The command “tandem” puts a small script to `~/.local/bin/tandem`. If you had switched it on when the app was called Meetily, there is also a `meetily`, which goes on working. After you have moved or renamed the app, both lead to it again at its next start.
+Settings > Other > The command “tandem” puts a small script to `~/.local/bin/tandem`. If you had switched it on when the app was called Meetily, there is also a `meetily`, which goes on working. After you have moved or renamed the app, both lead to it again at its next start. A command that starts another Tandem on this Mac stays as it is: switch it off there first.
 
 ```
 tandem history 5

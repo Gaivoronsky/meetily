@@ -6,7 +6,7 @@ use realfft::RealFftPlanner;
 use rubato::{
     Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use nnnoiseless::DenoiseState;
 
 use super::encode::encode_single_audio; // Correct path to encode module
@@ -40,10 +40,9 @@ pub fn create_meeting_folder(
     let timestamp = Utc::now().format("%Y-%m-%d_%H-%M").to_string();
     let sanitized_name = sanitize_filename(meeting_name);
     let folder_name = format!("{}_{}", sanitized_name, timestamp);
-    let meeting_folder = base_path.join(folder_name);
 
     // Create main meeting folder
-    std::fs::create_dir_all(&meeting_folder)?;
+    let meeting_folder = create_new_folder(base_path, &folder_name)?;
 
     // Only create .checkpoints subdirectory if requested (when auto_save is true)
     if create_checkpoints_dir {
@@ -55,6 +54,21 @@ pub fn create_meeting_folder(
     }
 
     Ok(meeting_folder)
+}
+
+/// Never one that is there: two apps can use one folder for recordings, and record the same call under the same name.
+/// Their sounds would be mixed up, and an import that fails deletes its folder.
+fn create_new_folder(base_path: &Path, name: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(base_path)?;
+    let mut folder = base_path.join(name);
+    let mut number = 2;
+    loop {
+        match std::fs::create_dir(&folder) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => folder = base_path.join(format!("{name} {number}")),
+            created => return created.map(|()| folder),
+        }
+        number += 1;
+    }
 }
 
 pub fn normalize_v2(audio: &[f32]) -> Vec<f32> {
@@ -816,6 +830,22 @@ mod tests {
     use super::*;
 
     const RATE: usize = 48_000;
+
+    #[test]
+    fn a_meeting_never_gets_the_folder_of_another_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("recordings");
+        // Another app records the same call at the same time
+        let folders: Vec<_> = (0..3).map(|_| create_new_folder(&base, "Planning_2026-12-30_10-00").unwrap()).collect();
+        let names: Vec<_> = folders.iter().map(|folder| folder.file_name().unwrap().to_str().unwrap()).collect();
+        assert_eq!(names, ["Planning_2026-12-30_10-00", "Planning_2026-12-30_10-00 2", "Planning_2026-12-30_10-00 3"]);
+        assert!(folders.iter().all(|folder| folder.is_dir()));
+        let is_whole = |folder: &PathBuf| folder.join(".checkpoints").is_dir();
+        assert!(is_whole(&create_meeting_folder(&base, "Planning", true).unwrap()));
+        // A place that takes nothing is an error, and the next one is tried
+        std::fs::write(dir.path().join("file"), "").unwrap();
+        assert!(create_new_folder(&dir.path().join("file"), "Planning").is_err());
+    }
 
     /// Seconds of a room with so much noise, and in it a voice that is louder and quieter four times a second
     fn sound(seconds: f64, noise: f32, voices: &[(f64, f64, f32)]) -> Vec<f32> {

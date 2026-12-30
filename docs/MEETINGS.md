@@ -10,13 +10,13 @@ A recording takes the microphone of **Settings > Sound**. If that is the one of 
 
 ## Folder of the recordings
 
-**Settings > Recording > Recordings folder** shows where new meetings are saved, at first `tandem-recordings` in the Movies folder, on Windows in the folder for music and on Linux in the one for documents. If you have a folder `meetily-recordings` there, from the time when the app was called Meetily, it is used instead. **Change...** chooses another place, also for imports. Older meetings stay where they are and work as before. Tandem refuses a folder that it cannot write to.
+**Settings > Recording > Recordings folder** shows where new meetings are saved, at first `tandem-recordings` in the Movies folder, on Windows in the folder for music and on Linux in the one for documents. If you have a folder `meetily-recordings` there, from the time when the app was called Meetily, it is used instead, also if another app on this Mac uses it. Every meeting has a folder of its own there. **Change...** chooses another place, also for imports. Older meetings stay where they are and work as before. Tandem refuses a folder that it cannot write to.
 
 If the folder is not there when a recording starts, for example on a disk that is not connected, the recording goes to the usual folder, and if that fails too, to the data folder of Tandem. If the disk gets full during a recording, the sound is kept in the memory, and Tandem tries again every 30 seconds. In all these cases the recording window and Tandem itself say so at once. If there is still no space at the stop, the sound of the meeting is not complete, and Tandem says that too. An import goes to the same places, but without a message.
 
 ## Folder with all data
 
-Everything else is in one folder: the meetings and transcripts, the dictations with their sound, the modes, the vocabulary, the settings, the models and the logs. At first it is `~/Library/Application Support/com.meetily.ai`. On macOS **Settings > Application > Meetings and transcripts > Change...** moves it, for example to a disk with more room.
+Everything else is in one folder: the meetings and transcripts, the dictations with their sound, the modes, the vocabulary, the settings, the models and the logs. At first it is `~/Library/Application Support/io.github.gaivoronsky.tandem`. On macOS **Settings > Application > Meetings and transcripts > Change...** moves it, for example to a disk with more room.
 
 - You choose a folder, and the data gets a folder `Tandem` in it. Data in a folder `Meetily`, as it was called before, is found too and stays there. Tandem says what will happen and how large the data is. Nothing changes before you confirm.
 - Tandem restarts, copies everything and checks the copy: every file with its size, and the whole database. Only then it uses the new folder. With much data this takes some minutes, and a message shows how far it is.
@@ -36,6 +36,24 @@ macOS ignores on most disks from outside who owns a file. Then every user of thi
 If the folder has data of Tandem already, for example because you have chosen it before, you can use that data instead. It is read and checked first. The two are never put together: what you have now stays in its own folder, and you can go back to it by choosing that folder. If its name has to change, it gets “other data” and the day, because there is no copy of it. A folder with “old data” or “other data” in its name loses these words when you use it again. To get to a folder in `~/Library`, press Command+Shift+G in the window that asks for the folder.
 
 In this way another Mac can use the folder on a disk too. Keep Tandem at the same version there: when a newer one has opened the data, an older one cannot read it, and asks you to update it. The recordings and the API keys stay on the first Mac.
+
+### Meetings of another app
+
+An app sees only its own data folder, which has the identifier of the app as its name. The original [Meetily](https://github.com/Zackriya-Solutions/meetily) has `com.meetily.ai`, and so has a Tandem that was built before version 0.6. On a Mac Tandem can go on with a copy of its meetings:
+
+1. Quit the other app, also in the menu bar.
+2. In the Finder choose **Go > Go to Folder...** and enter `~/Library/Application Support`. Select the folder `com.meetily.ai`, and choose **File > Duplicate**. If its data was moved to another disk, duplicate the folder there instead.
+3. In Tandem open **Settings > Application > Meetings and transcripts > Change...** and choose the copy. Command+Shift+G leads to its folder there. Tandem checks it, says how many meetings it has, and restarts with it.
+4. **Move back...** brings the data into the usual folder of Tandem. The copy has “old data” in its name then. Put it into the Trash when you have seen that everything is there.
+
+- The other app keeps its folder and works as before. What you record from then on is only in the app that has recorded it.
+- Tandem refuses the folder of the other app itself. It changes a database when it opens it, and the other app could not read it any more.
+- The recordings are not copied. Both apps play the same files, so keep them, also the folder `recordings` in the data folder of the other app if there is one.
+- API keys of the original app come with the copy, because they are in its database. Those of another Tandem are in the keychain for that app only, so enter them again.
+- Meetings that you already have in Tandem are not put together with the others. They stay in a folder with “other data” in its name.
+- macOS asks for the permissions of Tandem, whatever the other app may do. Opening at login, the command in the terminal, the coding agents and Claude have to be switched on in Tandem too.
+
+Both apps can stay on one Mac. They share the [templates of summaries](#templates-of-summaries) and the settings of the notifications. If two of them have dictation, give them different [keys](DICTATION.md#keys), because both hear the same ones. What one has switched on in other programs stays with it: Tandem does not take over opening at login, the command `tandem` or the plugin of a coding agent from an app that is still there, and says which one has it.
 
 ### If the disk is not connected
 

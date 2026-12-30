@@ -14,6 +14,7 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 use std::ffi::c_void;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -118,8 +119,14 @@ fn app_name(id: &str) -> Option<String> {
     NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(id))
         .iter()
         .find(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
+        .filter(|app| !app.executableURL().and_then(|url| url.to_file_path()).is_some_and(|program| is_tandem(&program)))
         .and_then(|app| app.localizedName())
         .map(|name| name.to_string())
+}
+
+/// Another Tandem, which can be built with any identifier. Its program has the same name, and what it records is no call.
+fn is_tandem(program: &Path) -> bool {
+    std::env::current_exe().is_ok_and(|own| own.file_name() == program.file_name())
 }
 
 /// The app that a process is a part of. `None` for an app itself, and for a service of macOS.
@@ -393,5 +400,12 @@ mod tests {
         // No sound system in some test environments
         assert!(processes().is_empty() || programs.iter().any(|id| id.starts_with("com.apple.")));
         assert_eq!(app_name("com.example.not-installed"), None);
+    }
+
+    #[test]
+    fn a_second_tandem_is_known_by_its_program() {
+        let own = std::env::current_exe().unwrap();
+        assert!(is_tandem(&Path::new("/Applications/Second.app/Contents/MacOS").join(own.file_name().unwrap())));
+        assert!(!is_tandem(Path::new("/Applications/zoom.us.app/Contents/MacOS/zoom.us")));
     }
 }

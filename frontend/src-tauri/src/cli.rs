@@ -356,7 +356,7 @@ impl App {
     }
 }
 
-fn identifier(about: &Path) -> Option<String> {
+pub fn identifier(about: &Path) -> Option<String> {
     let text = std::fs::read_to_string(about).ok()?;
     let (_, rest) = text.split_once("<key>CFBundleIdentifier</key>")?;
     let (_, rest) = rest.split_once("<string>")?;
@@ -385,6 +385,12 @@ fn leads_to(script: &str) -> Option<(PathBuf, Option<&str>)> {
     let id = if head == "Meetily" { None } else { Some(head.strip_prefix("Tandem for ")?) };
     let program = start.strip_prefix("exec '")?.strip_suffix(&format!("' {FLAG} \"$@\"\n"))?.replace(r"'\''", "'");
     Some((PathBuf::from(program), id))
+}
+
+/// The app that this command starts, if that is one with another identifier. It has other data.
+pub fn other_app(command: &Path, id: &str) -> Option<PathBuf> {
+    let (program, _) = leads_to(&std::fs::read_to_string(command).ok()?)?;
+    crate::moved::other_app(&program, id)
 }
 
 /// Also if it was changed by hand
@@ -449,6 +455,9 @@ fn install(folder: &Path, program: &Path, id: &str, installed: bool) -> Result<(
     };
     let old = folder.join(OLD_COMMAND);
     if installed {
+        if let Some(other) = other_app(&path, id) {
+            bail!("It starts another app: {}. Switch it off there first.", other.display());
+        }
         write_script(&path, &script(program, id))?;
         return if is_free(&old) { write_script(&old, &script(program, id)) } else { Ok(()) };
     }
@@ -580,6 +589,28 @@ mod tests {
             repair_scripts(&bin, &place, "org.example.app").unwrap();
             assert_eq!(std::fs::read_to_string(&real).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn the_command_of_another_app_is_not_taken_over() {
+        let (dir, bin, program) = commands();
+        let other = crate::moved::app_at(dir.path(), "Second.app", "com.example.old");
+        for text in [script(&other, "com.example.old"), script(&other, "x").replace("Tandem for x", "Meetily")] {
+            std::fs::write(bin.join(COMMAND), &text).unwrap();
+            assert_eq!(other_app(&bin.join(COMMAND), "org.example.app"), Some(dir.path().join("Second.app")));
+            let refusal = install(&bin, &program, "org.example.app", true).unwrap_err().to_string();
+            assert!(refusal.contains("Second.app"), "{refusal}");
+            repair_scripts(&bin, &crate::moved::Place { program: &program }, "org.example.app").unwrap();
+            assert_eq!(std::fs::read_to_string(bin.join(COMMAND)).unwrap(), text);
+        }
+        // The same app at another place, as before
+        install(&bin, &program, "com.example.old", true).unwrap();
+        assert!(is_installed(&bin, &program));
+        // It is not there any more
+        std::fs::write(bin.join(COMMAND), script(&other, "com.example.old")).unwrap();
+        std::fs::remove_file(&other).unwrap();
+        install(&bin, &program, "org.example.app", true).unwrap();
+        assert!(is_installed(&bin, &program));
     }
 
     #[test]

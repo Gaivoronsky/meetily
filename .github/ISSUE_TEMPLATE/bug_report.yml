@@ -19,7 +19,7 @@ body:
     id: version
     attributes:
       label: Tandem version
-      description: It is in Settings > About Tandem. Add the commit from which the app was built, if you know it. If the app does not open, the commit is enough.
+      description: It is in Settings > About Tandem. If the app does not open, take the version from the name of the file that you have downloaded. If you have built the app, add the commit.
     validations:
       required: true
   - type: input
@@ -33,8 +33,9 @@ body:
     id: installation
     attributes:
       label: Where the app comes from
-      description: Tandem has no downloads. The installers of the original project are for another app.
+      description: The installers of the original project are for another app.
       options:
+        - I have downloaded it from the releases of Tandem
         - I have built it from source
         - Somebody else has built it
         - Not sure

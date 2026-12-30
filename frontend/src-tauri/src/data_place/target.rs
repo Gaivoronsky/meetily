@@ -52,6 +52,9 @@ pub fn find(usual: &Usual, chosen: &Path, home: &Path) -> Result<Target> {
     tempfile::tempfile_in(&chosen).context("Tandem cannot write to this folder")?;
 
     let found = if folder.join(DATABASE).exists() && !is_free(&folder) {
+        if is_of_other_app(usual, &folder) {
+            bail!("This is the data of another app on this Mac, which could not read it any more after that. Quit that app, copy the folder in the Finder, and choose the copy.");
+        }
         Some(database::read_known(&folder).with_context(|| format!("There are data of Tandem in {}, but they cannot be used", folder.display()))?)
     } else if std::fs::symlink_metadata(&folder).is_ok() && !is_free(&folder) {
         bail!("There is already a folder “{NAME}” with other files in it. Choose another place.");
@@ -61,6 +64,18 @@ pub fn find(usual: &Usual, chosen: &Path, home: &Path) -> Result<Target> {
         None
     };
     Ok(Target { folder, found })
+}
+
+/// A Tandem with another identifier, or the app that it was made from. Tandem changes the database when it opens it, and two
+/// apps must not write into one folder. The folder of an app has its identifier as the name, and can be a link as here. A
+/// copy by the Finder has a space in its name.
+fn is_of_other_app(usual: &Usual, folder: &Path) -> bool {
+    let is_identifier = |name: &str| name.contains('.') && name.chars().all(|letter| letter.is_ascii_alphanumeric() || ".-".contains(letter));
+    let Some(all) = usual.0.parent().and_then(|parent| std::fs::read_dir(parent).ok()) else { return false };
+    let others = all.filter_map(|entry| Some(entry.ok()?.path())).filter(|path| {
+        *path != usual.0 && path.file_name().is_some_and(|name| name.to_str().is_some_and(is_identifier))
+    });
+    others.filter(|path| path.is_symlink() || path.file_name() == folder.file_name()).any(|path| std::fs::canonicalize(path).is_ok_and(|path| path == folder))
 }
 
 fn folder_in(chosen: &Path) -> PathBuf {
