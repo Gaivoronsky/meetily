@@ -15,6 +15,9 @@ use tokio::sync::{Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 
 const SAMPLE_RATE: f32 = tinyasr::SAMPLE_RATE as f32;
+/// Seconds of silence before and after the sound. The VAD inside of TinyASR needs a moment, and misses words at the edges
+/// of a short piece without it.
+const SILENCE: f32 = 0.3;
 
 /// Serialized like the Whisper and Parakeet statuses, which the frontend already understands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -168,9 +171,18 @@ impl TinyAsrSession {
             .map_err(|unsupported| TranscriptionError::UnsupportedLanguage(unsupported.0))?;
         let (pack, tracker) = (self.pack.clone(), self.tracker.clone());
 
-        tokio::task::spawn_blocking(move || pack.transcribe(&audio, &choice, &tracker))
-            .await
-            .map_err(|_| TranscriptionError::EngineFailed("TinyASR stopped unexpectedly".into()))
+        tokio::task::spawn_blocking(move || {
+            let silence = vec![0.0; (SILENCE * SAMPLE_RATE) as usize];
+            let end = audio.len() as f32 / SAMPLE_RATE;
+            let mut words = pack.transcribe(&[&silence[..], &audio, &silence].concat(), &choice, &tracker);
+            for word in &mut words {
+                word.start = (word.start - SILENCE).clamp(0.0, end);
+                word.end = (word.end - SILENCE).clamp(0.0, end);
+            }
+            words
+        })
+        .await
+        .map_err(|_| TranscriptionError::EngineFailed("TinyASR stopped unexpectedly".into()))
     }
 }
 

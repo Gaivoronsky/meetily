@@ -1,21 +1,22 @@
 import React from 'react';
-import { CloudUpload, Loader2, Users } from 'lucide-react';
+import { CloudUpload, FileText, Loader2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useSpeakerJob, useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 import type { SpeakerJobStatus } from '@/lib/speakerQueue';
 
-function whatHappens({ running, company, isSent }: SpeakerJobStatus): string {
+function whatHappens({ running, company, isSent, onlyText }: SpeakerJobStatus): string {
   if (company && isSent) return `${company} writes the transcript...`;
   if (company) return running ? `Preparing the sound for ${company}...` : `The sound of this meeting will be sent to ${company}`;
+  if (onlyText) return running ? 'Writing the text once more from the whole recording...' : 'The text will be written once more from the whole recording';
   return running ? 'Identifying speakers...' : 'Waiting to identify speakers';
 }
 
-/** Shown while a new recording waits for its speakers, or for a company that writes its text. */
+/** Shown while a new recording waits for its speakers, or for its text. */
 export function SpeakerProgress({ meetingId }: { meetingId: string }) {
   const queue = useSpeakerQueue();
   const job = useSpeakerJob(meetingId);
   if (!job) return null;
-  const Icon = job.company ? CloudUpload : Users;
+  const Icon = job.company ? CloudUpload : job.onlyText ? FileText : Users;
 
   return (
     <div className="flex shrink-0 items-center gap-2 px-[var(--transcript-side,20px)] pb-2 text-xs text-ink-muted">

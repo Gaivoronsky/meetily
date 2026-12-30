@@ -26,7 +26,7 @@ mock.module(modules[0], () => ({ ...originals[0], invoke }));
 mock.module(modules[1], () => ({ ...originals[1], listen: async (name: string, listener: (event: { payload: unknown }) => void) => { events.set(name, listener); return () => {}; } }));
 mock.module(modules[2], () => ({ ...originals[2], toast: { error: showError, success: showSuccess } }));
 mock.module(modules[3], () => ({ ...originals[3], useConfig: () => ({ companyAfterRecording: choice, setCompanyAfterRecording }) }));
-let job: { running: boolean; percent: number; company?: string; isSent?: boolean };
+let job: { running: boolean; percent: number; company?: string; isSent?: boolean; onlyText?: boolean };
 const queue = { skip: mock((_id: string) => {}), refuseCompany: mock((_id: string) => {}) };
 const { backend, notifyFinished } = originals[4] as typeof import('../../src/contexts/SpeakerQueueContext');
 mock.module(modules[4], () => ({ ...originals[4], useSpeakerJob: () => job, useSpeakerQueue: () => queue }));
@@ -116,6 +116,9 @@ test('the page of the meeting says who gets the sound, and lets the user refuse'
   expect(text()).toContain('Waiting to identify speakers');
   await act(async () => { button('Skip').props.onClick(); });
   expect(queue.skip).toHaveBeenCalledTimes(1);
+  job = { running: true, percent: 30, onlyText: true };
+  await show(<SpeakerProgress meetingId="m" />);
+  expect(text()).toContain('Writing the text once more');
 });
 
 test('the text of the recording stays if the company fails', async () => {
@@ -126,7 +129,7 @@ test('the text of the recording stays if the company fails', async () => {
     companyModel: 'deepgram/nova-3', companyOrNothing: true, identifySpeakers: false, language: 'ru',
   })]);
   await backend.start(local);
-  expect(invoke.mock.calls.at(-1)![1]).toMatchObject({ companyModel: null, identifySpeakers: true, language: null });
+  expect(invoke.mock.calls.at(-1)![1]).toMatchObject({ companyModel: null, identifySpeakers: true, language: null, afterRecording: 0 });
 
   notifyFinished({ ...local, company }, 'Deepgram was not reached.');
   expect(showError.mock.calls[0]).toEqual(['Deepgram has not written the transcript', expect.objectContaining({ description: 'Weekly: Deepgram was not reached. The text of the recording stays.' })]);
@@ -136,4 +139,16 @@ test('the text of the recording stays if the company fails', async () => {
   expect(showError.mock.calls[2][1]!.description).toBe('Weekly: No speech detected in audio file. The text of the recording stays.');
   notifyFinished({ ...local, company }, null);
   expect(showSuccess.mock.calls[0][0]).toBe('Deepgram has written the transcript');
+});
+
+test('the text that is written once more sends nothing, and says nothing', async () => {
+  const again = { meetingId: 'm', title: 'Weekly', folderPath: '/m', provider: 'tinyasr' as const, model: 'en-ru-uk', language: null, onlyText: { from: 90 } };
+  await backend.start(again);
+  expect(invoke.mock.calls.at(-1)![1]).toMatchObject({ companyModel: null, identifySpeakers: false, afterRecording: 90 });
+  notifyFinished(again, null);
+  notifyFinished(again, 'Something has failed');
+  // A recording in which nobody speaks is no failure for the speakers either
+  notifyFinished({ ...again, onlyText: undefined }, 'No speech detected in audio file');
+  expect(showSuccess).not.toHaveBeenCalled();
+  expect(showError).not.toHaveBeenCalled();
 });

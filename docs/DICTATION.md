@@ -62,6 +62,14 @@ The shortcut needs a key with Command, Option or Control. **Settings > Shortcuts
 - With an **extra key to start and stop**, the first extra key only talks while it is held, and a short tap of it does nothing. The second one starts with a tap and stops with the next. Both can be the same key: held it talks, and pressed twice it starts a dictation that goes on without it, until it is pressed twice again. The words after the first press are not lost. If no second press follows, they are dropped after 0.4 seconds.
 - The **extra key to insert and send** takes two presses. It can be the key that starts and stops with one press: then one press ends the dictation 0.4 seconds later, because a second one may follow, and two also send it. A held key ends it at the release, without the wait and without sending.
 
+### The same keys twice
+
+macOS gives the same keys to a program only once. If two things in Tandem have the same ones, for example dictation and the recording of meetings, only one of them works. The settings do not let you choose such keys, but settings from an older version or a file that was changed by hand can have them. Then Tandem names the keys and both uses at the start, and asks which one keeps them. The other one gets its usual keys if they are free, or none. Until you answer nothing changes, and **Not now** asks again at the next start.
+
+Tandem also says so if macOS uses your keys itself, for example for Spotlight, or does not give them. Another program can still take them without a word: if nothing happens when you press them, try other keys.
+
+### The first start
+
 At its first start Tandem offers the four keys for one press, and a field to try them. The step before it needs only the microphone: the sound of the computer belongs to meetings and can be allowed later. When you allow the microphone there, a test begins and shows whether it hears you, until you stop it or go on, a minute at most. If a language model is ready, one that is downloaded or Claude Code, it also offers “Clean up what I say”, and tells where your words go then. This adds the mode Message and makes it the active one. Voice to text stays, and is what you have without it. Nothing is set before you choose it, and the step can be left out.
 
 ## Modes

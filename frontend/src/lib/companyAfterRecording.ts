@@ -10,7 +10,7 @@ const AT_START = 'company_at_recording_start';
 /** Less speech is not worth its price */
 const SHORTEST_SPEECH = 5;
 
-/** The ID of the voice model, or null: the text of the recording stays */
+/** The ID of the voice model, or null: nothing is sent */
 export const readCompanyChoice = () => localStorage.getItem(CHOICE) || null;
 
 export function keepCompanyChoice(model: string | null) {

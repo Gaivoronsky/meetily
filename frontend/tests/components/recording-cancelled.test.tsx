@@ -1,15 +1,15 @@
 import React from 'react';
-import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const modules = ['@tauri-apps/api/core', '@tauri-apps/api/event', 'sonner'];
 const originals = await Promise.all(modules.map(async (name) => ({ ...await import(name) })));
-const { indexedDBService } = await import('../../src/services/indexedDBService');
+const { indexedDBService, recordingsIn } = await import('../../src/services/indexedDBService');
 const service = { ...indexedDBService };
 const originalStorage = globalThis.sessionStorage;
 afterAll(() => {
   modules.forEach((name, index) => mock.module(name, () => originals[index]));
-  for (const name of ['init', 'saveMeetingMetadata', 'getMeetingMetadata', 'saveTranscript', 'deleteMeeting']) {
+  for (const name of ['init', 'saveMeetingMetadata', 'setFolder', 'markRecordingSaved', 'saveTranscript', 'deleteMeeting']) {
     if (name in service) Object.assign(indexedDBService, { [name]: service[name as keyof typeof service] });
     else Reflect.deleteProperty(indexedDBService, name);
   }
@@ -23,13 +23,14 @@ const stateRequests = mock(() => {});
 /** The state of the recording is answered after this */
 let answered: Promise<void>;
 let isRecording = false;
+let folder = '/rec/Secret talk';
 /** The name of the recording is known after this */
 let named: Promise<void>;
 mock.module('@tauri-apps/api/core', () => ({
   ...originals[0],
   invoke: async (command: string) => {
     if (command === 'get_recording_meeting_name') return named.then(() => 'Secret talk');
-    if (command === 'get_meeting_folder_path') return '/rec/Secret talk';
+    if (command === 'get_meeting_folder_path') return folder;
     if (command === 'get_transcript_history') return [];
     stateRequests();
     const answer = { is_recording: isRecording, is_paused: false, is_active: isRecording, recording_duration: 5, active_duration: 5 };
@@ -55,7 +56,12 @@ const saved = new Map<string, Record<string, unknown>>();
 Object.assign(indexedDBService, {
   init: async () => {},
   saveMeetingMetadata: async (meeting: { meetingId: string }) => { saved.set(meeting.meetingId, meeting); },
-  getMeetingMetadata: async (id: string) => saved.get(id) ?? null,
+  setFolder: async (id: string, folderPath: string) => { if (saved.has(id)) saved.set(id, { ...saved.get(id), folderPath }); },
+  markRecordingSaved: async (folderPath: string | null, id: string | null) => {
+    const found = recordingsIn([...saved.values()] as never, folderPath, id).map(({ meetingId }) => meetingId);
+    for (const meetingId of found) saved.delete(meetingId);
+    return found;
+  },
   saveTranscript: async (_id: string, line: Record<string, unknown>) => { lines.push(line); },
   deleteMeeting: async (id: string) => { saved.delete(id); },
 });
@@ -74,6 +80,7 @@ function Status() {
 }
 beforeEach(async () => {
   isRecording = false;
+  folder = '/rec/Secret talk';
   named = answered = Promise.resolve();
   saved.clear();
   session.clear();
@@ -180,4 +187,32 @@ test('after a reload the recording is known from the session', async () => {
   session.set('indexeddb_current_meeting_id', 'meeting-1');
   await emit('recording-cancelled');
   expect([...saved.keys()]).toEqual(['meeting-0']);
+});
+
+test('a recording that is saved while the next one runs is the one that is not offered any more', async () => {
+  const start = async (at: number, name: string) => {
+    folder = `/rec/${name}`;
+    const now = spyOn(Date, 'now').mockImplementation(() => at);
+    await emit('recording-started');
+    now.mockRestore();
+  };
+  await start(1, 'First');
+  const saveFirst = transcripts.markMeetingAsSaved;
+  await start(2, 'Second');
+  await act(async () => { await saveFirst('/rec/First'); });
+  expect([...saved.keys()]).toEqual(['meeting-2']);
+  // The second one is still known, and a function from before it saves it as well
+  expect(transcripts.currentMeetingId).toBe('meeting-2');
+  await act(async () => { await saveFirst('/rec/Second'); });
+  expect([...saved.keys()]).toEqual([]);
+  expect(transcripts.currentMeetingId).toBeNull();
+});
+
+test('a recording that was noted twice is not offered any more, and one without a folder is known by its ID', () => {
+  const meeting = (meetingId: string, folderPath?: string) => ({ meetingId, folderPath }) as never;
+  const marked = (all: never[], folderPath: string | null, id: string | null) => recordingsIn(all, folderPath, id).map(({ meetingId }) => meetingId);
+  expect(marked([meeting('a', '/1'), meeting('b', '/1'), meeting('c')], '/1', 'c')).toEqual(['a', 'b']);
+  expect(marked([meeting('a'), meeting('b', '/2')], '/1', 'a')).toEqual(['a']);
+  expect(marked([meeting('a'), meeting('b', '/2')], '/1', 'b')).toEqual([]);
+  expect(marked([meeting('b', '/2')], null, 'b')).toEqual(['b']);
 });

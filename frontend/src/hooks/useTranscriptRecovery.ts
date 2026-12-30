@@ -22,12 +22,23 @@ interface AudioRecoveryStatus {
   message: string;
 }
 
+/** Meetings that have been made of the recordings in these folders already, by folder */
+const meetingsOf = (folders: string[]) => invoke<Record<string, string>>('meetings_of_recordings', { folders });
+
+type Recovered = {
+  success: boolean;
+  audioRecoveryStatus?: AudioRecoveryStatus | null;
+  meetingId?: string;
+  /** There was a meeting of this recording already, and it was not saved again */
+  wasSaved?: boolean;
+};
+
 export interface UseTranscriptRecoveryReturn {
   recoverableMeetings: MeetingMetadata[];
   isLoading: boolean;
   isRecovering: boolean;
   checkForRecoverableTranscripts: () => Promise<void>;
-  recoverMeeting: (meetingId: string) => Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string }>;
+  recoverMeeting: (meetingId: string) => Promise<Recovered>;
   loadMeetingTranscripts: (meetingId: string) => Promise<StoredTranscript[]>;
   deleteRecoverableMeeting: (meetingId: string) => Promise<void>;
 }
@@ -57,9 +68,18 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         return isWithinRetention && isOldEnough;
       });
 
+      // What is a meeting already is not offered, whatever was noted here. If nobody knows, it is asked again before anything
+      // is saved.
+      const saved = await meetingsOf(recentMeetings.flatMap(({ folderPath }) => folderPath ?? [])).catch((error) => {
+        console.warn('The meetings of the interrupted recordings are not known:', error);
+        return {};
+      });
+      const isSaved = ({ folderPath }: MeetingMetadata) => !!folderPath && folderPath in saved;
+      for (const { folderPath } of recentMeetings.filter(isSaved)) await indexedDBService.markRecordingSaved(folderPath!, null);
+
       // Verify audio checkpoint availability for each meeting
       const meetingsWithAudioStatus = await Promise.all(
-        recentMeetings.map(async (meeting) => {
+        recentMeetings.filter((meeting) => !isSaved(meeting)).map(async (meeting) => {
           if (meeting.folderPath) {
             try {
               const hasAudio = await invoke<boolean>('has_audio_checkpoints', {
@@ -109,13 +129,20 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
   /**
    * Recover a meeting from IndexedDB
    */
-  const recoverMeeting = useCallback(async (meetingId: string): Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string }> => {
+  const recoverMeeting = useCallback(async (meetingId: string): Promise<Recovered> => {
     setIsRecovering(true);
     try {
       // 1. Load meeting metadata
       const metadata = await indexedDBService.getMeetingMetadata(meetingId);
       if (!metadata) {
         throw new Error('Meeting metadata not found');
+      }
+
+      const saved = metadata.folderPath ? (await meetingsOf([metadata.folderPath]))[metadata.folderPath] : undefined;
+      if (saved) {
+        await indexedDBService.markRecordingSaved(metadata.folderPath!, meetingId);
+        setRecoverableMeetings(prev => prev.filter(m => m.meetingId !== meetingId));
+        return { success: true, meetingId: saved, wasSaved: true };
       }
 
       // 2. Load all transcripts
@@ -132,6 +159,8 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         // Try to get from backend (might exist if only app crashed, not system)
         try {
           folderPath = await invoke<string>('get_meeting_folder_path');
+          // It is the one of the last recording, which can be another one
+          if (folderPath && folderPath in await meetingsOf([folderPath])) folderPath = undefined;
         } catch (error) {
           folderPath = undefined;
         }

@@ -1,6 +1,7 @@
 //! The parts of dictation in Swift: recording-window/OtherApp.swift and DictationKeys.swift.
 
 use super::around::Piece;
+use super::commands::Refused;
 use super::settings::Settings;
 use super::{KeyEvent, Message};
 use super::modes::OtherSound;
@@ -25,6 +26,7 @@ extern "C" {
     fn dictation_program() -> i32;
     fn dictation_watch_cursor();
     fn dictation_is_untouched() -> bool;
+    fn dictation_refused_keys(json: *const c_char) -> *mut c_char;
     fn dictation_type(text: *const c_char, program: i32, is_transient: bool, presses_return: bool, on_done: extern "C" fn(i32));
     fn dictation_paste(
         json: *const c_char,
@@ -383,6 +385,12 @@ pub async fn unknown_words(words: &[String], text: &str) -> Vec<String> {
     let text = c_text(text);
     let ask = move || take(unsafe { dictation_unknown_words(c_text(&json).as_ptr(), text.as_ptr()) }).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
     tokio::task::spawn_blocking(ask).await.unwrap_or_default()
+}
+
+/// Which of these shortcuts macOS does not give to Tandem. Waits for the main thread, so it must not be called there.
+pub fn refused_keys(shortcuts: &[String]) -> Vec<Refused> {
+    let ask = |json: String| take(unsafe { dictation_refused_keys(c_text(&json).as_ptr()) });
+    serde_json::to_string(shortcuts).ok().and_then(ask).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
 }
 
 /// Replaces all shortcuts of dictation.

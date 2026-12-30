@@ -19,7 +19,7 @@ const RECORDING_STATUSES = [
 ];
 
 export const backend = {
-  start: async ({ meetingId, folderPath, language, model, provider, company }: SpeakerJob) => {
+  start: async ({ meetingId, folderPath, language, model, provider, company, onlyText }: SpeakerJob) => {
     await invoke('start_retranscription_command', {
       meetingId,
       meetingFolderPath: folderPath,
@@ -29,8 +29,9 @@ export const backend = {
       companyModel: company?.model ?? null,
       // The text of the recording stays then
       companyOrNothing: true,
-      identifySpeakers: company?.withSpeakers ?? true,
+      identifySpeakers: company?.withSpeakers ?? !onlyText,
       speakerCount: null,
+      afterRecording: onlyText?.from ?? 0,
     });
   },
   cancel: () => invoke<void>('cancel_retranscription_command'),
@@ -39,6 +40,9 @@ export const backend = {
     || await invoke<boolean>('is_import_in_progress_command')
   ),
 };
+
+/** The answer of retranscription.rs for a recording in which nobody speaks. That is no failure. */
+const NOBODY_SPEAKS = 'No speech detected in audio file';
 
 export function notifyFinished(job: SpeakerJob, error: string | null) {
   const { title } = job;
@@ -52,6 +56,9 @@ export function notifyFinished(job: SpeakerJob, error: string | null) {
       description: `${title}: ${reason} The text of the recording stays.${job.company?.withSpeakers ? ' The speakers are identified on this computer.' : ''}`,
       duration: 15_000,
     });
+  } else if (job.onlyText || error === NOBODY_SPEAKS) {
+    // Nobody has asked for it, and the text of the recording is there
+    if (error !== null) console.warn('Nothing was written after a recording:', error);
   } else if (error === null) {
     toast.success('Speakers identified', { description: title });
   } else {

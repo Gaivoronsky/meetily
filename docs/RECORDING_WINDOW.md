@@ -52,7 +52,7 @@ Click the field and press the keys: Command, Option or Control with another key,
 
 Pressed while the last recording is still being saved, it starts the next one as soon as that is done, and the window says so.
 
-Superwhisper uses Option+Space. If both programs run, choose different keys.
+Superwhisper uses Option+Space. If both programs run, choose different keys. If dictation or something else in Tandem has the keys of the recording, Tandem [asks which one keeps them](DICTATION.md#the-same-keys-twice).
 
 ## How it works
 

@@ -10,7 +10,7 @@ use super::{by_claude, cloud, send, Message};
 use crate::api_keys;
 use crate::database::repositories::setting::SettingsRepository;
 use crate::state::AppState;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -124,6 +124,27 @@ pub async fn keep_claude_changes<R: Runtime>(app: AppHandle<R>, until: String) -
     by_claude::keep(&data_dir(&app)?, &until).map_err(message)?;
     changed(&app);
     Ok(())
+}
+
+/// Keys that are chosen for something, but do not come to Tandem
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Refused {
+    keys: String,
+    /// macOS uses them itself. Otherwise another program has them.
+    #[serde(rename(deserialize = "byMac"))]
+    by_mac: bool,
+}
+
+/// Which of these shortcuts do not work, as far as macOS tells
+#[command]
+pub async fn refused_shortcuts(shortcuts: Vec<String>) -> Result<Vec<Refused>, String> {
+    #[cfg(target_os = "macos")]
+    return tokio::task::spawn_blocking(move || super::macos::refused_keys(&shortcuts)).await.map_err(message);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = shortcuts;
+        Ok(Vec::new())
+    }
 }
 
 /// The settings wait for new keys. The current shortcuts must not take them.

@@ -164,14 +164,18 @@ function MeetingDetailsContent() {
 
   // Show the transcript with speakers when it is ready
   const waitedMeetingRef = useRef<string | null>(null);
+  /** The text on the page is the one from before */
+  const [isTextOld, setIsTextOld] = useState(false);
   useEffect(() => {
     if (waitsForSpeakers) {
       waitedMeetingRef.current = meetingId;
+      setIsTextOld(true);
       return;
     }
     const isReady = waitedMeetingRef.current !== null && waitedMeetingRef.current === meetingId;
     waitedMeetingRef.current = null;
-    if (isReady) void refetch();
+    if (isReady) void refetch().finally(() => setIsTextOld(false));
+    else setIsTextOld(false);
   }, [waitsForSpeakers, meetingId, refetch]);
 
   // Sync meeting metadata from pagination hook to meeting details state
@@ -284,21 +288,23 @@ function MeetingDetailsContent() {
       // 1. We have meeting details
       // 2. No summary exists, or it is out of date
       // 3. Haven't checked yet
-      // 4. The speakers are known, if they are to be identified
+      // 4. The speakers are known, if they are to be identified, and the text is the last one
       if (
         !waitsForSpeakers &&
+        !isTextOld &&
+        !isLoadingTranscripts &&
         meetingDetails &&
         !isLoading &&
         ((summaryResponse?.status === 'idle' && meetingSummary === null) || canRewrite) &&
         !hasCheckedAutoGen
       ) {
         console.log('No summary of the whole meeting found, checking for auto-generation...');
-        await setupAutoGeneration(meetingDetails.transcripts.map(({ text }) => text));
+        await setupAutoGeneration(transcripts.map(({ text }) => text));
       }
     };
 
     checkAutoGen();
-  }, [meetingDetails, meetingSummary, summaryResponse, canRewrite, isLoading, hasCheckedAutoGen, setupAutoGeneration, waitsForSpeakers]);
+  }, [meetingDetails, transcripts, meetingSummary, summaryResponse, canRewrite, isLoading, isLoadingTranscripts, isTextOld, hasCheckedAutoGen, setupAutoGeneration, waitsForSpeakers]);
 
   // An open meeting stays, because it can hold unsaved edits: the transcript shows the error itself
   if (error && !meetingDetails) {

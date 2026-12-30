@@ -601,6 +601,21 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn the_sound_does_not_come_later_with_every_checkpoint() {
+            let (microphone, system) = call();
+            let whole = mix(&microphone, &system);
+            let (_dir, path) = saved(&microphone, &system, true).await;
+            let [samples, ..] = decoded(&path);
+            assert!(samples.len().abs_diff(whole.len()) < 3000, "{} of {}", samples.len(), whole.len());
+            // Also across a border, at 30 seconds, and after the next one
+            let delays = [5.0, 29.0, 70.0].map(|second: f64| {
+                let part = (second * RATE as f64) as usize..((second + 2.0) * RATE as f64) as usize;
+                delay(&whole[part.clone()], &samples[part])
+            });
+            assert!(delays.iter().all(|(samples, likeness)| *samples == delays[0].0 && *likeness > 0.95), "{delays:?}");
+        }
+
+        #[tokio::test]
         async fn without_a_call_the_file_is_as_before() {
             let (voice, nothing) = (speech(32.0, 4), silence(32.0));
             for (microphone, system) in [(&voice, &nothing), (&nothing, &voice)] {

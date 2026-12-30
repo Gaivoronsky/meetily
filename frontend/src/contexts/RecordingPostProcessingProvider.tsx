@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useRecordingStop } from '@/hooks/useRecordingStop';
@@ -32,35 +32,16 @@ export function RecordingPostProcessingProvider({ children }: { children: React.
     handleRecordingStop,
   } = useRecordingStop(setIsRecording, setIsRecordingDisabled);
 
+  // A ref and one listener: the handler is a new one after every change of the text. A listener for each of them can stay
+  // behind, and then the next recording is saved by a handler that knows only the one before.
+  const handleRecordingStopRef = useRef(handleRecordingStop);
+  handleRecordingStopRef.current = handleRecordingStop;
   useEffect(() => {
-    let unlistenFn: (() => void) | undefined;
-
-    const setupListener = async () => {
-      try {
-        // Listen for recording-stop-complete event from Rust
-        unlistenFn = await listen<boolean>('recording-stop-complete', (event) => {
-          console.log('[RecordingPostProcessing] Received recording-stop-complete event:', event.payload);
-
-          // Call the post-processing handler
-          // event.payload is the callApi boolean (true for normal stops)
-          handleRecordingStop(event.payload);
-        });
-
-        console.log('[RecordingPostProcessing] Event listener set up successfully');
-      } catch (error) {
-        console.error('[RecordingPostProcessing] Failed to set up event listener:', error);
-      }
-    };
-
-    setupListener();
-
-    return () => {
-      if (unlistenFn) {
-        console.log('[RecordingPostProcessing] Cleaning up event listener');
-        unlistenFn();
-      }
-    };
-  }, [handleRecordingStop]);
+    // The payload is the callApi boolean (true for normal stops)
+    const listening = listen<boolean>('recording-stop-complete', ({ payload }) => { void handleRecordingStopRef.current(payload); });
+    listening.catch((error) => console.error('[RecordingPostProcessing] Failed to set up event listener:', error));
+    return () => { void listening.then((stop) => stop(), () => {}); };
+  }, []);
 
   // A recording can continue a finished meeting. Only here: the hook above is also used by the home page,
   // and a second listener would take the same start for another recording.

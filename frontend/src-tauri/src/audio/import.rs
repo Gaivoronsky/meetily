@@ -2,7 +2,7 @@
 
 use crate::api::TranscriptSegment;
 use crate::audio::decoder::{decode_audio_file, decode_audio_file_with_progress};
-use crate::audio::vad::get_speech_chunks_with_progress;
+use crate::audio::phrases;
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
 use crate::cohere_engine::Transcript;
 use crate::parakeet_engine::ParakeetEngine;
@@ -22,6 +22,7 @@ use super::audio_processing::create_meeting_folder;
 use super::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse, create_transcript_segments, split_segment_at_silence, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
 use super::recording_preferences::{load_recording_preferences, recording_folders};
+use super::retranscription::{by_tinyasr, parts_of};
 
 /// Global flag to track if import is in progress
 static IMPORT_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
@@ -51,13 +52,6 @@ impl Drop for ImportGuard {
         IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
     }
 }
-
-/// VAD redemption time in milliseconds - bridges natural pauses in speech
-/// Batch processing needs longer redemption (2000ms) than the live pipeline
-/// (500ms) because the entire file is processed at once by VAD with no
-/// latency requirement, and short redemption fragments speech at every
-/// natural sentence/topic pause (500ms-2s)
-const VAD_REDEMPTION_TIME_MS: u32 = 2000;
 
 /// Maximum file size: 20GB (prevents OOM and excessive processing time)
 const MAX_FILE_SIZE_BYTES: u64 = 20 * 1024 * 1024 * 1024; // 20GB
@@ -435,31 +429,27 @@ async fn run_import<R: Runtime>(
     // Use VAD to find speech segments
     let app_for_vad = app.clone();
 
-    let speech_segments = tokio::task::spawn_blocking(move || {
-        get_speech_chunks_with_progress(
-            &audio_samples,
-            VAD_REDEMPTION_TIME_MS,
-            |vad_progress, segments_found| {
-                let overall_progress = 25 + (vad_progress as f32 * 0.05) as u32;
-                emit_progress(
-                    &app_for_vad,
-                    "vad",
-                    overall_progress,
-                    &format!(
-                        "Detecting speech segments... {}% ({} found)",
-                        vad_progress, segments_found
-                    ),
-                );
-                !IMPORT_CANCELLED.load(Ordering::SeqCst)
-            },
-        )
+    let mut speech_segments = tokio::task::spawn_blocking(move || {
+        phrases::find(&audio_samples, |vad_progress, segments_found| {
+            let overall_progress = 25 + (vad_progress as f32 * 0.05) as u32;
+            emit_progress(
+                &app_for_vad,
+                "vad",
+                overall_progress,
+                &format!(
+                    "Detecting speech segments... {}% ({} found)",
+                    vad_progress, segments_found
+                ),
+            );
+            !IMPORT_CANCELLED.load(Ordering::SeqCst)
+        })
     })
     .await
     .map_err(|e| anyhow!("VAD task panicked: {}", e))?
     .map_err(|e| anyhow!("VAD processing failed: {}", e))?;
 
     let total_segments = speech_segments.len();
-    info!("VAD detected {} speech segments (redemption_time={}ms)", total_segments, VAD_REDEMPTION_TIME_MS);
+    info!("VAD detected {} speech segments", total_segments);
 
     // Diagnostic: log segment duration distribution
     if !speech_segments.is_empty() {
@@ -546,6 +536,27 @@ async fn run_import<R: Runtime>(
     };
     drop(lifecycle);
 
+    // Process each speech segment
+    let mut all_transcripts: Vec<(String, f64, f64)> = Vec::new();
+    let mut total_confidence = 0.0f32;
+
+    if let Some(session) = &tinyasr_session {
+        let begin = |i: usize, count: usize, seconds: f64| {
+            if IMPORT_CANCELLED.load(Ordering::SeqCst) {
+                let _ = std::fs::remove_dir_all(&meeting_folder);
+                return Err(anyhow!("Import cancelled"));
+            }
+            let progress = 30 + (i as f32 / count as f32 * 50.0) as u32;
+            emit_progress(&app, "transcribing", progress, &format!("Transcribing segment {} of {} ({:.1}s)...", i + 1, count, seconds));
+            Ok(())
+        };
+        let parts = parts_of(std::mem::take(&mut speech_segments), Vec::new().into());
+        let texts = by_tinyasr(session, parts, language.as_deref(), begin).await?;
+        total_confidence = 0.9 * texts.len() as f32;
+        all_transcripts = texts.into_iter().map(|text| (text.text, text.start_ms, text.end_ms)).collect();
+    }
+    speech_segments.retain(phrases::has_voice);
+
     // Split very long segments at silence boundaries for better transcription quality.
     // Hard cuts at arbitrary sample positions lose words at boundaries. Instead, scan
     // for the lowest-energy window near the target split point and cut there.
@@ -570,10 +581,6 @@ async fn run_import<R: Runtime>(
 
     let processable_count = processable_segments.len();
     info!("Processing {} segments (after splitting)", processable_count);
-
-    // Process each speech segment
-    let mut all_transcripts: Vec<(String, f64, f64)> = Vec::new();
-    let mut total_confidence = 0.0f32;
 
     for (i, segment) in processable_segments.iter().enumerate() {
         if IMPORT_CANCELLED.load(Ordering::SeqCst) {
@@ -606,13 +613,7 @@ async fn run_import<R: Runtime>(
         }
 
         // Transcribe
-        let (text, conf) = if let Some(session) = &tinyasr_session {
-            let text = session
-                .transcribe(segment.samples.clone(), language.as_deref())
-                .await
-                .map_err(|e| anyhow!("TinyASR transcription failed on segment {}: {}", i, e))?;
-            (text, 0.9f32)
-        } else if let Some(session) = &cohere_session {
+        let (text, conf) = if let Some(session) = &cohere_session {
             let text = session
                 .transcribe(segment.samples.clone(), language.as_deref())
                 .await

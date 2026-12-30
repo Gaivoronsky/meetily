@@ -19,6 +19,7 @@ pub mod ffmpeg_mixer;  // NEW: FFmpeg-style adaptive audio mixer
 pub mod recording_state;
 pub mod awake;
 pub mod sources;
+pub mod phrases;
 pub mod pipeline;
 pub mod stream;
 pub mod recording_manager;

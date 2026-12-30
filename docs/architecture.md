@@ -55,20 +55,41 @@ The supported application uses Tauri commands and events, not a separate FastAPI
 The mixed audio has two consumers with different requirements:
 
 - **Recording:** mixed audio is sent to [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs), which uses incremental saving and tracks recording metadata and transcript segments. The two sounds go with it as they were before mixing, and become a second track of the file, see [tracks.rs](../frontend/src-tauri/src/audio/tracks.rs). Everything that decodes a meeting takes the first track.
-- **Transcription:** [vad.rs](../frontend/src-tauri/src/audio/vad.rs) selects speech segments and resamples them for the transcription workers. Silence filtering must not remove audio from the recording output.
+- **Transcription:** [phrases.rs](../frontend/src-tauri/src/audio/phrases.rs) finds the phrases for the transcription workers with [vad.rs](../frontend/src-tauri/src/audio/vad.rs), at 16 kHz. Silence filtering must not remove audio from the recording output.
 
 Before the two sounds are mixed, [sources.rs](../frontend/src-tauri/src/audio/sources.rs) remembers how loud each of them was. That tells "You" from "Others" in the live transcript, see [SPEAKERS.md](SPEAKERS.md#while-recording), and changes nothing of the sound. If the user wants it, [live.rs](../frontend/src-tauri/src/diarization/live.rs) gets a copy of the finished lines of the others and tells their voices apart. It never holds up the transcription.
+
+The microphone is brought to the usual loudness of speech before that, see `LoudnessNormalizer` in [audio_processing.rs](../frontend/src-tauri/src/audio/audio_processing.rs). Only what stands out from the noise of the room is measured for it. Otherwise a quiet room would become as loud as a voice, and the first word after it would be cut off at the top.
 
 The input-processing target is 48 kHz; VAD-selected transcription segments are sent at 16 kHz. Timing and buffering settings belong to the implementation, so inspect the current code rather than assuming a fixed mixing-window duration. During shutdown, the pipeline drains its channel and flushes remaining speech before completing.
 
 On Linux, [pulse_linux.rs](../frontend/src-tauri/src/audio/capture/pulse_linux.rs) captures microphone and system audio through the PulseAudio protocol, including on PipeWire. It dispatches pending mainloop events in bounded nonblocking bursts, sleeping only when idle, so capture can keep up without starving sample delivery or stop checks.
+
+### Phrases
+
+Models lose short words, and TinyASR most of all: it has a VAD of its own, which needs some sound around a word. So a meeting gets the same care as a [dictation](../frontend/src-tauri/src/dictation/speech.rs):
+
+- A loud moment in a pause that the VAD has missed, such as a short “yes”, belongs to the phrase near it. In a whole recording it can also stand alone, but only TinyASR gets it then: the others have no VAD, and can invent words for a door.
+- In the live text a phrase of three seconds ends with its pause. A shorter one waits a second longer for the next words, unless the other side of a call says them. No sound is in two phrases, and the time of each is that of its sound.
+- After the recording, and for an import, TinyASR gets parts of less than six seconds together with their neighbours, half a second apart. It tells when each word was said, so every word goes back to its part. Sometimes it misses a whole part between others, so each of them is heard alone too, and the text with clearly more counts. Longer parts stay alone, because each can have its own language.
+- [engine.rs](../frontend/src-tauri/src/tinyasr_engine/engine.rs) puts 0.3 seconds of silence around everything that TinyASR gets.
+
+Measured with TinyASR and synthetic speech in Russian and English: 80 recordings of 58 minutes together, 3330 words, mostly in phrases of one to five words, with silence and noise of different loudness before and during them, over music, and with two people who answer each other at once.
+
+| Words that were lost or wrong | Before | Now |
+| --- | --- | --- |
+| Live text | 362 (10.9%) | 262 (7.9%) |
+| Live text, in a noisy room | 114 of 398 (29%) | 100 of 398 (25%) |
+| Whole recording | 188 (5.6%) | 92 (2.8%) |
+
+The gain depends on the words: with two lists of phrases the live text had 14% and 45% fewer mistakes than before. Nothing was written for twelve minutes in which nobody speaks. Real rooms and voices were not measured.
 
 For audio changes, start in the relevant subsystem:
 
 - Device discovery and platform configuration: [devices/](../frontend/src-tauri/src/audio/devices/).
 - Stream capture and platform integration: [capture/](../frontend/src-tauri/src/audio/capture/) and [stream.rs](../frontend/src-tauri/src/audio/stream.rs).
 - Recording lifecycle: [recording_manager.rs](../frontend/src-tauri/src/audio/recording_manager.rs) and [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs).
-- Mixing and speech segmentation: [pipeline.rs](../frontend/src-tauri/src/audio/pipeline.rs) and [vad.rs](../frontend/src-tauri/src/audio/vad.rs).
+- Mixing and speech segmentation: [pipeline.rs](../frontend/src-tauri/src/audio/pipeline.rs), [phrases.rs](../frontend/src-tauri/src/audio/phrases.rs) and [vad.rs](../frontend/src-tauri/src/audio/vad.rs).
 - Provider dispatch and transcript emission: [transcription/](../frontend/src-tauri/src/audio/transcription/).
 
 ## Playing a Recording
@@ -78,6 +99,8 @@ The page of a meeting plays its recording with an `<audio>` element from the add
 A recording can have hundreds of MB, so it never goes through the memory as a whole. WebKit asks for ranges of bytes, and every answer has the status 206. A range with an end is answered whole up to 16 MB: WebKit does not ask for the rest of it, and without all of the tables of an MP4 file nothing plays. For a recording of eight hours one of them has 5.4 MB. A range without an end gets 1 MB at a time. For `.webm` WebKit asks without a range, so such a file is given only if it has at most 16 MB.
 
 A recording with a [second track](MEETINGS.md#sound-of-a-meeting) is heard once: that track is not enabled in the file, and AVFoundation leaves it off.
+
+A recording is put together from parts of half a minute, and the encoder adds some silence to each, for which there is no place in the times of the file. A player leaves it out. So does [decoder.rs](../frontend/src-tauri/src/audio/decoder.rs), see `Borders`: otherwise the lines of a new transcription would come 4.5 seconds too late after an hour.
 
 The wave shows how loud each part of the first track is. FFmpeg decodes it at 8 kHz and with a low priority, about two hours of sound in 4 seconds on an M-series Mac, and only the loudness of each tenth of a second stays in the memory. The result is in `.wave.json` next to the recording, with the name, the size and the time of the file that it belongs to.
 

@@ -2,7 +2,9 @@ import { voiceCompany } from '@/lib/dictation';
 import { languageForModel } from '@/lib/tinyasr';
 
 // What is done with new recordings: a company writes the text if the user has chosen one, and the speakers are identified.
-// Both are one job, because each of them replaces the transcript. One meeting at a time, and never during a recording.
+// Without both, the model of this computer writes the text once more from the whole sound, in which it understands more than
+// in the phrases of a running recording. All of it is one job, because each of them replaces the transcript. One meeting at
+// a time, and never during a recording.
 
 export interface SpeakerJob {
   meetingId: string;
@@ -19,6 +21,8 @@ export interface SpeakerJob {
     language: string | null;
     withSpeakers: boolean;
   };
+  /** Only the text is written once more, and nobody is told apart. Nothing before `from` seconds changes: that is the first part of a meeting that was continued. */
+  onlyText?: { from: number };
 }
 
 export interface SpeakerJobStatus {
@@ -28,6 +32,7 @@ export interface SpeakerJobStatus {
   company?: string;
   /** It has got the first part of it */
   isSent?: boolean;
+  onlyText?: boolean;
 }
 
 export interface SpeakerQueueBackend {
@@ -59,6 +64,14 @@ export function speakerJobFor(
   return { ...meeting, provider, model: config.model, language: language === 'auto' ? null : language };
 }
 
+/** It needs a second or two for a minute of sound on any Mac. The others take longer, and do not gain as much. */
+const WRITES_TWICE = 'tinyasr';
+
+/** The same job, but it identifies nobody. Null if the text of the recording is as good. */
+export function onlyText(job: SpeakerJob, hasText: boolean, from = 0): SpeakerJob | null {
+  return hasText && job.provider !== WRITES_TWICE ? null : { ...job, onlyText: { from } };
+}
+
 /** The same job, but a company writes the text. */
 export function withCompany(job: SpeakerJob, model: string, languagePreference: string, withSpeakers: boolean): SpeakerJob {
   const language = languageForModel(languagePreference, { provider: 'company' });
@@ -70,6 +83,12 @@ export const companyOf = ({ company }: SpeakerJob) => (company ? voiceCompany({ 
 /** What is left of a job if nothing may be sent */
 function onlyHere({ company, ...job }: SpeakerJob): SpeakerJob | null {
   return !company || company.withSpeakers ? job : null;
+}
+
+/** A meeting can be continued before anything was done with its first part. That must not be forgotten for the text of the second one. */
+function withFirstPart(job: SpeakerJob, waiting: SpeakerJob | undefined): SpeakerJob {
+  if (!job.onlyText || !waiting) return job;
+  return waiting.onlyText ? { ...job, onlyText: { from: Math.min(job.onlyText.from, waiting.onlyText.from) } } : waiting;
 }
 
 export class SpeakerQueue {
@@ -111,7 +130,8 @@ export class SpeakerQueue {
   }
 
   /** The newest recording goes first: its page is open. */
-  add(job: SpeakerJob): void {
+  add(newest: SpeakerJob): void {
+    const job = withFirstPart(newest, this.jobs.find(({ meetingId }) => meetingId === newest.meetingId));
     this.jobs = [job, ...this.jobs.filter(({ meetingId }) => meetingId !== job.meetingId)];
     this.shownSince = Date.now();
     this.summaryDue.add(job.meetingId);
@@ -262,7 +282,7 @@ export class SpeakerQueue {
       const running = job === this.current;
       const company = companyOf(job);
       return [job.meetingId, {
-        running, percent: running ? this.percent : 0, ...(company && { company, isSent: running && this.isSent }),
+        running, percent: running ? this.percent : 0, ...(company && { company, isSent: running && this.isSent }), ...(job.onlyText && { onlyText: true }),
       }];
     }));
     this.listeners.forEach((listener) => listener());

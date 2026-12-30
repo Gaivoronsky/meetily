@@ -157,8 +157,8 @@ export default function Home() {
           clearTranscripts();
           setStatus(RecordingStatus.IDLE);
         }
-        const recoveredMessage = toast.success('Meeting recovered', {
-          description: result.audioRecoveryStatus?.status === 'success'
+        const recoveredMessage = toast.success(result.wasSaved ? 'This recording was saved already' : 'Meeting recovered', {
+          description: result.wasSaved ? undefined : result.audioRecoveryStatus?.status === 'success'
             ? 'Transcripts and audio recovered'
             : 'Transcripts recovered (no audio available)',
           action: result.meetingId ? {

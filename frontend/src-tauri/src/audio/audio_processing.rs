@@ -136,6 +136,59 @@ impl TruePeakLimiter {
     }
 }
 
+/// Tells somebody who speaks from the noise of the room, by the loudness alone
+#[derive(Default)]
+struct Room {
+    /// Of the last tenths of a second. The quietest of them is the noise: nobody speaks for so long without a pause.
+    levels: std::collections::VecDeque<f32>,
+    /// One more for each that stood out from it, and one less for each that did not
+    loud: usize,
+}
+
+impl Room {
+    const KEPT: usize = 50;
+    /// So much louder than the noise is a voice, unless it is shorter than `SHORTEST`, as a click is
+    const ABOVE_NOISE: f32 = 2.0;
+    const SHORTEST: usize = 3;
+    /// Less is the silence of a microphone that is off
+    const NOTHING: f32 = 1e-5;
+    /// The noise is not made louder than this (-50 dB) before somebody has spoken
+    const LOUDEST_NOISE: f32 = 0.003;
+    /// But also a room without any noise tells nothing about the voice. A headset with a noise gate sends hardly anything
+    /// before the first word, which would be far too loud then.
+    const MOST: f32 = 3.0;
+    /// Nobody knows the noise in the first second. Most rooms are quieter than this, so that somebody who speaks at once
+    /// is heard.
+    const UNKNOWN_NOISE: f32 = 0.004;
+
+    /// Takes the next tenth of a second, and tells whether somebody speaks in it.
+    fn has_voice(&mut self, samples: &[f32]) -> bool {
+        let level = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+        if level < Self::NOTHING {
+            self.loud = 0;
+            return false;
+        }
+        if self.levels.len() == Self::KEPT {
+            self.levels.pop_front();
+        }
+        self.levels.push_back(level);
+        // The short pauses between words count as before, so that a voice does not get another loudness than it had
+        let is_loud = level > Self::ABOVE_NOISE * self.noise();
+        self.loud = if is_loud { (self.loud + 1).min(2 * Self::SHORTEST) } else { self.loud.saturating_sub(1) };
+        self.loud >= Self::SHORTEST
+    }
+
+    fn noise(&self) -> f32 {
+        let most = if self.levels.len() < 10 { Self::UNKNOWN_NOISE } else { f32::INFINITY };
+        self.levels.iter().copied().fold(most, f32::min)
+    }
+
+    /// For the first word, whose loudness nobody knows yet
+    fn first_gain(&self) -> f32 {
+        (Self::LOUDEST_NOISE / self.noise()).clamp(1.0, Self::MOST)
+    }
+}
+
 /// Professional loudness normalizer using EBU R128 standard
 /// This is a STATEFUL normalizer that tracks cumulative loudness over time
 ///
@@ -144,11 +197,18 @@ impl TruePeakLimiter {
 /// - Used by: Netflix, YouTube, Spotify, all professional broadcast
 /// - Perceptually accurate (not just simple RMS)
 ///
+/// Only the voice is measured, see `Room`. Otherwise a quiet room would become as loud as speech, and the first word after
+/// it far too loud.
 pub struct LoudnessNormalizer {
     ebur128: ebur128::EbuR128,
     limiter: TruePeakLimiter,
     gain_linear: f32,
     loudness_buffer: Vec<f32>,
+    /// Samples that are looked at together: a tenth of a second
+    part: usize,
+    room: Room,
+    /// What stands out from the noise, until it is measured
+    voice: Vec<f32>,
     true_peak_limit: f32,
 }
 
@@ -160,7 +220,7 @@ impl LoudnessNormalizer {
     /// * `sample_rate` - Sample rate in Hz (e.g., 48000)
     pub fn new(channels: u32, sample_rate: u32) -> Result<Self> {
         const TRUE_PEAK_LIMIT: f64 = -1.0;
-        const ANALYZE_CHUNK_SIZE: usize = 512;
+        let part = (sample_rate * channels / 10) as usize;
 
         let ebur128 = ebur128::EbuR128::new(channels, sample_rate, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK)
             .map_err(|e| anyhow::anyhow!("Failed to create EBU R128 normalizer: {}", e))?;
@@ -171,7 +231,10 @@ impl LoudnessNormalizer {
             ebur128,
             limiter: TruePeakLimiter::new(sample_rate),
             gain_linear: 1.0,
-            loudness_buffer: Vec::with_capacity(ANALYZE_CHUNK_SIZE),
+            loudness_buffer: Vec::with_capacity(part),
+            part,
+            room: Room::default(),
+            voice: Vec::new(),
             true_peak_limit,
         })
     }
@@ -189,7 +252,6 @@ impl LoudnessNormalizer {
         }
 
         const TARGET_LUFS: f64 = -23.0;
-        const ANALYZE_CHUNK_SIZE: usize = 512;
 
         let mut normalized_samples = Vec::with_capacity(samples.len());
 
@@ -197,18 +259,29 @@ impl LoudnessNormalizer {
             // Accumulate samples for loudness analysis
             self.loudness_buffer.push(sample);
 
-            // Analyze loudness every 512 samples
-            if self.loudness_buffer.len() >= ANALYZE_CHUNK_SIZE {
-                if let Err(e) = self.ebur128.add_frames_f32(&self.loudness_buffer) {
-                    warn!("Failed to add frames to EBU R128: {}", e);
+            // Analyze loudness every tenth of a second
+            if self.loudness_buffer.len() >= self.part {
+                let has_voice = self.room.has_voice(&self.loudness_buffer);
+                if self.room.loud == 0 {
+                    self.voice.clear();
                 } else {
-                    // Update gain based on cumulative loudness
-                    if let Ok(current_lufs) = self.ebur128.loudness_global() {
-                        if current_lufs.is_finite() && current_lufs < 0.0 {
+                    self.voice.extend_from_slice(&self.loudness_buffer);
+                }
+                if has_voice {
+                    if let Err(e) = self.ebur128.add_frames_f32(&self.voice) {
+                        warn!("Failed to add frames to EBU R128: {}", e);
+                    }
+                    self.voice.clear();
+                }
+                // Update gain based on cumulative loudness
+                match self.ebur128.loudness_global() {
+                    Ok(current_lufs) if current_lufs.is_finite() => {
+                        if has_voice && current_lufs < 0.0 {
                             let gain_db = TARGET_LUFS - current_lufs;
                             self.gain_linear = 10_f32.powf(gain_db as f32 / 20.0);
                         }
                     }
+                    _ => self.gain_linear = self.room.first_gain(),
                 }
                 self.loudness_buffer.clear();
             }
@@ -736,4 +809,81 @@ pub fn write_transcript_json_to_file(
     std::fs::write(&file_path, json_string)?;
 
     Ok(file_path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: usize = 48_000;
+
+    /// Seconds of a room with so much noise, and in it a voice that is louder and quieter four times a second
+    fn sound(seconds: f64, noise: f32, voices: &[(f64, f64, f32)]) -> Vec<f32> {
+        let mut seed = 1u32;
+        let mut samples: Vec<f32> = (0..(seconds * RATE as f64) as usize).map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 16) as f32 / 32_768.0 - 1.0) * noise * 1.732
+        }).collect();
+        for (from, to, loudness) in voices {
+            for i in (from * RATE as f64) as usize..(to * RATE as f64) as usize {
+                let time = i as f32 / RATE as f32;
+                samples[i] += loudness * 2.0 * (time * 1200.0 * std::f32::consts::TAU).sin() * (time * 4.0 * std::f32::consts::PI).sin().abs();
+            }
+        }
+        samples
+    }
+
+    fn normalized(samples: &[f32]) -> Vec<f32> {
+        let mut normalizer = LoudnessNormalizer::new(1, RATE as u32).unwrap();
+        samples.chunks(480).flat_map(|chunk| normalizer.normalize_loudness(chunk)).collect()
+    }
+
+    /// In dB, between these seconds
+    fn level(samples: &[f32], from: f64, to: f64) -> f32 {
+        let part = &samples[(from * RATE as f64) as usize..(to * RATE as f64) as usize];
+        10.0 * (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).log10()
+    }
+
+    #[test]
+    fn a_quiet_room_stays_quiet_and_the_first_word_is_not_squeezed() {
+        for noise in [0.0005, 0.0018, 0.003] {
+            let made = normalized(&sound(24.0, noise, &[(20.0, 20.8, 0.02), (21.5, 24.0, 0.02)]));
+            assert!(level(&made, 5.0, 19.0) < -48.0, "{noise}: the noise has {:.1} dB", level(&made, 5.0, 19.0));
+            let first = &made[20 * RATE..(20.8 * RATE as f64) as usize];
+            assert!(first.iter().all(|sample| sample.abs() < 0.85), "{noise}: the first word is squeezed");
+            assert!((-27.0..-19.0).contains(&level(&made, 22.5, 24.0)), "{noise}: the voice has {:.1} dB", level(&made, 22.5, 24.0));
+        }
+    }
+
+    #[test]
+    fn the_first_word_after_the_noise_gate_of_a_headset_is_not_squeezed() {
+        let made = normalized(&sound(10.0, 0.00004, &[(6.0, 6.8, 0.06), (7.5, 10.0, 0.06)]));
+        assert!(level(&made, 2.0, 5.9) < -70.0, "the silence has {:.1} dB", level(&made, 2.0, 5.9));
+        assert!(made.iter().all(|sample| sample.abs() < 0.85), "the first word is squeezed");
+        assert!((-27.0..-19.0).contains(&level(&made, 8.5, 10.0)), "the voice has {:.1} dB", level(&made, 8.5, 10.0));
+    }
+
+    #[test]
+    fn who_speaks_at_once_and_quietly_is_soon_as_loud_as_others() {
+        for loudness in [0.01, 0.05, 0.2] {
+            let made = normalized(&sound(10.0, 0.0005, &[(0.0, 10.0, loudness)]));
+            assert!((-27.0..-19.0).contains(&level(&made, 1.0, 2.0)), "{loudness}: {:.1} dB", level(&made, 1.0, 2.0));
+            assert!((-25.0..-20.0).contains(&level(&made, 5.0, 10.0)), "{loudness}: {:.1} dB", level(&made, 5.0, 10.0));
+        }
+    }
+
+    #[test]
+    fn clicks_and_a_microphone_that_is_off_do_not_count_as_a_voice() {
+        let mut typing = sound(20.0, 0.0005, &[]);
+        for start in (RATE..19 * RATE).step_by(RATE / 4) {
+            typing[start..start + RATE / 100].iter_mut().enumerate().for_each(|(i, sample)| *sample += (i as f32).sin() * 0.05);
+        }
+        let quiet = |samples: &[f32]| level(samples, 10.05, 10.2) < -48.0;
+        assert!(quiet(&normalized(&typing)));
+        // Dictations take the microphone away from a meeting
+        let muted = [vec![0.0; 10 * RATE], sound(4.0, 0.0005, &[(2.0, 4.0, 0.02)])].concat();
+        let made = normalized(&muted);
+        assert!(made[..9 * RATE].iter().all(|sample| *sample == 0.0));
+        assert!(level(&made, 11.2, 11.9) < -48.0 && level(&made, 13.0, 14.0) > -27.0, "{:.1} {:.1}", level(&made, 11.2, 11.9), level(&made, 13.0, 14.0));
+    }
 }

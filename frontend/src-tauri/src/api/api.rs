@@ -1004,6 +1004,12 @@ pub async fn api_save_transcript<R: Runtime>(
     }
 }
 
+/// The meetings that were made of the recordings in these folders, by folder. Recovery must not make a second one.
+#[tauri::command]
+pub async fn meetings_of_recordings(state: tauri::State<'_, AppState>, folders: Vec<String>) -> Result<HashMap<String, String>, String> {
+    MeetingsRepository::of_folders(state.db_manager.pool(), folders).await.map_err(|e| format!("Database error: {}", e))
+}
+
 /// Opens the meeting's recording folder in the system file explorer
 #[tauri::command]
 pub async fn open_meeting_folder<R: Runtime>(

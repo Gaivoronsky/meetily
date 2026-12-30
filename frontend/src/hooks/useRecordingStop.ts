@@ -11,7 +11,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 import { takeCompany } from '@/lib/companyAfterRecording';
-import { speakerJobFor, withCompany } from '@/lib/speakerQueue';
+import { onlyText, speakerJobFor, withCompany } from '@/lib/speakerQueue';
 import Analytics from '@/lib/analytics';
 import { saveRecordingEvent } from '@/lib/calendarEvent';
 import { takeContinued } from '@/lib/continueMeeting';
@@ -81,12 +81,15 @@ export function useRecordingStop(
   const speakerQueue = useSpeakerQueue();
   const { identifySpeakersAfterRecording, transcriptModelConfig, selectedLanguage } = useConfig();
   // A ref, so that a changed setting does not replace the stop handler.
-  const identifySpeakersRef = useRef<(meetingId: string, title: string, folderPath: string, company: string | null) => Promise<void>>();
-  identifySpeakersRef.current = async (meetingId, title, folderPath, company) => {
-    if (!identifySpeakersAfterRecording && !company) return;
+  const writeAgainRef = useRef<(meetingId: string, title: string, folderPath: string, company: string | null, hasText: boolean, from: number) => Promise<void>>();
+  writeAgainRef.current = async (meetingId, title, folderPath, company, hasText, from) => {
     const { auto_save } = await invoke<{ auto_save: boolean }>('get_recording_preferences');
-    const job = speakerJobFor({ meetingId, title, folderPath }, transcriptModelConfig, selectedLanguage);
-    if (auto_save && job) speakerQueue?.add(company ? withCompany(job, company, selectedLanguage, identifySpeakersAfterRecording) : job);
+    const here = speakerJobFor({ meetingId, title, folderPath }, transcriptModelConfig, selectedLanguage);
+    if (!auto_save || !here) return;
+    const job = company ? withCompany(here, company, selectedLanguage, identifySpeakersAfterRecording)
+      : identifySpeakersAfterRecording ? here
+        : onlyText(here, hasText, from);
+    if (job) speakerQueue?.add(job);
   };
 
   // Guard to prevent duplicate/concurrent stop calls (e.g., from UI and tray simultaneously)
@@ -314,7 +317,7 @@ export function useRecordingStop(
           console.log('   folder_path:', folderPath);
 
           // Mark meeting as saved in IndexedDB (for recovery system)
-          await markMeetingAsSaved();
+          await markMeetingAsSaved(folderPath);
 
           try {
             await saveRecordingNotes(meetingId);
@@ -331,17 +334,20 @@ export function useRecordingStop(
           let folder = folderPath;
           let note = `${freshTranscripts.length} transcript ${freshTranscripts.length === 1 ? 'segment' : 'segments'}`;
           let isJoined = false;
+          /** Where this recording begins in its meeting */
+          let from = 0;
           const continued = takeContinued();
           if (continued) {
             setStatus(RecordingStatus.SAVING, 'Joining the recordings...');
             try {
-              const joined = await invoke<{ title: string; folder_path: string | null }>(
+              const joined = await invoke<{ title: string; folder_path: string | null; begins_at: number }>(
                 'join_meetings', { meeting: continued.id, added: meetingId }
               );
               meetingId = continued.id;
               isJoined = true;
               title = joined.title;
               folder = joined.folder_path;
+              from = joined.begins_at;
               note = `Added to “${title}”`;
             } catch (error) {
               toast.warning('The new part is a meeting of its own', { description: errorText(error) });
@@ -351,8 +357,6 @@ export function useRecordingStop(
           // Clean up session storage
           sessionStorage.removeItem('last_recording_folder_path');
           sessionStorage.removeItem('last_recording_meeting_name');
-          // Clean up IndexedDB meeting ID (redundant with markMeetingAsSaved cleanup, but ensures cleanup)
-          sessionStorage.removeItem('indexeddb_current_meeting_id');
 
           // Refetch meetings and set current meeting
           await refetchMeetings();
@@ -372,13 +376,15 @@ export function useRecordingStop(
           }
 
           const company = takeCompany(freshTranscripts);
-          // Before the meeting page opens, so that an automatic summary waits for the speakers
-          if (folder && freshTranscripts.length > 0) {
+          // Before the meeting page opens, so that an automatic summary waits for the speakers and the text. Also without
+          // any text: the model can find words in the whole recording that it has missed in its phrases.
+          if (folder) {
             try {
+              const hasText = freshTranscripts.some(({ text }) => /[\p{L}\p{N}]/u.test(text));
               // Nobody has agreed to send the first part of a meeting that was continued
-              await identifySpeakersRef.current?.(meetingId, title, folder, isJoined ? null : company);
+              await writeAgainRef.current?.(meetingId, title, folder, isJoined ? null : company, hasText, from);
             } catch (error) {
-              console.error('Failed to schedule speaker identification:', error);
+              console.error('Failed to schedule what is done after a recording:', error);
             }
           }
 

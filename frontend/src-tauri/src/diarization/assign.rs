@@ -61,7 +61,7 @@ pub fn speaker_at(start_s: f64, end_s: f64, turns: &[Turn]) -> Option<&str> {
         .map(|(key, _)| key)
 }
 
-fn ends_sentence(word: &str) -> bool {
+pub fn ends_sentence(word: &str) -> bool {
     word.trim_end_matches(['"', '»', '”', ')'])
         .ends_with(['.', '?', '!', '…', '。', '？', '！'])
 }

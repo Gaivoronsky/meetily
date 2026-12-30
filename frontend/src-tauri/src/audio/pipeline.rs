@@ -9,8 +9,9 @@ use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolat
 use super::devices::AudioDevice;
 use super::recording_state::{AudioChunk, AudioError, RecordingState, DeviceType};
 use super::audio_processing::{audio_to_mono, LoudnessNormalizer, NoiseSuppressionProcessor, HighPassFilter};
-use super::vad::{ContinuousVadProcessor};
+use super::phrases::LivePhrases;
 use super::sources::Sources;
+use super::vad::SpeechSegment;
 
 /// How long a silence must last before the VAD closes a speech segment, and
 /// therefore how long the audio clips handed to the ASR engine are.
@@ -310,58 +311,54 @@ impl AudioMixerRingBuffer {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn can_mix(&self) -> bool {
-        self.mic_buffer.len() >= self.window_size_samples ||
-        self.system_buffer.len() >= self.window_size_samples
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn extract_window(&mut self) -> Option<(Vec<f32>, Vec<f32>)> {
-        if !self.can_mix() {
+    fn extract_window(&mut self, flush: bool) -> Option<(Vec<f32>, Vec<f32>)> {
+        let available = self.mic_buffer.len().max(self.system_buffer.len());
+        if available == 0 || (!flush && available < self.window_size_samples) {
             return None;
         }
+        let window_size_samples = available.min(self.window_size_samples);
 
         // Extract mic window with zero-padding for incomplete buffers
         // Zero-padding (silence) is preferred over last-sample-hold to prevent artifacts
 
         // Extract mic window (or pad with zeros if insufficient data)
-        let mic_window = if self.mic_buffer.len() >= self.window_size_samples {
+        let mic_window = if self.mic_buffer.len() >= window_size_samples {
             // Enough mic data - drain window
-            self.mic_buffer.drain(0..self.window_size_samples).collect()
+            self.mic_buffer.drain(0..window_size_samples).collect()
         } else if !self.mic_buffer.is_empty() {
             // Some mic data but not enough - consume all + pad with zeros
             let available: Vec<f32> = self.mic_buffer.drain(..).collect();
-            let mut padded = Vec::with_capacity(self.window_size_samples);
+            let mut padded = Vec::with_capacity(window_size_samples);
             padded.extend_from_slice(&available);
 
             // Use zero-padding (silence) to prevent repetition artifacts
             // Zero-padding is inaudible at 48kHz sample rate
-            padded.resize(self.window_size_samples, 0.0);
+            padded.resize(window_size_samples, 0.0);
 
             padded
         } else {
             // No mic data - return silence
-            vec![0.0; self.window_size_samples]
+            vec![0.0; window_size_samples]
         };
 
         // Extract system window (or pad with zeros if insufficient data)
-        let sys_window = if self.system_buffer.len() >= self.window_size_samples {
+        let sys_window = if self.system_buffer.len() >= window_size_samples {
             // Enough system data - drain window
-            self.system_buffer.drain(0..self.window_size_samples).collect()
+            self.system_buffer.drain(0..window_size_samples).collect()
         } else if !self.system_buffer.is_empty() {
             // Some system data but not enough - consume all + pad with zeros
             let available: Vec<f32> = self.system_buffer.drain(..).collect();
-            let mut padded = Vec::with_capacity(self.window_size_samples);
+            let mut padded = Vec::with_capacity(window_size_samples);
             padded.extend_from_slice(&available);
 
             // Use zero-padding (silence) to prevent repetition artifacts
             // Zero-padding is inaudible at 48kHz sample rate
-            padded.resize(self.window_size_samples, 0.0);
+            padded.resize(window_size_samples, 0.0);
 
             padded
         } else {
             // No system data - return silence
-            vec![0.0; self.window_size_samples]
+            vec![0.0; window_size_samples]
         };
 
         Some((mic_window, sys_window))
@@ -989,7 +986,7 @@ pub struct AudioPipeline {
     receiver: mpsc::UnboundedReceiver<AudioChunk>,
     transcription_sender: mpsc::UnboundedSender<AudioChunk>,
     state: Arc<RecordingState>,
-    vad_processor: ContinuousVadProcessor,
+    phrases: LivePhrases,
     sample_rate: u32,
     chunk_id_counter: u64,
     last_summary_time: std::time::Instant,
@@ -1049,8 +1046,7 @@ impl AudioPipeline {
         // indefinitely and withheld live transcript emission, so live and batch
         // deliberately diverge. Bounded live segments under continuous speech
         // are tracked in #756.
-        let vad_processor =
-            ContinuousVadProcessor::new(sample_rate, VAD_REDEMPTION_TIME_MS)?;
+        let phrases = LivePhrases::new(sample_rate, VAD_REDEMPTION_TIME_MS)?;
         info!(
             "VAD-driven pipeline: segments dispatched per speech burst (redemption_time={}ms)",
             VAD_REDEMPTION_TIME_MS
@@ -1067,7 +1063,7 @@ impl AudioPipeline {
             receiver,
             transcription_sender,
             state,
-            vad_processor,
+            phrases,
             sample_rate,
             chunk_id_counter: 0,
             last_summary_time: std::time::Instant::now(),
@@ -1133,7 +1129,7 @@ impl AudioPipeline {
             #[cfg(target_os = "linux")]
             let window = self.ring_buffer.extract_aligned(flush);
             #[cfg(not(target_os = "linux"))]
-            let window = { let _ = flush; self.ring_buffer.extract_window() };
+            let window = self.ring_buffer.extract_window(flush);
             let Some((mic, system)) = window else { break; };
             #[cfg(target_os = "linux")]
             let timestamp = { let _ = timestamp; (self.ring_buffer.position.unwrap() - mic.len() as u64) as f64 / self.sample_rate as f64 };
@@ -1154,31 +1150,8 @@ impl AudioPipeline {
         let mixed_with_gain = mixed_clean;
 
         // STEP 3: Send mixed audio for transcription (VAD + Whisper)
-        match self.vad_processor.process_audio(&mixed_with_gain) {
-            Ok(speech_segments) => {
-                for segment in speech_segments {
-                    let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
-                    if segment.samples.len() >= 800 {
-                        self.log_stats.record_segment(duration_ms);
-                        let transcription_chunk = AudioChunk {
-                            source: self.sources.of(segment.start_timestamp_ms, segment.end_timestamp_ms),
-                            apart: None,
-                            data: segment.samples,
-                            sample_rate: 16000,
-                            timestamp: segment.start_timestamp_ms / 1000.0,
-                            chunk_id: self.chunk_id_counter,
-                            device_type: DeviceType::Microphone,
-                        };
-                        if self.transcription_sender.send(transcription_chunk).is_err() {
-                            self.log_stats.send_failures += 1;
-                        } else {
-                            self.chunk_id_counter += 1;
-                        }
-                    } else {
-                        self.log_stats.short += 1;
-                    }
-                }
-            }
+        match self.phrases.follow(&mixed_with_gain, |start, end| self.sources.of(start, end)) {
+            Ok(phrases) => self.send_phrases(phrases),
             Err(error) => self.log_stats.record_vad_failure(VadOperation::Process, &error),
         }
 
@@ -1197,34 +1170,36 @@ impl AudioPipeline {
         }
     }
 
-    fn flush_remaining_audio(&mut self) -> Result<()> {
-        #[cfg(target_os = "linux")]
-        self.mix_ready(true, 0.0);
-        match self.vad_processor.flush() {
-            Ok(final_segments) => {
-                for segment in final_segments {
-                    let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
-                    if segment.samples.len() >= 800 {
-                        self.log_stats.record_segment(duration_ms);
-                        let transcription_chunk = AudioChunk {
-                            source: self.sources.of(segment.start_timestamp_ms, segment.end_timestamp_ms),
-                            apart: None,
-                            data: segment.samples,
-                            sample_rate: 16000,
-                            timestamp: segment.start_timestamp_ms / 1000.0,
-                            chunk_id: self.chunk_id_counter,
-                            device_type: DeviceType::Microphone,
-                        };
-                        if self.transcription_sender.send(transcription_chunk).is_err() {
-                            self.log_stats.send_failures += 1;
-                        } else {
-                            self.chunk_id_counter += 1;
-                        }
-                    } else {
-                        self.log_stats.short += 1;
-                    }
+    fn send_phrases(&mut self, phrases: Vec<SpeechSegment>) {
+        for segment in phrases {
+            let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
+            if segment.samples.len() >= 800 {
+                self.log_stats.record_segment(duration_ms);
+                let transcription_chunk = AudioChunk {
+                    source: self.sources.of(segment.start_timestamp_ms, segment.end_timestamp_ms),
+                    apart: None,
+                    data: segment.samples,
+                    sample_rate: 16000,
+                    timestamp: segment.start_timestamp_ms / 1000.0,
+                    chunk_id: self.chunk_id_counter,
+                    device_type: DeviceType::Microphone,
+                };
+                if self.transcription_sender.send(transcription_chunk).is_err() {
+                    self.log_stats.send_failures += 1;
+                } else {
+                    self.chunk_id_counter += 1;
                 }
+            } else {
+                self.log_stats.short += 1;
             }
+        }
+    }
+
+    fn flush_remaining_audio(&mut self) -> Result<()> {
+        // The last word can be in a window that is not full
+        self.mix_ready(true, 0.0);
+        match self.phrases.finish(|start, end| self.sources.of(start, end)) {
+            Ok(phrases) => self.send_phrases(phrases),
             Err(error) => self.log_stats.record_vad_failure(VadOperation::Flush, &error),
         }
         Ok(())
@@ -1530,6 +1505,40 @@ mod source_tests {
         assert!(nothing.is_empty() && !phrases.is_empty());
         let heard = |phrases: Vec<AudioChunk>| phrases.into_iter().map(|phrase| (phrase.timestamp, phrase.source, phrase.apart, phrase.data)).collect::<Vec<_>>();
         assert!(heard(phrases) == heard(others));
+    }
+
+    #[tokio::test]
+    async fn a_question_and_its_answer_are_two_phrases() {
+        // Each says a second, with a second between them, as in a call
+        let sound = voice(1, 14);
+        let said = |first: usize| {
+            let mut own = vec![0.0; sound.len()];
+            for start in (first..13).step_by(4) {
+                own[start * RATE..(start + 1) * RATE].copy_from_slice(&sound[start * RATE..(start + 1) * RATE]);
+            }
+            own
+        };
+        let sounds = [(DeviceType::Microphone, said(2)), (DeviceType::System, said(4))];
+        let chunks = (0..160).flat_map(|index| sounds.iter().map(move |(device, sound)| (device.clone(), index as f64 / 10.0, sound[index * 4800..][..4800].to_vec())));
+        let (phrases, _) = run(chunks.collect(), false).await;
+        let sources: Vec<_> = phrases.iter().map(|phrase| phrase.source).collect();
+        assert_eq!(sources, [Source::Microphone, Source::System].repeat(3).into_iter().map(Some).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn the_last_word_before_the_stop_is_not_lost() {
+        let sound = voice(3, 13);
+        // Half of a window is left at the end
+        let length = RATE * 153 / 10;
+        let chunks = sound[..length].chunks(4800).enumerate();
+        let chunks = chunks.map(|(index, data)| (DeviceType::Microphone, index as f64 / 10.0, data.to_vec())).collect();
+        let (phrases, recorded) = run(chunks, true).await;
+        let saved: Vec<f32> = recorded.iter().flat_map(|chunk| chunk.data.clone()).collect();
+        #[cfg(not(target_os = "linux"))]
+        assert!(saved == sound[..length], "{} of {length}", saved.len());
+        assert!(saved.len() == length);
+        let last = phrases.last().unwrap();
+        assert!((last.timestamp + last.data.len() as f64 / 16_000.0 - 15.3).abs() < 0.05);
     }
 
     #[tokio::test]

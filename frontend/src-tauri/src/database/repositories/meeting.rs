@@ -2,6 +2,7 @@ use crate::api::{MeetingDetails, MeetingTranscript};
 use crate::database::models::{MeetingModel, Transcript};
 use chrono::Utc;
 use sqlx::{Connection, Error as SqlxError, SqliteConnection, SqlitePool};
+use std::collections::HashMap;
 use log::{error, info};
 
 pub struct MeetingsRepository;
@@ -13,6 +14,19 @@ impl MeetingsRepository {
                 .fetch_all(pool)
                 .await?;
         Ok(meetings)
+    }
+
+    /// Those that have one of these folders, by folder. The oldest, if there are two.
+    pub async fn of_folders(pool: &SqlitePool, folders: Vec<String>) -> Result<HashMap<String, String>, sqlx::Error> {
+        let mut found = HashMap::new();
+        for folder in folders {
+            let id: Option<String> = sqlx::query_scalar("SELECT id FROM meetings WHERE folder_path = ? ORDER BY created_at LIMIT 1")
+                .bind(&folder)
+                .fetch_optional(pool)
+                .await?;
+            found.extend(id.map(|id| (folder, id)));
+        }
+        Ok(found)
     }
 
     pub async fn delete_meeting(pool: &SqlitePool, meeting_id: &str) -> Result<bool, SqlxError> {
@@ -278,6 +292,18 @@ async fn delete_meeting_with_transaction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_recording_is_found_by_its_folder() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        for (id, folder) in [("late", Some("/a")), ("early", Some("/a")), ("b", Some("/b")), ("c", None)] {
+            sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES (?, '', ?, '', ?)")
+                .bind(id).bind(if id == "early" { "2026-01-01" } else { "2026-01-02" }).bind(folder).execute(&pool).await.unwrap();
+        }
+        let found = MeetingsRepository::of_folders(&pool, ["/a", "/b", "/c"].map(String::from).to_vec()).await.unwrap();
+        assert_eq!(found, HashMap::from([("/a", "early"), ("/b", "b")].map(|(folder, id)| (folder.to_string(), id.to_string()))));
+    }
 
     #[tokio::test]
     async fn an_old_chat_stays_until_its_meeting_is_deleted() {

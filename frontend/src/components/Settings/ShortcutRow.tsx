@@ -93,13 +93,14 @@ export function ShortcutRow({ id, label, description, value, defaultValue, onCha
   };
 
   const keys = isListening ? held : value ? shortcutKeycaps(value) : [];
+  const shared = value ? ownerOf?.(value) : null;
   return (
     <SettingsRow
       htmlFor={id}
       label={label}
       description={isListening
         ? <span role="status" className={problem ? 'text-warn-ink' : undefined}>{problem ?? 'Press the new keys. Esc stops.'}</span>
-        : description}
+        : shared ? <span className="text-warn-ink">{`Already used by ${shared}. Choose other keys.`}</span> : description}
     >
       {!isListening && defaultValue && value !== defaultValue && !ownerOf?.(defaultValue) && (
         <Button

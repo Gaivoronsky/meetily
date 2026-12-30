@@ -23,9 +23,7 @@ export function RecordingShortcut() {
       <ShortcutRow
         id="recording-shortcut"
         label="Start and stop from any app"
-        description={ownerOf(settings.shortcut ?? '')
-          ? <span className="text-warn-ink">{`Already used by ${ownerOf(settings.shortcut ?? '')}. Choose other keys.`}</span>
-          : 'Also works while Tandem is hidden.'}
+        description="Also works while Tandem is hidden."
         value={settings.shortcut}
         defaultValue={DEFAULT_SHORTCUT}
         onChange={(shortcut) => change({ shortcut })}

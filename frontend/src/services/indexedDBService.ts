@@ -29,6 +29,12 @@ export interface StoredTranscript {
   [key: string]: any;         // Allow additional fields from TranscriptUpdate
 }
 
+/** Which of them are the recording in this folder */
+export function recordingsIn(meetings: MeetingMetadata[], folderPath: string | null, meetingId: string | null): MeetingMetadata[] {
+  const here = folderPath ? meetings.filter((meeting) => meeting.folderPath === folderPath) : [];
+  return here.length > 0 ? here : meetings.filter((meeting) => meeting.meetingId === meetingId && (!folderPath || !meeting.folderPath));
+}
+
 class IndexedDBService {
   private db: IDBDatabase | null = null;
   private readonly DB_NAME = 'MeetilyRecoveryDB';
@@ -163,6 +169,43 @@ class IndexedDBService {
       console.error('Failed to get meetings from IndexedDB:', error);
       return [];
     }
+  }
+
+  /**
+   * The folder of a recording. In one step, so that a meeting that is saved meanwhile stays marked as saved.
+   */
+  async setFolder(meetingId: string, folderPath: string): Promise<void> {
+    if (!this.db) await this.init();
+    const store = this.db!.transaction(['meetings'], 'readwrite').objectStore('meetings');
+    await new Promise<void>((resolve, reject) => {
+      const request = store.get(meetingId);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        if (!request.result) return resolve();
+        const change = store.put({ ...request.result, folderPath });
+        change.onsuccess = () => resolve();
+        change.onerror = () => reject(change.error);
+      };
+    });
+  }
+
+  /**
+   * A recording is a meeting now, and must not be offered for recovery. It is known by its folder: another one can run
+   * already. `meetingId` counts only if no recording has this folder. Returns what was marked.
+   */
+  async markRecordingSaved(folderPath: string | null, meetingId: string | null): Promise<string[]> {
+    if (!this.db) await this.init();
+    const store = this.db!.transaction(['meetings'], 'readwrite').objectStore('meetings');
+    return new Promise((resolve, reject) => {
+      const request = store.getAll();
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const saved = recordingsIn(request.result as MeetingMetadata[], folderPath, meetingId);
+        for (const meeting of saved) store.put({ ...meeting, savedToSQLite: true, lastUpdated: Date.now() });
+        store.transaction.oncomplete = () => resolve(saved.map((meeting) => meeting.meetingId));
+        store.transaction.onerror = () => reject(store.transaction.error);
+      };
+    });
   }
 
   /**

@@ -158,7 +158,47 @@ public func dictationWatchCursor() { DispatchQueue.main.async { Untouched.watch(
 @_cdecl("dictation_is_untouched")
 public func dictationIsUntouched() -> Bool { DispatchQueue.main.sync { Untouched.isSure } }
 
+private struct RefusedShortcut: Encodable {
+  let keys: String
+  /// macOS uses them itself
+  let byMac: Bool
+}
+
+/// Which of the combinations in this JSON list Tandem does not get. A key that works alone is no combination. Another program
+/// can take a press away without a word, and nobody can ask for that. Not on the main thread.
+@_cdecl("dictation_refused_keys")
+public func dictationRefusedKeys(_ json: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+  let data = Data(bytes: json, count: strlen(json))
+  guard let wanted = try? JSONDecoder().decode([String].self, from: data) else { return nil }
+  let refused = DispatchQueue.main.sync {
+    let ofMac = HotKey.usedByMac()
+    return wanted.compactMap { keys -> RefusedShortcut? in
+      guard let shortcut = Shortcut(keys) else { return nil }
+      let byMac = ofMac.contains { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }
+      return byMac || !HotKey.isPossible(shortcut) ? RefusedShortcut(keys: keys, byMac: byMac) : nil
+    }
+  }
+  return (try? JSONEncoder().encode(refused)).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) }
+}
+
 private var keys: [NamedShortcut: AnyObject] = [:]
+/// Everything that was asked for, also what macOS has refused
+private var wantedKeys: (list: [NamedShortcut], onKey: OnKey)?
+
+/// Asks again for what macOS has refused: the keys can be free now, because the recording window has got other ones. Main
+/// thread only.
+func listenToMissingKeys() {
+  guard let (list, onKey) = wantedKeys else { return }
+  for wanted in list where keys[wanted] == nil {
+    let report = { (event: KeyEvent) in wanted.name.withCString { onKey($0, event.rawValue) } }
+    if let lone = LoneKey(wanted.keys, report: report) {
+      keys[wanted] = lone
+    } else if let shortcut = Shortcut(wanted.keys) {
+      keys[wanted] = HotKey(key: shortcut.key, modifiers: shortcut.modifiers, released: { report(.up) }) { report(.down) }
+      if keys[wanted] == nil { NSLog("Dictation: macOS refused the shortcut %@", wanted.keys) }
+    }
+  }
+}
 
 /// A JSON list of names and combinations like "alt+Space". It replaces the last one.
 @_cdecl("dictation_keys")
@@ -169,14 +209,8 @@ public func dictationKeys(_ json: UnsafePointer<CChar>, _ onKey: @escaping OnKey
     // The old ones go first: macOS gives a combination only once. The others stay, because one of them
     // may be held down now, and its release must arrive.
     keys = keys.filter { wanted.contains($0.key) && ($0.value as? LoneKey)?.isDeaf != true }
-    for wanted in wanted where keys[wanted] == nil {
-      let report = { (event: KeyEvent) in wanted.name.withCString { onKey($0, event.rawValue) } }
-      if let lone = LoneKey(wanted.keys, report: report) {
-        keys[wanted] = lone
-      } else if let shortcut = Shortcut(wanted.keys) {
-        keys[wanted] = HotKey(key: shortcut.key, modifiers: shortcut.modifiers, released: { report(.up) }) { report(.down) }
-        if keys[wanted] == nil { NSLog("Dictation: macOS refused the shortcut %@", wanted.keys) }
-      }
-    }
+    wantedKeys = (wanted, onKey)
+    listenToMissingKeys()
+    Controller.shared.listenToToggle()
   }
 }

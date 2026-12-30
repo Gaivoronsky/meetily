@@ -2,7 +2,7 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-mod ahead;
+pub(crate) mod ahead;
 mod around;
 pub(crate) mod by_claude;
 pub(crate) mod capture;
@@ -32,7 +32,7 @@ mod rows;
 pub mod script;
 mod segments;
 pub(crate) mod settings;
-mod speech;
+pub(crate) mod speech;
 #[cfg(target_os = "macos")]
 mod stream;
 pub(crate) mod store;

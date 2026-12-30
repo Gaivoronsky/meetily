@@ -25,8 +25,8 @@ export function MeetingWriterRow({ savesSound }: { savesSound: boolean }) {
     if (!savesSound) return 'Requires "Save audio recordings".';
     if (!choice) {
       return offered.length > 0
-        ? 'The text of the recording stays. A company would get the sound of everybody in every meeting, and your key there would pay for it.'
-        : 'The text of the recording stays. Voice models of companies are offered here if there is a key of yours for them.';
+        ? 'The sound stays on this computer. A company would get the sound of everybody in every meeting, and your key there would pay for it.'
+        : 'The sound stays on this computer. Voice models of companies are offered here if there is a key of yours for them.';
     }
     return (
       <>

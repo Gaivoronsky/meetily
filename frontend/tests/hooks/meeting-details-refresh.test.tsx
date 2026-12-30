@@ -289,6 +289,20 @@ describe('a new recording that waits for its speakers', () => {
     expect(page).toEqual({ transcript: `speakers ${LONG}`, autoSummary: true });
   });
 
+  test('gets the summary of a text that only the whole recording has', async () => {
+    showText('');
+    await show();
+    // The page still has the old text when the new one is there
+    let answer!: () => void;
+    readTranscripts = () => new Promise((resolve) => {
+      answer = () => resolve({ ...transcriptPage, transcripts: [{ ...transcriptPage.transcripts[0], text: `whole ${LONG}` }] });
+    });
+    await finish(null);
+    expect(page.autoSummary).toBe(false);
+    await act(async () => { answer(); });
+    expect(page).toEqual({ transcript: `whole ${LONG}`, autoSummary: true });
+  });
+
   test('gets its summary when the speakers cannot be identified', async () => {
     await show();
     await finish('No audio file found');

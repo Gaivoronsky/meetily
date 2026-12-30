@@ -62,6 +62,22 @@ FileVault protects the disk of the Mac, not another one. Encrypt that one in the
 
 If both were heard, as in a call, the file has a second track with the microphone on the left and the computer on the right. Tandem uses it to [tell you from the others](SPEAKERS.md#you-and-the-others-in-a-call), and to write down both sides when you speak at the same time. Players do not play it by themselves; some of them, and programs for editing sound, let you choose it. It makes the recording of a call about a third larger, 115 instead of 86 MB for an hour. Whoever gets the file gets this track too, and can hear in it what you said while others were louder. Without a call the file has only the mixed sound, unless it was recovered after a crash.
 
+Your voice gets the usual loudness in the recording, also if you speak quietly or far from the microphone. The noise of a quiet room stays quiet.
+
+## The text of a recording
+
+While something is recorded, its text comes phrase by phrase. A long phrase is written as soon as it is over. After a short one Tandem waits about two seconds for the next words, because models often do not understand a single “yes” alone. In a call it does not wait when the other side answers.
+
+After the stop the text is written once more, from the whole recording and on your computer: the model finds words there that it has missed in the phrases. The meeting opens at once with the text of the recording, and the new one replaces it.
+
+- With a TinyASR model this is done after every recording. It takes a second or two for a minute of sound. The other models take longer and miss less in the phrases, so with them it is done only if the recording has no text at all.
+- The text of the recording stays if the new one has clearly less in it, if you select **Skip**, or if something fails.
+- It needs **Settings > Recording > Save audio recordings**. Nothing is sent.
+- An automatic summary waits for the new text. A new recording interrupts the work, which begins again afterwards. What is not finished when you quit Tandem is not continued.
+- If [speakers are identified](SPEAKERS.md#automatically-after-a-recording) after every recording, or if [a company](#let-a-company-write-every-meeting) writes the text, that takes the place of this.
+
+If it is still wrong, [Retranscribe...](#retranscribe) can use another model or language.
+
 ## The page of a meeting
 
 A finished meeting opens with its transcript. **Summary** and **Notes** at the top open the rest beside it, or in its place if the window is narrow. The same button or the cross closes it again. You can move the line between the two, and the next meeting keeps the width.
@@ -98,7 +114,7 @@ The Mac does not go to sleep by itself during a recording, except while it is pa
 
 If you quit Tandem while a meeting is recorded, it asks first. **Save and Quit** stops the recording, waits until the meeting is saved and quits then. **Keep Recording** changes nothing. This is the same for **Quit** in the menu bar, Command+Q, the Dock and the end of your session; macOS says then that Tandem has interrupted the logout, so log out again after it has quit. While a meeting is being saved or a recording is discarded, there is no question, and Tandem quits when it is ready. If the meeting or its sound cannot be saved, Tandem stays open and says so.
 
-If Tandem is ended in another way, it still puts the end of the sound into the files of the recording, and the next start offers to recover the meeting. After a crash up to 30 seconds of the sound can be missing.
+If Tandem is ended in another way, it still puts the end of the sound into the files of the recording, and the next start offers to recover the meeting. After a crash up to 30 seconds of the sound can be missing. A recording that is a meeting already is not offered, and it never becomes a second one.
 
 **Stop** does not ask: a recording that was stopped too early can be continued. The button with the bin next to **Pause** discards a recording, as **Cancel** in the [recording window](RECORDING_WINDOW.md#discard-a-recording) does.
 
@@ -108,7 +124,7 @@ If Tandem is ended in another way, it still puts the end of the sound into the f
 
 - First the new part is saved as a meeting of its own, and only then the two are joined. If that fails, for example because the old meeting was deleted meanwhile, both stay as they are, and a message says so.
 - The sound of the first part from before, and the folder of the new part, go to the Trash of macOS. On other systems they stay in their folders.
-- If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. Those with a name keep it, see [SPEAKERS.md](SPEAKERS.md). The model on your computer writes the whole text then, also of a part that [a company](#let-a-company-write-every-meeting) has written.
+- If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. Those with a name keep it, see [SPEAKERS.md](SPEAKERS.md). The model on your computer writes the whole text then, also of a part that [a company](#let-a-company-write-every-meeting) has written. If it is off, only the text of the new part is [written once more](#the-text-of-a-recording).
 - Your notes of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar).
 - If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays. Without automatic summaries, **Settings > Summary > Write it again after a meeting is continued** does this only for meetings that have a summary. It is off by default: a model on the internet gets the whole meeting then without a click.
 - A summary that you have changed by hand is never replaced without a question. The button **Summary** gets a dot, the summary says that it is about the first part only, and **Write it again** makes a new one. This is the same if both settings are off, or if the first summary was still being written.
@@ -132,7 +148,7 @@ This is done on your computer, unless you choose a model of Deepgram, ElevenLabs
 
 ### Let a company write every meeting
 
-**Settings > Recording > After the recording, write it with** has **The model on this computer** at first: the text of the recording stays as it is. If you choose the model of a company there, the sound of every meeting is sent to it when the recording stops, with your key there, which costs you money. **This is the sound of everybody in every meeting, without another question.** What is said [above](#retranscribe-with-a-model-of-a-company) about companies is true here too.
+**Settings > Recording > After the recording, write it with** has **The model on this computer** at first, which sends nothing, see [The text of a recording](#the-text-of-a-recording). If you choose the model of a company there, the sound of every meeting is sent to it when the recording stops, with your key there, which costs you money. **This is the sound of everybody in every meeting, without another question.** What is said [above](#retranscribe-with-a-model-of-a-company) about companies is true here too.
 
 - The page of the meeting opens with the text of the recording and names the company. The sound is sent about ten seconds after the recording is saved, and until then nothing is sent if you select **Do not send**. **Cancel** also works later, but what the company has got by then is paid. In both cases the text of the recording stays.
 - Only recordings that begin after the choice are sent. If you change it during a recording, that one is not sent to anybody. If you go back to the model on this computer while a company is still writing, nothing more is sent.
@@ -196,6 +212,9 @@ For **Share...** the file is written to the temporary folder of the user and rep
 
 | Task | File |
 | --- | --- |
+| Phrases of the live text and of a whole recording | [phrases.rs](../frontend/src-tauri/src/audio/phrases.rs), see [architecture.md](architecture.md#audio-pipeline) |
+| The text that is written once more after a recording | [useRecordingStop.ts](../frontend/src/hooks/useRecordingStop.ts), [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), `has_less` in [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs) |
+| Recovery of a recording | [useTranscriptRecovery.ts](../frontend/src/hooks/useTranscriptRecovery.ts), `markRecordingSaved` in [indexedDBService.ts](../frontend/src/services/indexedDBService.ts) |
 | Choice of the microphone | `automatic_microphone` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs), `Settings::microphone` in [settings.rs](../frontend/src-tauri/src/dictation/settings.rs) |
 | Test of the microphone | [level_monitor.rs](../frontend/src-tauri/src/audio/level_monitor.rs), [MicrophoneTest.tsx](../frontend/src/components/MicrophoneTest.tsx) |
 | Folder of the recordings, and what happens without it | `recording_folders` in [recording_preferences.rs](../frontend/src-tauri/src/audio/recording_preferences.rs), [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs) |

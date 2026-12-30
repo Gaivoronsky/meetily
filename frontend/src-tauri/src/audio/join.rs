@@ -22,6 +22,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 pub struct Joined {
     title: String,
     folder_path: Option<String>,
+    /// Where the added part begins, in seconds
+    begins_at: f64,
 }
 
 /// `added` becomes the end of `meeting` and does not exist after that.
@@ -87,7 +89,7 @@ async fn join(pool: &SqlitePool, meeting: &str, added: &str) -> Result<Joined> {
         }
         put_away(Path::new(new));
     }
-    Ok(Joined { title: old.title, folder_path: old.folder_path })
+    Ok(Joined { title: old.title, folder_path: old.folder_path, begins_at: offset })
 }
 
 /// The sound of the old recording, and both together
@@ -326,7 +328,7 @@ mod tests {
         sqlx::query("UPDATE meetings SET app_id = 'us.zoom.xos', app_name = 'Zoom' WHERE id = 'new'").execute(&pool).await.unwrap();
         // Without sound the end of the text counts
         let joined = join(&pool, "old", "new").await.unwrap();
-        assert_eq!(joined, Joined { title: "Planning".into(), folder_path: None });
+        assert_eq!(joined, Joined { title: "Planning".into(), folder_path: None, begins_at: 6.0 });
         let line = |text: &str, start: f64, speaker: Option<&str>, name: Option<&str>| (text.to_string(), start, speaker.map(str::to_string), name.map(str::to_string));
         let expected = [
             line("One", 1.0, Some("spk_0"), Some("Anna")), line("Two", 5.0, Some("spk_1"), None), line("Three", 8.0, Some("spk_2"), None),

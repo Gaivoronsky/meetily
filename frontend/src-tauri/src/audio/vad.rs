@@ -99,7 +99,7 @@ impl ContinuousVadProcessor {
         let resampled_audio = if self.sample_rate == 16000 {
             samples.to_vec()
         } else {
-            self.resample_to_16k(samples)?
+            Self::resample_to_16k(samples, self.sample_rate)?
         };
 
         self.buffer.extend_from_slice(&resampled_audio);
@@ -126,13 +126,13 @@ impl ContinuousVadProcessor {
 
     /// Improved resampling from input sample rate to 16kHz with anti-aliasing
     /// Uses linear interpolation and basic low-pass filtering for better quality
-    fn resample_to_16k(&self, samples: &[f32]) -> Result<Vec<f32>> {
-        if self.sample_rate == 16000 {
+    pub(super) fn resample_to_16k(samples: &[f32], sample_rate: u32) -> Result<Vec<f32>> {
+        if sample_rate == 16000 {
             return Ok(samples.to_vec());
         }
 
         // Calculate downsampling ratio
-        let ratio = self.sample_rate as f64 / 16000.0;
+        let ratio = sample_rate as f64 / 16000.0;
         let output_len = (samples.len() as f64 / ratio) as usize;
         let mut resampled = Vec::with_capacity(output_len);
 
@@ -141,7 +141,7 @@ impl ContinuousVadProcessor {
         let mut filtered_samples = Vec::with_capacity(samples.len());
         
         // Simple moving average filter (basic low-pass)
-        let filter_size = (self.sample_rate as f64 / (cutoff_freq * self.sample_rate as f64)) as usize;
+        let filter_size = (sample_rate as f64 / (cutoff_freq * sample_rate as f64)) as usize;
         let filter_size = std::cmp::max(1, std::cmp::min(filter_size, 5)); // Limit filter size
         
         for i in 0..samples.len() {

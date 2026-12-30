@@ -216,12 +216,17 @@ final class Controller {
     if state.meetingShortcut != toggleShortcut {
       toggleShortcut = state.meetingShortcut
       toggleKey = nil
-      if let shortcut = state.meetingShortcut.flatMap(Shortcut.init) {
-        toggleKey = HotKey(key: shortcut.key, modifiers: shortcut.modifiers) { Controller.shared.toggle() }
-        if toggleKey == nil { NSLog("Recording window: macOS refused the shortcut %@", state.meetingShortcut ?? "") }
-      }
+      listenToToggle()
+      listenToMissingKeys()
     }
     refresh(from: last)
+  }
+
+  /// Also when dictation has got other keys: it can have had these, and macOS gives them to a program only once.
+  func listenToToggle() {
+    guard toggleKey == nil, let shortcut = toggleShortcut.flatMap(Shortcut.init) else { return }
+    toggleKey = HotKey(key: shortcut.key, modifiers: shortcut.modifiers) { Controller.shared.toggle() }
+    if toggleKey == nil { NSLog("Recording window: macOS refused the shortcut %@", toggleShortcut ?? "") }
   }
 
   /// With the style None the notices of a dictation go to macOS.

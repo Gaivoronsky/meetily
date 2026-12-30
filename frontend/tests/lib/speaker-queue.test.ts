@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { type SpeakerJob, speakerJobFor, SpeakerQueue, withCompany } from '../../src/lib/speakerQueue';
+import { onlyText, type SpeakerJob, speakerJobFor, SpeakerQueue, withCompany } from '../../src/lib/speakerQueue';
 
 const job = (meetingId: string): SpeakerJob => ({
   meetingId, title: `Meeting ${meetingId}`, folderPath: `/${meetingId}`,
@@ -66,6 +66,25 @@ describe('speaker queue', () => {
     expect(cancels).toBe(cancelsWhenStopped);
     queue.handleFinished('a', null);
     expect(finished).toEqual([['b', null], ['a', null]]);
+  });
+
+  test('a meeting that is continued at once gets the text of its first part too', async () => {
+    const jobs: SpeakerJob[] = [];
+    const continued = async (first: SpeakerJob) => {
+      const own = new SpeakerQueue({ start: async (job) => { jobs.push(job); }, cancel: async () => {}, isBusy: async () => false }, () => {}, 1, 0);
+      own.add(first);
+      own.add(onlyText(job('a'), true, 90)!);
+      own.setPaused(false);
+      await settle();
+      return jobs.splice(0);
+    };
+    expect(await continued(onlyText(job('a'), false)!)).toEqual([{ ...job('a'), onlyText: { from: 0 } }]);
+    expect(await continued(onlyText(job('a'), true, 40)!)).toEqual([{ ...job('a'), onlyText: { from: 40 } }]);
+    // The speakers, or a company that the user has chosen, are for all of it
+    const sent = withCompany(job('a'), 'deepgram/nova-3', 'auto', false);
+    expect(await continued(job('a'))).toEqual([job('a')]);
+    expect(await continued(sent)).toEqual([sent]);
+    expect(await continued(job('b'))).toEqual([{ ...job('a'), onlyText: { from: 90 } }]);
   });
 
   test('a recording that fails to start does not cancel the restarted job', async () => {
@@ -328,6 +347,14 @@ describe('job settings', () => {
     // Cohere tells that it does not know a language, instead of guessing
     expect(speakerJobFor(meeting, { provider: 'cohere', model: 'transcribe-2' }, 'ru'))
       .toMatchObject({ provider: 'cohere', model: 'transcribe-2', language: 'ru' });
+  });
+
+  test('write the text once more if that is quick, or if there is none', () => {
+    const quick = job('a');
+    const other: SpeakerJob = { ...quick, provider: 'whisper', model: 'small' };
+    expect(onlyText(quick, true, 90)).toEqual({ ...quick, onlyText: { from: 90 } });
+    expect(onlyText(other, true)).toBeNull();
+    expect(onlyText(other, false)).toEqual({ ...other, onlyText: { from: 0 } });
   });
 
   test('are missing for engines that cannot transcribe a file', () => {

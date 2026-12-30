@@ -5,6 +5,7 @@
 use anyhow::{anyhow, Result};
 use log::{debug, error, info, warn};
 use rayon::prelude::*;
+use std::borrow::Cow;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -57,9 +58,10 @@ impl DecodedAudio {
                 self.channels,
                 self.samples.len()
             );
-            audio_to_mono(&self.samples, self.channels)
+            Cow::Owned(audio_to_mono(&self.samples, self.channels))
         } else {
-            self.samples.clone()
+            // An hour is 690 MB, so there is no second one of it
+            Cow::Borrowed(&self.samples[..])
         };
 
         // Step 1.5: Normalize samples to valid range (-1.0 to 1.0)
@@ -102,7 +104,7 @@ impl DecodedAudio {
             }
             resampled
         } else {
-            mono_samples
+            mono_samples.into_owned()
         }
     }
 }
@@ -137,7 +139,6 @@ fn chunked_resample_with_progress(
     // 100ms overlap in the input domain to cross-fade between chunks
     let overlap_input = from_rate as usize / 10;
     let ratio = to_rate as f64 / from_rate as f64;
-    let overlap_output = (overlap_input as f64 * ratio) as usize;
     let estimated_output = (input.len() as f64 * ratio) as usize + 1024;
 
     // Build overlapping chunk boundaries
@@ -174,7 +175,8 @@ fn chunked_resample_with_progress(
                     output.extend_from_slice(&resampled);
                 } else {
                     // Cross-fade the overlap region with the tail of the previous output
-                    let fade_len = overlap_output.min(resampled.len()).min(output.len());
+                    // Where its minute begins: a resampled chunk is a little too short, and hours of them would end a second early
+                    let fade_len = output.len().saturating_sub(chunk_idx * 60 * to_rate as usize).min(resampled.len());
                     if fade_len > 0 {
                         let out_start = output.len() - fade_len;
                         for i in 0..fade_len {
@@ -228,13 +230,19 @@ fn chunked_resample_with_progress(
 
 /// Normalize audio samples to the valid range (-1.0 to 1.0)
 /// This handles audio files that may have samples slightly outside the expected range
-fn normalize_audio_samples(mut samples: Vec<f32>) -> Vec<f32> {
+fn normalize_audio_samples<'a>(samples: impl Into<Cow<'a, [f32]>>) -> Cow<'a, [f32]> {
+    let samples = samples.into();
+
     // First, find the maximum absolute value
     let max_abs = samples
         .iter()
         .filter(|s| s.is_finite())
         .map(|s| s.abs())
         .fold(0.0f32, |a, b| a.max(b));
+    if max_abs <= 1.0 && samples.iter().all(|s| s.is_finite()) {
+        return samples;
+    }
+    let mut samples = samples.into_owned();
 
     if max_abs > 1.0 {
         // Audio exceeds valid range - normalize by scaling
@@ -257,7 +265,7 @@ fn normalize_audio_samples(mut samples: Vec<f32>) -> Vec<f32> {
         }
     }
 
-    samples
+    Cow::Owned(samples)
 }
 
 /// Check if a file extension requires ffmpeg pre-conversion
@@ -423,6 +431,42 @@ pub(super) fn decode_channel(path: &Path, track: usize, channel: usize) -> Resul
     decode_with_symphonia(path, track, Some(channel), None)
 }
 
+/// A recording is put together from parts of half a minute, and the encoder has added silence to each: the first packet, and
+/// a little at the end. A player goes by the times in the file, in which there is no place for it. If it stayed here, every
+/// word would come later than for the player, 4.5 seconds after an hour.
+#[derive(Default)]
+struct Borders {
+    first: Option<usize>,
+    /// Where the last packet belongs, and how many samples it has
+    last: Option<(usize, usize)>,
+    was_silence: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum Next {
+    Follows,
+    /// The first packet of a part
+    IsSilence,
+    /// The second one, after so many samples of silence at the end of the part before
+    Begins { surplus: usize },
+}
+
+impl Borders {
+    /// All in samples. `place`: where the packet belongs. `decoded`: what is there before it.
+    fn next(&mut self, place: usize, frames: usize, decoded: usize) -> Next {
+        let place = place.saturating_sub(*self.first.get_or_insert(place));
+        let last = self.last.replace((place, frames));
+        if std::mem::take(&mut self.was_silence) {
+            let surplus = decoded.saturating_sub(place);
+            // More is a file with wrong times
+            return if surplus <= frames { Next::Begins { surplus } } else { Next::Follows };
+        }
+        // It begins before the last one is over
+        self.was_silence = last.is_some_and(|(last, frames)| place > last && (place - last) * 2 < frames && decoded > place);
+        if self.was_silence { Next::IsSilence } else { Next::Follows }
+    }
+}
+
 /// All channels, if none is given
 fn decode_with_symphonia(path: &Path, track: usize, channel: Option<usize>, progress_callback: Option<&ProgressCallback>) -> Result<DecodedAudio> {
     // Open the file
@@ -480,6 +524,9 @@ fn decode_with_symphonia(path: &Path, track: usize, channel: Option<usize>, prog
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| anyhow!("Failed to create decoder: {}", e))?;
+
+    let time_base = track.codec_params.time_base;
+    let mut borders = Borders::default();
 
     // Decode all packets
     let mut all_samples: Vec<f32> = Vec::new();
@@ -548,6 +595,15 @@ fn decode_with_symphonia(path: &Path, track: usize, channel: Option<usize>, prog
 
                 // Copy samples to buffer
                 if let Some(ref mut buf) = sample_buf {
+                    let frames = decoded.frames();
+                    let kept = if channel.is_some() { 1 } else { channels as usize };
+                    let time = time_base.map(|base| base.calc_time(packet.ts()));
+                    let place = time.map(|time| ((time.seconds as f64 + time.frac) * sample_rate as f64).round() as usize);
+                    match place.map_or(Next::Follows, |place| borders.next(place, frames, all_samples.len() / kept)) {
+                        Next::Follows => {}
+                        Next::Begins { surplus } => all_samples.truncate(all_samples.len() - surplus * kept),
+                        Next::IsSilence => continue,
+                    }
                     buf.copy_interleaved_ref(decoded);
                     match channel {
                         Some(channel) => all_samples.extend(buf.samples().iter().skip(channel).step_by(channels as usize)),
@@ -723,6 +779,23 @@ mod tests {
     }
 
     #[test]
+    fn the_silence_between_the_parts_of_a_recording_is_left_out() {
+        // As FFmpeg puts them together: the third packet is the first of a part, and the second one ends too late
+        let mut borders = Borders::default();
+        let places = [(500, 0), (1524, 1024), (1525, 2048), (1780, 2048), (2804, 2304)];
+        let next = places.map(|(place, decoded)| borders.next(place, 1024, decoded));
+        assert_eq!(next, [Next::Follows, Next::Follows, Next::IsSilence, Next::Begins { surplus: 768 }, Next::Follows]);
+        // Packets of different lengths, times in whole milliseconds, and no times at all
+        for packets in [&[(0, 128), (128, 1024), (1152, 128), (1280, 1024)][..], &[(0, 1024), (1008, 1024), (2064, 1024)], &[(0, 1024), (0, 1024), (0, 1024)]] {
+            let (mut borders, mut decoded) = (Borders::default(), 0);
+            for (place, frames) in packets {
+                assert_eq!(borders.next(*place, *frames, decoded), Next::Follows);
+                decoded += frames;
+            }
+        }
+    }
+
+    #[test]
     fn test_chunked_resample_same_rate() {
         let input = vec![0.1, 0.2, 0.3, 0.4, 0.5];
         let result = chunked_resample_with_progress(&input, 16000, 16000, None);
@@ -730,6 +803,19 @@ mod tests {
         for (i, &sample) in result.iter().enumerate() {
             assert!((sample - input[i]).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn every_minute_stays_at_its_place() {
+        const RATE: usize = 8000;
+        let mut input = vec![0.0; 330 * RATE];
+        let clicks = [30, 90, 200, 320];
+        for second in clicks {
+            input[second * RATE..second * RATE + 80].fill(0.5);
+        }
+        let output = chunked_resample_with_progress(&input, RATE as u32, RATE as u32 / 2, None);
+        let first = |second: usize| output[(second - 1) * RATE / 2..].iter().position(|sample| *sample > 0.2).unwrap();
+        assert!(clicks.iter().all(|second| first(*second).abs_diff(first(30)) <= 1), "{:?}", clicks.map(first));
     }
 
     #[test]

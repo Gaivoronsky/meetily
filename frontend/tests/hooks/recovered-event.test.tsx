@@ -4,8 +4,15 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const originalCore = { ...await import('@tauri-apps/api/core') };
 const saved: Array<{ meetingId: string; title: string }> = [];
+/** Meetings that are there already, by their folder */
+let meetings: Record<string, string> = {};
+let isDatabaseBusy = false;
 const invoke = mock(async (command: string, args?: any): Promise<unknown> => {
   if (command === 'calendar_event_for_recording') return { title: 'Weekly sync', attendees: ['Anna'] };
+  if (command === 'meetings_of_recordings' && isDatabaseBusy) throw new Error('database is locked');
+  if (command === 'meetings_of_recordings') return Object.fromEntries(Object.entries(meetings).filter(([folder]) => args.folders.includes(folder)));
+  if (command === 'has_audio_checkpoints') return true;
+  if (command === 'get_meeting_folder_path') return '/last';
   if (command === 'api_save_transcript') return { meeting_id: `saved ${args.meetingTitle}` };
   if (command === 'keep_calendar_event') saved.push({ meetingId: args.meetingId, title: args.event.title });
   return null;
@@ -25,6 +32,8 @@ let view: ReactTestRenderer;
 beforeEach(() => {
   mockCore();
   saved.length = 0;
+  [meetings, isDatabaseBusy] = [{}, false];
+  invoke.mockClear();
   kept.clear();
   (globalThis as any).localStorage = {
     getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key),
@@ -50,4 +59,47 @@ test('after two crashes the event goes to the recording that it belongs to', asy
   expect(saved).toEqual([]);
   await act(async () => { await recovery.recoverMeeting('last'); });
   expect(saved).toEqual([{ meetingId: 'saved last', title: 'Weekly sync' }]);
+});
+
+const open = async () => {
+  function Page() { recovery = useTranscriptRecovery(); return null; }
+  await act(async () => { view = create(<Page />); });
+};
+const savedFolders = () => invoke.mock.calls.filter(([command]) => command === 'api_save_transcript').map(([, args]) => args.folderPath);
+
+test('a recording that is a meeting already is neither offered nor saved again', async () => {
+  const recording = (meetingId: string, folderPath?: string) => (
+    { meetingId, folderPath, title: meetingId, startTime: 1, lastUpdated: Date.now() - 60_000, transcriptCount: 1, savedToSQLite: false }
+  );
+  const marked = mock(async () => []);
+  spies.push(
+    spyOn(indexedDBService, 'getAllMeetings').mockImplementation(async () => [recording('saved', '/recording'), recording('crashed', '/other'), recording('unknown')]),
+    spyOn(indexedDBService, 'markRecordingSaved').mockImplementation(marked),
+  );
+  meetings = { '/recording': 'the meeting' };
+  await open();
+  await act(async () => { await recovery.checkForRecoverableTranscripts(); });
+  expect(recovery.recoverableMeetings.map(({ meetingId }) => meetingId)).toEqual(['crashed', 'unknown']);
+  expect(marked.mock.calls as unknown[]).toEqual([['/recording', null]]);
+  // Who has lost a recording must not lose the offer too. Before it is saved the question comes again.
+  isDatabaseBusy = true;
+  await act(async () => { await recovery.checkForRecoverableTranscripts(); });
+  expect(recovery.recoverableMeetings).toHaveLength(3);
+  await act(async () => { await expect(recovery.recoverMeeting('last')).rejects.toThrow('locked'); });
+  isDatabaseBusy = false;
+  // It was offered before it was saved
+  let result: unknown;
+  await act(async () => { result = await recovery.recoverMeeting('last'); });
+  expect(result).toEqual({ success: true, meetingId: 'the meeting', wasSaved: true });
+  expect(savedFolders()).toEqual([]);
+});
+
+test('a recording without a folder does not get the one of another meeting', async () => {
+  const about = { lastUpdated: 1, transcriptCount: 1, savedToSQLite: false, title: 'crashed', startTime: 1, meetingId: 'crashed' };
+  spies.push(spyOn(indexedDBService, 'getMeetingMetadata').mockImplementation(async () => about));
+  await open();
+  await act(async () => { await recovery.recoverMeeting('crashed'); });
+  meetings = { '/last': 'the meeting' };
+  await act(async () => { await recovery.recoverMeeting('crashed'); });
+  expect(savedFolders()).toEqual(['/last', null]);
 });

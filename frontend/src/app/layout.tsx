@@ -27,6 +27,7 @@ import { DamagedSettings } from '@/components/DamagedSettings'
 import { DataPlaceNotice } from '@/components/DataPlaceNotice'
 import { ClaudeChangesNotice } from '@/components/Dictation/ClaudeChanges'
 import { LinkQuestion } from '@/components/LinkQuestion'
+import { SharedShortcuts } from '@/components/SharedShortcuts'
 import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
@@ -280,6 +281,7 @@ export default function RootLayout({
                                   <main className="h-full min-w-0 flex-1 overflow-hidden bg-surface">{children}</main>
                                   <SettingsDialog />
                                   <LinkQuestion />
+                                  <SharedShortcuts />
                                 </div>
                               )}
                               {/* Import audio overlay and dialog */}

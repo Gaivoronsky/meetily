@@ -9,6 +9,11 @@ struct Shortcut: Equatable {
   /// What the keys are called on the keyboard
   let caps: [String]
 
+  struct Combination: Equatable {
+    let key: UInt32
+    let modifiers: UInt32
+  }
+
   init?(_ text: String) {
     var parts = text.split(separator: "+").map(String.init)
     guard let code = parts.popLast(), let key = Self.keys[code] else { return nil }
@@ -128,6 +133,27 @@ final class HotKey {
     let flags: [(NSEvent.ModifierFlags, Int)] = [(.command, cmdKey), (.option, optionKey), (.control, controlKey), (.shift, shiftKey)]
     let modifiers = flags.reduce(0) { event.modifierFlags.contains($1.0) ? $0 | $1.1 : $0 }
     return living.allObjects.contains { $0.key == UInt32(event.keyCode) && $0.modifiers == UInt32(modifiers) }
+  }
+
+  /// The shortcuts that macOS itself uses now, such as those of Spotlight and of screenshots. Tandem never hears them.
+  /// Main thread only.
+  static func usedByMac() -> [Shortcut.Combination] {
+    var all: Unmanaged<CFArray>?
+    guard CopySymbolicHotKeys(&all) == noErr, let list = all?.takeRetainedValue() as? [[String: Any]] else { return [] }
+    return list.compactMap {
+      guard $0[kHISymbolicHotKeyEnabled] as? Bool == true, let key = $0[kHISymbolicHotKeyCode] as? Int,
+        let modifiers = $0[kHISymbolicHotKeyModifiers] as? Int
+      else { return nil }
+      // F12 alone is always in this list, also if nothing uses it
+      if key == kVK_F12 && modifiers == 0 { return nil }
+      return Shortcut.Combination(key: UInt32(truncatingIfNeeded: key), modifiers: UInt32(truncatingIfNeeded: modifiers))
+    }
+  }
+
+  /// Whether macOS gives this combination to Tandem, or has given it already. Main thread only.
+  static func isPossible(_ shortcut: Shortcut) -> Bool {
+    let isLiving = living.allObjects.contains { $0.key == shortcut.key && $0.modifiers == shortcut.modifiers }
+    return isLiving || HotKey(key: shortcut.key, modifiers: shortcut.modifiers, action: {}) != nil
   }
 
   private let id: UInt32

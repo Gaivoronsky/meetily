@@ -99,11 +99,12 @@ pub(super) mod made_up {
         const MOST: i32 = 2000;
         let middle = sound.len().min(late.len()) / 2;
         let (from, to) = (middle - RATE / 4, middle + RATE / 4);
-        let energy = |samples: &[f32]| samples[from..to].iter().map(|sample| (sample * sample) as f64).sum::<f64>();
-        let whole = (energy(sound) * energy(late)).sqrt().max(1e-9);
+        let energy = |samples: &[f32]| samples.iter().map(|sample| (sample * sample) as f64).sum::<f64>();
+        let own = energy(&sound[from..to]);
         let likeness = |shift: i32| {
             let late = &late[(from as i32 + shift) as usize..(to as i32 + shift) as usize];
-            (sound[from..to].iter().zip(late).map(|(a, b)| (a * b) as f64).sum::<f64>() / whole) as f32
+            let (same, other) = sound[from..to].iter().zip(late).fold((0.0, 0.0), |sum, (a, b)| (sum.0 + (a * b) as f64, sum.1 + (b * b) as f64));
+            (same / (own * other).sqrt().max(1e-9)) as f32
         };
         (-MOST..=MOST).map(|shift| (shift, likeness(shift))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
     }

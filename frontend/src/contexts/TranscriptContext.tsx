@@ -21,7 +21,8 @@ interface TranscriptContextType {
   setMeetingTitle: (title: string) => void;
   clearTranscripts: () => void;
   currentMeetingId: string | null;
-  markMeetingAsSaved: () => Promise<void>;
+  /** The recording with this folder has become a meeting */
+  markMeetingAsSaved: (folderPath: string | null) => Promise<void>;
 }
 
 const TranscriptContext = createContext<TranscriptContextType | undefined>(undefined);
@@ -48,8 +49,10 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
     transcriptsRef.current = transcripts;
   }, [transcripts]);
 
-  // Initialize IndexedDB and listen for recording-started/stopped events
+  // Initialize IndexedDB and listen for recording-started/stopped events. Only once: a listener that is renewed can miss a
+  // start, or stay behind and write the same recording twice.
   useEffect(() => {
+    let isGone = false;
     let unlistenRecordingStarted: (() => void) | undefined;
     let unlistenRecordingStopped: (() => void) | undefined;
 
@@ -93,13 +96,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             try {
               const { invoke } = await import('@tauri-apps/api/core');
               const folderPath = await invoke<string>('get_meeting_folder_path');
-              if (folderPath) {
-                const metadata = await indexedDBService.getMeetingMetadata(meetingId);
-                if (metadata) {
-                  metadata.folderPath = folderPath;
-                  await indexedDBService.saveMeetingMetadata(metadata);
-                }
-              }
+              if (folderPath) await indexedDBService.setFolder(meetingId, folderPath);
             } catch (error) {
               // Non-fatal - will be set on stop if recording completes normally
             }
@@ -109,26 +106,22 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
         };
 
         // Listen for recording-started event
+        if (isGone) return;
         unlistenRecordingStarted = await recordingService.onRecordingStarted(() => {
           startSavedRef.current = saveStart();
         });
+        if (isGone) return unlistenRecordingStarted();
 
         // Listen for recording-stopped event
         unlistenRecordingStopped = await recordingService.onRecordingStopped(async (payload) => {
           try {
-            if (currentMeetingId) {
-              // Update folder path in IndexedDB
-              const metadata = await indexedDBService.getMeetingMetadata(currentMeetingId);
-
-              if (metadata && payload.folder_path) {
-                metadata.folderPath = payload.folder_path;
-                await indexedDBService.saveMeetingMetadata(metadata);
-              }
-            }
+            const meetingId = sessionStorage.getItem('indexeddb_current_meeting_id');
+            if (meetingId && payload.folder_path) await indexedDBService.setFolder(meetingId, payload.folder_path);
           } catch (error) {
             console.error('Failed to update meeting metadata on stop:', error);
           }
         });
+        if (isGone) unlistenRecordingStopped();
       } catch (error) {
         console.error('Failed to setup recording listeners:', error);
       }
@@ -137,6 +130,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
     setupRecordingListeners();
 
     return () => {
+      isGone = true;
       if (unlistenRecordingStarted) {
         unlistenRecordingStarted();
         console.log('🧹 Recording started listener cleaned up');
@@ -146,10 +140,9 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
         console.log('🧹 Recording stopped listener cleaned up');
       }
     };
-  }, [currentMeetingId]);
+  }, []);
 
   // A discarded recording leaves nothing here, and must not be offered for recovery.
-  // Separate from the listeners above, which are renewed for every meeting and could miss the event.
   useEffect(() => {
     const nextStarted = recordingService.onRecordingStarted(() => {
       isDiscardedRef.current = false;
@@ -502,28 +495,21 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
     // Don't clear currentMeetingId here - it will be set by recording-started event
   }, []);
 
-  // Mark current meeting as saved in IndexedDB
-  const markMeetingAsSaved = useCallback(async () => {
-    // Try context state first, fallback to sessionStorage
-    const meetingId = currentMeetingId || sessionStorage.getItem('indexeddb_current_meeting_id');
-
-    if (!meetingId) {
-      console.error('[IndexedDB] ❌ Cannot mark meeting as saved: No meeting ID available!');
-      console.error('[IndexedDB] currentMeetingId:', currentMeetingId);
-      console.error('[IndexedDB] sessionStorage:', sessionStorage.getItem('indexeddb_current_meeting_id'));
-      return;
-    }
-
+  // Mark a recording as saved in IndexedDB. Not simply the current one: the next recording can run already.
+  const markMeetingAsSaved = useCallback(async (folderPath: string | null) => {
     try {
-      await indexedDBService.markMeetingSaved(meetingId);
-
-      // Clear both sources
-      setCurrentMeetingId(null);
-      sessionStorage.removeItem('indexeddb_current_meeting_id');
+      await startSavedRef.current;
+      const meetingId = sessionStorage.getItem('indexeddb_current_meeting_id');
+      const saved = await indexedDBService.markRecordingSaved(folderPath, meetingId);
+      if (saved.length === 0) console.error('[IndexedDB] ❌ The saved recording was not found:', meetingId);
+      if (meetingId && saved.includes(meetingId)) {
+        setCurrentMeetingId((current) => (current === meetingId ? null : current));
+        sessionStorage.removeItem('indexeddb_current_meeting_id');
+      }
     } catch (error) {
       console.error('[IndexedDB] ❌ Failed to mark meeting as saved:', error);
     }
-  }, [currentMeetingId]);
+  }, []);
 
   const value: TranscriptContextType = {
     transcripts,
