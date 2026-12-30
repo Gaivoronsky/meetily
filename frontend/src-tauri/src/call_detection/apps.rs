@@ -80,6 +80,17 @@ fn without_helper(bundle: &str) -> &str {
     bundle.to_ascii_lowercase().find(".helper").map_or(bundle, |end| &bundle[..end])
 }
 
+/// The name by which `identify` knows a process. `owner` is the program that it is a part of, if there is one. Its own name
+/// is not enough: the parts of Dia have the same one as those of Arc, and every app that shows web pages records through
+/// WebKit.
+pub fn known_as(bundle: String, owner: Option<String>) -> String {
+    match owner {
+        // The list above has the service of Safari, and so has who chose "Never for Safari"
+        Some(owner) if owner != "com.apple.Safari" => owner,
+        _ => bundle,
+    }
+}
+
 /// The app behind a process that uses the microphone. `name_of` names other apps by their bundle
 /// identifier, and answers `None` for programs without a window, such as services.
 pub fn identify(bundle: &str, name_of: impl Fn(&str) -> Option<String>) -> Option<CallApp> {
@@ -112,6 +123,21 @@ mod tests {
         assert_eq!(name("us.zoom.xos").as_deref(), Some("Zoom"));
         assert_eq!(name("ru.example.Meet.Helper.Renderer").as_deref(), Some("Example Meet"));
         assert_eq!(name("com.google.ChromeRemoteDesktop"), None);
+    }
+
+    #[test]
+    fn a_part_of_an_app_is_known_by_the_app_and_not_by_its_own_name() {
+        let part = |bundle: &str, owner: Option<&str>| name(&known_as(bundle.into(), owner.map(Into::into)));
+        let of_arc = "company.thebrowser.browser.helper";
+        assert_eq!(part(of_arc, Some("company.thebrowser.dia")).as_deref(), Some("Dia"));
+        assert_eq!(part(of_arc, Some("company.thebrowser.Browser")).as_deref(), Some("Arc"));
+        assert_eq!(part(of_arc, None).as_deref(), Some("Arc"));
+        assert_eq!(part("com.apple.WebKit.GPU", Some("ru.example.Meet")).as_deref(), Some("Example Meet"));
+        assert_eq!(part("com.apple.WebKit.GPU", Some("com.superduper.superwhisper")), None);
+        // As before, also for who has chosen "Never for Safari"
+        let safari = identify(&known_as("com.apple.WebKit.GPU".into(), Some("com.apple.Safari".into())), |_| Some("Safari".into())).unwrap();
+        assert_eq!((safari.id.as_str(), safari.program_id()), ("com.apple.WebKit", "com.apple.Safari"));
+        assert_eq!(part("us.zoom.xos", None).as_deref(), Some("Zoom"));
     }
 
     #[test]

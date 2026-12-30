@@ -3,7 +3,7 @@
 //! The Core Audio process query is ported from Meetily pull request 875 by omar7l (MIT):
 //! <https://github.com/Zackriya-Solutions/meetily/pull/875>
 
-use super::apps::{identify, CallApp};
+use super::apps::{identify, known_as, CallApp};
 use super::card::{self, Answer, Card};
 use super::commands::{data_dir, mute};
 use super::detector::{Activity, Detector, Event, OwnRecording, RecordedCalls};
@@ -14,7 +14,7 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
@@ -122,6 +122,29 @@ fn app_name(id: &str) -> Option<String> {
         .map(|name| name.to_string())
 }
 
+/// The app that a process is a part of. `None` for an app itself, and for a service of macOS.
+fn owner(process: u32) -> Option<String> {
+    let app = |process: i32| {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(process).filter(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
+    };
+    let process = process as i32;
+    if app(process).is_some() {
+        return None;
+    }
+    app(responsible(process)?)?.bundleIdentifier().map(|id| id.to_string())
+}
+
+/// Which process macOS holds responsible for another one, such as for a part of a browser. It has no public header, so it is
+/// looked for while the app runs, as in recording-window/Sounds.swift.
+fn responsible(process: i32) -> Option<i32> {
+    static ASK: OnceLock<Option<unsafe extern "C" fn(i32) -> i32>> = OnceLock::new();
+    let ask = (*ASK.get_or_init(|| {
+        let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr()) };
+        (!found.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn(i32) -> i32>(found) })
+    }))?;
+    Some(unsafe { ask(process) }).filter(|found| *found > 0 && *found != process)
+}
+
 /// Apps that use the microphone right now and may be calls.
 fn activity() -> Vec<Activity> {
     let own_process = std::process::id();
@@ -130,7 +153,8 @@ fn activity() -> Vec<Activity> {
         if number(object, IS_RUNNING_INPUT) != Some(1) || number(object, PROCESS_ID) == Some(own_process) {
             continue;
         }
-        let Some(app) = bundle_id(object).and_then(|bundle| identify(&bundle, app_name)) else { continue };
+        let part_of = number(object, PROCESS_ID).and_then(owner);
+        let Some(app) = bundle_id(object).and_then(|bundle| identify(&known_as(bundle, part_of), app_name)) else { continue };
         let output = number(object, IS_RUNNING_OUTPUT) == Some(1);
         match active.iter_mut().find(|known| known.app == app) {
             Some(known) => known.output |= output,
