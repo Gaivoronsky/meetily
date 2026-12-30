@@ -131,7 +131,7 @@ const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
         quantization: QuantizationType::Int8,
         speed: "Ultra Fast (v3)",
         description: "Real time on M4 Max, latest version with int8 quantization",
-        source_base_url: "https://huggingface.co/buckets/zackriya/parakeet-tdt-0.6b-v3-onnx-bucket/resolve",
+        source_base_url: "https://huggingface.co/Gaivoronsky/parakeet-tdt-0.6b-onnx-int8/resolve/6b5a48fd4564481af54020c2b879dd1be740bc60/v3",
         artifacts: PARAKEET_V3_ARTIFACTS,
     },
     ModelSpec {
@@ -140,7 +140,7 @@ const PARAKEET_MODEL_SPECS: &[ModelSpec] = &[
         quantization: QuantizationType::Int8,
         speed: "Fast (v2)",
         description: "Previous version with int8 quantization, good balance of speed and accuracy",
-        source_base_url: "https://huggingface.co/buckets/zackriya/parakeet-tdt-0.6b-v2-onnx-bucket/resolve",
+        source_base_url: "https://huggingface.co/Gaivoronsky/parakeet-tdt-0.6b-onnx-int8/resolve/6b5a48fd4564481af54020c2b879dd1be740bc60/v2",
         artifacts: PARAKEET_V2_ARTIFACTS,
     },
 ];
