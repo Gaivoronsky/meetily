@@ -45,12 +45,15 @@ enum Effects {
         return (noise * 0.5 + 0.5 * sin(2 * .pi * pitch * t)) * (down + up)
       }
     default:
-      // Two notes, up or down. For nothing the same low one twice.
-      let notes = kind == .start ? [523.3, 784.0] : kind == .end ? [784.0, 523.3] : [320.0, 320.0]
-      return render(0.26) { t in
-        notes.enumerated().reduce(0.0) { sum, note in
-          let own = t - Double(note.offset) * 0.075
-          return own < 0 ? sum : sum + 0.4 * sin(2 * .pi * note.element * own) * exp(-own * 20) * min(1, own * 250)
+      // A low knock with a trace of a tone, higher at the start than at the end. For nothing two dull ones. It is heard dozens of
+      // times a day and only has to say that Tandem listens: so it is quiet and has no hard beginning.
+      let (body, tone, knocks) = kind == .start ? (131.0, 392.0, [0.0]) : kind == .end ? (110.0, 293.7, [0.0]) : (98.0, 0.0, [0.0, 0.13])
+      return render(0.34) { t in
+        knocks.reduce(0.0) { sum, begin in
+          let own = t - begin
+          guard own > 0 else { return sum }
+          let rise = 0.5 - 0.5 * cos(.pi * min(1, own / 0.014))
+          return sum + 0.085 * rise * (sin(2 * .pi * body * own) * exp(-own * 32) + 0.4 * sin(2 * .pi * tone * own) * exp(-own * 15))
         }
       }
     }
