@@ -204,7 +204,6 @@ fn stack(mtm: MainThreadMarker, views: &[&NSView], orientation: NSUserInterfaceL
 }
 
 fn app_icon(id: &str) -> Option<Retained<NSImage>> {
-    let id = if id == "com.apple.WebKit" { "com.apple.Safari" } else { id };
     let workspace = NSWorkspace::sharedWorkspace();
     let path = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(id))?.path()?;
     Some(workspace.iconForFile(&path))
@@ -220,7 +219,7 @@ fn build(mtm: MainThreadMarker, card: &Card, target: &ClickTarget) -> (Retained<
     let texts = stack(mtm, &[&title, &subtitle], vertical, 2.0);
     texts.setAlignment(NSLayoutAttribute::Leading);
 
-    let heading = match app_icon(&card.call().id) {
+    let heading = match app_icon(card.call().program_id()) {
         Some(icon) => {
             let icon = NSImageView::imageViewWithImage(&icon, mtm);
             icon.widthAnchor().constraintEqualToConstant(36.0).setActive(true);

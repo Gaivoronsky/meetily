@@ -154,7 +154,7 @@ test('a second click does nothing while Claude opens', async () => {
 });
 
 test('a meeting in the list has it in its menu, where the app can be opened', async () => {
-  const card: MeetingCard = { ...meeting, seconds: 60, speakers: [], excerpt: null, template: null, attendees: [] };
+  const card: MeetingCard = { ...meeting, seconds: 60, speakers: [], excerpt: null, template: null, attendees: [], program: null };
   const show = (onDiscuss?: (discussed: MeetingCard) => void) => act(async () => {
     view = create(<MeetingsTimeline cards={[card]} query="" matches={new Map()} onOpen={() => {}} onRename={() => {}} onDelete={() => {}} onDiscuss={onDiscuss} />);
   });

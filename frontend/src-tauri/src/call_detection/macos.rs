@@ -6,9 +6,10 @@
 use super::apps::{identify, CallApp};
 use super::card::{self, Answer, Card};
 use super::commands::{data_dir, mute};
-use super::detector::{Activity, Detector, Event, OwnRecording};
+use super::detector::{Activity, Detector, Event, OwnRecording, RecordedCalls};
 use super::settings::Settings;
-use crate::audio::recording_commands::last_recording;
+use crate::audio::recording_commands::{is_taking_sound, last_recording, set_program};
+use crate::meeting_program::Program;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
@@ -122,7 +123,7 @@ fn app_name(id: &str) -> Option<String> {
 }
 
 /// Apps that use the microphone right now and may be calls.
-fn activity(settings: &Settings) -> Vec<Activity> {
+fn activity() -> Vec<Activity> {
     let own_process = std::process::id();
     let mut active: Vec<Activity> = Vec::new();
     for object in processes() {
@@ -130,9 +131,6 @@ fn activity(settings: &Settings) -> Vec<Activity> {
             continue;
         }
         let Some(app) = bundle_id(object).and_then(|bundle| identify(&bundle, app_name)) else { continue };
-        if settings.is_muted(&app.id) {
-            continue;
-        }
         let output = number(object, IS_RUNNING_OUTPUT) == Some(1);
         match active.iter_mut().find(|known| known.app == app) {
             Some(known) => known.output |= output,
@@ -155,8 +153,8 @@ fn with_own<T>(action: impl FnOnce(&mut OwnRecording) -> T) -> T {
     action(&mut OWN.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Watch for calls until the app quits. Does nothing while the setting is off, except that a recording from a reminder
-/// has to end with its call.
+/// Watch for calls until the app quits. While the setting is off, a recording from a reminder still has to end with its
+/// call, and every recording is told the program of its call. Otherwise nothing is done then.
 pub fn start(app: &AppHandle) {
     if !is_supported() {
         log::info!("Call detection needs macOS 14.2 or later");
@@ -165,22 +163,36 @@ pub fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut awake = None;
+        let mut recorded = RecordedCalls::default();
         loop {
             tokio::time::sleep(INTERVAL).await;
             let Ok(data_dir) = data_dir(&app) else { continue };
             let settings = Settings::load(&data_dir).unwrap_or_default();
+            // First, so that a recording that starts just now is not taken for the last one
+            let is_heard = is_taking_sound();
             let running = last_recording();
             let is_own = with_own(|own| own.is(running));
-            if !settings.enabled && !is_own {
-                if awake.take().is_some() {
-                    with_detector(|detector| *detector = Detector::default());
-                    card::hide(&app);
+            let is_watching = settings.enabled || is_own;
+            if !is_watching && awake.take().is_some() {
+                with_detector(|detector| *detector = Detector::default());
+                card::hide(&app);
+            }
+            if !is_watching && !is_heard {
+                continue;
+            }
+            let mut active = autoreleasepool(|_| activity());
+            if is_heard {
+                // Also of an app with "Never for ...", which is only about offers
+                if let Some(call) = recorded.update(running.0, Instant::now(), &active) {
+                    set_program(Program { id: call.program_id().to_string(), name: call.name.clone() });
                 }
+            }
+            if !is_watching {
                 continue;
             }
             // Without this macOS slows down apps without a visible window, for minutes.
             awake.get_or_insert_with(StayAwake::new);
-            let active = autoreleasepool(|_| activity(&settings));
+            active.retain(|activity| !settings.is_muted(&activity.app.id));
             match with_detector(|detector| detector.update(Instant::now(), &active, running.1)) {
                 Some(Event::Offer(call)) if settings.automatic => {
                     log::info!("Recording a call in {}", call.name);

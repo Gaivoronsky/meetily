@@ -10,6 +10,17 @@ pub struct CallApp {
     pub messenger: bool,
 }
 
+impl CallApp {
+    /// Bundle identifier of the app itself, where another program of macOS handles its sound
+    pub fn program_id(&self) -> &str {
+        match self.id.as_str() {
+            "com.apple.WebKit" => "com.apple.Safari",
+            "com.apple.avconferenced" => "com.apple.FaceTime",
+            id => id,
+        }
+    }
+}
+
 /// Bundle identifier, name, whether it is a messenger
 const KNOWN: [(&str, &str, bool); 22] = [
     ("us.zoom.xos", "Zoom", false),
@@ -111,5 +122,13 @@ mod tests {
         // Safari is not running here, so another app records through WebKit.
         assert_eq!(name("com.apple.WebKit.GPU"), None);
         assert!(identify("com.apple.WebKit.GPU", |_| Some("Safari".into())).is_some());
+    }
+
+    #[test]
+    fn a_meeting_has_the_icon_of_the_app_and_not_of_its_service() {
+        let id = |bundle: &str| identify(bundle, |_| Some("Safari".into())).map(|app| app.program_id().to_string());
+        assert_eq!(id("com.apple.WebKit.GPU").as_deref(), Some("com.apple.Safari"));
+        assert_eq!(id("com.apple.avconferenced").as_deref(), Some("com.apple.FaceTime"));
+        assert_eq!(id("com.google.Chrome.helper").as_deref(), Some("com.google.Chrome"));
     }
 }

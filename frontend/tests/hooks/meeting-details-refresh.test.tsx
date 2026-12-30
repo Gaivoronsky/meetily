@@ -80,6 +80,7 @@ let data: ReturnType<typeof useMeetingData>;
 let refresh: () => Promise<void>;
 let mounts = 0;
 let page: { transcript: string; autoSummary: boolean };
+let program: unknown;
 const showText = (text: string) => {
   readTranscripts = async () => ({ ...transcriptPage, transcripts: [{ ...transcriptPage.transcripts[0], text }] });
 };
@@ -94,6 +95,7 @@ function SummaryView(props: any) {
   refresh = props.onRefetchTranscripts;
   transcriptError = props.transcriptError;
   page = { transcript: props.segments[0]?.text, autoSummary: props.shouldAutoGenerate };
+  program = props.meeting.program;
   useEffect(() => { mounts += 1; }, []);
   return <output>{props.meeting.id}:{summaryState.summaryStatus}:{JSON.stringify(data.aiSummary)}</output>;
 }
@@ -182,6 +184,15 @@ describe('meeting route transcript refresh', () => {
     expect(summaryState.summaryStatus).toBe('idle');
     expect(text()).not.toContain('Summary A');
     expect(mounts).toBe(2);
+  });
+
+  test('the program of the call comes with the meeting, also when it was continued', async () => {
+    await show();
+    expect(program).toBeUndefined();
+    const zoom = { id: 'us.zoom.xos', name: 'Zoom' };
+    readMetadata = async (id) => ({ ...metadata(id), program: zoom });
+    await act(async () => { await refresh(); });
+    expect(program).toEqual(zoom);
   });
 
   test('completed regeneration survives refresh without reviving the original pending attempt', async () => {

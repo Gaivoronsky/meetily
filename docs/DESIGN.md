@@ -54,6 +54,7 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [JobProgress, JobError](../frontend/src/components/shared/JobState.tsx) | A long job inside a dialog |
 | [SoundBar](../frontend/src/components/shared/SoundBar.tsx) with [usePlayer](../frontend/src/hooks/usePlayer.ts) | The one player of the app: play, a wave of thin upright lines, the time. `box` is as wide as its card, `pill` floats over a page. The hook makes sure that only one sound is heard |
 | [IconTile](../frontend/src/components/ui/icon-tile.tsx) | A colored square with an icon in menus and lists |
+| [ProgramIcon](../frontend/src/components/Dictation/ProgramIcon.tsx), [MeetingProgram](../frontend/src/components/Meetings/MeetingProgram.tsx) | The icon of an installed program, or a plain window in the same size, also while it loads. Of a dictation or a meeting it stands with the name before the time, or below the text where the time has a column of its own, and a long name gives way |
 | [SpeakerAvatars](../frontend/src/components/SpeakerAvatars.tsx) | Circles with first letters |
 | [time.ts](../frontend/src/lib/time.ts) | Durations, days and groups by day |
 

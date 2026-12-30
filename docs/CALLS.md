@@ -48,12 +48,15 @@ macOS tells which programs use the microphone. Tandem checks this every two seco
 
 Tandem cannot see which site uses the microphone in a browser. Talking to a web page for a while can therefore look like a call.
 
+While something is recorded, the same check tells in which program the call is held, so that [the meeting shows it](MEETINGS.md#program-of-a-call). This does not depend on **When a call starts** or **Never for ...**, which are only about offers. Only the name and the identifier of the program are kept. If offers and automatic recordings are off, Tandem checks nothing while nothing is recorded.
+
 ## How it works
 
 | Part | Location |
 | --- | --- |
 | Which programs can hold a call | [apps.rs](../frontend/src-tauri/src/call_detection/apps.rs) |
 | When a call starts and ends, and which recording may stop by itself | [detector.rs](../frontend/src-tauri/src/call_detection/detector.rs) |
+| In which program the call of a recording was held | `RecordedCalls` in [detector.rs](../frontend/src-tauri/src/call_detection/detector.rs), [meeting_program.rs](../frontend/src-tauri/src/meeting_program.rs) |
 | Core Audio and answers | [macos.rs](../frontend/src-tauri/src/call_detection/macos.rs) |
 | Calendar | [calendar/](../frontend/src-tauri/src/calendar/), [Calendar.swift](../frontend/src-tauri/recording-window/Calendar.swift) |
 | Titles and names that are kept with a meeting | [meeting_events.rs](../frontend/src-tauri/src/meeting_events.rs), [calendarEvent.ts](../frontend/src/lib/calendarEvent.ts) |

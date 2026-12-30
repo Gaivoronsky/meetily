@@ -221,6 +221,7 @@ pub mod tests {
                 .execute(&mut db).await.unwrap();
         }
         sqlx::query("INSERT INTO meeting_speakers VALUES ('old', 'spk_0', 'Анна')").execute(&mut db).await.unwrap();
+        sqlx::query("UPDATE meetings SET app_id = 'us.zoom.xos', app_name = 'Zoom' WHERE id = 'old'").execute(&mut db).await.unwrap();
         dir
     }
 
@@ -230,6 +231,7 @@ pub mod tests {
         let mut db = open(dir.path()).await.unwrap();
         let meetings = list(&mut db, Period::default()).await.unwrap();
         assert_eq!(meetings.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["new", "old"]);
+        // Without the program
         assert!(meetings[1].describe().contains("| Планирование релиза | 62 min | Анна, Speaker 2 | id: old"));
 
         let lines = lines(&mut db, "old").await.unwrap();

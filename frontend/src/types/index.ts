@@ -125,6 +125,13 @@ export interface SummaryProcessResponse {
   first_part_only?: { template_id: string | null; may_be_edited: boolean } | null;
 }
 
+/** In which a call was held, see src-tauri/src/meeting_program.rs */
+export interface Program {
+  /** Bundle identifier */
+  id: string;
+  name: string;
+}
+
 // Pagination types for optimized transcript loading
 export interface MeetingMetadata {
   id: string;
@@ -132,6 +139,7 @@ export interface MeetingMetadata {
   created_at: string;
   updated_at: string;
   folder_path?: string;
+  program?: Program;
 }
 
 export interface PaginatedTranscriptsResponse {

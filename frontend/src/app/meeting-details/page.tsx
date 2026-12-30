@@ -1,7 +1,7 @@
 "use client"
 import { useSidebar } from "@/components/Sidebar/SidebarProvider";
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
-import { MeetingSummary, SummaryProcessResponse, Transcript } from "@/types";
+import { MeetingSummary, Program, SummaryProcessResponse, Transcript } from "@/types";
 import PageContent from "./page-content";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -24,6 +24,7 @@ interface MeetingDetailsResponse {
   updated_at: string;
   transcripts: Transcript[];
   folder_path?: string;
+  program?: Program;
 }
 
 /** The page before a meeting is shown. */
@@ -189,6 +190,7 @@ function MeetingDetailsContent() {
         updated_at: metadata.updated_at,
         transcripts: transcripts, // Paginated transcripts from hook
         folder_path: metadata.folder_path, // For retranscription feature
+        program: metadata.program,
       });
 
       // Sync with sidebar context

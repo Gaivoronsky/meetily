@@ -129,7 +129,7 @@ export default function MeetingsPage() {
     );
   } else if (shown.length === 0) {
     content = (
-      <EmptyState title={`Nothing found for “${query}”`} description="The search looks in the titles and in what was said.">
+      <EmptyState title={`Nothing found for “${query}”`} description={`The search looks in the titles${isMac ? ', in the names of the programs' : ''} and in what was said.`}>
         <Button variant="secondary" onClick={closeSearch}>Show all meetings</Button>
       </EmptyState>
     );

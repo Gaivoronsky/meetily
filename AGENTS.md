@@ -69,6 +69,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Quitting during a recording | [quit.rs](frontend/src-tauri/src/quit.rs), [MEETINGS.md](docs/MEETINGS.md#quit-during-a-recording) |
 | Continuing, sharing, notes and earlier summaries of finished meetings | [join.rs](frontend/src-tauri/src/audio/join.rs), [export.rs](frontend/src-tauri/src/export.rs), [text_import.rs](frontend/src-tauri/src/text_import.rs), [MEETINGS.md](docs/MEETINGS.md) |
 | Offers to record calls (macOS) | [call_detection/](frontend/src-tauri/src/call_detection/), [CALLS.md](docs/CALLS.md) |
+| Program in which the call of a meeting was held (macOS) | [meeting_program.rs](frontend/src-tauri/src/meeting_program.rs), [MEETINGS.md](docs/MEETINGS.md#program-of-a-call) |
 | Window that shows and controls a recording (macOS) | [recording_window/](frontend/src-tauri/src/recording_window/), [recording-window/](frontend/src-tauri/recording-window/) in Swift, [RECORDING_WINDOW.md](docs/RECORDING_WINDOW.md) |
 | Dictation into other programs (macOS) | [dictation/](frontend/src-tauri/src/dictation/), [DICTATION.md](docs/DICTATION.md) |
 | Command, hooks and opening at login after the app was moved or renamed (macOS) | [moved.rs](frontend/src-tauri/src/moved.rs), [architecture.md](docs/architecture.md#names-from-before) |

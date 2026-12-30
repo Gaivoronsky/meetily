@@ -585,6 +585,11 @@ impl RecordingManager {
         self.recording_saver.set_folders(folders);
     }
 
+    /// The program in which the call is
+    pub fn set_program(&mut self, program: crate::meeting_program::Program) {
+        self.recording_saver.set_program(program);
+    }
+
     /// Hears when the sound cannot be saved as it should be, and `None` when that is over
     pub fn on_storage_problem(&self, listener: impl Fn(Option<&str>) + Send + Sync + 'static) {
         self.recording_saver.on_storage_problem(listener);

@@ -68,6 +68,17 @@ A finished meeting opens with its transcript. **Summary** and **Notes** at the t
 
 If a summary is written while it is not open, its button shows that, and a message says when it is ready. A dot on the button means that something needs you: changes that are not saved, a summary that could not be written, or one about the first part of a [continued meeting](#continue-a-meeting) only. Point at the button to read it.
 
+## Program of a call
+
+On macOS a meeting shows the program in which its call was held, for example Zoom, with its icon: in the lists, in the search and at the top of its page. Tandem finds it by itself during every recording, also with **Do nothing** for **When a call starts**, and in apps with **Never for ...**. It uses the same check as for [offers to record calls](CALLS.md#what-counts-as-a-call), which needs macOS 14.2 or later.
+
+- If there were calls in several programs, it is the one that had them for the longest time. A voice message does not count, and neither does what happens while the recording is paused.
+- Tandem only notices programs that use the microphone. If you only listen, for example to a webinar, the meeting shows none.
+- A recording without a call shows none. Imported meetings and those of older versions of Tandem have none either, because nobody can find it out later.
+- For a call in a browser it is the browser: Tandem cannot see which site it was.
+- A [continued meeting](#continue-a-meeting) keeps the program of its first part. If that had none, it gets the one of the second part.
+- Only the name and the identifier of the program are kept, never the title of a window or an address. They are in the database and in the file `metadata.json` in the folder of the recording. **Share...**, **Open in** and **Save as Markdown...** leave them out, and Claude does not get them.
+
 ## Listen to a meeting
 
 A finished meeting with a recording has a player at the bottom of its page. A click or a drag on the wave goes to another place. With the keyboard the arrow keys go 5 seconds back and forth, and Page Up and Page Down 30 seconds. The button at its end changes the speed: 1x, 1.25x, 1.5x, 2x and back. The next meeting has the same speed.
@@ -161,7 +172,7 @@ Every generated summary is kept. When there is more than one, a button with a cl
 
 ## Find a meeting
 
-The filter in the list of meetings chooses by date, length, speakers with a name, people who were invited in the [calendar](CALLS.md#calendar) and the template of the summary, also together with the search. In a terminal, `tandem meetings` and `tandem meeting 1` show the list and the last meeting, see [DICTATION.md](DICTATION.md#command-line).
+The filter in the list of meetings chooses by date, length, speakers with a name, people who were invited in the [calendar](CALLS.md#calendar) and the template of the summary, also together with the search. The search looks in the titles, in what was said, and in the names of the [programs](#program-of-a-call). In a terminal, `tandem meetings` and `tandem meeting 1` show the list and the last meeting, see [DICTATION.md](DICTATION.md#command-line).
 
 ## Import a transcript
 
@@ -197,6 +208,7 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Quitting during a recording | [quit.rs](../frontend/src-tauri/src/quit.rs), [Quit.swift](../frontend/src-tauri/recording-window/Quit.swift), `keep_for_recovery` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs) |
 | Joining the sound, the text and the speakers | [join.rs](../frontend/src-tauri/src/audio/join.rs) |
 | Which meeting a recording continues | [continueMeeting.ts](../frontend/src/lib/continueMeeting.ts), [useRecordingStop.ts](../frontend/src/hooks/useRecordingStop.ts) |
+| Program of a call | [meeting_program.rs](../frontend/src-tauri/src/meeting_program.rs), `RecordedCalls` in [detector.rs](../frontend/src-tauri/src/call_detection/detector.rs), [MeetingProgram.tsx](../frontend/src/components/Meetings/MeetingProgram.tsx) |
 | Notes | [meeting_notes.rs](../frontend/src-tauri/src/meeting_notes.rs), [NotesPanel.tsx](../frontend/src/components/MeetingDetails/NotesPanel.tsx), [recordingNotes.ts](../frontend/src/lib/recordingNotes.ts) |
 | Templates | [templates/](../frontend/src-tauri/src/summary/templates/), [SummaryTemplates.tsx](../frontend/src/components/SummaryTemplates.tsx), [SummaryTemplateEditor.tsx](../frontend/src/components/SummaryTemplateEditor.tsx) |
 | Automatic summaries: too short, or of a continued meeting | [page.tsx](../frontend/src/app/meeting-details/page.tsx), [summaryInput.ts](../frontend/src/lib/summaryInput.ts), `mark_first_part_only` in [summary.rs](../frontend/src-tauri/src/database/repositories/summary.rs) |

@@ -13,6 +13,7 @@ use crate::{
             transcript::TranscriptsRepository,
         },
     },
+    meeting_program::{self, Program},
     state::AppState,
     summary::CustomOpenAIConfig,
 };
@@ -151,6 +152,9 @@ pub struct MeetingMetadata {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_path: Option<String>,
+    /// In which the call was held
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<Program>,
 }
 
 /// Paginated transcripts response with total count
@@ -830,12 +834,21 @@ pub async fn api_get_meeting_metadata<R: Runtime>(
     match MeetingsRepository::get_meeting_metadata(pool, &meeting_id).await {
         Ok(Some(meeting)) => {
             log_info!("Successfully retrieved meeting metadata {}", meeting_id);
+            // The meeting opens without it too
+            let program = match pool.acquire().await {
+                Ok(mut connection) => meeting_program::of_meeting(&mut connection, &meeting_id).await,
+                Err(e) => Err(e),
+            };
             Ok(MeetingMetadata {
                 id: meeting.id,
                 title: meeting.title,
                 created_at: meeting.created_at.0.to_rfc3339(),
                 updated_at: meeting.updated_at.0.to_rfc3339(),
                 folder_path: meeting.folder_path,
+                program: program.unwrap_or_else(|e| {
+                    log_warn!("The program of meeting {} is not known: {}", meeting_id, e);
+                    None
+                }),
             })
         }
         Ok(None) => {

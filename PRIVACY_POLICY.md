@@ -13,6 +13,7 @@ Tandem is built on the principle that your meeting data should remain private an
 - **Audio recordings**: Never transmitted to external servers, except to a company that you choose for a meeting, for every meeting or for a dictation mode
 - **Meeting content**: Remains on your infrastructure
 - **AI summaries**: Generated locally or through your chosen LLM provider
+- **Program of a call**: On macOS a meeting keeps the name and the identifier of the program in which its call was held, for example Zoom. It keeps no title of a window and no address. This stays on your device, and neither shared files nor Claude get it
 
 ### Your Data Ownership
 - You own all meeting data, transcripts, and recordings

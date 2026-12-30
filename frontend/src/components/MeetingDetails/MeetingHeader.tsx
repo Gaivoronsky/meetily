@@ -2,6 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { ChevronLeft, GripVertical } from 'lucide-react';
 import { EditableTitle } from '@/components/EditableTitle';
+import { MeetingProgram } from '@/components/Meetings/MeetingProgram';
 import { SpeakerAvatars } from '@/components/SpeakerAvatars';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
@@ -9,6 +10,7 @@ import { useMeetingCards } from '@/hooks/useMeetingCards';
 import { usePlatform } from '@/hooks/usePlatform';
 import type { MeetingSpeaker } from '@/lib/speakers';
 import { dayLabel, meetingLength, timeOfDay } from '@/lib/time';
+import type { Program } from '@/types';
 
 export function BackToMeetings() {
   return (
@@ -35,7 +37,7 @@ function DragHandle({ onDragOut }: { onDragOut: () => void }) {
 }
 
 interface MeetingHeaderProps {
-  meeting: { id: string; created_at: string };
+  meeting: { id: string; created_at: string; program?: Program };
   title: string;
   onRename: (title: string) => Promise<void>;
   /** The mouse has begun to drag the meeting. Missing if there is nothing in it. */
@@ -67,7 +69,8 @@ export function MeetingHeader({ meeting, title, onRename, onDragOut, speakers, c
       )}
       details={(
         <div className="flex h-5 items-center gap-1.5 pl-[5px] text-xs tabular-nums text-ink-muted">
-          {details}
+          {meeting.program && <><MeetingProgram program={meeting.program} /><span aria-hidden="true">·</span></>}
+          <span className="shrink-0">{details}</span>
           <SpeakerAvatars speakers={speakers} />
         </div>
       )}

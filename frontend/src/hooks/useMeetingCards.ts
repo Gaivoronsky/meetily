@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import type { MeetingSpeaker } from '@/lib/speakers';
+import type { Program } from '@/types';
 
 /** What lists show about a meeting, see src-tauri/src/meeting_cards.rs. */
 export interface MeetingCard {
@@ -17,6 +18,8 @@ export interface MeetingCard {
   template: string | null;
   /** Who was invited, as the calendar says */
   attendees: string[];
+  /** In which the call was held */
+  program: Program | null;
 }
 
 // Shown at once on the next page, until the new answer is there

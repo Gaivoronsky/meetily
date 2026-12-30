@@ -242,6 +242,7 @@ async fn move_text(pool: &SqlitePool, meeting: &str, added: &str, offset: f64) -
     }
     crate::meeting_notes::join(&mut transaction, meeting, added).await?;
     crate::meeting_events::join(&mut transaction, meeting, added).await?;
+    crate::meeting_program::join(&mut transaction, meeting, added).await?;
     for table in ["transcript_chunks", "summary_processes", "meeting_speakers"] {
         sqlx::query(&format!("DELETE FROM {table} WHERE meeting_id = ?")).bind(added).execute(&mut *transaction).await?;
     }
@@ -258,9 +259,14 @@ fn join_notes(old: &Path, new: &Path, offset: f64, length: Option<f64>) -> Resul
         std::fs::write(&file, serde_json::to_vec_pretty(value)?)?;
         Ok(std::fs::rename(file, old.join(name))?)
     };
-    if let (Some(length), Ok(mut about)) = (length, read(old, "metadata.json")) {
-        about["duration_seconds"] = json!(length);
-        about["audio_file"] = json!("audio.mp4");
+    if let Ok(mut about) = read(old, "metadata.json") {
+        if let Some(length) = length {
+            about["duration_seconds"] = json!(length);
+            about["audio_file"] = json!("audio.mp4");
+        }
+        if let (None, Some(program)) = (about.get("program"), crate::meeting_program::of_recording(new)) {
+            about["program"] = json!(program);
+        }
         write("metadata.json", &about)?;
     }
     let (mut whole, added) = (read(old, "transcripts.json")?, read(new, "transcripts.json")?);
@@ -317,6 +323,7 @@ mod tests {
     #[tokio::test]
     async fn the_new_text_comes_after_the_old_one() {
         let pool = database().await;
+        sqlx::query("UPDATE meetings SET app_id = 'us.zoom.xos', app_name = 'Zoom' WHERE id = 'new'").execute(&pool).await.unwrap();
         // Without sound the end of the text counts
         let joined = join(&pool, "old", "new").await.unwrap();
         assert_eq!(joined, Joined { title: "Planning".into(), folder_path: None });
@@ -326,8 +333,8 @@ mod tests {
             line("Four", 10.0, Some("spk_3"), Some("Boris")), line("Five", 12.0, None, None),
         ];
         assert_eq!(lines(&pool).await, expected);
-        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM meetings").fetch_one(&pool).await.unwrap();
-        assert_eq!(left, 1);
+        let left: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, app_name FROM meetings").fetch_all(&pool).await.unwrap();
+        assert_eq!(left, [("old".to_string(), Some("Zoom".to_string()))]);
         assert!(join(&pool, "old", "new").await.is_err() && join(&pool, "old", "old").await.is_err());
     }
 
@@ -439,6 +446,12 @@ mod tests {
         assert_eq!(read("metadata.json"), json!({"meeting_name": "Plan", "duration_seconds": 5.0, "audio_file": "audio.mp4"}));
         let text = read("transcripts.json");
         assert_eq!((&text["total_segments"], &text["segments"][1]["audio_start_time"], &text["segments"][1]["audio_end_time"]), (&json!(2), &json!(5.0), &json!(6.0)));
+        // The first program stays, also in meetings without sound
+        for name in ["Zoom", "Slack"] {
+            std::fs::write(new.path().join("metadata.json"), json!({"program": {"id": "x", "name": name}}).to_string()).unwrap();
+            join_notes(old.path(), new.path(), 3.0, None).unwrap();
+            assert_eq!(read("metadata.json"), json!({"meeting_name": "Plan", "duration_seconds": 5.0, "audio_file": "audio.mp4", "program": {"id": "x", "name": "Zoom"}}));
+        }
     }
 
     #[test]

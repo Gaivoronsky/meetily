@@ -43,6 +43,7 @@ pub mod export;
 pub mod help;
 pub mod meeting_events;
 pub mod meeting_notes;
+pub mod meeting_program;
 pub mod text_import;
 pub mod analytics;
 pub mod api;

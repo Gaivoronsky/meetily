@@ -39,6 +39,16 @@ struct Call {
 }
 
 impl Call {
+    fn new(app: &CallApp, now: Instant) -> Self {
+        Self { app: app.clone(), started: now, two_way_since: None, last_seen: now, settled: false, recorded: false }
+    }
+
+    /// The app uses the microphone now.
+    fn seen(&mut self, now: Instant, output: bool) {
+        self.last_seen = now;
+        self.two_way_since = if output { self.two_way_since.or(Some(now)) } else { None };
+    }
+
     fn is_certain(&self) -> bool {
         self.two_way_since.is_some_and(|since| self.last_seen - since >= TWO_WAY)
             || (!self.app.messenger && self.last_seen - self.started >= ONE_WAY)
@@ -66,20 +76,11 @@ impl Detector {
             let index = match self.calls.iter().position(|call| call.app.id == activity.app.id) {
                 Some(index) => index,
                 None => {
-                    self.calls.push(Call {
-                        app: activity.app.clone(),
-                        started: now,
-                        two_way_since: None,
-                        last_seen: now,
-                        settled: false,
-                        recorded: false,
-                    });
+                    self.calls.push(Call::new(&activity.app, now));
                     self.calls.len() - 1
                 }
             };
-            let call = &mut self.calls[index];
-            call.last_seen = now;
-            call.two_way_since = if activity.output { call.two_way_since.or(Some(now)) } else { None };
+            self.calls[index].seen(now, activity.output);
         }
 
         if self.was_recording && !recording {
@@ -150,6 +151,50 @@ impl Detector {
         self.offer = Some((call.app.id.clone(), Question::Stop));
         Some(Event::Ended(call.app.clone()))
     }
+}
+
+/// Finds the program of a recording: the one that had calls for the longest time while it ran. So another call in between
+/// does not count, and neither does a voice message, which is no call.
+#[derive(Default)]
+pub struct RecordedCalls {
+    /// Number of the recording with these calls
+    recording: u64,
+    /// The last call of every program, and how long those before it were
+    calls: Vec<(Call, Duration)>,
+}
+
+impl RecordedCalls {
+    /// Take the current state of all apps, every few seconds while sound is recorded. The next recording begins without
+    /// the calls of the last one.
+    pub fn update(&mut self, recording: u64, now: Instant, active: &[Activity]) -> Option<&CallApp> {
+        if self.recording != recording {
+            *self = Self { recording, calls: Vec::new() };
+        }
+        for activity in active {
+            let index = match self.calls.iter().position(|(call, _)| call.app.id == activity.app.id) {
+                Some(index) => index,
+                None => {
+                    self.calls.push((Call::new(&activity.app, now), Duration::ZERO));
+                    self.calls.len() - 1
+                }
+            };
+            let (call, before) = &mut self.calls[index];
+            if now - call.last_seen >= ENDED {
+                *before += recorded_time(call);
+                *call = Call::new(&activity.app, now);
+            }
+            call.seen(now, activity.output);
+            call.recorded |= call.is_certain();
+        }
+        let times = self.calls.iter().map(|(call, before)| (*before + recorded_time(call), &call.app));
+        // Of two with the same time the first one, so that the answer does not change to and fro
+        times.filter(|(time, _)| !time.is_zero()).rev().max_by_key(|(time, _)| *time).map(|(_, app)| app)
+    }
+}
+
+/// Nothing for what was too short to be a call
+fn recorded_time(call: &Call) -> Duration {
+    if call.recorded { call.last_seen - call.started } else { Duration::ZERO }
 }
 
 /// Knows the recording that began with an offer or a reminder, or by itself with a call. Only this one may stop
@@ -283,6 +328,60 @@ mod tests {
         let (zoom, mut clock) = (app("Zoom", false), Clock::new());
         clock.run(30, &uses(&zoom, true), true);
         assert_eq!(clock.run(600, &uses(&zoom, true), false), []);
+    }
+
+    /// The program of a recording with these uses of the microphone one after the other, in seconds
+    fn program(uses: &[(u64, &[Activity])]) -> Option<String> {
+        let (mut calls, mut now, mut found) = (RecordedCalls::default(), Instant::now(), None);
+        for (seconds, active) in uses {
+            for _ in 0..seconds / 2 {
+                now += Duration::from_secs(2);
+                found = calls.update(1, now, active).map(|app| app.name.clone());
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn a_recording_has_the_program_of_its_longest_call() {
+        let (zoom, telegram, chrome) = (app("Zoom", false), app("Telegram", true), app("Chrome", false));
+        let both = [uses(&zoom, true), uses(&telegram, true)].concat();
+        // It begins some minutes later, and another one comes in between or after it
+        assert_eq!(program(&[(300, &[]), (600, &uses(&zoom, true)), (60, &both), (300, &uses(&telegram, true))]).as_deref(), Some("Zoom"));
+        assert_eq!(program(&[(60, &uses(&telegram, true)), (600, &uses(&zoom, true))]).as_deref(), Some("Zoom"));
+        // It had breaks, for example while the microphone was off
+        let parts = [(200, &uses(&zoom, true)[..]), (40, &[]), (200, &uses(&zoom, true)), (40, &[]), (300, &uses(&chrome, true))];
+        assert_eq!(program(&parts).as_deref(), Some("Zoom"));
+        // The others are silent at the end
+        assert_eq!(program(&[(60, &uses(&telegram, true)), (60, &uses(&telegram, false))]).as_deref(), Some("Telegram"));
+        // Of two with the same time always the same
+        assert_eq!(program(&[(60, &both)]).as_deref(), Some("Zoom"));
+    }
+
+    #[test]
+    fn a_recording_without_a_call_has_no_program() {
+        let (telegram, chrome) = (app("Telegram", true), app("Chrome", false));
+        assert_eq!(program(&[(600, &[])]), None);
+        // Voice messages, also with a sound at their beginning, and a few words into a web page, again and again
+        let message = [(2, &uses(&telegram, true)[..]), (20, &uses(&telegram, false)), (30, &[]), (10, &uses(&chrome, false)), (30, &[])];
+        assert_eq!(program(&message.repeat(10)), None);
+        // They do not win over a short call
+        let call = [(8, &uses(&app("Zoom", false), true)[..])];
+        assert_eq!(program(&[&message.repeat(10)[..], &call].concat()).as_deref(), Some("Zoom"));
+    }
+
+    #[test]
+    fn the_next_recording_does_not_get_the_program_of_the_last_one() {
+        let (zoom, mut calls, start) = (uses(&app("Zoom", false), true), RecordedCalls::default(), Instant::now());
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        for second in 0..60 {
+            calls.update(1, at(second), &zoom);
+        }
+        assert!(calls.update(1, at(60), &[]).is_some());
+        assert_eq!(calls.update(2, at(62), &[]), None);
+        // The call goes on, and has to be recognised anew
+        assert_eq!(calls.update(2, at(64), &zoom), None);
+        assert!(calls.update(2, at(68), &zoom).is_some());
     }
 
     #[test]

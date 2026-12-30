@@ -2,6 +2,7 @@
 
 use crate::claude::meetings::{self, Period};
 use crate::database::repositories::speaker::MeetingSpeaker;
+use crate::meeting_program::{self, Program};
 use crate::state::AppState;
 use serde::Serialize;
 use sqlx::SqliteConnection;
@@ -24,6 +25,8 @@ pub struct MeetingCard {
     template: Option<String>,
     /// Who was invited, as the calendar says
     attendees: Vec<String>,
+    /// In which the call was held
+    program: Option<Program>,
 }
 
 /// The first sentence or two of a summary, without headings and Markdown marks.
@@ -57,6 +60,7 @@ async fn cards(connection: &mut SqliteConnection) -> anyhow::Result<Vec<MeetingC
         .filter_map(|(id, markdown, _)| Some((id, excerpt(&markdown?)?)))
         .collect();
     let mut attendees = crate::meeting_events::all_attendees(&mut *connection).await?;
+    let mut programs = meeting_program::all(&mut *connection).await?;
     let meetings = meetings::list(connection, Period::default()).await?;
     Ok(meetings
         .into_iter()
@@ -65,6 +69,7 @@ async fn cards(connection: &mut SqliteConnection) -> anyhow::Result<Vec<MeetingC
             excerpt: excerpts.remove(&meeting.id),
             template: templates.remove(&meeting.id),
             attendees: attendees.remove(&meeting.id).unwrap_or_default(),
+            program: programs.remove(&meeting.id),
             seconds: meeting.seconds,
             speakers: meeting.speakers,
             title: meeting.title,
@@ -107,6 +112,7 @@ mod tests {
         sqlx::query("INSERT INTO meeting_events VALUES ('old', 'Release', '[\"Anna\"]')").execute(&mut db).await.unwrap();
         let cards = cards(&mut db).await.unwrap();
         assert_eq!((cards[0].attendees.len(), cards[1].attendees.join(",").as_str()), (0, "Anna"));
+        assert_eq!((&cards[0].program, cards[1].program.as_ref().map(|program| program.name.as_str())), (&None, Some("Zoom")));
         assert_eq!(cards.iter().map(|card| card.id.as_str()).collect::<Vec<_>>(), ["new", "old"]);
         assert_eq!(cards[0].excerpt, None);
         assert_eq!(cards[1].excerpt.as_deref(), Some("Релиз в понедельник."));

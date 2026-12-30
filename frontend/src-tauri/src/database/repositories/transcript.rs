@@ -17,6 +17,7 @@ impl TranscriptsRepository {
         folder_path: Option<String>,
     ) -> Result<String, SqlxError> {
         let meeting_id = format!("meeting-{}", Uuid::new_v4());
+        let program = folder_path.as_ref().and_then(|folder| crate::meeting_program::of_recording(folder.as_ref()));
 
         let mut conn = pool.acquire().await?;
         let mut transaction = conn.begin().await?;
@@ -25,13 +26,15 @@ impl TranscriptsRepository {
 
         // 1. Create the new meeting
         let result = sqlx::query(
-            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path, app_id, app_name) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&meeting_id)
         .bind(meeting_title)
         .bind(now)
         .bind(now)
         .bind(&folder_path)
+        .bind(program.as_ref().map(|program| &program.id))
+        .bind(program.as_ref().map(|program| &program.name))
         .execute(&mut *transaction)
         .await;
 

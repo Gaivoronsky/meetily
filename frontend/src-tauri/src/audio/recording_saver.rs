@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use super::recording_state::AudioChunk;
 use super::audio_processing::create_meeting_folder;
 use super::incremental_saver::IncrementalAudioSaver;
+use crate::meeting_program::Program;
 
 /// Structured transcript segment for JSON export
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +42,9 @@ pub struct MeetingMetadata {
     pub transcript_file: String,
     pub sample_rate: u32,
     pub status: String,  // "recording", "completed", "error"
+    /// In which the call was held. Missing without a call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Program>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +149,18 @@ impl RecordingSaver {
                 if let Err(_) = self.write_metadata(folder, &metadata_clone) {
                     warn!("Failed to update metadata with device info");
                 }
+            }
+        }
+    }
+
+    /// Keep the program in which the call is. At once in the folder, so that a recovered recording has it too.
+    pub fn set_program(&mut self, program: Program) {
+        let Some(metadata) = self.metadata.as_mut().filter(|metadata| metadata.program.as_ref() != Some(&program)) else { return };
+        info!("The call of the recording is in {}", program.name);
+        metadata.program = Some(program);
+        if let (Some(folder), Some(metadata)) = (&self.meeting_folder, &self.metadata) {
+            if let Err(e) = self.write_metadata(folder, metadata) {
+                warn!("Failed to update metadata with the program: {}", e);
             }
         }
     }
@@ -341,6 +357,7 @@ impl RecordingSaver {
             transcript_file: "transcripts.json".to_string(),
             sample_rate: 48000,
             status: "recording".to_string(),
+            program: None,
         };
 
         // Write initial metadata.json
@@ -676,6 +693,34 @@ mod storage_tests {
         drop(sender);
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(saver.finish_files(None).await.unwrap().unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn the_program_of_the_call_is_in_the_folder_at_once() {
+        use crate::meeting_program::of_recording;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut saver, _) = saver(vec![dir.path().to_path_buf()]);
+        saver.start_accumulation(false, mpsc::unbounded_channel().1);
+        let folder = saver.get_meeting_folder().unwrap().clone();
+        let file = || std::fs::read_to_string(folder.join("metadata.json")).unwrap();
+        assert!(of_recording(&folder).is_none() && !file().contains("program"));
+        let program = |id: &str, name: &str| Program { id: id.into(), name: name.into() };
+        // A short call first, then the longer one
+        for next in [program("ru.keepcoder.Telegram", "Telegram"), program("us.zoom.xos", "Zoom")] {
+            saver.set_program(next.clone());
+            assert_eq!(of_recording(&folder), Some(next));
+        }
+        // Later changes keep it, and the same one is not written again
+        saver.set_device_info(Some("Microphone".into()), None);
+        assert_eq!(of_recording(&folder), Some(program("us.zoom.xos", "Zoom")));
+        std::fs::remove_file(folder.join("metadata.json")).unwrap();
+        saver.set_program(program("us.zoom.xos", "Zoom"));
+        assert!(!folder.join("metadata.json").exists());
+        // An older recording
+        let about: MeetingMetadata = serde_json::from_value(serde_json::json!({
+            "version": "1.0", "created_at": "", "devices": {}, "audio_file": "", "transcript_file": "", "sample_rate": 48000, "status": "completed",
+        })).unwrap();
+        assert_eq!(about.program, None);
     }
 
     #[tokio::test]

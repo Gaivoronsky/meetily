@@ -1448,6 +1448,18 @@ pub(crate) fn last_recording() -> (u64, bool) {
     (RECORDINGS.load(Ordering::SeqCst), IS_RECORDING.load(Ordering::SeqCst))
 }
 
+/// Not while the recording is paused or ends
+pub(crate) fn is_taking_sound() -> bool {
+    recording_live() && RECORDING_MANAGER.lock().unwrap().as_ref().is_some_and(|m| m.is_active())
+}
+
+/// The running recording has its call in this program, as far as one can say until now.
+pub(crate) fn set_program(program: crate::meeting_program::Program) {
+    if let Some(manager) = RECORDING_MANAGER.lock().unwrap().as_mut() {
+        manager.set_program(program);
+    }
+}
+
 /// Whether the running recording has a microphone, or only the sound of the computer
 pub(crate) fn has_microphone() -> bool {
     RECORDING_MANAGER.lock().unwrap().as_ref().is_some_and(|m| m.get_state().get_microphone_device().is_some())

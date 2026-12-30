@@ -16,10 +16,10 @@ export function firstMatches(found: TranscriptMatch[]): Map<string, string> {
   return matches;
 }
 
-/** Meetings with the query in the title or in the transcript. */
+/** Meetings with the query in the title, in the name of the program or in the transcript. */
 export function findMeetings(cards: MeetingCard[], query: string, matches: Map<string, string>): MeetingCard[] {
   const wanted = query.toLowerCase();
-  return cards.filter(({ id, title }) => matches.has(id) || title.toLowerCase().includes(wanted));
+  return cards.filter(({ id, title, program }) => matches.has(id) || [title, program?.name].some((text) => text?.toLowerCase().includes(wanted)));
 }
 
 /** An empty text means everything */

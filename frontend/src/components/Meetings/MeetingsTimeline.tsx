@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import type { MeetingCard } from '@/hooks/useMeetingCards';
 import { groupByDay, meetingLength, timeOfDay } from '@/lib/time';
 import { Highlighted, MeetingLink } from './MeetingLink';
+import { MeetingProgram } from './MeetingProgram';
 import { snippet } from './search';
 
 interface MeetingActions {
@@ -60,6 +61,7 @@ function TimelineItem({ card, query, match, onOpen, onRename, onDiscuss, onDelet
             <Highlighted text={text} query={match === undefined ? '' : query} />
           </p>
         )}
+        {card.program && <p className="mt-1 flex h-4 items-center gap-1.5 text-ctl text-ink-muted"><MeetingProgram program={card.program} query={query} /></p>}
       </article>
     </li>
   );
