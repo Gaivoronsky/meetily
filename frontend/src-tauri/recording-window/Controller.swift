@@ -16,8 +16,6 @@ final class Stage: ObservableObject {
   @Published var isContentHidden = false
   /// Where the pill sticks. It grows away from there.
   @Published var miniEdge = Place(x: 0.5, y: 1)
-  /// The open pill has room for what it offers without a recording
-  @Published var isMiniWide = false
 }
 
 /// Over all programs, also full-screen ones, and never active.
@@ -579,7 +577,7 @@ final class Controller {
     guard let screen = (panel === mini ? nil : screen(of: classicCenter(frame.origin))) ?? screen() else { return }
     let area = screen.visibleFrame
     if panel === mini {
-      let size = MiniView.size(isOpen: model.isPointerInside, isWide: stage.isMiniWide)
+      let size = MiniView.size(isOpen: model.isPointerInside)
       let pill = MiniPanel.pill(size, at: stage.miniEdge).offsetBy(dx: frame.minX, dy: frame.minY)
       let edge = nearest(Place(x: (pill.midX - area.minX) / area.width, y: (pill.midY - area.minY) / area.height))
       // It has another place in its window now, but must not jump on the screen

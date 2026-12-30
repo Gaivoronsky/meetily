@@ -9,7 +9,7 @@ Choose the window in **Settings > Appearance > Recording window**:
 | Setting | Meaning |
 | --- | --- |
 | **Style** | **Classic**, a window with the wave of the sound and buttons below it. **Mini**, a pill that grows under the pointer. **None**, see [below](#without-a-window) |
-| **Keep on screen** | The pill stays when nothing is recorded. Under the pointer it starts a recording or a [dictation](DICTATION.md), changes the mode of dictation, and opens the large window |
+| **Keep on screen** | The pill stays when nothing is recorded. Under the pointer it starts a recording, changes the mode of [dictation](DICTATION.md), and opens the large window |
 | **Live text** | The last phrases instead of the wave. A click on the wave or the text switches between them. A mode of dictation can have [its own choice](DICTATION.md#modes). After a dictation also what [Claude writes](DICTATION.md#what-happens). In a mode with a voice model of Deepgram or ElevenLabs the company gets the sound [while you speak](DICTATION.md#while-you-still-speak) then |
 | **Start and stop from any app** | A keyboard shortcut in **Settings > Shortcuts**, Option+Shift+R at first |
 

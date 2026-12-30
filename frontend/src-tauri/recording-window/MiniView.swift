@@ -1,13 +1,11 @@
 import SwiftUI
 
-/// The pill: six bars, and under the pointer the button to stop.
+/// The pill: six bars, and under the pointer the button to start or stop a recording.
 struct MiniView: View {
   private static let small = CGSize(width: 58, height: 30)
   private static let large = CGSize(width: 142, height: 38)
-  /// Without a recording it offers more
-  private static let wide = CGSize(width: 172, height: 38)
 
-  static func size(isOpen: Bool, isWide: Bool) -> CGSize { !isOpen ? small : isWide ? wide : large }
+  static func size(isOpen: Bool) -> CGSize { isOpen ? large : small }
 
   @ObservedObject var model: Model
   @ObservedObject var stage: Stage
@@ -23,7 +21,7 @@ struct MiniView: View {
       horizontal: edge.x == 0 ? .leading : edge.x == 1 ? .trailing : .center,
       vertical: edge.y == 0 ? .bottom : edge.y == 1 ? .top : .center)
   }
-  private var size: CGSize { Self.size(isOpen: isOpen, isWide: stage.isMiniWide) }
+  private var size: CGSize { Self.size(isOpen: isOpen) }
 
   var body: some View {
     ZStack {
@@ -57,7 +55,6 @@ struct MiniView: View {
     .accessibilityAction(named: "Expand window") { Controller.shared.expand() }
     .accessibilityActions {
       if state.phase == .idle {
-        Button("Start a dictation") { model.send("dictate") }
         Button("Choose the mode of dictation") { model.send("showModes") }
       }
     }
@@ -68,12 +65,6 @@ struct MiniView: View {
     .modifier(Presence(isShown: stage.isMiniShown))
     .frame(width: MiniPanel.size.width - 2 * MiniPanel.margin, height: MiniPanel.size.height - 2 * MiniPanel.margin, alignment: alignment)
     .environment(\.colorScheme, .dark)
-    // It gets wider under the pointer, but never smaller: Stop is where the click was that has started
-    .onChange(of: state.phase == .idle) { _, isIdle in
-      guard isIdle && isOpen else { return }
-      Controller.shared.followShadow()
-      withAnimation(isMotionReduced ? nil : .pill) { stage.isMiniWide = true }
-    }
     .onChange(of: stage.isMiniShown) { _, shown in if !shown { isOpen = false; isButtonShown = false; isWaveShown = true } }
   }
 
@@ -97,10 +88,7 @@ struct MiniView: View {
       isWaveShown = false
       isButtonShown = false
     }
-    withAnimation(.pill) {
-      if open { stage.isMiniWide = state.phase == .idle }
-      isOpen = open
-    }
+    withAnimation(.pill) { isOpen = open }
     if open { withAnimation(.easeOut(duration: 0.14).delay(0.18)) { isButtonShown = true } }
     withAnimation(.easeOut(duration: 0.18).delay(open ? 0.28 : 0.24)) { isWaveShown = true }
   }
@@ -123,10 +111,9 @@ struct MiniView: View {
     }
   }
 
-  /// Besides the button for a recording
+  /// Besides the button for a recording. A dictation has its keys, and is in the large window.
   private var offers: some View {
     HStack(spacing: 2) {
-      PillButton(icon: "mic.fill", name: withKeys("Start a dictation", state.dictationShortcut)) { model.send("dictate") }
       PillButton(icon: "doc.text", name: "Choose the mode of dictation") { model.send("showModes") }
       PillButton(icon: "arrow.up.left.and.arrow.down.right", name: "Open the large window") { Controller.shared.openIdle() }
     }
