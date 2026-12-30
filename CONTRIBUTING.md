@@ -1,13 +1,13 @@
 # Contributing to Tandem
 
-Thank you for contributing to Tandem! The application is in `frontend/`, with its Rust/Tauri core.
+Thank you for contributing to Tandem! The app is in `frontend/`, with its core in Rust in `frontend/src-tauri/`.
 
 ## Before You Start
 
 Tandem grew out of [Meetily](https://github.com/Zackriya-Solutions/meetily). If Meetily has the same problem, a fix helps people there too. The original project has its own [rules for contributions](https://github.com/Zackriya-Solutions/meetily/blob/main/CONTRIBUTING.md).
 
 > [!IMPORTANT]
-> Before starting contribution work, and again before proposing publication, search the open and closed issues and PRs of the repository. Search the underlying problem, related components, and alternative wording, not just the proposed title.
+> Before starting contribution work, and again before proposing publication, search the open and closed [issues](https://github.com/Gaivoronsky/tandem/issues) and [PRs](https://github.com/Gaivoronsky/tandem/pulls) of the repository. Search the underlying problem, related components, and alternative wording, not just the proposed title.
 >
 > Use an existing issue when it covers the problem; an issue without an implementation is still an opportunity to contribute. If a PR already implements the same change, coordinate with its author before starting a competing contribution. Discuss a materially different approach before proceeding separately.
 
@@ -48,7 +48,7 @@ Tandem grew out of [Meetily](https://github.com/Zackriya-Solutions/meetily). If 
    git remote add upstream https://github.com/Gaivoronsky/tandem.git
    ```
 
-4. Create a new branch from `main`:
+4. Create a new branch from `main`. Take a name that says what it is for:
 
    ```bash
    git checkout main
@@ -56,20 +56,20 @@ Tandem grew out of [Meetily](https://github.com/Zackriya-Solutions/meetily). If 
    git checkout -b feature/your-feature-name
    ```
 
+5. Build the app once, see [Building Tandem from source](docs/BUILDING.md)
+
 ### Development Process
 
-1. Always start your work from the `main` branch
-2. Create a new branch for each feature/fix
-3. Make your changes
-4. Write or update tests as needed
-5. Run relevant checks and record any platform or hardware limitations
-6. Update documentation if necessary
+1. Make your changes, in a new branch for each feature or fix
+2. Write or update tests as needed
+3. Run the [checks](#testing) and note what you could not try, such as another system or device
+4. Update the documents that describe what you have changed
 
 ### Issue Creation
 
 Use the issue forms of the repository for bug reports, feature requests, and documentation issues. Search existing issues and PRs first. If a report already exists, add useful reproduction details there rather than opening another report.
 
-For bugs, provide the app version, OS and architecture, installation method, reproduction steps, and expected versus actual behavior. Include relevant settings, redacted logs, or screenshots where useful. Build-tool versions are only needed when relevant to a source-build problem.
+For bugs, provide the app version or the commit, OS and architecture, reproduction steps, and expected versus actual behavior. Include relevant settings, redacted logs, or screenshots where useful. Build-tool versions are only needed when relevant to a source-build problem.
 
 > [!WARNING]
 > Do not publish private recordings, transcripts, credentials, or unredacted logs. Use synthetic examples or redact sensitive information before attaching files.
@@ -102,9 +102,9 @@ The [PR template](.github/pull_request_template.md) and [issue forms](.github/IS
 <type>(<scope>): <subject>
 
 <body>
-
-<footer>
 ```
+
+The subject says what is different now, such as `feat: a meeting shows the program of its call`. The scope, as in `fix(audio)`, and the body can be left out.
 
 Types:
 
@@ -119,15 +119,22 @@ Types:
 ## Testing
 
 - Add or update regression coverage for changed behavior where practical.
-- Run checks relevant to the affected code and exercise the changed path.
+- Run the checks for the code that you have changed, and try the changed path in the app:
+
+  | Where | Command |
+  | --- | --- |
+  | `frontend/` | `pnpm exec tsc --noEmit` and `bun test tests` |
+  | `frontend/src-tauri/` | `cargo test --lib` |
+
+  [What they need](docs/BUILDING.md#tests), and which test has always failed.
 - State the commands, platform, and observed results in the PR, along with checks you could not run. Do not claim a build, test, or hardware check passed without running it.
-- Documentation-only changes do not need application tests; check their links and any changed instructions or configuration.
+- For changes of documents alone, `bun test tests` is enough. It checks the links, the places in the settings and the name of the app. Check changed instructions by hand.
 
 ## Documentation
 
-- Update documentation for new features
-- Keep README up to date
-- Document API changes
+- Describe new features in the fitting document of [docs/](docs/). Several of them are also the help in the app
+- Keep the [README](README.md) up to date
+- Write plain English in short sentences, and only what is true for the code
 - Add comments for complex code
 
 ## Review Process
@@ -139,20 +146,20 @@ Types:
 
 ## Getting Help
 
-- The makers of Meetily do not support Tandem. Ask the people who have made this version.
-- Use the [development resources](#development-resources) below for development questions.
-- Use issues for actionable bug reports, feature requests, and documentation problems.
+- The makers of Meetily do not support Tandem. Ask in the [issues](https://github.com/Gaivoronsky/tandem/issues) of this repository.
+- The [development resources](#development-resources) below answer many questions about the code.
 
 ## Development Resources
 
 - [Build instructions](docs/BUILDING.md)
 - [Linux build instructions](docs/building_in_linux.md)
-- [GPU acceleration guide](docs/GPU_ACCELERATION.md)
-- [Architecture overview](docs/architecture.md)
+- [Graphics cards](docs/GPU_ACCELERATION.md)
+- [Architecture](docs/architecture.md)
+- [Design of the interface](docs/DESIGN.md)
+- [Workflows on GitHub](.github/workflows/WORKFLOWS_OVERVIEW.md)
 - [PR template](.github/pull_request_template.md)
 - [Issue forms](.github/ISSUE_TEMPLATE/)
 
-
 ## License
 
-By contributing, you agree that your contributions will be licensed under the project's MIT License.
+By contributing, you agree that your contributions are under the [MIT License](LICENSE.md) of the project. A built app also has parts under the GPL, see [License](README.md#license).

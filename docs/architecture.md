@@ -1,6 +1,6 @@
-# System Architecture
+# Architecture
 
-Tandem is a self-contained desktop application built with [Tauri](https://tauri.app/). It combines a Rust-based backend with a Next.js frontend into a single, efficient, and cross-platform application.
+Tandem is a desktop application built with [Tauri](https://tauri.app/). The core is written in Rust, the interface with Next.js, and on macOS the windows over other programs in SwiftUI. It needs no service beside it.
 
 ## High-Level Architecture Diagram
 
@@ -29,20 +29,20 @@ graph TD
 
 ### Frontend (Next.js)
 
-*   Provides the user interface for managing meetings, displaying transcriptions, and configuring the application.
+*   The main window: meetings, transcripts, dictations and settings. It also collects the live transcript and saves a meeting after a recording.
 *   Communicates with the Rust core through Tauri's command system.
 
 ### Backend (Rust Core)
 
-*   **Tauri Core:** The heart of the application, responsible for managing the window, handling events, and exposing the Rust core to the frontend.
+*   **Tauri Core:** Manages the window, handles events, and gives the frontend its commands.
 *   **Audio Engine:** Captures audio from the microphone and system, processes it, and prepares it for transcription.
-*   **Transcription Engine:** Uses local speech-to-text models (Whisper, Parakeet, TinyASR or Cohere Transcribe) to transcribe the captured audio. It can be accelerated with a GPU.
-*   **Database:** A local SQLite database that stores meeting metadata, transcripts, and summaries. On macOS the API keys are not in it but in the [login keychain](DICTATION.md#api-keys).
-*   **Summary Engine:** Generates meeting summaries using various Large Language Models (LLMs), including local models via Ollama.
+*   **Transcription Engine:** Uses local speech-to-text models (Whisper, Parakeet, TinyASR or Cohere Transcribe) to transcribe the captured audio. Whisper can use a [graphics card](GPU_ACCELERATION.md), the others run on the processor.
+*   **Database:** A local SQLite database that stores meeting metadata, transcripts, summaries and dictations. The sound is in files. On macOS the API keys are not in it but in the [login keychain](DICTATION.md#api-keys).
+*   **Summary Engine:** Asks a language model for the summary: a built-in one, Ollama, the user's Claude Code, or a company or server with a key. See [summary/](../frontend/src-tauri/src/summary/).
 
 ## Frontend and Native Communication
 
-The supported application uses Tauri commands and events, not a separate FastAPI service.
+The interface and the core talk through Tauri commands and events.
 
 - Frontend code calls Rust commands with `invoke` from `@tauri-apps/api/core`. Command registration lives in [lib.rs](../frontend/src-tauri/src/lib.rs); implementations delegate to the relevant Rust service.
 - Rust emits events through Tauri, and frontend listeners update React state. Check the current command arguments and event payloads before changing either side of the interface.
@@ -116,7 +116,7 @@ The files of Whisper and of the built-in language models come from pinned Huggin
 
 The built-in language model runs in the helper process `llama-helper`. The app ends it when nobody has used it for the time of **Settings > Models > Keep the model ready** (macOS, 1 minute at first), on other systems after 5 minutes, see [sidecar.rs](../frontend/src-tauri/src/summary/summary_engine/sidecar.rs).
 
-Model directories and acceleration behavior depend on application configuration and the compiled backend. Use the current initialization and loading code as the source of truth rather than hardcoding storage paths or assuming runtime GPU fallback. See the [build instructions](BUILDING.md) and [GPU acceleration guide](GPU_ACCELERATION.md) for platform setup.
+Model directories and acceleration behavior depend on application configuration and the compiled backend. Read the current initialization and loading code instead of hardcoding storage paths or assuming a fallback without a graphics card. See the [build instructions](BUILDING.md) and [Graphics cards](GPU_ACCELERATION.md).
 
 ## Folder of the Data
 

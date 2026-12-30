@@ -1,225 +1,61 @@
-## 🐧 Building on Linux
+# Building Tandem on Linux
 
-This guide helps you build Tandem on Linux with **automatic GPU acceleration**. The build system detects your hardware and configures the best performance automatically.
+Tandem is developed on a Mac. Recording, transcription and summaries are made for Linux too, but **nobody has tested the current state there**. What works only on a Mac is in the [README](../README.md#what-works-where). The packages below come from the [workflow for Linux](../.github/workflows/build-linux.yml) and from the documentation of Tauri, and were not tried on a fresh system.
 
----
+## Packages
 
-## 🚀 Quick Start (Recommended for Beginners)
-
-If you're new to building on Linux, start here. These simple commands work for most users:
-
-### 1. Install Basic Dependencies
+On Ubuntu 22.04 or later:
 
 ```bash
-# Ubuntu/Debian
 sudo apt update
-sudo apt install build-essential cmake git
-
-# Fedora/RHEL
-sudo dnf install gcc-c++ cmake git
-
-# Arch Linux
-sudo pacman -S base-devel cmake git
+sudo apt install build-essential cmake git curl wget file pkg-config clang libssl-dev \
+  libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev \
+  libasound2-dev libpulse-dev libx11-dev libxtst-dev libxrandr-dev
 ```
 
-### 2. Build and Run
+For other distributions, Tauri has a [list of its own packages](https://v2.tauri.app/start/prerequisites/#linux). Add CMake, Clang and the development packages of ALSA and PulseAudio.
+
+You also need Rust 1.99.1, Node.js and pnpm 9.15.9, see [What you need](BUILDING.md#what-you-need).
+
+## Build
+
+Run all of this in `frontend/`. The scripts do not work from the folder above.
 
 ```bash
-# Development mode (with hot reload)
+pnpm install --frozen-lockfile
+
+# Development
 ./dev-gpu.sh
 
-# Production build
+# Packages
 ./build-gpu.sh
 ```
 
-**That's it!** The scripts automatically detect your GPU and configure acceleration.
+Both look for a graphics card, build the [helper for the built-in model](BUILDING.md#the-helper-for-the-built-in-model), put it into its place, and start or build the app. The results are in `target/release/bundle/` of the repository, in `deb/` and `appimage/`.
 
-### What Happens Automatically?
+`build-gpu.sh` sets `NO_STRIP=true`, because the AppImage could not be made otherwise.
 
-- ✅ **NVIDIA GPU** → CUDA acceleration (if toolkit installed)
-- ✅ **AMD GPU** → ROCm acceleration (if ROCm installed)
-- ✅ **No GPU** → Optimized CPU mode (still works great!)
+## Graphics cards
 
-> 💡 **Tip:** If you have an NVIDIA or AMD GPU but want better performance, jump to the [GPU Setup](#-gpu-setup-guides-intermediate) section below.
+Without the tools of the maker of the card, Tandem is built for the processor only. That is the usual case, and needs nothing more.
 
----
+| Card | What the scripts look for | What to install |
+| --- | --- | --- |
+| NVIDIA | `nvidia-smi`, and `nvcc` or `CUDA_PATH` | The driver and the [CUDA Toolkit](https://developer.nvidia.com/cuda-downloads) |
+| AMD | `rocm-smi`, and `hipcc` or `ROCM_PATH` | [ROCm](https://rocm.docs.amd.com) |
+| Any, with Vulkan | `vulkaninfo`, `VULKAN_SDK` and `BLAS_INCLUDE_DIRS` | The [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) and OpenBLAS |
 
-## 🧠 Understanding Auto-Detection
-
-The build scripts (`dev-gpu.sh` and `build-gpu.sh`) orchestrate the entire build process. They first call `scripts/auto-detect-gpu.js` to identify your hardware, then build the `llama-helper` sidecar with the appropriate features, and finally launch the Tauri application.
-
-### Detection Priority
-
-| Priority | Hardware        | What It Checks                                               | Result                  |
-| -------- | --------------- | ------------------------------------------------------------ | ----------------------- |
-| 1️⃣       | **NVIDIA CUDA** | `nvidia-smi` exists + (`CUDA_PATH` or `nvcc` found)          | `--features cuda`       |
-| 2️⃣       | **AMD ROCm**    | `rocm-smi` exists + (`ROCM_PATH` or `hipcc` found)           | `--features hipblas`    |
-| 3️⃣       | **Vulkan**      | `vulkaninfo` exists + `VULKAN_SDK` + `BLAS_INCLUDE_DIRS` set | `--features vulkan`     |
-| 4️⃣       | **OpenBLAS**    | `BLAS_INCLUDE_DIRS` set                                      | `--features openblas`   |
-| 5️⃣       | **CPU-only**    | None of the above                                            | (no features, pure CPU) |
-
-### Common Scenarios
-
-| Your System               | Auto-Detection Result       | Why                          |
-| ------------------------- | --------------------------- | ---------------------------- |
-| Clean Linux install       | CPU-only                    | No GPU SDK detected          |
-| NVIDIA GPU + drivers only | CPU-only                    | CUDA toolkit not installed   |
-| NVIDIA GPU + CUDA toolkit | **CUDA acceleration** ✅    | Full detection successful    |
-| AMD GPU + ROCm            | **HIPBlas acceleration** ✅ | Full detection successful    |
-| Vulkan drivers only       | CPU-only                    | Vulkan SDK + env vars needed |
-| Vulkan SDK configured     | **Vulkan acceleration** ✅  | All requirements met         |
-
-> 💡 **Key Insight:** Having GPU drivers alone isn't enough. You need the **development SDK** (CUDA toolkit, ROCm, or Vulkan SDK) for acceleration.
-
----
-
-## 🔧 GPU Setup Guides (Intermediate)
-
-Want better performance? Follow these guides to enable GPU acceleration.
-
-### 🟢 NVIDIA CUDA Setup
-
-**Prerequisites:** NVIDIA GPU with compute capability 5.0+ (check: `nvidia-smi --query-gpu=compute_cap --format=csv`)
-
-#### Step 1: Install CUDA Toolkit
+For Vulkan with the packages of Ubuntu the two variables are:
 
 ```bash
-# Ubuntu/Debian (CUDA 12.x)
-sudo apt install nvidia-driver-550 nvidia-cuda-toolkit
-
-# Verify installation
-nvidia-smi          # Shows GPU info
-nvcc --version      # Shows CUDA version
-```
-
-#### Step 2: Build with CUDA
-
-```bash
-# Set your GPU's compute capability
-# Example: RTX 3080 = 8.6 → use "86"
-# Example: GTX 1080 = 6.1 → use "61"
-
-CMAKE_CUDA_ARCHITECTURES=75 \
-CMAKE_CUDA_STANDARD=17 \
-CMAKE_POSITION_INDEPENDENT_CODE=ON \
-./build-gpu.sh
-```
-
-> 💡 **Finding Your Compute Capability:**
->
-> ```bash
-> nvidia-smi --query-gpu=compute_cap --format=csv
-> ```
->
-> Convert `7.5` → `75`, `8.6` → `86`, etc.
-
-**Why these flags?**
-
-- `CMAKE_CUDA_ARCHITECTURES`: Optimizes for your specific GPU
-- `CMAKE_CUDA_STANDARD=17`: Ensures C++17 compatibility
-- `CMAKE_POSITION_INDEPENDENT_CODE=ON`: Fixes linking issues on modern systems
-
----
-
-### 🔵 Vulkan Setup (Cross-Platform Fallback)
-
-Vulkan works on NVIDIA, AMD, and Intel GPUs. Good choice if CUDA/ROCm don't work.
-
-#### Step 1: Install Vulkan SDK and BLAS
-
-```bash
-# Ubuntu/Debian
-sudo apt install vulkan-sdk libopenblas-dev
-
-# Fedora
-sudo dnf install vulkan-devel openblas-devel
-
-# Arch Linux
-sudo pacman -S vulkan-devel openblas
-```
-
-#### Step 2: Configure Environment
-
-```bash
-# Add to ~/.bashrc or ~/.zshrc
 export VULKAN_SDK=/usr
 export BLAS_INCLUDE_DIRS=/usr/include/x86_64-linux-gnu
-
-# Apply changes
-source ~/.bashrc
 ```
 
-#### Step 3: Build
+- **ROCm does not work with the scripts.** They want to build the helper with it, and the helper does not know it. The same is true if only `BLAS_INCLUDE_DIRS` is set, which chooses OpenBLAS. [Build the helper by hand](BUILDING.md#the-helper-for-the-built-in-model) then, and the app with `pnpm run tauri:build:hipblas` or `pnpm run tauri:build:openblas`.
+- For another choice than the automatic one, for CUDA with a newer card, and for what a card is used at all, see [Graphics cards](GPU_ACCELERATION.md).
 
-```bash
-./build-gpu.sh
-```
-
-The script will automatically detect Vulkan and build with `--features vulkan`.
-
----
-
-### 🔴 AMD ROCm Setup (AMD GPUs Only)
-
-**Prerequisites:** AMD GPU with ROCm support (RX 5000+, Radeon VII, etc.)
-
-```bash
-# Ubuntu/Debian
-# Add ROCm repository (see https://rocm.docs.amd.com for latest)
-sudo apt install rocm-smi hipcc
-
-# Set environment
-export ROCM_PATH=/opt/rocm
-
-# Verify
-rocm-smi            # Shows GPU info
-hipcc --version     # Shows ROCm version
-
-# Build
-./build-gpu.sh
-```
-
----
-
-## 🎯 Advanced Usage
-
-### Manual Feature Override
-
-Want to force a specific acceleration method? Use the `TAURI_GPU_FEATURE` environment variable with the shell scripts:
-
-```bash
-# Force CUDA (ignore auto-detection)
-TAURI_GPU_FEATURE=cuda ./dev-gpu.sh
-TAURI_GPU_FEATURE=cuda ./build-gpu.sh
-
-# Force Vulkan
-TAURI_GPU_FEATURE=vulkan ./dev-gpu.sh
-TAURI_GPU_FEATURE=vulkan ./build-gpu.sh
-
-# Force ROCm (HIPBlas)
-TAURI_GPU_FEATURE=hipblas ./dev-gpu.sh
-TAURI_GPU_FEATURE=hipblas ./build-gpu.sh
-
-# Force CPU-only (for testing)
-TAURI_GPU_FEATURE="" ./dev-gpu.sh
-TAURI_GPU_FEATURE="" ./build-gpu.sh
-
-# Force OpenBLAS (CPU-optimized)
-TAURI_GPU_FEATURE=openblas ./dev-gpu.sh
-TAURI_GPU_FEATURE=openblas ./build-gpu.sh
-```
-
-### Build Output Location
-
-After successful build:
-
-```
-src-tauri/target/release/bundle/appimage/Tandem_<version>_amd64.AppImage
-```
-
----
-
-## 🎙️ Audio device names (PipeWire/PulseAudio)
+## Sound with PipeWire and PulseAudio
 
 ### System audio requirements
 
@@ -238,13 +74,13 @@ DEB packages declare `libpulse0` and `libasound2`, alongside `libvulkan1`, as
 runtime dependencies. These client libraries do not install or select an audio
 server.
 
-On Linux, the **Microphone** and **System Audio** pickers are populated directly
+On Linux, the **Microphone** and **System audio** pickers are populated directly
 from PulseAudio/PipeWire introspection. The labels you see in Tandem are the
 same ones shown by the desktop's native audio settings (KDE, GNOME, etc.).
 
 - **Microphone** lists real input sources (`alsa_input.*`) with their human-readable
-  descriptions. Sink monitors are excluded because they appear under **System Audio**.
-- **System Audio** lists playback sinks and captures through each sink's monitor
+  descriptions. Sink monitors are excluded because they appear under **System audio**.
+- **System audio** lists playback sinks and captures through each sink's monitor
   source, also using the server's own descriptions.
 
 The available entries depend on the **active card profile**, exactly as in the
@@ -262,7 +98,7 @@ snapshot until a successful poll.
 
 ### Recording device selection
 
-Default Microphone and Default System Audio follow changes to the OS default
+The default microphone and the default system audio follow changes to the OS default
 while recording, checked approximately every two seconds. Explicit device
 selections stay pinned until unavailable. An unavailable microphone port is
 treated as device loss; unknown port availability remains usable. Automatic
@@ -270,125 +106,13 @@ fallback preserves the saved selection and stays fixed for that meeting.
 Switching between speakers and headphones on the same output device does not
 require restarting system-audio capture.
 
----
+## If something fails
 
-## 🧭 Troubleshooting
+| Message or problem | What to do |
+| --- | --- |
+| "NVIDIA GPU detected but CUDA not installed" | Install the CUDA Toolkit, or set `CUDA_PATH`. `nvcc --version` has to work |
+| "Vulkan detected but missing dependencies" | Set both variables from above |
+| `llama-helper` "does not contain this feature" | See the remark about ROCm above |
+| Everything is built, but Whisper is slow | Look at the beginning of the output for the choice of the card. The driver alone is not enough |
 
-### "CUDA toolkit not found"
-
-- **Fix:** Install `nvidia-cuda-toolkit` or set `CUDA_PATH` environment variable
-- **Check:** `nvcc --version` should work
-
-### "Vulkan detected but missing dependencies"
-
-- **Fix:** Set both `VULKAN_SDK` and `BLAS_INCLUDE_DIRS` environment variables
-- **Example:**
-  ```bash
-  export VULKAN_SDK=/usr
-  export BLAS_INCLUDE_DIRS=/usr/include/x86_64-linux-gnu
-  ```
-
-### "AppImage build stripping symbols"
-
-- **Fix:** Already handled! `build-gpu.sh` sets `NO_STRIP=true` automatically
-- **Why:** Prevents runtime errors from missing symbols
-
-### Build works but no GPU acceleration
-
-- **Check detection:** Look at the build output for GPU detection messages
-- **Verify:** `nvidia-smi` (NVIDIA) or `rocm-smi` (AMD) should work
-- **Missing SDK:** Install the development toolkit, not just drivers
-
----
-
-## 📊 Technical Reference
-
-### Complete Feature Matrix
-
-| Mode     | Feature Flag          | Requirements                                      | Acceleration  | Speed Boost   |
-| -------- | --------------------- | ------------------------------------------------- | ------------- | ------------- |
-| CUDA     | `--features cuda`     | `nvidia-smi` + (`CUDA_PATH` or `nvcc`)            | GPU           | 5-10x         |
-| ROCm     | `--features hipblas`  | `rocm-smi` + (`ROCM_PATH` or `hipcc`)             | GPU           | 4-8x          |
-| Vulkan   | `--features vulkan`   | `vulkaninfo` + `VULKAN_SDK` + `BLAS_INCLUDE_DIRS` | GPU           | 3-6x          |
-| OpenBLAS | `--features openblas` | `BLAS_INCLUDE_DIRS`                               | CPU-optimized | 1.5-2x        |
-| CPU      | (none)                | (none)                                            | CPU-only      | 1x (baseline) |
-
-### Build Scripts Internals
-
-Both `dev-gpu.sh` and `build-gpu.sh` work the same way:
-
-1. **Detect location:** Find `package.json` (works from project root or `frontend/`)
-2. **Choose package manager:** Prefer `pnpm`, fallback to `npm`
-3. **Call npm script:** Run `tauri:dev` or `tauri:build`
-4. **Auto-detect GPU:** The npm script calls `scripts/tauri-auto.js`
-5. **Feature selection:** `scripts/auto-detect-gpu.js` checks hardware
-6. **Build with features:** Tauri builds with detected `--features` flag
-
-### Environment Variables Reference
-
-| Variable                          | Purpose                             | Example                         |
-| --------------------------------- | ----------------------------------- | ------------------------------- |
-| `CUDA_PATH`                       | CUDA installation directory         | `/usr/local/cuda`               |
-| `ROCM_PATH`                       | ROCm installation directory         | `/opt/rocm`                     |
-| `VULKAN_SDK`                      | Vulkan SDK directory                | `/usr`                          |
-| `BLAS_INCLUDE_DIRS`               | BLAS headers location               | `/usr/include/x86_64-linux-gnu` |
-| `CMAKE_CUDA_ARCHITECTURES`        | GPU compute capability              | `75` (for compute 7.5)          |
-| `CMAKE_CUDA_STANDARD`             | C++ standard for CUDA               | `17`                            |
-| `CMAKE_POSITION_INDEPENDENT_CODE` | Enable PIC for linking              | `ON`                            |
-| `NO_STRIP`                        | Prevent symbol stripping (AppImage) | `true`                          |
-
----
-
-## ✅ Complete Example Builds
-
-### NVIDIA GPU (CUDA)
-
-```bash
-# Install
-sudo apt install nvidia-driver-550 nvidia-cuda-toolkit
-
-# Verify
-nvidia-smi --query-gpu=compute_cap --format=csv
-
-# Build (adjust architecture for your GPU)
-CMAKE_CUDA_ARCHITECTURES=86 \ # (86 may change in your case)
-CMAKE_CUDA_STANDARD=17 \
-CMAKE_POSITION_INDEPENDENT_CODE=ON \
-./build-gpu.sh
-```
-
-### AMD GPU (ROCm)
-
-```bash
-# Install ROCm (see AMD docs for your distro)
-sudo apt install rocm-smi hipcc
-export ROCM_PATH=/opt/rocm
-
-# Build
-./build-gpu.sh
-```
-
-### Any GPU (Vulkan)
-
-```bash
-# Install
-sudo apt install vulkan-sdk libopenblas-dev
-
-# Configure
-export VULKAN_SDK=/usr
-export BLAS_INCLUDE_DIRS=/usr/include/x86_64-linux-gnu
-
-# Build
-./build-gpu.sh
-```
-
-### No GPU (CPU-only)
-
-```bash
-# Just build - works out of the box
-./build-gpu.sh
-```
-
----
-
-**Need help?** Open an issue on GitHub with your GPU type, distro, and the output from `./build-gpu.sh`.
+If that does not help, open an [issue](https://github.com/Gaivoronsky/tandem/issues) with your distribution, your card and the output of the script.

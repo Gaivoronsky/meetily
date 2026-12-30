@@ -1,6 +1,6 @@
-# Meeting Summary Templates
+# Templates of summaries
 
-This directory contains template definitions for meeting summary generation.
+These are the templates that Tandem brings. The app contains this folder. [Templates of summaries](../../../docs/MEETINGS.md#templates-of-summaries) tells how to use and to change them in the app.
 
 ## Available Templates
 
@@ -55,11 +55,13 @@ Each template JSON file follows this schema:
 
 ## Custom Templates
 
-Users write custom templates in **Settings > Summary > Templates**. They are files in this directory, and can also be added by hand:
+Own templates are written in **Settings > Summary > Templates**. Each is a file in the folder of the user, and can also be added there by hand:
 
 - **macOS**: `~/Library/Application Support/Meetily/templates/`
 - **Windows**: `%APPDATA%\Meetily\templates\`
-- **Linux**: `~/.config/Meetily/templates/`
+- **Linux**: `~/.local/share/Meetily/templates/`, or in `$XDG_DATA_HOME`
+
+The folder has the name from the time when the app was called Meetily.
 
 Custom templates override built-in templates with the same filename.
 

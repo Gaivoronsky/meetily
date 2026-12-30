@@ -1,57 +1,52 @@
-# GPU Acceleration Guide
+# Graphics cards
 
-Tandem supports GPU acceleration for transcription, which can significantly improve performance. This guide provides detailed information on how to set up and configure GPU acceleration for your system.
+A graphics card helps with two things: transcription with **Whisper**, and the **built-in language model** for summaries. Parakeet, TinyASR, Cohere Transcribe and the search for speakers always run on the processor. So without Whisper and the built-in model nothing here makes a difference.
 
-## Supported Backends
+Which card is used is decided when Tandem is built.
 
-Tandem uses the `whisper-rs` library, which supports several GPU acceleration backends:
+| Choice | For | Whisper | Built-in model |
+| --- | --- | --- | --- |
+| `metal` | Macs | yes | yes |
+| `coreml` | Macs with Apple silicon | yes, together with Metal | takes Metal |
+| `cuda` | NVIDIA | yes | yes |
+| `vulkan` | AMD, Intel and NVIDIA | yes | yes |
+| `hipblas` | AMD with ROCm, Linux only | yes | no |
+| `openblas` | no card: faster calculation on the processor | yes | no |
 
-*   **CUDA:** For NVIDIA GPUs.
-*   **Metal:** For Apple Silicon and modern Intel-based Macs.
-*   **Core ML:** An additional acceleration layer for Apple Silicon.
-*   **Vulkan:** A cross-platform solution for modern AMD and Intel GPUs.
-*   **OpenBLAS:** A CPU-based optimization that can provide a significant speed-up over standard CPU processing.
+## macOS
 
-## Automatic GPU Detection
+There is nothing to do. Whisper always has Metal, and `build-gpu.sh` builds the helper for the built-in model with it. Core ML is built in too, but it needs a file beside each Whisper model that Tandem does not download, so Metal does the work.
 
-The build scripts (`dev-gpu.sh`, `build-gpu.sh`) are designed to automatically detect your GPU and enable the appropriate feature flag during the build process. The detection is handled by the `scripts/auto-detect-gpu.js` script.
+## Automatic choice
 
-Here's the detection priority:
+`pnpm run tauri:dev` and `pnpm run tauri:build`, and the scripts `dev-gpu` and `build-gpu`, ask [auto-detect-gpu.js](../frontend/scripts/auto-detect-gpu.js). It takes the first of these that fits:
 
-1.  **CUDA (NVIDIA)**
-2.  **Metal (Apple)**
-3.  **Vulkan (AMD/Intel)**
-4.  **OpenBLAS (CPU)**
+| | System | Condition | Choice |
+| --- | --- | --- | --- |
+| 1 | macOS | Apple silicon, or else Intel | `coreml`, or else `metal` |
+| 2 | Windows, Linux | `nvidia-smi` is there, and `CUDA_PATH` is set or `nvcc` is there | `cuda` |
+| 3 | Linux | `rocm-smi` is there, and `ROCM_PATH` is set or `hipcc` is there | `hipblas` |
+| 4 | Windows, Linux | `vulkaninfo` is there (on Windows also `C:\VulkanSDK`), and both `VULKAN_SDK` and `BLAS_INCLUDE_DIRS` are set | `vulkan` |
+| 5 | Windows, Linux | `BLAS_INCLUDE_DIRS` is set | `openblas` |
 
-If no GPU is detected, the application will fall back to CPU-only processing.
+Otherwise Tandem is built for the processor only. That also happens if a card is found without its tools: with `nvidia-smi` but without CUDA, for example, the script does not look for Vulkan any more. The driver alone is not enough.
 
-## Manual Configuration
+## Your own choice
 
-If you want to manually configure the GPU acceleration backend, you can do so by enabling the corresponding feature flag in the `frontend/src-tauri/Cargo.toml` file.
+- **For the whole build**, on Linux and macOS: `TAURI_GPU_FEATURE=vulkan ./build-gpu.sh`. This works with `cuda`, `vulkan`, `metal` and `coreml`. It does not work with `hipblas` and `openblas`, because the script wants to build the helper with them too, and the helper does not know them.
+- **For the app alone**: `pnpm run tauri:build:cuda`, or another name from the table. [Build the helper](BUILDING.md#the-helper-for-the-built-in-model) before that by hand. This is the way for `hipblas` and `openblas`.
+- **Without a card**: `pnpm run tauri:build:cpu`, also with a helper that was built by hand. An empty `TAURI_GPU_FEATURE` does not switch the search off.
 
-For example, to enable CUDA, you would modify the `[features]` section as follows:
+On Windows `dev-gpu.bat` and `build-gpu.bat` always look for the card themselves.
 
-```toml
-[features]
-default = ["cuda"]
+### CUDA on Linux
 
-# ... other features
+The scripts always set `CMAKE_CUDA_ARCHITECTURES=75`, also if you have set something else. For another architecture build the helper by hand, and then the app without the script. `86`, for example, is for a card for which `nvidia-smi --query-gpu=compute_cap --format=csv` says 8.6:
 
-cuda = ["whisper-rs/cuda"]
+```bash
+CMAKE_CUDA_ARCHITECTURES=86 CMAKE_CUDA_STANDARD=17 CMAKE_POSITION_INDEPENDENT_CODE=ON pnpm run tauri:build:cuda
 ```
 
-Then, you would build the application using the standard `pnpm tauri:build` command.
+## Is it used?
 
-## Platform-Specific Instructions
-
-### Linux
-
-For detailed instructions on setting up GPU acceleration on Linux, please refer to the [Linux build instructions](BUILDING.md#--building-on-linux).
-
-### macOS
-
-On macOS, Metal GPU acceleration is enabled by default. No additional configuration is required.
-
-### Windows
-
-To enable GPU acceleration on Windows, you will need to install the appropriate toolkit for your GPU (e.g., the CUDA Toolkit for NVIDIA GPUs) and then build the application with the corresponding feature flag enabled.
+The build says at its beginning which choice it takes. While Tandem runs, its [log](BUILDING.md#logs-and-debugging) says it when Whisper starts.

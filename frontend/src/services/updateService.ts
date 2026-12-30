@@ -10,7 +10,7 @@ import { relaunch } from '@tauri-apps/plugin-process';
 import { getVersion } from '@tauri-apps/api/app';
 
 /**
- * Off: Tandem has no server for updates yet. See docs/TINYASR.md before turning this on.
+ * Off: Tandem has no server for updates yet. See docs/BUILDING.md before turning this on.
  */
 export const UPDATES_ENABLED: boolean = false;
 

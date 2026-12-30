@@ -1,7 +1,7 @@
 [package]
 name = "meetily"
 version = "0.5.0"
-description = "A Tauri App for meeting minutes"
+description = "Records meetings, writes down what was said and summarizes it. On a Mac it also writes what you dictate into any program."
 authors = ["Sujith S", "Gaivoronsky"]
 license = "MIT"
 repository = "https://github.com/Gaivoronsky/tandem"

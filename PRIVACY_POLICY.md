@@ -67,7 +67,7 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 ## Data Security
 
 ### Local Security
-- Data encrypted at rest using your device's security features
+- Tandem does not encrypt its data itself. FileVault on a Mac or BitLocker on Windows does that for the whole disk, if you have turned it on
 - No transmission of meeting data, except to the services that you choose
 - Standard file system permissions protect your data
 - On macOS you can move the data to a folder of your choice. Tandem refuses folders that it knows to be synchronised with a cloud service. The old folder stays until you delete it, also with meetings that you delete in Tandem later
@@ -78,9 +78,7 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 
 ## Changes to This Policy
 
-We will notify users of any material changes to this privacy policy through:
-- Updates to this document in the repository, which is also in the help of the app
-- Release notes for application updates
+Changes are made in this document. It is in the repository, where every earlier version can be read, and in the help of the app.
 
 ## Contact
 

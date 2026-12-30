@@ -19,24 +19,25 @@ body:
     id: version
     attributes:
       label: Tandem version
-      description: App version or source commit. If the app cannot open, use the downloaded release tag, or write unknown.
+      description: It is in Settings > About Tandem. Add the commit from which the app was built, if you know it. If the app does not open, the commit is enough.
     validations:
       required: true
   - type: input
     id: environment
     attributes:
       label: OS version and CPU architecture
-      placeholder: "For example: Windows 11 x64, macOS 15 arm64, or Ubuntu 24.04 x86_64"
+      placeholder: "For example: macOS 15 arm64, Windows 11 x64, or Ubuntu 24.04 x86_64"
     validations:
       required: true
   - type: dropdown
     id: installation
     attributes:
-      label: Installation method
+      label: Where the app comes from
+      description: Tandem has no downloads. The installers of the original project are for another app.
       options:
-        - Release installer
-        - Built from source
-        - Other / not sure
+        - I have built it from source
+        - Somebody else has built it
+        - Not sure
     validations:
       required: true
   - type: textarea
@@ -57,7 +58,7 @@ body:
     id: context
     attributes:
       label: Relevant settings, logs, or screenshots
-      description: Include only relevant details, such as devices, transcription model, AI provider, or GPU. For source-build failures, include the build command and relevant toolchain versions. Redact private data before attaching anything.
+      description: Include only relevant details, such as devices, transcription model, provider of summaries, or graphics card. If the build fails, add the command, its output, and the versions of Rust, Node.js and pnpm. Redact private data before attaching anything.
   - type: input
     id: related-work
     attributes:

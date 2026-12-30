@@ -94,6 +94,6 @@ fn detect_and_report_gpu_capabilities() {
     // Performance guidance
     if !cfg!(feature = "cuda") && !cfg!(feature = "vulkan") && !cfg!(feature = "hipblas") && !cfg!(feature = "openblas") && target_os != "macos" {
         println!("cargo:warning=📊 Performance: CPU-only builds are significantly slower than GPU/BLAS builds");
-        println!("cargo:warning=📚 See README.md for GPU/BLAS setup instructions");
+        println!("cargo:warning=📚 See docs/GPU_ACCELERATION.md for GPU/BLAS setup instructions");
     }
 }

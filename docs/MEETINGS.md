@@ -10,7 +10,7 @@ A recording takes the microphone of **Settings > Sound**. If that is the one of 
 
 ## Folder of the recordings
 
-**Settings > Recording > Recordings folder** shows where new meetings are saved, at first `tandem-recordings` in the Movies folder, or `meetily-recordings` if you have that one from the time when the app was called Meetily, and **Change...** chooses another place, also for imports. Older meetings stay where they are and work as before. Tandem refuses a folder that it cannot write to.
+**Settings > Recording > Recordings folder** shows where new meetings are saved, at first `tandem-recordings` in the Movies folder, on Windows in the folder for music and on Linux in the one for documents. If you have a folder `meetily-recordings` there, from the time when the app was called Meetily, it is used instead. **Change...** chooses another place, also for imports. Older meetings stay where they are and work as before. Tandem refuses a folder that it cannot write to.
 
 If the folder is not there when a recording starts, for example on a disk that is not connected, the recording goes to the usual folder, and if that fails too, to the data folder of Tandem. If the disk gets full during a recording, the sound is kept in the memory, and Tandem tries again every 30 seconds. In all these cases the recording window and Tandem itself say so at once. If there is still no space at the stop, the sound of the meeting is not complete, and Tandem says that too. An import goes to the same places, but without a message.
 

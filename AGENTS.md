@@ -13,25 +13,28 @@ See [architecture and audio pipeline](docs/architecture.md), including [frontend
 
 ## Development Commands
 
-Use pnpm 9.15.9. Run these commands from `frontend/`:
+Use pnpm 9.15.9 and Rust 1.99.1: with 1.100 and later the build fails, see [What you need](docs/BUILDING.md#what-you-need). Before running desktop dev/build commands or Rust tests, put the [helper for the built-in model](docs/BUILDING.md#the-helper-for-the-built-in-model) into its place. Installing frontend dependencies alone does not stage `llama-helper`; `./dev-gpu.sh` and `./build-gpu.sh` build it and then run the commands for the app.
 
-Before running desktop dev/build commands, complete the [first-run sidecar setup](docs/BUILDING.md#first-run-sidecar-setup). Installing frontend dependencies alone does not stage `llama-helper`.
+Run these commands from `frontend/`:
 
 | Command | Purpose |
 | --- | --- |
 | `pnpm install --frozen-lockfile` | Install the committed dependency set |
 | `pnpm run tauri:dev` | Run the full desktop app |
 | `pnpm run tauri:build` | Build the desktop app for production |
+| `pnpm exec tsc --noEmit` | Check the types |
+| `bun test tests` | Run the interface tests, which also check the documents |
+| `cargo test --lib`, from `frontend/src-tauri/` | Run the Rust tests |
 
 Use the Tauri app for development and validation; a standalone Next.js server does not exercise native commands, audio, or permissions.
 
-See [build and platform setup](docs/BUILDING.md), [development commands and debugging](docs/BUILDING.md#development-commands-and-debugging), and [GPU acceleration](docs/GPU_ACCELERATION.md) for prerequisites and platform-specific options. After sidecar preparation, prefer the package scripts over clean-run wrappers, which can remove dependencies and generated output.
+See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [logs and debugging](docs/BUILDING.md#logs-and-debugging), and [graphics cards](docs/GPU_ACCELERATION.md) for prerequisites and platform-specific options. Do not use the clean-run wrappers: they delete dependencies and generated output first.
 
 ## Working in This Repository
 
 - Read the relevant source before editing and follow existing patterns. Keep changes focused on the requested problem.
 - Implement native behavior through existing Rust services and Tauri commands/events. Check callers and listeners when changing an interface.
-- Check source and configuration before repeating technical examples or assumptions from documentation.
+- Check source and configuration before repeating technical examples or assumptions from documentation. When you change what a document describes, change the document too.
 
 ## Engineering Guardrails
 
@@ -90,8 +93,8 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 ## Verification and Privacy
 
 - Exercise the changed path in the Tauri app when application behavior changes. Check relevant platform permissions, devices, and models for native/audio work.
-- Use existing frontend tests under `frontend/tests/` and Rust tests for the affected subsystem. Inspect their runner and configuration before choosing commands; do not assume a `pnpm test` script exists.
-- For documentation-only changes, check links and any changed commands or configuration rather than building the app unnecessarily.
+- Use the existing frontend tests under `frontend/tests/`, which run with Bun, and the Rust tests of the affected subsystem. There is no `pnpm test` script. The Rust test `test_builtin_mic_detection` has always failed.
+- For documentation-only changes, run `bun test tests`: it checks links and anchors, every place in the settings that a document names, and the name of the app. Check changed commands against the scripts rather than building the app unnecessarily.
 - Report exactly what ran, observed results, the platform, and what remains untested. Never invent build, test, or hardware results.
 - Use synthetic or redacted reproduction data. Never share private recordings, transcripts, credentials, or unredacted logs and attachments.
 

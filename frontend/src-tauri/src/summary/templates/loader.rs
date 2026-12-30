@@ -41,7 +41,7 @@ pub fn set_bundled_templates_dir(path: PathBuf) {
 /// Returns the platform-specific application data directory for custom templates:
 /// - macOS: ~/Library/Application Support/Meetily/templates/
 /// - Windows: %APPDATA%\Meetily\templates\
-/// - Linux: ~/.config/Meetily/templates/
+/// - Linux: ~/.local/share/Meetily/templates/, or in $XDG_DATA_HOME
 fn get_custom_templates_dir() -> Option<PathBuf> {
     // Tests must not depend on the templates of whoever runs them
     if cfg!(test) {

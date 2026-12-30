@@ -21,10 +21,8 @@ const OLD = /\bMeetily\b|“meetily”|\bmeetily:\/\/|(?<![\w/.$'"-])meetily (?:
 const KEPT: Array<[RegExp, RegExp, string]> = [
   [/\.md$|About\.tsx$|feedback\/page\.tsx$|ISSUE_TEMPLATE/, /\[Meetily\]\(|(?:grew out|makers|members|issues|project|made from) (?:of )?Meetily\b|In Meetily too|If Meetily (?:itself|has)/gi, 'the project that this one is made from'],
   [/tauri\.conf\.json$/, /made from Meetily by Zackriya Solutions/g, 'the same in the description of the package'],
-  [/README\.md$/, /install Meetily/g, 'the app of the original project, not this one'],
   [/\.(?:rs|md)$/, /Meetily pull request \d+/g, 'whose code it is'],
   [/pipeline\.rs$/, /Meetily Pro/g, 'a product of the original project'],
-  [/API\.md$/, /older Meetily development/g, 'an interface that only the original project had'],
   [/DatabaseImport/, /previous Meetily (?:installation|folder)|select the Meetily folder/gi, 'its first versions had their data in another place'],
   [/\.md$/, /called Meetily\b/g, 'tells people of the old name what has become of it'],
   [/api_keys\/|DICTATION\.md$/, /Meetily API keys/g, 'the item in the keychain: another name is another item'],
@@ -54,6 +52,13 @@ test('the old name is only where it has to be', () => {
   expect(KEPT.map(([, , why]) => why).filter((why) => !used.has(why))).toEqual([]);
   // The search has really looked at them
   for (const file of ['README.md', 'docs/DICTATION.md', 'frontend/src/components/About.tsx', 'frontend/src-tauri/src/tray.rs', 'frontend/src-tauri/Info.plist', '.github/ISSUE_TEMPLATE/config.yml']) expect(files).toContain(file);
+});
+
+/** The license wants the notice of the authors in every copy, and src-tauri/licenses is what a built app has of it */
+test('a built app has the license with everybody who has the copyright', () => {
+  expect(read('LICENSE.md')).toContain('Copyright (c) 2024 Zackriya Solutions');
+  expect(read('frontend/src-tauri/licenses/MIT.txt')).toBe(read('LICENSE.md'));
+  expect(JSON.parse(read('frontend/src-tauri/tauri.conf.json')).bundle.resources).toContain('licenses/*.txt');
 });
 
 /** With another value people would lose their data or permissions, or be asked for them again. See docs/architecture.md, "Names from Before". */

@@ -1,12 +1,14 @@
 # TinyASR transcription
 
-[TinyASR](https://github.com/dkaraush/tinyasr) is an optional local transcription engine next to Parakeet and Whisper. It runs on the CPU. Each model covers one group of languages and is a 29–38 MB download; Parakeet v3 is 670 MB.
+[TinyASR](https://github.com/dkaraush/tinyasr) is an optional local transcription engine next to Parakeet, Whisper and [Cohere Transcribe](COHERE.md). It runs on the CPU. There are 38 models. Each covers one language or a few and is a 29–38 MB download; Parakeet v3 is 670 MB.
 
 ## License
 
-The `tinyasr` crate and [its models](https://huggingface.co/TelegramMessenger/TinyASR) are licensed under **GPL-3.0-or-later**, and the crate is linked into the application. Tandem's own source code stays under the [MIT License](../LICENSE.md), but **an application built from this tree must be distributed under the GPL**, together with its complete source code. The license text ships with the app ([GPL-3.0.txt](../frontend/src-tauri/licenses/GPL-3.0.txt)).
+The `tinyasr` crate and [its models](https://huggingface.co/TelegramMessenger/TinyASR), in the versions that Tandem uses, are licensed under **GPL-3.0-or-later**, and the crate is linked into the application. Tandem's own source code stays under the [MIT License](../LICENSE.md), but **an application built from this tree must be distributed under the GPL**, together with its complete source code. The license text ships with the app ([GPL-3.0.txt](../frontend/src-tauri/licenses/GPL-3.0.txt)).
 
-To build without the GPL, remove the `tinyasr` dependency and `frontend/src-tauri/src/tinyasr_engine/`.
+The project has changed its license since: in December 2026 its repository and the page of the models name the Apache License 2.0. Tandem still uses the crate 0.1.0 and models from before that, so nothing changes here until both are updated.
+
+An application without the GPL would have to do without the `tinyasr` dependency, `frontend/src-tauri/src/tinyasr_engine/` and what uses it. It would also need another FFmpeg: the one that the build downloads is under the GPL too.
 
 ## When to use it
 
@@ -21,17 +23,11 @@ Prefer Parakeet when it supports your language. TinyASR is useful when download 
 
 ## Behavior
 
-- **Settings:** Settings > Transcription > Engine > TinyASR. Models are downloaded from a pinned Hugging Face revision and verified with SHA-256 before use. Two small shared files (voice activity and language detection, 5.5 MB together) come with the first model.
+- **Settings:** Settings > Transcription > Engine > TinyASR, or Settings > Models. Models are downloaded from a pinned Hugging Face revision and verified with SHA-256 before use. Two small shared files (voice activity and language detection, 5.5 MB together) come with the first model.
 - **Language:** TinyASR recognizes exactly one language at a time. Select one language, or several if the meeting mixes them (for example Russian and English): the `tinylid` model then picks one of the selected languages for every speech segment. Short phrases that follow each other are one segment, so two languages in quick turns can be written in one of them. *Auto-detect* chooses among all languages of the model. Short or unclear segments keep the language detected before.
 - **Unsupported language:** a recording or import does not start if the selected language is not in the model.
 - **Translation:** TinyASR cannot translate. *Auto-detect, translate to English* transcribes in the spoken language.
 - **Confidence:** TinyASR does not report confidence scores.
-
-## Updates
-
-Tandem has no automatic updates. The app has no update server, no permission to update itself, and no "Check for Updates" action.
-
-To publish updates, set your own `endpoints` and `pubkey` and restore the `updater:default` permission and `createUpdaterArtifacts` in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json), then set `UPDATES_ENABLED` in [updateService.ts](../frontend/src/services/updateService.ts) and restore the tray item in [tray.rs](../frontend/src-tauri/src/tray.rs).
 
 ## Code
 

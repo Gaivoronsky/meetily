@@ -1,346 +1,63 @@
-# GitHub Actions Workflows Overview
+# Workflows
 
-This document provides a quick overview of all available CI/CD workflows in this repository.
+These workflows were made for Meetily. They build the app on the computers of GitHub. All of them are started by hand, and nothing runs after a push or for a pull request. Tandem itself is published as source code only, so you do not need them to use or to change it.
 
-**Note:** All workflows in this repository use **manual triggers only** (`workflow_dispatch`). There are no automatic triggers from push or pull request events.
+**This repository has no secrets.** Everything that signs an app needs some, so it fails here. Builds without a signature need nothing. What follows was read from the files. It does not say when a workflow has last run through.
 
-## Workflow Files
+| File | Name in Actions | What it does | Here |
+| --- | --- | --- | --- |
+| [build-devtest.yml](build-devtest.yml) | Build and Test - DevTest | Builds for macOS, Windows, Ubuntu 22.04 and 24.04. Without a signature, unless **Sign the build** is on | The one to take. Leave the signature off |
+| [build-macos.yml](build-macos.yml) | Build and Test - macOS | Only for Apple silicon | Switch **Sign the build** off, it is on at first |
+| [build-windows.yml](build-windows.yml) | Build and Test - Windows | Only x64 | Switch **Sign the build** off, it is on at first |
+| [build-linux.yml](build-linux.yml) | Build and Test - Linux | One version of Ubuntu, with the packages that you choose. The first switch builds the packages of a release instead, and ignores the other choices | **Sign the build** changes nothing |
+| [build-test.yml](build-test.yml) | Build Test | All systems, always with signatures | Only the part for Linux needs no secrets |
+| [release.yml](release.yml) | Release | Makes a draft of a release, builds for all systems with signatures and puts the files into it | Cannot work, see [below](#release) |
+| [build.yml](build.yml) | Build | A part of `build-linux.yml`, `build-test.yml` and `release.yml`. It cannot be started alone | |
+| [pr-main-check.yml](pr-main-check.yml) | Validation Check | Reads the version and looks at its form. Builds nothing | Works |
 
-### 1. **build-devtest.yml** - DevTest Builds
-**Purpose:** Fast builds for development and testing
+To start one: **Actions**, the workflow at the left, **Run workflow**. That needs the right to write to the repository. In a fork you can do it yourself.
 
-**Key Features:**
-- Signing OFF by default (faster builds)
-- Optional signing via workflow dispatch input
-- All platforms in parallel
-- 14-day artifact retention
+The results are in the page of the run, under **Artifacts**. Those of `build-devtest.yml` are kept for 14 days, the others for 30. Nobody vouches for these apps with a signature, so macOS and Windows warn before they open them. Somebody who passes on such an app does that [under the GPL](../../README.md#license).
 
-**Triggers:**
-- Manual dispatch only
+## Release
 
-**Use When:**
-- Regular development work
-- Testing features
-- Need fast feedback
+`release.yml` stops at several places here:
 
----
+- It signs the apps for macOS and Windows, for which there are no secrets.
+- It wants signed files for automatic updates. The app does not make them: `createUpdaterArtifacts` is off in [tauri.conf.json](../../frontend/src-tauri/tauri.conf.json), and the public key there is that of Meetily. [Updates](../../docs/BUILDING.md#updates) tells what they need.
+- It begins with the draft of the release, which stays when the rest fails. Delete it then.
 
-### 2. **build-macos.yml** - macOS Standalone Builds
-**Purpose:** Build and test specifically for Apple Silicon (M1/M2/M3)
+It takes the version from `tauri.conf.json`, and stops if there is a tag for it already.
 
-**Key Features:**
-- Apple Developer Certificate signing (optional)
-- Notarization with Apple ID
-- Signature verification
-- macOS-focused optimizations
+## Secrets
 
-**Triggers:**
-- Manual dispatch only
+| For | Names |
+| --- | --- |
+| The signature for macOS, and the check by Apple | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `KEYCHAIN_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` |
+| The signature for Windows, by DigiCert KeyLocker | `SM_HOST`, `SM_API_KEY`, `SM_CLIENT_CERT_FILE_B64`, `SM_CLIENT_CERT_PASSWORD`, `SM_CODE_SIGNING_CERT_SHA1_HASH` |
+| Files for updates | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
 
-**Use When:**
-- macOS-specific development
-- Testing Metal GPU acceleration
-- Verifying macOS-specific features
+`APPLE_ID_PASSWORD`, `MEETILY_RSA_PUBLIC_KEY`, `SUPABASE_URL` and `SUPABASE_ANON_KEY` are also in the files, but nothing uses them: Tauri reads `APPLE_PASSWORD`, and the code of Tandem none of the others. The variable `MEETILY_DOODLE_URL` is the address of a seasonal picture for the sidebar. Without it the app asks for none.
 
-**Outputs:**
-- `.dmg` installer
-- `.app` bundle
+## Graphics cards in these builds
 
----
+| System | Whisper | The helper for the built-in model |
+| --- | --- | --- |
+| macOS | Metal | Metal |
+| Windows | Vulkan | processor, in `build-devtest.yml` Vulkan |
+| Linux | OpenBLAS on the processor. In `build.yml` Vulkan | processor, in `build.yml` Vulkan |
 
-### 3. **build-windows.yml** - Windows Standalone Builds
-**Purpose:** Build and test specifically for Windows x64
+[Graphics cards](../../docs/GPU_ACCELERATION.md) has more about the choices.
 
-**Key Features:**
-- DigiCert KeyLocker signing (cloud HSM)
-- Signs both MSI and NSIS installers
-- Signature verification with PowerShell
-- MSI installer validation
+## Installers for other processors
 
-**Triggers:**
-- Manual dispatch only
+A normal build fits the processor of the computer that has built it, and can fail on an older one. For Windows, and in `build.yml` also for Linux, the workflows prevent that:
 
-**Use When:**
-- Windows-specific development
-- Testing Vulkan GPU acceleration
-- Verifying Windows-specific features
+- `CMAKE_PROJECT_INCLUDE` leads to [force-portable-ggml.cmake](../force-portable-ggml.cmake), which sets `GGML_NATIVE` to `OFF` for whisper.cpp. Plain `GGML_*` variables and `WHISPER_NATIVE=OFF` do not reach it.
+- `RUSTFLAGS=-C target-cpu=x86-64-v2` does the same for the code in Rust, and only for that.
+- Before the installers are made, [verify-portable-ggml.cjs](../verify-portable-ggml.cjs) reads the settings with which whisper.cpp was built, and stops the build if they are for one processor or use AVX-512. Do not go around it: look for the reason.
+- The cache for these builds has a name of its own, so that nothing comes from a normal build.
 
-**Outputs:**
-- `.msi` installer
-- `.exe` NSIS installer
+Such an app needs a processor with AVX2.
 
----
-
-### 4. **build-linux.yml** - Linux Standalone Builds
-**Purpose:** Build and test for Linux distributions
-
-**Key Features:**
-- Support for Ubuntu 22.04 and 24.04
-- Multiple bundle formats (DEB, AppImage, RPM)
-- Tauri updater signing
-- AppImage compatibility fixes
-- Package verification
-
-**Triggers:**
-- Manual dispatch only
-
-**Use When:**
-- Linux-specific development
-- Testing Vulkan GPU acceleration
-- Verifying package formats
-
-**Outputs:**
-- `.deb` package (Ubuntu/Debian)
-- `.AppImage` portable
-- `.rpm` package (Fedora/RHEL)
-
----
-
-### 5. **build-test.yml** - Multi-Platform Test Builds
-**Purpose:** Test builds across all platforms with signing
-
-**Key Features:**
-- Signing ON by default
-- All platforms in parallel
-- Uses reusable `build.yml` workflow
-- 30-day artifact retention
-- Artifacts prefixed with `meetily-test-`
-
-**Triggers:**
-- Manual dispatch only
-
-**Use When:**
-- Pre-release testing
-- Verifying signing infrastructure
-- Testing across all platforms simultaneously
-
----
-
-### 6. **build.yml** - Reusable Build Workflow
-**Purpose:** Shared workflow used by other workflows
-
-**Key Features:**
-- Reusable workflow (called by others)
-- Highly configurable inputs
-- Used by `build-test.yml` and `release.yml`
-
-**Not directly triggered** - used as a building block
-
----
-
-### 7. **release.yml** - Production Release
-**Purpose:** Create official releases with signed binaries
-
-**Key Features:**
-- Signing REQUIRED
-- Creates GitHub Release (draft)
-- Version tags from `tauri.conf.json`
-- Uploads release assets
-- **macOS and Windows only** (Linux excluded from production releases)
-- Auto-generates `latest.json` for Tauri updater
-- **Auto-increment versioning**: If tag exists, auto-increments (e.g., `0.1.1` -> `0.1.1.1` -> `0.1.1.2`, up to `.100`)
-
-**Triggers:**
-- Manual dispatch only
-
-**Use When:**
-- Ready to publish a new version
-- Creating official release artifacts
-
-**Outputs:**
-- GitHub Release (draft)
-- macOS: DMG installer, app.tar.gz (updater), .sig
-- Windows: MSI installer (signed), NSIS installer (signed), .sig files
-- Updater manifest: latest.json
-- Release notes auto-generated
-
-**Version Behavior:**
-- If `v0.1.1` tag doesn't exist: creates `v0.1.1`
-- If `v0.1.1` exists: creates `v0.1.1.1`
-- If `v0.1.1.1` exists: creates `v0.1.1.2`
-- Maximum: `v0.1.1.100` (then update `tauri.conf.json`)
-
-**Note:** Linux builds are not included in releases. Use `build-linux.yml` for Linux testing.
-
----
-
-### 8. **pr-main-check.yml** - Validation Check
-**Purpose:** Quick validation of version and configuration
-
-**Key Features:**
-- No builds triggered
-- Validates version format
-- Shows current branch info
-- Provides next steps guidance
-
-**Triggers:**
-- Manual dispatch only
-
-**Use When:**
-- Quick configuration check
-- Before running full builds
-
----
-
-## How to Run Workflows
-
-1. **Go to Actions tab** in GitHub repository
-2. **Select workflow** from left sidebar
-3. **Click "Run workflow"** button
-4. **Select branch** to run against
-5. **Configure options** (build type, signing, etc.)
-6. **Click "Run workflow"** to start
-7. **Monitor progress** in the Actions tab
-
----
-
-## Quick Decision Guide
-
-### "I'm developing a new feature..."
-- **Use `build-devtest.yml`** (manual dispatch)
-- Fast builds, no signing by default
-- Enable signing checkbox if needed
-
-### "I need to test macOS-specific code..."
-- **Use `build-macos.yml`** (manual dispatch)
-- Focus on macOS
-- Optional signing
-
-### "I need to test Windows-specific code..."
-- **Use `build-windows.yml`** (manual dispatch)
-- Focus on Windows
-- Optional signing
-
-### "I need to test Linux packages..."
-- **Use `build-linux.yml`** (manual dispatch)
-- Choose Ubuntu version
-- Choose bundle types
-
-### "I need signed builds for all platforms..."
-- **Use `build-test.yml`** (manual dispatch)
-- All platforms
-- Signing enabled
-- Full verification
-
-### "I'm ready to release..."
-- **Use `release.yml`** (manual dispatch)
-- Creates GitHub Release
-- All platforms, fully signed
-- Production-ready artifacts
-
----
-
-## Workflow Dependencies
-
-```
-build.yml (reusable)
-    |-- build-test.yml (calls build.yml)
-    |-- release.yml (calls build.yml)
-
-Standalone (don't use build.yml):
-    |-- build-macos.yml
-    |-- build-windows.yml
-    |-- build-linux.yml
-    |-- build-devtest.yml
-    |-- pr-main-check.yml (validation only)
-```
-
----
-
-## Comparison Matrix
-
-| Workflow | Platforms | Default Signing | Speed | Retention | Use Case |
-|----------|-----------|----------------|-------|-----------|----------|
-| `build-devtest.yml` | All | OFF | Fast | 14 days | Development |
-| `build-macos.yml` | macOS | Optional | Medium | 30 days | macOS dev |
-| `build-windows.yml` | Windows | Optional | Medium | 30 days | Windows dev |
-| `build-linux.yml` | Linux | Optional | Medium | 30 days | Linux dev |
-| `build-test.yml` | All | ON | Slow | 30 days | Pre-release |
-| `release.yml` | macOS + Windows | REQUIRED | Slow | Permanent | Release |
-
----
-
-## Artifact Naming Convention
-
-```
-meetily-{workflow}-{platform}-{target}-{version}
-```
-
-**Examples:**
-- `meetily-devtest-macOS-aarch64-apple-darwin-0.1.3`
-- `meetily-test-windows-x86_64-pc-windows-msvc-0.1.3`
-- `meetily-macos-aarch64-release-0.1.3`
-
----
-
-## Required Secrets
-
-All workflows require these secrets to be configured:
-
-### macOS Signing
-- `APPLE_CERTIFICATE` - Developer ID certificate (base64)
-- `APPLE_CERTIFICATE_PASSWORD` - Certificate password
-- `APPLE_ID` - Apple ID email
-- `APPLE_PASSWORD` - App-specific password
-- `APPLE_TEAM_ID` - Team ID
-- `KEYCHAIN_PASSWORD` - Temporary keychain password
-
-### Windows Signing (DigiCert)
-- `SM_HOST` - DigiCert host URL
-- `SM_API_KEY` - API key
-- `SM_CLIENT_CERT_FILE_B64` - Client cert (base64)
-- `SM_CLIENT_CERT_PASSWORD` - Client cert password
-- `SM_CODE_SIGNING_CERT_SHA1_HASH` - Certificate hash
-
-### Tauri Updater (All Platforms)
-- `TAURI_SIGNING_PRIVATE_KEY` - Ed25519 private key
-- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` - Key password
-
-### Application Configuration
-- `MEETILY_RSA_PUBLIC_KEY` - License validation public key
-- `MEETILY_DOODLE_URL` - Seasonal sidebar icon URL (repository variable, not a secret; unset = feature off)
-- `SUPABASE_URL` - Online license verification
-- `SUPABASE_ANON_KEY` - Supabase anonymous key
-
----
-
-## Performance Tips
-
-1. **Use devtest workflow** for routine development (fastest)
-2. **Enable signing** only when necessary (adds 10-15 minutes)
-3. **Test specific platforms** when working on platform-specific code
-4. **Run full builds** (`build-test.yml`) before releases
-5. **Cache is enabled** - subsequent builds are faster
-
----
-
-## Troubleshooting
-
-### Build fails with version error (Windows MSI)
-- Ensure version in `tauri.conf.json` doesn't contain non-numeric pre-release identifiers
-- Use `0.1.3` not `0.1.2-pro-trial`
-
-### Signing fails
-- Verify all required secrets are configured
-- Check secret expiration dates
-- Review workflow logs for specific errors
-
-### Artifacts not available
-- Check build succeeded completely
-- Artifacts expire based on retention period
-- Ensure `upload-artifacts` is enabled
-
-### Workflow not appearing in Actions
-- Verify YAML syntax is valid
-- Check file is in `.github/workflows/` directory
-- Ensure file extension is `.yml` or `.yaml`
-
----
-
-## Support
-
-For issues with workflows:
-1. Check workflow logs in Actions tab
-2. Review this documentation
-3. Check `README_DEVTEST.md` for devtest-specific help
-4. Check `ACCELERATION_GUIDE.md` for GPU/performance info
+All of them use [Rust 1.99.1](../../docs/BUILDING.md#what-you-need) and pnpm 9.15.9. When you change one thing here, change it in every file that has it.
