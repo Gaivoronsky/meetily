@@ -1,7 +1,7 @@
 import React from 'react';
 import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-const originals = await Promise.all(['@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/lib/analytics', '../../src/components/ui/select'].map(async path =>
+const originals = await Promise.all(['@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/components/ui/select'].map(async path =>
   [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
@@ -17,7 +17,6 @@ mock.module('@tauri-apps/api/core', () => ({ invoke: mock(async (command: string
   return devices;
 }) }));
 mock.module('@tauri-apps/api/event', () => ({ listen: mock(async () => () => {}) }));
-mock.module('../../src/lib/analytics', () => ({ default: { track: async () => {} } }));
 mock.module('../../src/components/ui/select', () => ({
   Select: ({ children }: any) => <div>{children}</div>,
   SelectContent: ({ children }: any) => <div>{children}</div>,

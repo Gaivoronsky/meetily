@@ -8,7 +8,6 @@ import {
   filterModels,
   languageForModel,
   languageOptionsForModel,
-  languagePreferenceName,
   supportsLanguage,
   tinyAsrLanguageOptions,
   toggleLanguage,
@@ -61,12 +60,6 @@ describe('TinyASR languages', () => {
     expect(toggleLanguage('ru', 'en')).toBe('ru,en');
     expect(toggleLanguage('ru,en', 'ru')).toBe('en');
     expect(toggleLanguage('en', 'en')).toBe('auto');
-  });
-
-  test('names the selected languages', () => {
-    const options = tinyAsrLanguageOptions(['en', 'ru', 'uk']);
-    expect(languagePreferenceName('ru,en', options)).toBe('Russian, English');
-    expect(languagePreferenceName('auto', options)).toBe('Auto-detect');
   });
 
   test('gives every engine a language it can use', () => {

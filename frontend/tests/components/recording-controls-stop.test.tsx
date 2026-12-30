@@ -1,7 +1,7 @@
 import React from 'react';
 import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-const originals = await Promise.all(['@tauri-apps/api/core', '@tauri-apps/api/path', '@tauri-apps/api/event', '../../src/contexts/RecordingStateContext', '../../src/lib/analytics', '../../src/components/ui/tooltip', '../../src/components/ConfirmationModel/confirmation-modal'].map(async path =>
+const originals = await Promise.all(['@tauri-apps/api/core', '@tauri-apps/api/path', '@tauri-apps/api/event', '../../src/contexts/RecordingStateContext', '../../src/components/ui/tooltip', '../../src/components/ConfirmationModel/confirmation-modal'].map(async path =>
   [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
@@ -31,9 +31,6 @@ mock.module('@tauri-apps/api/event', () => ({
 mock.module('../../src/contexts/RecordingStateContext', () => ({
   useRecordingState: () => ({ ...recording, isStartingRecording: false, isStopping: globalStopping }),
 }));
-mock.module('../../src/lib/analytics', () => ({ default: {
-  trackButtonClick: () => {}, trackTranscriptionSuccess: () => {}, trackTranscriptionError: () => {},
-} }));
 const Container = ({ children }: any) => <div>{children}</div>;
 mock.module('../../src/components/ConfirmationModel/confirmation-modal', () => ({
   ConfirmationModal: ({ isOpen, title, action, onConfirm }: any) => (isOpen ? <div>{title}<button aria-label="Confirm" onClick={onConfirm}>{action}</button></div> : null),

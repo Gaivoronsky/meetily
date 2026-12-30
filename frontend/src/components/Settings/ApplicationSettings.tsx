@@ -1,15 +1,14 @@
 "use client"
 
-import { useContext, useEffect, useState, useRef } from "react"
+import { useContext, useEffect, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { toast } from "sonner"
 import { DataFolderRow } from "@/components/Settings/DataFolderRow"
 import { changeRecordingsFolder, FolderRow } from "@/components/Settings/FolderRow"
 import { KeepDictationsRow } from "@/components/Settings/KeepDictationsRow"
+import { PrivacyPolicyLink } from "@/components/PrivacyPolicyLink"
 import { SettingsError, SettingsGroup, SettingsLoading, SettingsRow } from "@/components/ui/settings-group"
 import { Switch } from "@/components/ui/switch"
-import Analytics from "@/lib/analytics"
-import AnalyticsConsentSwitch from "@/components/AnalyticsConsentSwitch"
 import { useConfig } from "@/contexts/ConfigContext"
 import { DictationContext } from "@/contexts/DictationContext"
 import { useCallSettings } from "@/hooks/useCallSettings"
@@ -34,22 +33,12 @@ export function ApplicationSettings() {
   const [isLoadRequested, setIsLoadRequested] = useState(false);
   // All at once, so that no row moves another one away
   const isLoading = !isLoadRequested || isLoadingPreferences || !(calls.settings || calls.error) || !(recording.preferences || recording.error);
-  const hasTrackedViewRef = useRef(false);
   const notifications = notificationSettings?.notification_preferences;
 
   // Lazy load preferences on mount (only loads if not already cached)
   useEffect(() => {
     loadPreferences().then(() => setIsLoadRequested(true));
   }, [loadPreferences]);
-
-  // Track preferences viewed analytics on every visit (once per mount)
-  useEffect(() => {
-    if (isLoading || hasTrackedViewRef.current) return;
-    hasTrackedViewRef.current = true;
-    void Analytics.track('preferences_viewed', {
-      notifications_enabled: notifications?.show_recording_started ? 'true' : 'false'
-    });
-  }, [isLoading, notifications]);
 
   const handleNotificationsToggle = async (enabled: boolean) => {
     if (!notificationSettings) return;
@@ -61,9 +50,6 @@ export function ApplicationSettings() {
           show_recording_started: enabled,
           show_recording_stopped: enabled,
         }
-      });
-      await Analytics.track('notification_settings_changed', {
-        notifications_enabled: enabled.toString()
       });
     } catch (error) {
       console.error('Failed to update notification settings:', error);
@@ -84,11 +70,6 @@ export function ApplicationSettings() {
           await invoke('open_recordings_folder');
           break;
       }
-
-      // Track storage folder access
-      await Analytics.track('storage_folder_opened', {
-        folder_type: folderType
-      });
     } catch (error) {
       console.error(`Failed to open ${folderType} folder:`, error);
       toast.error('Could not open the folder', { description: String(error) });
@@ -159,7 +140,7 @@ export function ApplicationSettings() {
         {dictation?.overview?.supported && <KeepDictationsRow settings={dictation.overview.settings} onChange={dictation.changeSettings} />}
       </SettingsGroup>
 
-      <SettingsGroup title="Files">
+      <SettingsGroup title="Files" footer={<PrivacyPolicyLink />}>
         <FolderRow
           label="Recordings"
           path={storageLocations?.recordings ?? unknownPath}
@@ -173,8 +154,6 @@ export function ApplicationSettings() {
           onOpen={() => handleOpenFolder('models')}
         />
       </SettingsGroup>
-
-      <AnalyticsConsentSwitch />
     </div>
   )
 }

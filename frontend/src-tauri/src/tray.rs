@@ -568,7 +568,7 @@ pub(crate) fn stop_recording<R: Runtime>(app: &AppHandle<R>) {
                 log::info!("Tray: Recording stopped successfully");
 
                 // Trigger frontend post-processing via event (works from any page)
-                // (SQLite save, navigation, analytics)
+                // (SQLite save, navigation)
                 if let Err(e) = app_clone.emit("recording-stop-complete", true) {
                     log::error!("Tray: Failed to emit recording-stop-complete event: {}", e);
                 }

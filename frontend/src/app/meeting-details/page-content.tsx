@@ -3,7 +3,6 @@ import { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef } fr
 import { Copy, FileText, Loader2, NotebookPen, type LucideIcon } from 'lucide-react';
 import { MeetingSummary, SummaryProcessResponse, TranscriptSegmentData } from '@/types';
 import { Button } from '@/components/ui/button';
-import Analytics from '@/lib/analytics';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { errorText } from '@/lib/utils';
@@ -190,11 +189,6 @@ export default function PageContent({
     setHeardId(null);
   }, [sound]);
 
-  // Track page view
-  useEffect(() => {
-    Analytics.trackPageView('meeting_details');
-  }, []);
-
   const { summaryStatus, summaryError, isFirstPartOnly } = summaryGeneration;
   const isDirtyRef = useRef(false);
   isDirtyRef.current = meetingData.isSummaryDirty;
@@ -249,17 +243,14 @@ export default function PageContent({
     : null;
 
   const generateSummary = () => {
-    Analytics.trackButtonClick('generate_summary', 'meeting_details');
     void summaryGeneration.handleGenerateSummary(customPrompt);
   };
 
   const rewriteSummary = () => {
-    Analytics.trackButtonClick('generate_summary', 'meeting_details');
     void summaryGeneration.handleGenerateSummary(customPrompt, true);
   };
 
   const copyTranscript = () => {
-    Analytics.trackButtonClick('copy_transcript', 'meeting_details');
     void copyOperations.handleCopyTranscript();
   };
 

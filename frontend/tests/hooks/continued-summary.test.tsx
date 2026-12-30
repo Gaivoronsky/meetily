@@ -14,7 +14,6 @@ const details = '../../src/components/MeetingDetails';
 const hooks = '../../src/hooks/meeting-details';
 const fakes: Record<string, () => Record<string, unknown>> = {
   '@tauri-apps/api/core': () => ({ invoke: async () => null }),
-  '../../src/lib/analytics': () => ({ default: { trackPageView() {}, trackButtonClick() {} } }),
   [`${details}/MeetingActions`]: () => ({ MeetingActions: Nothing }),
   [`${details}/MeetingHeader`]: () => ({ MeetingHeader: Nothing }),
   [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: Nothing }),

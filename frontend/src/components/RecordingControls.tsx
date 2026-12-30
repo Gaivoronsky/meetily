@@ -12,7 +12,6 @@ import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-m
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { RecordingDot } from '@/components/RecordingStatusBar';
-import Analytics from '@/lib/analytics';
 import { formatDuration } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
@@ -145,7 +144,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
 
   const handleStartRecording = async () => {
     if (isStarting) return;
-    Analytics.trackButtonClick('start_recording', 'recording_controls');
     setDeviceError(null);
     setIsRequested(true);
     try {
@@ -160,7 +158,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   };
 
   const handleStopRecording = async () => {
-    Analytics.trackButtonClick('stop_recording', 'recording_controls');
     if (!isRecording || isStopping || isGloballyStopping || isStartingRecording) return;
 
     setIsStopping(true);
@@ -175,7 +172,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       if (result !== 'stopped') return;
       onStopInitiated?.();
       setIsProcessing(false);
-      Analytics.trackTranscriptionSuccess();
       onRecordingStop(true);
     } catch (reason) {
       console.error('Failed to stop recording:', reason);
@@ -190,7 +186,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   };
 
   const handlePauseOrResume = async () => {
-    Analytics.trackButtonClick(isPaused ? 'resume_recording' : 'pause_recording', 'recording_controls');
     if (!isRecording || pauseChange) return;
 
     setPauseChange(isPaused ? 'Resuming...' : 'Pausing...');
@@ -212,7 +207,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
 
   const handleDiscard = async () => {
     setIsAskingToDiscard(false);
-    Analytics.trackButtonClick('discard_recording', 'recording_controls');
     try {
       // The event `recording-cancelled` tells everybody
       await invoke<StopOutcome>('cancel_recording');
@@ -230,7 +224,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   useEffect(() => {
     const listening = listen<TranscriptionErrorPayload>('transcription-error', ({ payload }) => {
       console.error('Transcription error received:', payload);
-      Analytics.trackTranscriptionError(payload.userMessage || payload.error);
       setIsProcessing(false);
       if (payload.phase === 'active') onRecordingStopRef.current(false);
     });

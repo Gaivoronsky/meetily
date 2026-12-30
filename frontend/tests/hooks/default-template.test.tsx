@@ -2,7 +2,7 @@ import React from 'react';
 import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create } from 'react-test-renderer';
 
-const modules = ['@tauri-apps/api/core', '../../src/contexts/RecordingWindowContext', '../../src/lib/analytics'];
+const modules = ['@tauri-apps/api/core', '../../src/contexts/RecordingWindowContext'];
 const originals = await Promise.all(modules.map(async (name) => ({ ...await import(name) })));
 afterAll(() => { modules.forEach((name, index) => mock.module(name, () => originals[index])); });
 
@@ -11,7 +11,6 @@ let list: () => Promise<typeof TEMPLATES>;
 let context: { settings: { template: string } | null; error: string | null };
 mock.module('@tauri-apps/api/core', () => ({ ...originals[0], invoke: async () => list() }));
 mock.module('../../src/contexts/RecordingWindowContext', () => ({ ...originals[1], useRecordingWindow: () => context }));
-mock.module('../../src/lib/analytics', () => ({ default: { trackFeatureUsed() {} } }));
 const { useTemplates } = await import('../../src/hooks/meeting-details/useTemplates');
 const { tellTemplatesChanged } = await import('../../src/hooks/useTemplateList');
 

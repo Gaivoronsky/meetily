@@ -4,7 +4,6 @@ import { BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummary
 import { CurrentMeeting, useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import Analytics from '@/lib/analytics';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 
 interface UseMeetingDataProps {
@@ -101,7 +100,6 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
       toast.error('Failed to rename the meeting', { description: String(error) });
       throw error;
     }
-    Analytics.trackButtonClick('edit_meeting_title', 'meeting_details');
     updateMeetingTitle(title);
   }, [meeting.id, updateMeetingTitle]);
 

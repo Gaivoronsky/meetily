@@ -4,7 +4,6 @@ import { SettingsError, SettingsGroup, SettingsLoading } from '@/components/ui/s
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useRecordingPreferences } from '@/hooks/useRecordingPreferences';
-import Analytics from '@/lib/analytics';
 
 /** The microphone and the sound of the computer that recordings start with */
 export function RecordingDevices() {
@@ -27,13 +26,6 @@ export function RecordingDevices() {
       ],
       preferred_mic_device: devices.micDevice,
       preferred_system_device: devices.systemDevice
-    });
-
-    // Track default device preference changes
-    // Note: Individual device selection analytics are tracked in DeviceSelection component
-    await Analytics.track('default_devices_changed', {
-      has_preferred_microphone: (!!devices.micDevice).toString(),
-      has_preferred_system_audio: (!!devices.systemDevice).toString()
     });
   };
 

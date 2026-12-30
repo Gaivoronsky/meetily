@@ -27,7 +27,7 @@ Tandem grew out of [Meetily](https://github.com/Zackriya-Solutions/meetily), the
 
 ## Introduction
 
-Tandem is a privacy-first AI meeting assistant that runs entirely on your local machine. It captures your meetings, transcribes them in real-time, and generates summaries with a local model by default. Audio and transcription stay on your device, unless you choose the voice model of a company for a dictation mode or for finished meetings. If you choose a cloud AI provider for summaries, only the transcript text is sent to it. This makes it the perfect solution for professionals and enterprises who need to maintain complete control over their sensitive information.
+Tandem is a privacy-first AI meeting assistant that runs entirely on your local machine. It captures your meetings, transcribes them in real-time, and generates summaries with a local model by default. Audio and transcription stay on your device, unless you choose the voice model of a company for a dictation mode or for finished meetings. If you choose a cloud AI provider for summaries, it gets the transcript and your notes, but no audio. This makes it the perfect solution for professionals and enterprises who need to maintain complete control over their sensitive information.
 
 ## Why Tandem?
 
@@ -91,7 +91,7 @@ Generate meeting summaries with your choice of AI provider. **Ollama** (local) i
 
 ### 🔒 Privacy-First Design
 
-Transcription models, recordings, and transcripts are stored on your machine. Nothing of a meeting is sent anywhere, unless you choose a cloud service.
+Transcription models, recordings, and transcripts are stored on your machine. Nothing of a meeting is sent anywhere, unless you choose a cloud service. Tandem collects no usage data, see the [privacy policy](PRIVACY_POLICY.md).
 
 ### 🌐 Custom OpenAI Endpoint Support
 

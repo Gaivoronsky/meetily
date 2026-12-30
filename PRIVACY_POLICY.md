@@ -11,7 +11,7 @@ Tandem is built on the principle that your meeting data should remain private an
 ### Local-First Processing
 - **Meeting transcription**: Processed on your device using local models, unless you choose the voice model of a company for a finished meeting, or in the settings for every meeting. That is off by default
 - **Audio recordings**: Never transmitted to external servers, except to a company that you choose for a meeting, for every meeting or for a dictation mode
-- **Meeting content**: Remains on your infrastructure
+- **Meeting content**: Stays on your device, unless you choose one of the services below
 - **AI summaries**: Generated locally or through your chosen LLM provider
 - **Program of a call**: On macOS a meeting keeps the name and the identifier of the program in which its call was held, for example Zoom. It keeps no title of a window and no address. This stays on your device, and neither shared files nor Claude get it
 
@@ -21,73 +21,41 @@ Tandem is built on the principle that your meeting data should remain private an
 - No vendor lock-in - export your data anytime
 - Complete control over data retention and deletion
 
-## Usage Analytics
+## Usage Data
 
-### What We Collect
-Usage analytics is optional and off by default. When you choose to enable it, Tandem collects minimal, anonymized usage data:
+Tandem collects no usage data and has no analytics service. It sends no events, no statistics and no error reports, neither to its own makers nor to the makers of Meetily.
 
-**Application Usage:**
-- Feature usage patterns (which tools you use most)
-- Session duration and frequency
-- Performance metrics (transcription success rates, error frequencies)
-- UI interaction patterns (button clicks, navigation flows)
-
-**Technical Metrics:**
-- Application version and platform information
-- Error logs and crash reports (anonymized)
-- Performance benchmarks (processing times, resource usage)
-
-### What We DON'T Collect
-We never collect:
-- ❌ Meeting content, transcripts, or recordings
-- ❌ Personal information or identifiable data
-- ❌ File names, meeting titles, or metadata
-- ❌ Audio data or voice patterns
-- ❌ Participant names or contact information
-- ❌ LLM conversations or AI-generated content
-
-### Why We Collect This Data
-When enabled, analytics helps the makers of Meetily with:
-- **Product Quality**: Identifying and fixing bugs that impact user experience
-- **Performance Optimization**: Understanding resource usage and system bottlenecks
-- **Security**: Detecting potential security issues and vulnerabilities
-- **Feature Development**: Making data-driven decisions about new features
-- **Open Source Sustainability**: Ensuring the project meets user needs effectively
-
-### Analytics Implementation
-- **Provider**: PostHog (privacy-focused analytics platform)
-- **Who gets it**: The project of Meetily at PostHog. Tandem grew out of Meetily and has no statistics of its own
-- **Default**: Off by default; analytics starts only after you enable it in settings
-- **Anonymization**: All data linked to generated user IDs only - no personal identification
-- **Data retention**: 12 months maximum, then automatically deleted
-- **Encryption**: All data encrypted in transit using industry-standard protocols
-- **Location**: Data processed in accordance with PostHog's privacy policy
-- **Access Control**: Strictly limited to core development team members of Meetily
+Earlier versions could send usage analytics to the makers of Meetily. Since version 0.4 that was off until you turned it on, and before that it was on until you turned it off. This version cannot. At its start it deletes `analytics.json` in its data folder, where they kept what they needed for this, such as an identifier, dates and counts. What was sent before went to the makers of Meetily, and Tandem cannot delete it there.
 
 ## Third-Party Services
 
+### Downloads
+Tandem downloads models from Hugging Face: the one for the transcription in the first setup, and others when you choose them or use something that needs them, such as the identification of speakers. If FFmpeg is missing, which is normally a part of the app, Tandem downloads it from osxexperts.net or evermeet.cx (macOS), gyan.dev (Windows) or johnvansickle.com (Linux). These sites see your IP address and, for some models, the name and version of Tandem. They get nothing of your meetings.
+
+Tandem does not look for updates. Only a build that was made with the address of a seasonal picture for the sidebar asks for this picture once a day.
+
 ### LLM Providers (Optional)
-If you choose to use external LLM providers:
-- **Anthropic Claude**: Subject to Anthropic's privacy policy
+If you choose an external provider for summaries, it gets the transcript with the names of the speakers, your notes, the context that you add, and the names of the people who were invited, if recordings take them from your calendar. If a dictation mode has a language model of a provider, that gets what you have dictated, words of your vocabulary and what the mode may see, such as the program, the title of its window, the address of the page, your name, the text around the cursor, and what you have selected or copied. Providers with a key are also asked which models they have.
+- **Anthropic Claude**, with your key or through your Claude Code: Subject to Anthropic's privacy policy
+- **OpenAI**: Subject to OpenAI's privacy policy
 - **Groq**: Subject to Groq's privacy policy
 - **Google Gemini**: Subject to Google's terms. With a key of an account without billing, Google may use the texts for its products
 - **xAI Grok**: Subject to xAI's privacy policy
-- **Local Ollama**: Processed entirely on your device
+- **OpenRouter**: Subject to the privacy policies of OpenRouter and of the company whose model you choose
+- **Your own OpenAI-compatible endpoint**: Everything goes to the address that you enter
+- **Ollama**: Processed on your device, unless you enter another address or choose a cloud model of Ollama. Tandem asks it for its models at every start
 
 ### Discuss in Claude (Optional)
 **Discuss in Claude** opens the Claude app with a message that has the title, the date, the summary and the transcript of the meeting, or puts the meeting on the clipboard for you to paste. Tandem sends nothing: the message goes to Anthropic when you send it there, and a long text can be uploaded by the Claude app as soon as you paste it. Your private notes are not included.
 - **Anthropic Claude**: Subject to Anthropic's privacy policy
 
+### Meetings and Dictations in Claude (Optional)
+If you switch on **Settings > Claude > Let Claude read meetings** or one of the switches below it, the programs of Claude that you connect can read them. The parts that Claude reads for an answer are sent to Anthropic. All of this is off by default.
+- **Anthropic Claude**: Subject to Anthropic's privacy policy
+
 ### Voice Models of Companies (Optional)
 If you choose one for a finished meeting, the sound of everybody in it is sent there with your own key. The sound of a dictation is sent if its mode uses one, together with the words of your vocabulary. ElevenLabs gets these words only if the mode allows it. If the live text is on, Deepgram and ElevenLabs get the sound while you speak, also that of a dictation that you discard.
 - **Deepgram**, **ElevenLabs**, **OpenAI**, **Groq**: Subject to the privacy policy of the company
-
-### Analytics Service (Optional)
-- **PostHog**: Used for usage analytics when enabled
-- **Data**: Only anonymized usage patterns, no meeting content
-- **Control**: Completely optional, off by default, and user-controlled
-
-
 
 ## Your Privacy Rights
 
@@ -96,23 +64,16 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 - **Export**: Export your data in standard formats
 - **Delete**: Remove all data from your device
 
-
-### Analytics Transparency
-- **Open source**: Full analytics implementation available for review in our source code
-- **Opt-in**: New and existing installs have analytics disabled until you turn it on
-- **Questions**: Ask the makers of Meetily, see [below](#contact)
-
 ## Data Security
 
 ### Local Security
 - Data encrypted at rest using your device's security features
-- No transmission of sensitive meeting data
+- No transmission of meeting data, except to the services that you choose
 - Standard file system permissions protect your data
 - On macOS you can move the data to a folder of your choice. Tandem refuses folders that it knows to be synchronised with a cloud service. The old folder stays until you delete it, also with meetings that you delete in Tandem later
 
 ### Open Source Transparency
 - Full source code available for security review
-- Community-audited privacy implementations
 - No hidden data collection or tracking
 
 ## Changes to This Policy
@@ -120,12 +81,10 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 We will notify users of any material changes to this privacy policy through:
 - Updates to this document in the repository, which is also in the help of the app
 - Release notes for application updates
-- In-app notifications for significant privacy changes
 
 ## Contact
 
 - **Tandem**: [The issues of Tandem](https://github.com/Gaivoronsky/tandem/issues). Everybody can read them. The makers of Meetily do not support it
-- **Usage analytics**: [The issues of Meetily](https://github.com/Zackriya-Solutions/meetily/issues)
 
 ## Open Source Commitment
 

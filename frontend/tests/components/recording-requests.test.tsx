@@ -7,7 +7,6 @@ const modules = [
   'next/navigation',
   'sonner',
   '../../src/contexts/RecordingStateContext',
-  '../../src/lib/analytics',
 ];
 const originals = await Promise.all(modules.map(async (name) => ({ ...await import(name) })));
 const originalGlobals = { window: globalThis.window, document: globalThis.document, sessionStorage: globalThis.sessionStorage };
@@ -28,7 +27,6 @@ mock.module('@tauri-apps/api/core', () => ({ ...originals[0], invoke: async () =
 mock.module('next/navigation', () => ({ ...originals[1], usePathname: () => pathname, useRouter: () => ({ push }) }));
 mock.module('sonner', () => ({ ...originals[2], toast: { info } }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({ ...originals[3], useRecordingState: () => recording }));
-mock.module('../../src/lib/analytics', () => ({ default: { trackButtonClick() {}, trackBackendConnection() {} } }));
 Object.assign(globalThis, {
   window: { dispatchEvent: start },
   document: { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} },

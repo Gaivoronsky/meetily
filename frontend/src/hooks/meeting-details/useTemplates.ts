@@ -1,7 +1,6 @@
 import { useState, useCallback } from 'react';
 import { useRecordingWindow } from '@/contexts/RecordingWindowContext';
 import { useTemplateList } from '@/hooks/useTemplateList';
-import Analytics from '@/lib/analytics';
 
 /**
  * The templates and the selected one, which is the default template of the settings until another one is chosen.
@@ -20,7 +19,6 @@ export function useTemplates(preferred: string | null = null) {
   // Handle template selection
   const handleTemplateSelection = useCallback((templateId: string, templateName: string) => {
     setChosenTemplate(templateId);
-    Analytics.trackFeatureUsed('template_selected');
   }, []);
 
   return {

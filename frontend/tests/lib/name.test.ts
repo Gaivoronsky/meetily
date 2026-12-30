@@ -11,7 +11,7 @@ const PLACES = [
   'frontend/src-tauri/{tauri*.json,Info.plist,Cargo.toml}', 'frontend/src-tauri/templates/*', 'frontend/src-tauri/recording-window/*.swift',
   'frontend/src-tauri/src/**/*.{rs,js,yml}', '.github/*.md', '.github/ISSUE_TEMPLATE/*',
 ];
-const NOT_READ = /LICENSE|lib_old_complex\.rs$|\/tests\.rs$/;
+const NOT_READ = /LICENSE|\/tests\.rs$/;
 const files = PLACES.flatMap((place) => [...new Bun.Glob(place).scanSync({ cwd: root, dot: true })]).filter((file) => !NOT_READ.test(file));
 
 /** The old name: as a word, as the command in a terminal, and in links */
@@ -71,7 +71,5 @@ test('what installed apps are known by has not changed', () => {
   expect(tauri('src/notifications/settings.rs')).toContain('path.push("meetily")');
   expect(read('frontend/src/services/indexedDBService.ts')).toContain("'MeetilyRecoveryDB'");
   const stored = files.filter((file) => file.startsWith('frontend/src/')).flatMap((file) => read(file).match(/'meetily[._][\w.]+'/g) ?? []);
-  expect([...new Set(stored)].sort()).toEqual([
-    "'meetily.speakerOffer.closed'", "'meetily_user_id'",
-  ]);
+  expect([...new Set(stored)].sort()).toEqual(["'meetily.speakerOffer.closed'"]);
 });

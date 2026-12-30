@@ -4,7 +4,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const originals = await Promise.all([
   '@tauri-apps/api/core', '@tauri-apps/api/event', '@tauri-apps/plugin-store', '../../src/contexts/ConfigContext',
-  '../../src/contexts/RecordingStateContext', '../../src/lib/analytics', '../../src/components/DeviceSelection',
+  '../../src/contexts/RecordingStateContext', '../../src/components/DeviceSelection',
   '../../src/components/CallSettings', '../../src/components/CalendarSettings', 'sonner',
 ].map(async (path) => [path, { ...await import(path) }] as const));
 // The lists clear their timers when another section opens
@@ -55,7 +55,6 @@ mock.module('../../src/contexts/ConfigContext', () => ({
   useConfig: () => ({ setSelectedDevices, identifySpeakersAfterRecording: true, setIdentifySpeakersAfterRecording: () => {}, companyAfterRecording }),
 }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingState: () => ({ isRecording: false }) }));
-mock.module('../../src/lib/analytics', () => ({ default: { track: async () => {} } }));
 mock.module('../../src/components/DeviceSelection', () => ({ DeviceSelection }));
 mock.module('../../src/components/CallSettings', () => ({ CallSettings: () => null }));
 mock.module('../../src/components/CalendarSettings', () => ({ CalendarSettings: () => null }));

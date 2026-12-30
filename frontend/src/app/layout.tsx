@@ -3,7 +3,6 @@
 import './globals.css'
 import Sidebar from '@/components/Sidebar'
 import { SidebarProvider } from '@/components/Sidebar/SidebarProvider'
-import AnalyticsProvider from '@/components/AnalyticsProvider'
 import { Toaster, toast } from 'sonner'
 import "sonner/dist/styles.css"
 import { usePathname } from 'next/navigation'
@@ -255,7 +254,6 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: `${SET_PLATFORM};${SET_THEME}` }} />
       </head>
       <body className="font-sans antialiased">
-        <AnalyticsProvider>
           <RecordingStateProvider>
             <TranscriptProvider>
               <ConfigProvider>
@@ -307,7 +305,6 @@ export default function RootLayout({
               </ConfigProvider>
             </TranscriptProvider>
           </RecordingStateProvider>
-        </AnalyticsProvider>
 
         <DamagedSettings />
         <DataPlaceNotice />

@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import Analytics from '@/lib/analytics';
 
 /** Each recording has its own: a hidden window carries out a dismiss later, when the next recording may run */
 let shownId: string | number | undefined;
@@ -54,7 +53,6 @@ export async function showRecordingNotification(): Promise<void> {
                   await store.set('show_recording_notification', false);
                   await store.save();
                 }
-                Analytics.trackButtonClick('recording_notification_acknowledged', 'toast');
                 toast.dismiss(toastId);
               }}
             >

@@ -16,7 +16,6 @@ import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateCon
 import { useSpeakerJob } from '@/contexts/SpeakerQueueContext';
 import type { ExportCommand } from '@/hooks/meeting-details/useCopyOperations';
 import { usePlatform } from '@/hooks/usePlatform';
-import Analytics from '@/lib/analytics';
 import { wantToContinue } from '@/lib/continueMeeting';
 import { OpenIn } from './OpenIn';
 import { RetranscribeDialog } from './RetranscribeDialog';
@@ -53,8 +52,7 @@ export function MeetingActions({
   const [isRetranscribing, setIsRetranscribing] = useState(false);
   const [withSpeakers, setWithSpeakers] = useState(false);
 
-  const retranscribe = (action: string, identifySpeakers: boolean) => {
-    Analytics.trackButtonClick(action, 'meeting_details');
+  const retranscribe = (identifySpeakers: boolean) => {
     setWithSpeakers(identifySpeakers);
     setIsRetranscribing(true);
   };
@@ -81,20 +79,15 @@ export function MeetingActions({
           >
             <Mic /> Continue recording
           </DropdownMenuItem>
-          <DropdownMenuItem
-            onClick={() => {
-              Analytics.trackButtonClick('open_recording_folder', 'meeting_details');
-              void onOpenFolder();
-            }}
-          >
+          <DropdownMenuItem onClick={() => void onOpenFolder()}>
             <FolderOpen /> Open recording folder
           </DropdownMenuItem>
           {betaFeatures.importAndRetranscribe && folderPath && (
             <>
-              <DropdownMenuItem disabled={waitsForSpeakers} onClick={() => retranscribe('enhance_transcript', false)}>
+              <DropdownMenuItem disabled={waitsForSpeakers} onClick={() => retranscribe(false)}>
                 <RefreshCw /> Retranscribe...
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={waitsForSpeakers} onClick={() => retranscribe('identify_speakers', true)}>
+              <DropdownMenuItem disabled={waitsForSpeakers} onClick={() => retranscribe(true)}>
                 <Users /> Identify speakers...
               </DropdownMenuItem>
             </>

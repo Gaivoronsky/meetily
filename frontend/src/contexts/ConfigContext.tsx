@@ -8,7 +8,6 @@ import { configService, ModelConfig } from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
 import { type ApiKeysStatus } from '@/lib/apiKeys';
 import { listen } from '@tauri-apps/api/event';
-import Analytics from '@/lib/analytics';
 import { keepCompanyChoice, readCompanyChoice } from '@/lib/companyAfterRecording';
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
@@ -480,18 +479,11 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('isModelsInSidebar', enabled.toString());
   }, []);
 
-  // Toggle beta feature with localStorage persistence and analytics
+  // Toggle beta feature with localStorage persistence
   const toggleBetaFeature = useCallback((featureKey: BetaFeatureKey, enabled: boolean) => {
     setBetaFeatures(prev => {
       const updated = { ...prev, [featureKey]: enabled };
       saveBetaFeatures(updated);
-
-      // Track analytics with specific feature
-      Analytics.track('beta_feature_toggled', {
-        feature: featureKey,
-        enabled: enabled.toString(),
-      }).catch(err => console.error('Failed to track beta feature toggle:', err));
-
       return updated;
     });
   }, []);

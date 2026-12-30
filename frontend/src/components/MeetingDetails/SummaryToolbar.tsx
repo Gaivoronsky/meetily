@@ -13,7 +13,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import Analytics from '@/lib/analytics';
 import { cn } from '@/lib/utils';
 import { SummaryContextField } from './SummaryContextField';
 import { SummaryLanguageMenu } from './SummaryLanguageMenu';
@@ -97,10 +96,7 @@ export function SummaryToolbar({
           <Button
             title={isSaving ? 'Saving...' : 'Save changes'}
             disabled={isSaving}
-            onClick={() => {
-              Analytics.trackButtonClick('save_changes', 'meeting_details');
-              void onSave();
-            }}
+            onClick={() => void onSave()}
           >
             {isSaving && <Loader2 className="animate-spin" />} Save
           </Button>
@@ -112,10 +108,7 @@ export function SummaryToolbar({
           size="icon"
           title="Copy summary"
           aria-label="Copy summary"
-          onClick={() => {
-            Analytics.trackButtonClick('copy_summary', 'meeting_details');
-            void onCopy();
-          }}
+          onClick={() => void onCopy()}
         >
           <Copy />
         </Button>
@@ -201,10 +194,7 @@ export function SummaryToolbar({
               variant="secondary"
               className="ml-1"
               title="Stop summary generation"
-              onClick={() => {
-                Analytics.trackButtonClick('stop_summary_generation', 'meeting_details');
-                onStop();
-              }}
+              onClick={() => onStop()}
             >
               <Square fill="currentColor" className="!size-2.5" /> Stop
             </Button>

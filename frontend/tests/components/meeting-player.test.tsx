@@ -35,7 +35,6 @@ const fakes: Record<string, () => Record<string, unknown>> = {
       return () => { handlers.get(name)!.delete(handler); };
     },
   }),
-  '../../src/lib/analytics': () => ({ default: { trackPageView() {}, trackButtonClick() {} } }),
   [`${details}/MeetingActions`]: () => ({ MeetingActions: Nothing }),
   [`${details}/MeetingHeader`]: () => ({ MeetingHeader: (props: any) => props.children }),
   [`${details}/DiscussInClaude`]: () => ({ DiscussInClaude: Nothing }),

@@ -5,7 +5,6 @@ import { MeetingSummary, Program, SummaryProcessResponse, Transcript } from "@/t
 import PageContent from "./page-content";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import Analytics from "@/lib/analytics";
 import { invoke } from "@tauri-apps/api/core";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { BackToMeetings } from "@/components/MeetingDetails/MeetingHeader";
@@ -240,7 +239,6 @@ function MeetingDetailsContent() {
       console.warn('No valid meeting ID in URL - meetingId:', meetingId);
       setError("No meeting selected");
       setIsLoading(false);
-      Analytics.trackPageView('meeting_details');
       return;
     }
 

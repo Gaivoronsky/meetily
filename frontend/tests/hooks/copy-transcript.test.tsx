@@ -3,12 +3,10 @@ import { act, create } from 'react-test-renderer';
 
 // Bun shares module mocks between test files; restore application modules after this suite.
 const originalCore = { ...await import('@tauri-apps/api/core') };
-const originalAnalytics = { ...await import('../../src/lib/analytics') };
 const originalToast = { ...await import('sonner') };
 const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 afterAll(() => {
   mock.module('@tauri-apps/api/core', () => originalCore);
-  mock.module('../../src/lib/analytics', () => originalAnalytics);
   mock.module('sonner', () => originalToast);
   if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
   else Reflect.deleteProperty(globalThis, 'navigator');
@@ -24,7 +22,6 @@ const invoke = mock(async (command: string, _args?: Record<string, string>): Pro
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
-mock.module('../../src/lib/analytics', () => ({ default: { trackCopy: async () => {} } }));
 mock.module('sonner', () => ({ toast: { error() {}, success() {} } }));
 const { useCopyOperations } = await import('../../src/hooks/meeting-details/useCopyOperations');
 

@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const originals = await Promise.all([
-  '@tauri-apps/api/core', 'next/navigation', 'sonner', '../../src/lib/analytics', '../../src/components/ui/dialog',
+  '@tauri-apps/api/core', 'next/navigation', 'sonner', '../../src/components/ui/dialog',
   '../../src/components/Sidebar/SidebarProvider',
 ].map(async path => [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
@@ -16,7 +16,6 @@ const push = mock((_path: string) => {});
 mock.module('next/navigation', () => ({ usePathname: () => pathname, useRouter: () => ({ push }) }));
 const toast = { success: mock((_text: string) => {}), error: mock((_text: string) => {}) };
 mock.module('sonner', () => ({ toast }));
-mock.module('../../src/lib/analytics', () => ({ default: { trackButtonClick() {}, trackMeetingDeleted() {} } }));
 const Box = ({ children }: any) => <div>{children}</div>;
 mock.module('../../src/components/ui/dialog', () => ({
   Dialog: ({ open, children }: any) => (open ? <div>{children}</div> : null),

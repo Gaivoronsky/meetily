@@ -72,13 +72,6 @@ export function toggleLanguage(preference: string, code: string): string {
   return next.join(',') || 'auto';
 }
 
-export function languagePreferenceName(preference: string, options: LanguageOption[]): string {
-  const names = selectedLanguages(preference).map((code) => (
-    options.find((option) => option.code === code)?.name ?? code
-  ));
-  return names.join(', ') || AUTO_DETECT.name;
-}
-
 /** Whether a pack can transcribe with this language preference. */
 export function supportsLanguage(languages: string[], preference: string): boolean {
   return selectedLanguages(preference).every((code) => languages.includes(code));

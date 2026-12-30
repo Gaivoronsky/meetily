@@ -5,7 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 // From the start of a recording to the job in the queue: who may get the sound
 const contexts = '../../src/contexts';
 const names = [
-  '@tauri-apps/api/core', '@tauri-apps/api/event', 'next/navigation', 'sonner', '@tauri-apps/plugin-store', '../../src/lib/analytics',
+  '@tauri-apps/api/core', '@tauri-apps/api/event', 'next/navigation', 'sonner',
   `${contexts}/TranscriptContext`, `${contexts}/RecordingStateContext`, `${contexts}/ConfigContext`, '../../src/components/Sidebar/SidebarProvider',
   '../../src/services/storageService', '../../src/services/transcriptService', '../../src/lib/summary-language-preferences',
 ];
@@ -28,7 +28,6 @@ const invoke = mock(async (command: string): Promise<unknown> => {
   return null;
 });
 const quiet = { success: () => 1, info() {}, warning() {}, error() {}, dismiss() {} };
-const nothing = new Proxy({}, { get: () => async () => null });
 const actual = (index: number, changed: object) => mock.module(names[index], () => ({ ...originals[index], ...changed }));
 actual(0, { invoke });
 /** How many listeners an event has now */
@@ -42,15 +41,13 @@ actual(1, { listen: async (name: string, listener: (event: { payload: unknown })
 } });
 actual(2, { useRouter: () => ({ push() {} }) });
 actual(3, { toast: quiet });
-actual(4, { Store: { load: async () => ({ get: async () => 2 }) } });
-actual(5, { default: nothing });
-actual(6, { useTranscripts: () => ({ transcriptsRef: { get current() { return lines; } }, flushBuffer() {}, clearTranscripts() {}, meetingTitle: 'Weekly', markMeetingAsSaved: async () => {} }) });
-actual(7, { useRecordingState: () => ({ status: 'idle', setStatus() {} }) });
-actual(8, { useConfig: () => ({ identifySpeakersAfterRecording: withSpeakers, transcriptModelConfig: { provider, model: 'v3' }, selectedLanguage: 'auto' }) });
-actual(9, { useSidebar: () => ({ refetchMeetings: async () => {}, setCurrentMeeting() {}, setMeetings() {}, meetings: [], setIsMeetingActive() {} }) });
-actual(10, { storageService: { saveMeeting: async () => ({ meeting_id: 'new' }), getMeeting: async () => ({ title: 'Weekly' }) } });
-actual(11, { transcriptService: { getTranscriptionStatus: async () => ({ is_processing: false, chunks_in_queue: 0, last_activity_ms: 0 }) } });
-actual(12, { applyPinnedSummaryLanguageToMeeting: async () => true });
+actual(4, { useTranscripts: () => ({ transcriptsRef: { get current() { return lines; } }, flushBuffer() {}, clearTranscripts() {}, meetingTitle: 'Weekly', markMeetingAsSaved: async () => {} }) });
+actual(5, { useRecordingState: () => ({ status: 'idle', setStatus() {} }) });
+actual(6, { useConfig: () => ({ identifySpeakersAfterRecording: withSpeakers, transcriptModelConfig: { provider, model: 'v3' }, selectedLanguage: 'auto' }) });
+actual(7, { useSidebar: () => ({ refetchMeetings: async () => {}, setCurrentMeeting() {}, setMeetings() {}, meetings: [], setIsMeetingActive() {} }) });
+actual(8, { storageService: { saveMeeting: async () => ({ meeting_id: 'new' }), getMeeting: async () => ({ title: 'Weekly' }) } });
+actual(9, { transcriptService: { getTranscriptionStatus: async () => ({ is_processing: false, chunks_in_queue: 0, last_activity_ms: 0 }) } });
+actual(10, { applyPinnedSummaryLanguageToMeeting: async () => true });
 const { RecordingPostProcessingProvider } = await import('../../src/contexts/RecordingPostProcessingProvider');
 const { SpeakerQueueContext } = await import('../../src/contexts/SpeakerQueueContext');
 const { keepCompanyChoice } = await import('../../src/lib/companyAfterRecording');

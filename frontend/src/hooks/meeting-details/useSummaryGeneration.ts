@@ -11,7 +11,6 @@ import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { speakersOf, transcriptLine } from '@/lib/speakers';
 import { toast } from 'sonner';
-import Analytics from '@/lib/analytics';
 
 import {
   detectAndCacheSummaryLanguage,
@@ -70,7 +69,6 @@ interface UseSummaryGenerationProps {
   initialSummary?: SummaryProcessResponse | null;
   meeting: {
     id: string;
-    created_at: string;
   };
   transcripts: Transcript[];
   modelConfig: ModelConfig;
@@ -120,38 +118,12 @@ export function useSummaryGeneration({
   visibleMeetingIdRef.current = meeting.id;
   const generationIdRef = useRef(0);
   const activeProcessIdRef = useRef<string | null>(null);
-  const trackedAttemptRef = useRef<{
-    generationId: number;
-    startedAt: number;
-    provider: ModelConfig['provider'];
-    model: ModelConfig['model'];
-    finished: boolean;
-  } | null>(null);
   const { startSummaryPolling, stopSummaryPolling } = useSidebar();
 
-  const finishGeneration = useCallback(async (
-    generationId: number,
-    outcome: 'ok' | 'fallback' | 'generation_error' | 'empty_result' | 'cancelled'
-  ) => {
-    const attempt = trackedAttemptRef.current;
-    if (!attempt || attempt.generationId !== generationId || attempt.finished) {
-      return;
-    }
-    attempt.finished = true;
-    await Analytics.trackSummaryGenerationCompleted(
-      attempt.provider,
-      attempt.model,
-      outcome === 'ok' || outcome === 'fallback',
-      (Date.now() - attempt.startedAt) / 1000,
-      outcome === 'ok' ? undefined : outcome,
-    );
-  }, []);
-
-  const failGeneration = useCallback(async (
+  const failGeneration = useCallback((
     generationId: number,
     isRegeneration: boolean,
     message: string,
-    outcome: 'generation_error' | 'empty_result' = 'generation_error',
   ) => {
     if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
       return;
@@ -162,8 +134,7 @@ export function useSummaryGeneration({
     if (!isSummaryShownRef.current) {
       toast.error(`Failed to ${isRegeneration ? 'regenerate' : 'generate'} summary`, { description: message });
     }
-    await finishGeneration(generationId, outcome);
-  }, [finishGeneration, meeting.id]);
+  }, [meeting.id]);
 
   const handlePollingResult = useCallback(async (
     pollingResult: SummaryProcessResponse,
@@ -181,7 +152,7 @@ export function useSummaryGeneration({
         });
       } catch (error) {
         console.error('Failed to reload summary after cancellation:', error);
-        await failGeneration(generationId, isRegeneration,
+        failGeneration(generationId, isRegeneration,
           'Summary generation was cancelled, but the saved summary could not be reloaded. Please reopen this meeting.');
         return;
       }
@@ -193,7 +164,6 @@ export function useSummaryGeneration({
       setSummaryStatus(restoredSummary ? 'completed' : 'idle');
       setSummaryError(null);
       activeProcessIdRef.current = null;
-      await finishGeneration(generationId, 'cancelled');
       return;
     }
 
@@ -208,7 +178,7 @@ export function useSummaryGeneration({
           });
         } catch (error) {
           console.error('Failed to reload previous summary after generation failure:', error);
-          await failGeneration(generationId, isRegeneration,
+          failGeneration(generationId, isRegeneration,
             `${errorMessage}. The saved summary could not be reloaded. Please reopen this meeting.`);
           return;
         }
@@ -224,20 +194,18 @@ export function useSummaryGeneration({
             description: `${errorMessage}. Your previous summary has been restored.`,
           });
           activeProcessIdRef.current = null;
-          await finishGeneration(generationId, 'generation_error');
           return;
         }
       }
-      await failGeneration(generationId, isRegeneration, errorMessage);
+      failGeneration(generationId, isRegeneration, errorMessage);
       return;
     }
 
     if (pollingResult.status === 'completed') {
       const summary = parseSummaryContent(pollingResult.data);
       if (!summary) {
-        await failGeneration(generationId, isRegeneration,
+        failGeneration(generationId, isRegeneration,
           'Summary generation completed without visible content. Please retry.',
-          'empty_result',
         );
         return;
       }
@@ -265,12 +233,8 @@ export function useSummaryGeneration({
       if (meetingName && onMeetingUpdated) {
         await onMeetingUpdated();
       }
-      await finishGeneration(
-        generationId,
-        metadata.normalizationFallback ? 'fallback' : 'ok',
-      );
     }
-  }, [failGeneration, finishGeneration, meeting.id, onMeetingUpdated, setAiSummary, updateMeetingTitle]);
+  }, [failGeneration, meeting.id, onMeetingUpdated, setAiSummary, updateMeetingTitle]);
 
   // Keep polling attached across ordinary rerenders without retaining stale view callbacks.
   const pollingResultRef = useRef(handlePollingResult);
@@ -319,11 +283,6 @@ export function useSummaryGeneration({
     isRegeneration?: boolean;
     keepsTitle?: boolean;
   }) => {
-    const previousAttempt = trackedAttemptRef.current;
-    if (previousAttempt && !previousAttempt.finished) {
-      await finishGeneration(previousAttempt.generationId, 'cancelled');
-    }
-
     const generationId = ++generationIdRef.current;
     activeProcessIdRef.current = null;
     setSummaryStatus(isRegeneration ? 'regenerating' : 'processing');
@@ -331,26 +290,8 @@ export function useSummaryGeneration({
 
     try {
       if (![transcriptText, ...transcriptTexts ?? []].some((text) => text.trim())) {
-        await failGeneration(generationId, isRegeneration, 'No transcript text available. Please add some text first.', 'empty_result');
+        failGeneration(generationId, isRegeneration, 'No transcript text available. Please add some text first.');
         return;
-      }
-
-      const timeSinceRecording = (Date.now() - new Date(meeting.created_at).getTime()) / 60000;
-      trackedAttemptRef.current = {
-        generationId,
-        startedAt: Date.now(),
-        provider: modelConfig.provider,
-        model: modelConfig.model,
-        finished: false,
-      };
-      await Analytics.trackSummaryGenerationStarted(
-        modelConfig.provider,
-        modelConfig.model,
-        transcriptText.length,
-        timeSinceRecording,
-      );
-      if (customPrompt.trim()) {
-        await Analytics.trackCustomPromptUsed(customPrompt.trim().length);
       }
 
       const summaryLanguage = await resolveSummaryLanguage(
@@ -384,12 +325,10 @@ export function useSummaryGeneration({
       startSummaryPolling(meeting.id, processId, result =>
         pollingResultRef.current(result, generationId, isRegeneration));
     } catch (error) {
-      await failGeneration(generationId, isRegeneration, error instanceof Error ? error.message : 'Summary generation failed.');
+      failGeneration(generationId, isRegeneration, error instanceof Error ? error.message : 'Summary generation failed.');
     }
   }, [
     failGeneration,
-    finishGeneration,
-    meeting.created_at,
     meeting.id,
     modelConfig,
     onMeetingUpdated,
@@ -547,7 +486,6 @@ export function useSummaryGeneration({
       activeProcessIdRef.current = null;
       setSummaryStatus('idle');
       setSummaryError(null);
-      await finishGeneration(generationId, 'cancelled');
       return;
     }
 
@@ -565,7 +503,6 @@ export function useSummaryGeneration({
         stopSummaryPolling(meeting.id, processId);
         setSummaryStatus('idle');
         setSummaryError(null);
-        await finishGeneration(generationId, 'cancelled');
       } else if (activeProcessIdRef.current === processId) {
         toast.info('Summary is already finishing', {
           description: 'Waiting for the latest result.',
@@ -582,7 +519,7 @@ export function useSummaryGeneration({
         });
       }
     }
-  }, [finishGeneration, meeting.id, stopSummaryPolling]);
+  }, [meeting.id, stopSummaryPolling]);
 
   return {
     summaryStatus,

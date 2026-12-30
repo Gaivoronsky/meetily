@@ -7,7 +7,6 @@ import { LiveSpeakersRow } from '@/components/Settings/LiveSpeakersRow';
 import { MeetingWriterRow } from '@/components/Settings/MeetingWriterRow';
 import { SettingsError, SettingsGroup, SettingsLoading, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
-import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingPreferences } from '@/hooks/useRecordingPreferences';
@@ -39,11 +38,6 @@ export function RecordingSettings() {
   const handleAutoSaveToggle = async (enabled: boolean) => {
     if (!preferences) return;
     await savePreferences({ ...preferences, auto_save: enabled });
-
-    // Track auto-save setting change
-    await Analytics.track('auto_save_recording_toggled', {
-      enabled: enabled.toString()
-    });
   };
 
   const handleOpenFolder = async () => {
@@ -62,9 +56,6 @@ export function RecordingSettings() {
       const store = await Store.load('preferences.json');
       await store.set('show_recording_notification', enabled);
       await store.save();
-      await Analytics.track('recording_notification_preference_changed', {
-        enabled: enabled.toString()
-      });
     } catch (error) {
       console.error('Failed to save notification preference:', error);
       setShowRecordingNotification(!enabled);

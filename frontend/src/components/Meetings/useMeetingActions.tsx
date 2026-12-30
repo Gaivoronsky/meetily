@@ -6,7 +6,6 @@ import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-m
 import { type CurrentMeeting, useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 import { forgetMeetingCard } from '@/hooks/useMeetingCards';
-import Analytics from '@/lib/analytics';
 import { errorText } from '@/lib/utils';
 import { RenameDialog } from './RenameDialog';
 
@@ -30,7 +29,6 @@ export function useMeetingActions() {
       await invoke('api_save_meeting_title', { meetingId: id, title });
       setMeetings(meetings.map((meeting) => (meeting.id === id ? { ...meeting, title } : meeting)));
       if (currentMeeting?.id === id) setCurrentMeeting({ id, title });
-      Analytics.trackButtonClick('edit_meeting_title', 'sidebar');
       setRenamed(null);
     } catch (error) {
       console.error('Failed to update meeting title:', error);
@@ -43,7 +41,6 @@ export function useMeetingActions() {
       await invoke('api_delete_meeting', { meetingId: id });
       speakerQueue?.skip(id);
       setMeetings(meetings.filter((meeting) => meeting.id !== id));
-      Analytics.trackMeetingDeleted(id);
       forgetMeetingCard(id);
       toast.success('Meeting deleted', { description: 'Files in its recording folder were not deleted.' });
       if (currentMeeting?.id === id) setCurrentMeeting({ id: 'intro-call', title: '+ New Call' });

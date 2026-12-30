@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { LANGUAGES } from '@/lib/languages';
@@ -8,7 +7,6 @@ import {
   TinyAsrAPI,
   languageForModel,
   languageOptionsForModel,
-  languagePreferenceName,
   selectedLanguages,
   tinyAsrLanguageOptions,
 } from '@/lib/tinyasr';
@@ -32,7 +30,6 @@ export function LanguageSelection({
   provider = 'localWhisper',
   model
 }: LanguageSelectionProps) {
-  const [saving, setSaving] = useState(false);
   const { setSelectedLanguage } = useConfig();
   const [tinyAsrLanguages, setTinyAsrLanguages] = useState<string[]>([]);
 
@@ -57,31 +54,16 @@ export function LanguageSelection({
     ? (selectedLanguages(selectedLanguage).filter((code) => tinyAsrLanguages.includes(code)).join(',') || 'auto')
     : languageForModel(selectedLanguage, isParakeet ? undefined : { provider });
 
-  const handleLanguageChange = async (languageCode: string) => {
-    setSaving(true);
+  const handleLanguageChange = (languageCode: string) => {
     try {
       // Save language preference to localStorage and sync to backend
       setSelectedLanguage(languageCode);
       onLanguageChange?.(languageCode);
-
-      // Track language selection analytics
-      const languageName = isTinyAsr
-        ? languagePreferenceName(languageCode, availableLanguages)
-        : availableLanguages.find(lang => lang.code === languageCode)?.name;
-      await Analytics.track('language_selected', {
-        language_code: languageCode,
-        language_name: languageName || 'Unknown',
-        is_auto_detect: (languageCode === 'auto').toString(),
-        is_auto_translate: (languageCode === 'auto-translate').toString()
-      });
-
     } catch (error) {
       console.error('Failed to save language preference:', error);
       toast.error("Failed to save language preference", {
         description: error instanceof Error ? error.message : String(error)
       });
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -93,7 +75,7 @@ export function LanguageSelection({
           value={shownLanguage}
           onChange={handleLanguageChange}
           options={availableLanguages}
-          disabled={disabled || saving}
+          disabled={disabled}
         />
       </SettingsBlock>
     );
@@ -135,7 +117,7 @@ export function LanguageSelection({
         placeholder="Select language"
         searchPlaceholder="Find a language"
         empty="No language found"
-        disabled={disabled || saving}
+        disabled={disabled}
       />
     </SettingsRow>
   );

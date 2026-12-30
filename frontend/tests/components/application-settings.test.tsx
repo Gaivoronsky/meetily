@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const originals = await Promise.all([
-  '../../src/contexts/ConfigContext', '../../src/components/AnalyticsConsentSwitch', '../../src/lib/analytics', 'sonner',
+  '../../src/contexts/ConfigContext', '../../src/contexts/SettingsContext', 'next/link', 'sonner',
   '@tauri-apps/api/core', '@tauri-apps/api/event', '../../src/hooks/usePlatform', '../../src/components/ConfirmationModel/confirmation-modal',
 ].map(async (path) => [path, { ...await import(path) }] as const));
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -16,7 +16,7 @@ interface Settings { sound: boolean; notification_preferences: Record<string, un
 let saved: Settings | null;
 let failToSave: boolean;
 const update = mock(async (_settings: Settings) => { if (failToSave) throw 'Disk is full'; });
-const track = mock(async (_event: string, _properties?: unknown) => {});
+const closeSettings = mock(() => {});
 const showError = mock((_title: string, _options?: unknown) => {});
 
 // Loads as the real one: nothing is known at first
@@ -30,8 +30,8 @@ function useConfig() {
   };
 }
 mock.module('../../src/contexts/ConfigContext', () => ({ useConfig }));
-mock.module('../../src/components/AnalyticsConsentSwitch', () => ({ default: () => null }));
-mock.module('../../src/lib/analytics', () => ({ default: { track } }));
+mock.module('../../src/contexts/SettingsContext', () => ({ useSettings: () => ({ closeSettings }) }));
+mock.module('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }));
 mock.module('sonner', () => ({ toast: { error: showError } }));
 let failure: string | null;
 let opensAtLogin: boolean;
@@ -69,7 +69,7 @@ beforeEach(() => {
   recording = { auto_save: true, preferred_mic_device: 'USB Mic', preferred_system_device: null };
   platform = 'macos';
   Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), { setTimeout, clearTimeout }) });
-  for (const call of [update, track, showError]) call.mockClear();
+  for (const call of [update, closeSettings, showError]) call.mockClear();
 });
 afterEach(async () => { await act(async () => { view.unmount(); }); });
 
@@ -77,7 +77,6 @@ test('opening the settings shows what is saved and saves nothing', async () => {
   await show();
   expect(notifications()['aria-checked']).toBe(false);
   expect(update).not.toHaveBeenCalled();
-  expect(track.mock.calls).toEqual([['preferences_viewed', { notifications_enabled: 'false' }]]);
 });
 
 test('notifications change both messages and keep the other settings', async () => {
@@ -89,7 +88,6 @@ test('notifications change both messages and keep the other settings', async () 
     notification_preferences: { show_recording_started: true, show_recording_stopped: true, meeting_reminder_minutes: [15] },
   });
   expect(notifications()['aria-checked']).toBe(true);
-  expect(track).toHaveBeenLastCalledWith('notification_settings_changed', { notifications_enabled: 'true' });
 });
 
 test('the switch does not move if the choice cannot be saved', async () => {
@@ -154,4 +152,12 @@ test('dictations are deleted by age only after a question', async () => {
   await choose('365');
   await choose('0');
   expect(changeSettings.mock.calls.slice(1)).toEqual([[{ keep_days: 365 }], [{ keep_days: null }]]);
+});
+
+test('the privacy policy opens in the help, without the settings in front of it', async () => {
+  await show();
+  const link = view.root.findByType('a');
+  expect(link.props.href).toBe('/feedback?topic=PRIVACY_POLICY');
+  await act(async () => { link.props.onClick(); });
+  expect(closeSettings).toHaveBeenCalledTimes(1);
 });

@@ -39,12 +39,23 @@ fn lock() -> MutexGuard<'static, ()> {
 pub fn start(app: &AppHandle) {
     let _ = APP.set(app.clone());
     let Ok(dir) = app.path().app_data_dir() else { return };
+    let data_dir = dir.clone();
+    // On its own, so that nothing waits for it
+    std::thread::spawn(move || remove_analytics(&data_dir));
     check::<crate::audio::recording_preferences::Stored>(&dir.join("recording_preferences.json"));
     check::<crate::onboarding::Stored>(&dir.join("onboarding-status.json"));
     check::<Map<String, Value>>(&dir.join("preferences.json"));
-    check::<Map<String, Value>>(&dir.join("analytics.json"));
     report(crate::claude::access::Access::open(&dir));
     report(crate::agents::silence::projects(&dir));
+}
+
+/// Earlier versions had usage analytics, and kept an identifier, dates and counts for them. Nothing reads this file any more.
+fn remove_analytics(data_dir: &Path) {
+    match std::fs::remove_file(data_dir.join("analytics.json")) {
+        Ok(()) => log::info!("The file of the former usage analytics is deleted"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => log::info!("The file of the former usage analytics stays: {e}"),
+    }
 }
 
 fn check<T: DeserializeOwned + Default>(path: &Path) {
@@ -227,6 +238,50 @@ mod tests {
         assert!(!is_kept(recording, r#"{ "preferences": { "save_folder": 5 } }"#));
         assert!(!is_kept(recording, r#"{ "preferences": { "save_folder": "/a", "#));
         assert!(!is_kept(setup, r#"{ "status": { "completed": "#));
+    }
+
+    #[test]
+    fn the_file_of_the_analytics_goes_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = || {
+            let mut names = std::fs::read_dir(dir.path()).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        let kept = ["analytics.json.damaged", "meeting_minutes.sqlite", "preferences.json"];
+        for name in kept {
+            std::fs::write(dir.path().join(name), "{}").unwrap();
+        }
+        // As it was written, cut, and empty
+        for content in [r#"{ "analyticsOptedIn": true, "user_id": "user_1_a" }"#, r#"{ "user_"#, ""] {
+            std::fs::write(dir.path().join("analytics.json"), content).unwrap();
+            remove_analytics(dir.path());
+            assert_eq!(names(), kept);
+        }
+        // The usual state from now on
+        remove_analytics(dir.path());
+        assert_eq!(names(), kept);
+        // What was not written by the app is none of its business
+        std::fs::create_dir(dir.path().join("analytics.json")).unwrap();
+        remove_analytics(dir.path());
+        assert!(dir.path().join("analytics.json").is_dir());
+    }
+
+    /// The usual folder is a link then, see data_place
+    #[cfg(unix)]
+    #[test]
+    fn the_file_of_the_analytics_goes_from_another_place_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let (usual, place) = (dir.path().join("usual"), dir.path().join("place"));
+        std::os::unix::fs::symlink(&place, &usual).unwrap();
+        // Its disk is not connected
+        remove_analytics(&usual);
+        assert!(usual.is_symlink() && !place.exists());
+
+        std::fs::create_dir(&place).unwrap();
+        std::fs::write(place.join("analytics.json"), "{}").unwrap();
+        remove_analytics(&usual);
+        assert!(usual.is_symlink() && place.is_dir() && !place.join("analytics.json").exists());
     }
 
     #[test]

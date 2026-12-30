@@ -9,7 +9,7 @@ import { newMode } from '../../src/lib/dictation';
 const paths = [
   '@tauri-apps/api/core', '@tauri-apps/api/event', '@radix-ui/react-dialog', '@tauri-apps/plugin-store', '@tauri-apps/api/app', 'next/navigation',
   '../../src/contexts/ConfigContext', '../../src/contexts/SettingsContext', '../../src/contexts/RecordingStateContext', '../../src/contexts/OllamaDownloadContext',
-  '../../src/hooks/usePlatform', '../../src/lib/analytics', '../../src/components/ConfirmationModel/confirmation-modal',
+  '../../src/hooks/usePlatform', '../../src/components/ConfirmationModel/confirmation-modal',
   '../../src/components/ui/dialog', '../../src/components/ui/dropdown-menu', '../../src/components/ui/popover',
 ];
 const originals = await Promise.all(paths.map(async (path) => ({ ...await import(path) })));
@@ -74,12 +74,11 @@ replace('SettingsContext', { useSettings: () => ({ section, openSettings, closeS
 replace('RecordingStateContext', { useRecordingState: () => ({ isRecording: false }) });
 replace('OllamaDownloadContext', { useOllamaDownload: () => ({ isDownloading: () => false, getProgress: () => undefined, downloadingModels: new Set() }) });
 replace('usePlatform', { usePlatform: () => (isMac ? 'macos' : 'linux') });
-replace('analytics', { default: { track: async () => {} } });
 replace('confirmation-modal', { ConfirmationModal: Nothing });
 replace('ui/dialog', { Dialog: Nothing, DialogOverlay: Nothing });
 const menu = (names: string[]) => Object.fromEntries(names.map((name) => [name, name.endsWith('Content') ? Nothing : Pass]));
-replace('dropdown-menu', menu(Object.keys(originals[14])));
-replace('popover', menu(Object.keys(originals[15])));
+replace('dropdown-menu', menu(Object.keys(originals[13])));
+replace('popover', menu(Object.keys(originals[14])));
 
 const { SettingsDialog } = await import('../../src/components/Settings/SettingsDialog');
 const { DictationProvider } = await import('../../src/contexts/DictationContext');
@@ -124,7 +123,7 @@ const ROWS: Partial<Record<SettingsSection, string[]>> = {
     'Dictate', 'Extra key', 'Extra key to start and stop', 'Mouse button', 'Next mode', 'Insert and send', 'Extra key to insert and send', 'Cancel',
     'Start and stop from any app', 'Speak an answer',
   ],
-  application: ['Open Tandem at login', 'Show in the Dock', 'Notifications', 'Keep the screen on', 'Keep dictations', 'Recordings', 'Meetings and transcripts', 'Models', 'Share usage analytics'],
+  application: ['Open Tandem at login', 'Show in the Dock', 'Notifications', 'Keep the screen on', 'Keep dictations', 'Recordings', 'Meetings and transcripts', 'Models'],
   recording: [
     'Save audio recordings', 'Recordings folder', 'File format', 'Identify speakers after recording', 'After the recording, write it with', 'Tell the others apart while recording',
     'Remind me to inform participants', 'When a call starts', 'Remind me of meetings', 'Next meeting in the menu bar', 'Use titles and names for recordings',
@@ -190,7 +189,7 @@ test('other systems have no section without a setting', async () => {
     else expect([id, rows().length > 0]).toEqual([id, true]);
   }
   await open('application');
-  expect(rows()).toEqual(['Open Tandem at login', 'Notifications', 'Recordings', 'Meetings and transcripts', 'Models', 'Share usage analytics']);
+  expect(rows()).toEqual(['Open Tandem at login', 'Notifications', 'Recordings', 'Meetings and transcripts', 'Models']);
   await open('other');
   expect(rows()).toEqual(['Import Audio & Retranscribe']);
 });
