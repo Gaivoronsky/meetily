@@ -7,7 +7,7 @@
     <p>Records meetings, writes down what was said and summarizes it. On a Mac it also writes what you dictate into any program.</p>
 </div>
 
-Tandem is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily), the open-source meeting assistant of [Zackriya Solutions](https://www.zackriya.com). Thank you to everybody who has built it! Its makers do not support Tandem, so please do not ask them about it.
+Tandem grew out of [Meetily](https://github.com/Zackriya-Solutions/meetily), the open-source meeting assistant of [Zackriya Solutions](https://www.zackriya.com), and is a project of its own now. Thank you to everybody who has built it! Its makers do not support Tandem, so please do not ask them about it.
 
 <details>
 <summary>Table of Contents</summary>
@@ -66,7 +66,7 @@ Whether you're a defense consultant, enterprise executive, legal professional, o
 
 There are no downloads of Tandem here: build it from source, see [General Build Instructions](docs/BUILDING.md) or [Building on Linux](docs/building_in_linux.md).
 
-The [installers of the original project](https://github.com/Zackriya-Solutions/meetily/releases), and [install-linux.sh](scripts/install-linux.sh), which downloads them, install Meetily. That is another app: it has nothing of what this fork adds.
+The [installers of the original project](https://github.com/Zackriya-Solutions/meetily/releases) install Meetily. That is another app: it has nothing of what Tandem adds.
 
 **If you had this app when it was called Meetily**, put Tandem into the same folder, delete the old app, and open Tandem then. Build it with the identifier and the signature of the old app: macOS binds the data folder, the API keys and the permissions to them. Then your meetings, settings, keys and permissions stay, and so does your folder for recordings. At its first start Tandem connects its command in the terminal, its hooks in coding agents and opening at login again. Two things need you:
 
@@ -123,17 +123,17 @@ If you want to contribute to Tandem or build it from source, you'll need to have
 
 ## Contributing
 
-We welcome contributions to Tandem! Before starting, read [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents should also follow [AGENTS.md](AGENTS.md). What Meetily needs too belongs into the [original project](https://github.com/Zackriya-Solutions/meetily).
+We welcome contributions to Tandem! Before starting, read [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents should also follow [AGENTS.md](AGENTS.md).
 
 Thanks for all the contributions. Our community is what makes this project possible.
 
 ## License
 
-Tandem's source code is under the MIT License - feel free to use it for your own purposes.
+Tandem's source code is under the [MIT License](LICENSE.md) - feel free to use it for your own purposes. A large part of it was made by Zackriya Solutions and the contributors of the original project.
 
-This fork [writes what you dictate into any program](docs/DICTATION.md), [lets you answer coding agents by voice](docs/AGENTS_BY_VOICE.md), [offers to record calls](docs/CALLS.md), [shows and controls a recording in a small window over all programs](docs/RECORDING_WINDOW.md), finds [who said what](docs/SPEAKERS.md) in saved meetings, [continues and shares them](docs/MEETINGS.md), [summarizes them with Claude Code and opens them in the Claude app for a discussion](docs/CLAUDE_SUMMARIES.md) and lets [Claude read them](docs/CLAUDE_CONNECTION.md).
+Tandem [writes what you dictate into any program](docs/DICTATION.md), [lets you answer coding agents by voice](docs/AGENTS_BY_VOICE.md), [offers to record calls](docs/CALLS.md), [shows and controls a recording in a small window over all programs](docs/RECORDING_WINDOW.md), finds [who said what](docs/SPEAKERS.md) in saved meetings, [continues and shares them](docs/MEETINGS.md), [summarizes them with Claude Code and opens them in the Claude app for a discussion](docs/CLAUDE_SUMMARIES.md) and lets [Claude read them](docs/CLAUDE_CONNECTION.md).
 
-It also links [TinyASR](docs/TINYASR.md), which is licensed under GPL-3.0-or-later. Applications built from this fork must therefore be distributed under the GPL.
+It also links [TinyASR](docs/TINYASR.md), which is licensed under GPL-3.0-or-later. Applications built from this repository must therefore be distributed under the GPL.
 
 ## Acknowledgments
 

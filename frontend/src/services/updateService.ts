@@ -10,8 +10,7 @@ import { relaunch } from '@tauri-apps/plugin-process';
 import { getVersion } from '@tauri-apps/api/app';
 
 /**
- * Off in this fork: official Meetily builds do not include TinyASR, so updating to one
- * would remove it. See docs/TINYASR.md before turning this on.
+ * Off: Tandem has no server for updates yet. See docs/TINYASR.md before turning this on.
  */
 export const UPDATES_ENABLED: boolean = false;
 

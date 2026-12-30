@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search the issues and PRs of this repository, and those of the original project Meetily ([issues](https://github.com/Zackriya-Solutions/meetily/issues?q=is%3Aissue), [PRs](https://github.com/Zackriya-Solutions/meetily/pulls?q=is%3Apr)), first. If an existing report covers the problem, add useful reproduction details there instead.
+        Search the issues and PRs of this repository first. If an existing report covers the problem, add useful reproduction details there instead.
         Use synthetic examples or redact sensitive information. Do not attach private meeting recordings, transcripts, credentials, or unredacted logs.
   - type: checkboxes
     id: duplicate-search

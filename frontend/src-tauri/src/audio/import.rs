@@ -1088,42 +1088,30 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_duration_from_metadata_wav() {
-        // Test with sample WAV file if available
-        let test_path = Path::new("../../backend/whisper.cpp/samples/jfk.wav");
-        if test_path.exists() {
-            let result = extract_duration_from_metadata(test_path);
-            // Should succeed and return a reasonable duration
-            assert!(result.is_ok());
-            let duration = result.unwrap();
-            assert!(duration > 0.0 && duration < 60.0, "Duration {} seems unreasonable", duration);
-        }
-    }
+    fn the_seconds_and_the_format_of_a_wav_file_are_known() {
+        const RATE: u32 = 16_000;
+        let sound = vec![0u8; RATE as usize * 2 * 2];
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + sound.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        // PCM, one channel
+        wav.extend([1, 0, 1, 0]);
+        wav.extend(RATE.to_le_bytes());
+        wav.extend((RATE * 2).to_le_bytes());
+        wav.extend([2, 0, 16, 0]);
+        wav.extend(b"data");
+        wav.extend((sound.len() as u32).to_le_bytes());
+        wav.extend(sound);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("two seconds.wav");
+        std::fs::write(&path, &wav).unwrap();
 
-    #[test]
-    fn test_extract_duration_from_metadata_mp3() {
-        // Test with sample MP3 file if available
-        let test_path = Path::new("../../backend/whisper.cpp/samples/jfk.mp3");
-        if test_path.exists() {
-            let result = extract_duration_from_metadata(test_path);
-            // MP3 files may not have n_frames metadata, so fallback is expected
-            // We just verify it doesn't panic
-            let _ = result;
-        }
-    }
-
-    #[test]
-    fn test_validate_audio_file_with_metadata() {
-        // Test validation with actual audio file
-        let test_path = Path::new("../../backend/whisper.cpp/samples/jfk.wav");
-        if test_path.exists() {
-            let result = validate_audio_file(test_path);
-            assert!(result.is_ok());
-            let info = result.unwrap();
-            assert_eq!(info.format, "WAV");
-            assert!(info.duration_seconds > 0.0);
-            assert!(info.size_bytes > 0);
-        }
+        assert!((extract_duration_from_metadata(&path).unwrap() - 2.0).abs() < 0.01);
+        let info = validate_audio_file(&path).unwrap();
+        assert_eq!((info.format.as_str(), info.size_bytes), ("WAV", wav.len() as u64));
+        assert!((info.duration_seconds - 2.0).abs() < 0.01);
     }
 
     #[test]

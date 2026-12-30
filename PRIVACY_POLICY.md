@@ -56,7 +56,7 @@ When enabled, analytics helps the makers of Meetily with:
 
 ### Analytics Implementation
 - **Provider**: PostHog (privacy-focused analytics platform)
-- **Who gets it**: The project of Meetily at PostHog. Tandem is a fork of Meetily and has no statistics of its own
+- **Who gets it**: The project of Meetily at PostHog. Tandem grew out of Meetily and has no statistics of its own
 - **Default**: Off by default; analytics starts only after you enable it in settings
 - **Anonymization**: All data linked to generated user IDs only - no personal identification
 - **Data retention**: 12 months maximum, then automatically deleted
@@ -124,7 +124,7 @@ We will notify users of any material changes to this privacy policy through:
 
 ## Contact
 
-- **Tandem**: Ask the people from whom you have the app. The makers of Meetily do not support it
+- **Tandem**: [The issues of Tandem](https://github.com/Gaivoronsky/tandem/issues). Everybody can read them. The makers of Meetily do not support it
 - **Usage analytics**: [The issues of Meetily](https://github.com/Zackriya-Solutions/meetily/issues)
 
 ## Open Source Commitment

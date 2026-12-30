@@ -82,7 +82,7 @@ export function About() {
       </SettingsGroup>
 
       <SettingsGroup footer={<PrivacyPolicyLink />}>
-        <SettingsRow label="A fork of Meetily" description="Tandem is made from Meetily, the open-source meeting assistant of Zackriya Solutions. Thank you to everybody who has built it!">
+        <SettingsRow label="Made from Meetily" description="Tandem grew out of Meetily, the open-source meeting assistant of Zackriya Solutions. Thank you to everybody who has built it!">
           <Button variant="outline" aria-label="Open the project Meetily on GitHub" onClick={() => openLink(ORIGINAL_PROJECT)}>Open</Button>
         </SettingsRow>
       </SettingsGroup>

@@ -1,13 +1,13 @@
 # Contributing to Tandem
 
-Thank you for contributing to Tandem! Current application work belongs in `frontend/` and its Rust/Tauri core; `backend/` is an unsupported legacy archive.
+Thank you for contributing to Tandem! The application is in `frontend/`, with its Rust/Tauri core.
 
 ## Before You Start
 
-Tandem is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily). What only Tandem has belongs into the repository of this fork. A fix for something that Meetily has too helps more people in the original project, which has its own [rules for contributions](https://github.com/Zackriya-Solutions/meetily/blob/main/CONTRIBUTING.md).
+Tandem grew out of [Meetily](https://github.com/Zackriya-Solutions/meetily). If Meetily has the same problem, a fix helps people there too. The original project has its own [rules for contributions](https://github.com/Zackriya-Solutions/meetily/blob/main/CONTRIBUTING.md).
 
 > [!IMPORTANT]
-> Before starting contribution work, and again before proposing publication, search the open and closed issues and PRs of the repository, and those of the original project: [issues](https://github.com/Zackriya-Solutions/meetily/issues?q=is%3Aissue), [PRs](https://github.com/Zackriya-Solutions/meetily/pulls?q=is%3Apr). Search the underlying problem, related components, and alternative wording, not just the proposed title.
+> Before starting contribution work, and again before proposing publication, search the open and closed issues and PRs of the repository. Search the underlying problem, related components, and alternative wording, not just the proposed title.
 >
 > Use an existing issue when it covers the problem; an issue without an implementation is still an opportunity to contribute. If a PR already implements the same change, coordinate with its author before starting a competing contribution. Discuss a materially different approach before proceeding separately.
 
@@ -29,9 +29,8 @@ Tandem is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily). Wh
 
 ### Branch Strategy
 
-- `main` - Production branch
-- `devtest` - Development and testing branch
-- Feature branches should be created from `devtest`
+- `main` has the newest state of Tandem
+- Feature branches are created from `main`
 
 ### Getting Started
 
@@ -43,23 +42,23 @@ Tandem is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily). Wh
    cd YOUR_FORK
    ```
 
-3. Add the repository that you have forked as upstream, for example the original project:
+3. Add the repository of Tandem as upstream:
 
    ```bash
-   git remote add upstream https://github.com/Zackriya-Solutions/meetily.git
+   git remote add upstream https://github.com/Gaivoronsky/tandem.git
    ```
 
-4. Create a new branch from `devtest`:
+4. Create a new branch from `main`:
 
    ```bash
-   git checkout devtest
-   git pull upstream devtest
+   git checkout main
+   git pull upstream main
    git checkout -b feature/your-feature-name
    ```
 
 ### Development Process
 
-1. Always start your work from the `devtest` branch
+1. Always start your work from the `main` branch
 2. Create a new branch for each feature/fix
 3. Make your changes
 4. Write or update tests as needed
@@ -77,12 +76,12 @@ For bugs, provide the app version, OS and architecture, installation method, rep
 
 ### Pull Request Process
 
-1. Open a focused PR from your feature branch to `devtest`.
+1. Open a focused PR from your feature branch to `main`.
 2. Link related issues or discussions when applicable. Link overlapping PRs and explain any distinct approach; do not create duplicate work silently.
 3. Complete the [PR template](.github/pull_request_template.md), including your duplicate search and verification results.
 4. Review your own changes, run relevant local checks, and report their results.
 5. Request maintainer review and address feedback.
-6. Keep the PR up to date with `devtest`. A maintainer merges it after approval.
+6. Keep the PR up to date with `main`. A maintainer merges it after approval.
 
 ### Submission Templates
 
@@ -135,7 +134,7 @@ Types:
 
 1. PRs require at least one review
 2. Address all review comments
-3. Keep the PR up to date with `devtest`
+3. Keep the PR up to date with `main`
 4. Squash commits if requested
 
 ## Getting Help

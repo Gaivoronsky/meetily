@@ -16,11 +16,12 @@ import { HelpDocument } from './HelpDocument';
 const REPORTS = [
   {
     title: 'In Tandem',
-    description: 'Tell the people from whom you have it. Say what you did and what happened, and leave out what was said in your meetings.',
+    description: 'Say what you did and what happened. Everybody can read what you write on GitHub, so leave out what was said in your meetings.',
+    link: { label: 'Open the issues of Tandem', url: 'https://github.com/Gaivoronsky/tandem/issues' },
   },
   {
     title: 'In Meetily too',
-    description: 'Tandem is a fork of Meetily, and its makers do not support Tandem. If Meetily itself has the same problem, look into its list on GitHub. Everybody can read what you write there.',
+    description: 'Tandem grew out of Meetily, whose makers do not support Tandem. If Meetily itself has the same problem, look into its list on GitHub. Everybody can read what you write there.',
     link: { label: 'Open the issues of Meetily', url: 'https://github.com/Zackriya-Solutions/meetily/issues' },
   },
 ];

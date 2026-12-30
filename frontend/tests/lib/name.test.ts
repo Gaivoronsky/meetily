@@ -19,9 +19,9 @@ const OLD = /\bMeetily\b|“meetily”|\bmeetily:\/\/|(?<![\w/.$'"-])meetily (?:
 
 /** Where it has to be: the file, the text and why */
 const KEPT: Array<[RegExp, RegExp, string]> = [
-  [/\.md$|About\.tsx$|feedback\/page\.tsx$|ISSUE_TEMPLATE/, /\[Meetily\]\(|(?:fork|makers|members|issues|project|made from) (?:of )?Meetily\b|In Meetily too|If Meetily itself/gi, 'the project that this one is made from'],
+  [/\.md$|About\.tsx$|feedback\/page\.tsx$|ISSUE_TEMPLATE/, /\[Meetily\]\(|(?:grew out|makers|members|issues|project|made from) (?:of )?Meetily\b|In Meetily too|If Meetily (?:itself|has)/gi, 'the project that this one is made from'],
   [/tauri\.conf\.json$/, /made from Meetily by Zackriya Solutions/g, 'the same in the description of the package'],
-  [/README\.md$|CONTRIBUTING\.md$|TINYASR\.md$|updateService\.ts$/, /install Meetily|Meetily (?:has|needs) too|official Meetily builds|changes from Meetily/gi, 'the app of the original project, not this one'],
+  [/README\.md$/, /install Meetily/g, 'the app of the original project, not this one'],
   [/\.(?:rs|md)$/, /Meetily pull request \d+/g, 'whose code it is'],
   [/pipeline\.rs$/, /Meetily Pro/g, 'a product of the original project'],
   [/API\.md$/, /older Meetily development/g, 'an interface that only the original project had'],
