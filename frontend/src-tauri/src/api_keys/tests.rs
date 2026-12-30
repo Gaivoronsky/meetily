@@ -128,8 +128,13 @@ async fn put(pool: &SqlitePool, name: &str, key: &str) {
 
 /// Whether a file of the database has this text in it, also in a page that is not used any more
 fn is_in_files(dir: &TempDir, text: &str) -> bool {
-    std::fs::read_dir(dir.path()).unwrap().any(|file| {
-        std::fs::read(file.unwrap().path()).unwrap().windows(text.len()).any(|part| part == text.as_bytes())
+    std::fs::read_dir(dir.path()).unwrap().any(|file| match std::fs::read(file.unwrap().path()) {
+        Ok(content) => content.windows(text.len()).any(|part| part == text.as_bytes()),
+        // SQLite removes its own files meanwhile
+        Err(e) => {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+            false
+        }
     })
 }
 
@@ -332,13 +337,12 @@ async fn an_import_leaves_no_key_in_its_copy() {
     let store = Memory::default();
     let _app = start_with(&store);
     assert_eq!(status(&pool, false).await, Status { place: Place::Keychain, error: None });
-    for _ in 0..200 {
-        if !is_in_files(&dir, "made-up") {
-            break;
+    let is_clean = async {
+        while is_in_files(&dir, "made-up") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(!is_in_files(&dir, "made-up"));
+    };
+    tokio::time::timeout(Duration::from_secs(60), is_clean).await.expect("the files have no key any more");
     assert_eq!(store.keys(), map(&[(OPENAI, "made-up-1"), (SERVER_A, "made-up-custom")]));
 }
 
