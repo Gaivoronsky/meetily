@@ -55,7 +55,7 @@ function Details({ dictation }: { dictation: Dictation }) {
         // How the time was spent
         <div aria-hidden="true" className="flex h-1.5 gap-0.5 overflow-hidden rounded-full">
           <span className="bg-brand-bright" style={{ flexGrow: voice_ms }} />
-          <span className="bg-clay-500" style={{ flexGrow: language_ms }} />
+          <span className="bg-ink-faint" style={{ flexGrow: language_ms }} />
         </div>
       )}
       {prompt && (

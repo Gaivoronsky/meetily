@@ -27,8 +27,6 @@ interface SummaryToolbarProps {
   canSummarize: boolean;
   hasSummary: boolean;
   isGenerating: boolean;
-  /** Claude writes the summary, by default or for this meeting */
-  isClaude: boolean;
   onGenerate: () => void;
   onStop: () => void;
 
@@ -56,13 +54,12 @@ interface SummaryToolbarProps {
   onRestore: (summary: unknown) => void;
 }
 
-/** Everything about the summary, in the same row as the tabs. */
+/** Everything about the summary, in the row above it. */
 export function SummaryToolbar({
   meetingId,
   canSummarize,
   hasSummary,
   isGenerating,
-  isClaude,
   onGenerate,
   onStop,
   context,
@@ -214,7 +211,7 @@ export function SummaryToolbar({
           ) : hasSummary && (
             <Button
               // Saving comes first
-              variant={isDirty ? 'secondary' : isClaude ? 'clay' : 'default'}
+              variant={isDirty ? 'secondary' : 'default'}
               className="ml-1"
               title={isModelConfigLoading ? 'Loading the model settings...' : 'Write the summary again'}
               aria-label="Regenerate the summary"

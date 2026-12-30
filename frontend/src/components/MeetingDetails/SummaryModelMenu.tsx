@@ -40,7 +40,7 @@ export function SummaryModelMenu({ defaultConfig, claudeModel, onClaudeModelChan
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="min-w-0 px-2" title={`Model for this summary: ${currentName}`}>
           {/* The color says that this is not the default, also without the name */}
-          <Cpu className={cn(claudeModel && 'text-clay-500')} />
+          <Cpu className={cn(claudeModel && 'text-brand-ink')} />
           <ToolbarLabel>{currentName}</ToolbarLabel>
         </Button>
       </DropdownMenuTrigger>

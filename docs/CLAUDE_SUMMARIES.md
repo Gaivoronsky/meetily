@@ -1,20 +1,18 @@
 # Claude in Tandem
 
-Tandem can write summaries with the [Claude Code](https://claude.com/claude-code) that is installed on your computer, using your own Claude account. No API key is needed. Every request that uses a summary model goes the same way: new summaries, regenerated ones, templates, and the context that you add on the summary page. To talk about a meeting, [open it in the Claude app](#discuss-a-meeting-in-the-claude-app).
+Tandem can write summaries with the [Claude Code](https://claude.com/claude-code) that is installed on your computer, using your own Claude account. No API key is needed. Every request that uses a summary model goes the same way: new summaries, regenerated ones, templates, and the context that you add beside the summary. To talk about a meeting, [open it in the Claude app](#discuss-a-meeting-in-the-claude-app).
 
 ## Use
 
 1. Install Claude Code, run `claude` in a terminal and sign in.
 2. In Tandem, open **Settings > Claude** and select **Use for summaries**. Next to it you can choose the default model: Opus, Sonnet, Haiku or Fable, always the latest of that family. **Settings > Summary** changes the same setting.
-3. Open a meeting and select **Generate summary**. The result is saved with the meeting.
+3. Open a meeting, select **Summary** at the top, and then **Generate summary**. The result is saved with the meeting.
 
 To use another model once, select the model above the summary. The choice applies to the summaries of that meeting until you leave it, and the default stays. It also works if the default is not Claude.
 
 On a new installation the setup screen offers Claude if Claude Code is installed. Claude stays off, and no transcript is sent, until you select **Use for summaries**. Tandem no longer downloads a local model for summaries by itself. You can download one in **Settings > Summary** under **Built-in AI**.
 
 The transcript is sent to Anthropic and counts toward the limits of your plan. For summaries without a network, use Built-in AI or Ollama.
-
-The summary button turns to a clay color and a small listener with headphones appears wherever Claude works. The character is Tandem's own, not the mascot of Claude, which belongs to Anthropic.
 
 ## Discuss a meeting in the Claude app
 

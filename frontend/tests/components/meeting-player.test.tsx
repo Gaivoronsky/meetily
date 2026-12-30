@@ -5,6 +5,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 // The page, the player and the hook are real, and what is around them is not
 const Nothing = () => null;
 let transcript: any;
+/** What the page gives the view with its parts */
+let parts: any;
+let generation: object = {};
+let isDirty = false;
 /** What Rust knows of the recording. A list is given one by one */
 let seconds: number | null;
 let peaks: () => Promise<number[]>;
@@ -33,14 +37,15 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   }),
   '../../src/lib/analytics': () => ({ default: { trackPageView() {}, trackButtonClick() {} } }),
   [`${details}/MeetingActions`]: () => ({ MeetingActions: Nothing }),
-  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: Nothing }),
+  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: (props: any) => props.children }),
+  [`${details}/DiscussInClaude`]: () => ({ DiscussInClaude: Nothing }),
   [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: (props: any) => { transcript = props; return null; } }),
   [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: Nothing }),
   [`${details}/SummaryPanel`]: () => ({ SummaryPanel: Nothing }),
   [`${details}/NotesPanel`]: () => ({ NotesPanel: Nothing }),
-  [`${details}/MeetingDetailsSplitView`]: () => ({ MeetingDetailsSplitView: (props: any) => <>{props.transcript}{props.player}</> }),
-  [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting }: any) => ({ aiSummary: null, transcripts: meeting.transcripts }) }),
-  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ summaryStatus: 'idle' }) }),
+  [`${details}/MeetingDetailsSplitView`]: () => ({ WIDE_PAGE: 760, MeetingDetailsSplitView: (props: any) => { parts = props; return <>{props.transcript}{props.player}</>; } }),
+  [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting, summaryData }: any) => ({ aiSummary: summaryData, isSummaryDirty: isDirty, transcripts: meeting.transcripts }) }),
+  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ summaryStatus: 'idle', ...generation }) }),
   [`${hooks}/useTemplates`]: () => ({ useTemplates: () => ({ isLoading: false }) }),
   [`${hooks}/useCopyOperations`]: () => ({ useCopyOperations: () => ({}) }),
   [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),
@@ -101,6 +106,7 @@ class Sound {
   load = () => {};
 }
 let sounds: Sound[];
+const focused: string[] = [];
 let view: ReactTestRenderer | null = null;
 
 const line = (id: string, timestamp: number, endTime: number) => ({ id, text: 'word', timestamp, endTime });
@@ -114,7 +120,7 @@ const page = (props: object = {}) => (
 );
 const show = (element = page()) => act(async () => {
   if (view) view.update(element);
-  else view = create(element, { createNodeMock: ({ type, props }) => { if (type !== 'audio') return null; sounds.push(new Sound(props)); return sounds.at(-1); } });
+  else view = create(element, { createNodeMock: ({ type, props }: any) => { if (type === 'button') return { focus: () => { focused.push(props['aria-label']); } }; if (type !== 'audio') return null; sounds.push(new Sound(props)); return sounds.at(-1); } });
 });
 const leave = async () => {
   const last = view!;
@@ -149,6 +155,44 @@ afterEach(async () => {
     else Reflect.deleteProperty(globalThis, name);
   }
   Object.assign(URL, { createObjectURL, revokeObjectURL });
+});
+
+test('a meeting opens with its transcript alone, also with a summary, and the buttons open and close the rest', async () => {
+  await show(page({ summaryData: { markdown: 'Done' } }));
+  expect(parts.side).toBeNull();
+  const pressed = () => ['Summary', 'Notes'].map((name) => view!.root.findByProps({ type: undefined, 'aria-label': name, variant: 'glass' }).props['aria-pressed']);
+  expect(pressed()).toEqual([false, false]);
+  await press('Summary');
+  expect([parts.side, pressed()]).toEqual(['summary', [true, false]]);
+  await press('Notes');
+  expect([parts.side, pressed()]).toEqual(['notes', [false, true]]);
+  await press('Close: Notes');
+  expect(parts.side).toBeNull();
+  await press('Summary');
+  focused.length = 0;
+  await act(async () => { parts.onClose(); });
+  expect([parts.side, pressed()]).toEqual([null, [false, false]]);
+  // Where it was before
+  expect(focused).toEqual(['Summary']);
+});
+
+test('the button says what the closed summary would say', async () => {
+  const name = async (state: object, dirty = false) => {
+    generation = state;
+    isDirty = dirty;
+    await show();
+    return view!.root.findAll(({ type, props }) => type === 'button' && String(props['aria-label']).startsWith('Summary'))[0].props['aria-label'];
+  };
+  expect(await name({})).toBe('Summary');
+  expect(await name({ summaryStatus: 'summarizing' })).toBe('Summary, being written');
+  expect(await name({ summaryStatus: 'error', summaryError: 'No model' })).toBe('Summary, could not be written');
+  expect(await name({ isFirstPartOnly: true })).toBe('Summary, about the first part only');
+  expect(await name({ isFirstPartOnly: true }, true)).toBe('Summary, unsaved changes');
+  expect(button('Notes').props['aria-label']).toBe('Notes');
+  await press('Summary, unsaved changes');
+  expect(button('Close: Summary').props['aria-label']).toBe('Summary');
+  generation = {};
+  isDirty = false;
 });
 
 test('a meeting without a recording has no player, and its times are no buttons', async () => {

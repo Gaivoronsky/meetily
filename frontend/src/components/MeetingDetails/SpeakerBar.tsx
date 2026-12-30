@@ -21,7 +21,7 @@ export function SpeakerBar({ speakers, attendees = [], onRename, onMerge, classN
   if (speakers.length === 0) return null;
 
   return (
-    <div role="group" aria-label="Speakers" className={cn('flex max-h-28 shrink-0 flex-wrap gap-1.5 overflow-y-auto px-5 pb-1 pt-0.5', className)}>
+    <div role="group" aria-label="Speakers" className={cn('flex max-h-28 shrink-0 flex-wrap gap-1.5 overflow-y-auto px-[var(--transcript-side,20px)] pb-1 pt-0.5', className)}>
       {speakers.map((speaker) => (
         <Popover
           key={speaker.key}

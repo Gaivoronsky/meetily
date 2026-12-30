@@ -62,6 +62,12 @@ FileVault protects the disk of the Mac, not another one. Encrypt that one in the
 
 If both were heard, as in a call, the file has a second track with the microphone on the left and the computer on the right. Tandem uses it to [tell you from the others](SPEAKERS.md#you-and-the-others-in-a-call), and to write down both sides when you speak at the same time. Players do not play it by themselves; some of them, and programs for editing sound, let you choose it. It makes the recording of a call about a third larger, 115 instead of 86 MB for an hour. Whoever gets the file gets this track too, and can hear in it what you said while others were louder. Without a call the file has only the mixed sound, unless it was recovered after a crash.
 
+## The page of a meeting
+
+A finished meeting opens with its transcript. **Summary** and **Notes** at the top open the rest beside it, or in its place if the window is narrow. The same button or the cross closes it again. You can move the line between the two, and the next meeting keeps the width.
+
+If a summary is written while it is not open, its button shows that, and a message says when it is ready. A dot on the button means that something needs you: changes that are not saved, a summary that could not be written, or one about the first part of a [continued meeting](#continue-a-meeting) only. Point at the button to read it.
+
 ## Listen to a meeting
 
 A finished meeting with a recording has a player at the bottom of its page. A click or a drag on the wave goes to another place. With the keyboard the arrow keys go 5 seconds back and forth, and Page Up and Page Down 30 seconds. The button at its end changes the speed: 1x, 1.25x, 1.5x, 2x and back. The next meeting has the same speed.
@@ -94,7 +100,7 @@ If Tandem is ended in another way, it still puts the end of the sound into the f
 - If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. Those with a name keep it, see [SPEAKERS.md](SPEAKERS.md). The model on your computer writes the whole text then, also of a part that [a company](#let-a-company-write-every-meeting) has written.
 - Your notes of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar).
 - If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays. Without automatic summaries, **Settings > Summary > Write it again after a meeting is continued** does this only for meetings that have a summary. It is off by default: a model on the internet gets the whole meeting then without a click.
-- A summary that you have changed by hand is never replaced without a question. The page says then that it is about the first part only, and **Write it again** makes a new one. This is the same if both settings are off, or if the first summary was still being written.
+- A summary that you have changed by hand is never replaced without a question. The button **Summary** gets a dot, the summary says that it is about the first part only, and **Write it again** makes a new one. This is the same if both settings are off, or if the first summary was still being written.
 - One part with sound and one without cannot be joined.
 - If only one part has the [second track](#sound-of-a-meeting), it is silent during the other part.
 - **Cancel** in the recording window discards only the new part.
@@ -128,7 +134,7 @@ This is done on your computer, unless you choose a model of Deepgram, ElevenLabs
 
 ## Your notes
 
-While something is recorded, there is a field for your own notes above the recorder. The meeting gets them when it is saved, also after a crash if the recording is recovered. Later they are on the **Notes** tab, where they are saved while you type.
+While something is recorded, there is a field for your own notes above the recorder. The meeting gets them when it is saved, also after a crash if the recording is recovered. Later they are behind the button **Notes** on the [page of the meeting](#the-page-of-a-meeting), where they are saved while you type.
 
 The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or with **Discuss in Claude**. But a summary can mention them. If nothing was said, a summary can be written from the notes alone.
 
@@ -147,7 +153,7 @@ The model reads the template, and writes in the language of the summary. The fil
 
 ## Very short recordings
 
-If fewer than about 25 words were said and there are no notes, no summary is written by itself. The button on the page still works.
+If fewer than about 25 words were said and there are no notes, no summary is written by itself. **Generate summary** still works.
 
 ## Earlier summaries
 

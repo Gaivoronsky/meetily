@@ -18,7 +18,7 @@ export function SpeakerProgress({ meetingId }: { meetingId: string }) {
   const Icon = job.company ? CloudUpload : Users;
 
   return (
-    <div className="flex shrink-0 items-center gap-2 pb-2 pl-5 pr-3 text-xs text-ink-muted">
+    <div className="flex shrink-0 items-center gap-2 px-[var(--transcript-side,20px)] pb-2 text-xs text-ink-muted">
       {job.running ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : <Icon className="size-3.5 shrink-0" />}
       <span className="flex-1 tabular-nums">
         <span role="status">{whatHappens(job)}</span>

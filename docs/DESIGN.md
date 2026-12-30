@@ -6,7 +6,7 @@ How the interface looks and which parts to build it from. The colors and sizes a
 
 - **Layers differ by lightness.** The window, a card, a selected item: each is lighter than what is behind it, with a thin light border. No shadows on cards, no gradients, no colored panels.
 - **The window is translucent on macOS.** It takes its tint from the wallpaper. Never put an opaque full-size background on a page. Windows and Linux get an opaque window.
-- **Color has a meaning.** Blue is a switch, a selected choice or the main button. Clay is Claude. Red is recording or deleting. Speakers have their own colors. Everything else is white with some opacity.
+- **Color has a meaning.** Blue is a switch, a selected choice or the main button. Red is recording or deleting. Speakers have their own colors. Everything else is white with some opacity.
 - **Weight and brightness show what matters**, not size. Most text is 13 px.
 - **Dialogs and settings open over the dimmed window.** The page behind keeps its state.
 - **Text must be readable.** At least 4.5:1. `ink-faint` is only for decoration and disabled things.
@@ -26,7 +26,6 @@ There is a dark and a light theme, and the choice to follow the system ([theme.t
 | `bg-popover`, `bg-modal` | Menus and dialogs. Opaque |
 | `text-ink`, `text-ink-muted`, `text-ink-faint` | Main text, secondary text, decoration |
 | `brand`, `danger`, `ok`, `warn` | `DEFAULT` is a fill under white text, `-ink` is text or an icon, `-soft` is a background. `brand-bright` for switches and progress |
-| `clay-600`, `clay-500`, `clay-soft` | Claude: fill, text or icon, background |
 | `keycap` with `shadow-keycap` | Keys of a shortcut |
 
 Do not use the palette of Tailwind (`gray-600`, `blue-50`, `white`). `text-white` is right only on a filled button.
@@ -43,7 +42,7 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | --- | --- |
 | [PageHeader](../frontend/src/components/ui/page-header.tsx) | Top 50 px of every page: title, back button, round buttons on the right. Moves the window |
 | [SettingsGroup, SettingsRow, SettingsBlock](../frontend/src/components/ui/settings-group.tsx) | A titled card with rows: label and description on the left, one control on the right. `footer` is small text below the card. The same file has `SettingsLoading` and `SettingsError` |
-| [Button](../frontend/src/components/ui/button.tsx) | `default` one main action, `secondary` next to it and in lists of models, `outline` inside a settings row, `ghost`, `destructive`, `clay` where Claude works, `glass` with `size="icon"` for round buttons in a header |
+| [Button](../frontend/src/components/ui/button.tsx) | `default` one main action, `secondary` next to it and in lists of models, `outline` inside a settings row, `ghost`, `destructive`, `glass` for round buttons in a header, with a text only if they open a part of the page |
 | [Tabs](../frontend/src/components/ui/tabs.tsx) | A segmented control: two to four short choices. The background of the chosen one slides to the next |
 | [ModeTabs, ModePicker](../frontend/src/components/Dictation/ModeTabs.tsx) | Tabs for what the user has made, with any number of them: one line that scrolls sideways, then a button for a new one, and a list of all with a search. The setup of the chosen one is below, not on a second page |
 | [Select](../frontend/src/components/ui/select.tsx), [Switch](../frontend/src/components/ui/switch.tsx), [Input](../frontend/src/components/ui/input.tsx), [Textarea](../frontend/src/components/ui/textarea.tsx) | Controls, 28 px high |
@@ -56,7 +55,6 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [SoundBar](../frontend/src/components/shared/SoundBar.tsx) with [usePlayer](../frontend/src/hooks/usePlayer.ts) | The one player of the app: play, a wave of thin upright lines, the time. `box` is as wide as its card, `pill` floats over a page. The hook makes sure that only one sound is heard |
 | [IconTile](../frontend/src/components/ui/icon-tile.tsx) | A colored square with an icon in menus and lists |
 | [SpeakerAvatars](../frontend/src/components/SpeakerAvatars.tsx) | Circles with first letters |
-| [Listener](../frontend/src/components/Listener.tsx) | The small character where Claude works: 32 px on an empty page, 16 px next to text. Never bigger |
 | [time.ts](../frontend/src/lib/time.ts) | Durations, days and groups by day |
 
 ## Settings

@@ -189,7 +189,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         count: segments.length,
         getScrollElement: () => scrollRef.current,
         estimateSize: () => ESTIMATED_ROW_HEIGHT,
-        // Under another tab the rows have no height: the known one stays, and with it the place in the text
+        // While a narrow page shows the summary or the notes, the rows have no height: the known one stays, and with it the place in the text
         measureElement: (row, entry, instance) => (
             measureElement(row, entry, instance)
             || instance.measurementsCache[instance.indexFromElement(row)]?.size
@@ -294,7 +294,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     );
 
     return (
-        <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto px-5 pb-[calc(16px+var(--player,0px))] pt-2">
+        <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto px-[var(--transcript-side,20px)] pb-[calc(16px+var(--player,0px))] pt-2">
             {segments.length === 0 ? (
                 <div className="my-auto py-8 text-center text-ink-muted">
                     {isRecording ? (

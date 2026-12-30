@@ -82,6 +82,7 @@ interface UseSummaryGenerationProps {
   onOpenModelSettings?: () => void;
   /** Otherwise the end is told in a message */
   isSummaryShown?: boolean;
+  onShowSummary?: () => void;
 }
 
 export function useSummaryGeneration({
@@ -96,6 +97,7 @@ export function useSummaryGeneration({
   setAiSummary,
   onOpenModelSettings,
   isSummaryShown = false,
+  onShowSummary,
 }: UseSummaryGenerationProps) {
   const restored = initialSummary?.meeting_id === meeting.id ? initialSummary : null;
   const [summaryStatus, setSummaryStatus] = useState<SummaryStatus>(() => restoredSummaryStatus(restored));
@@ -109,6 +111,10 @@ export function useSummaryGeneration({
   // A ref, because the polling keeps the callbacks from when it started
   const isSummaryShownRef = useRef(isSummaryShown);
   isSummaryShownRef.current = isSummaryShown;
+  const showSummaryRef = useRef(onShowSummary);
+  showSummaryRef.current = onShowSummary;
+  /** Its button is only for this page */
+  const messageRef = useRef<string | number | null>(null);
   const mountedRef = useRef(true);
   const visibleMeetingIdRef = useRef(meeting.id);
   visibleMeetingIdRef.current = meeting.id;
@@ -246,14 +252,15 @@ export function useSummaryGeneration({
       setIsFirstPartOnly(!!pollingResult.first_part_only);
       activeProcessIdRef.current = null;
       setSummaryError(null);
+      const way = isSummaryShownRef.current ? {} : { action: { label: 'Show', onClick: () => showSummaryRef.current?.() } };
       if (metadata.normalizationFallback) {
-        toast.warning('Summary generated with fallback', {
-          description: 'English normalization failed, so the original sanitized summary was kept.',
+        messageRef.current = toast.warning('Summary generated with fallback', {
+          description: 'English normalization failed, so the original sanitized summary was kept.', ...way,
         });
       } else if (metadata.reasoningStripped) {
-        toast.info('The reasoning of the model was removed from the summary');
-      } else if (!isSummaryShownRef.current) {
-        toast.success('The summary is ready');
+        messageRef.current = toast.info('The reasoning of the model was removed from the summary', way);
+      } else if (way.action) {
+        messageRef.current = toast.success('The summary is ready', way);
       }
       if (meetingName && onMeetingUpdated) {
         await onMeetingUpdated();
@@ -273,6 +280,7 @@ export function useSummaryGeneration({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (messageRef.current !== null) toast.dismiss(messageRef.current);
       if (activeProcessIdRef.current) {
         stopSummaryPolling(meeting.id, activeProcessIdRef.current);
       }

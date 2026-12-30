@@ -60,52 +60,6 @@
   }
 }
 
-/* The character in components/Listener.tsx. It moves in steps, pixel by pixel. */
-.listener path {
-  transform-box: fill-box;
-}
-
-.listener-eyes {
-  transform-origin: bottom;
-  animation: listener-blink 5s step-end infinite;
-}
-
-.listener-line {
-  transform-origin: left;
-  animation: listener-line 2.4s steps(4) infinite;
-}
-
-.listener-line-2 {
-  animation-delay: 1.2s;
-  animation-fill-mode: backwards;
-}
-
-.listener-pencil {
-  animation: listener-write 1.2s steps(3) infinite;
-}
-
-@keyframes listener-blink {
-  0%, 98% { transform: scaleY(1); }
-  95% { transform: scaleY(0.5); }
-}
-
-@keyframes listener-line {
-  from { transform: scaleX(0); }
-  50%, 100% { transform: scaleX(1); }
-}
-
-@keyframes listener-write {
-  from { transform: translateX(-3px); }
-  to { transform: translateX(0); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .listener path,
-  .listener g {
-    animation: none;
-  }
-}
-
 .animate-fade-in-up {
   animation: fade-in-up 0.5s ease-out forwards;
 }
@@ -158,7 +112,6 @@
     --danger-ink: #ff8a80;
     --ok-ink: #63e16a;
     --warn-ink: #ffc45c;
-    --clay-ink: #d97757;
     --sky: #66c6fb;
     --floating: #282725;
     --avatar: #262522;
@@ -213,7 +166,6 @@
     --danger-ink: #bd2a20;
     --ok-ink: #17702f;
     --warn-ink: #8a4d00;
-    --clay-ink: #a84a28;
     --sky: #2b97d8;
     --floating: #ffffff;
     --avatar: #ffffff;

@@ -54,7 +54,7 @@ export function SpeakerOffer({ meetingId, title, folderPath, isUseful }: Speaker
   };
 
   return (
-    <div role="group" aria-label="Identify speakers" className="mx-5 mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-line bg-card px-3 py-2">
+    <div role="group" aria-label="Identify speakers" className="mx-[var(--transcript-side,20px)] mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-line bg-card px-3 py-2">
       <Users aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-ink-muted" />
       <div className="min-w-0 flex-1 space-y-2">
         <div>

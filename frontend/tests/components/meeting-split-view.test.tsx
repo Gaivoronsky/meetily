@@ -1,9 +1,9 @@
 import React from 'react';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { MeetingDetailsSplitView, type MeetingDetailsTab } from '../../src/components/MeetingDetails/MeetingDetailsSplitView';
+import { MeetingDetailsSplitView, type MeetingSide } from '../../src/components/MeetingDetails/MeetingDetailsSplitView';
 
-const KEY = 'meetily.meetingDetails.transcriptPaneRatio';
+const KEY = 'tandem.meetingDetails.sideRatio';
 const stored = new Map<string, string>();
 // What the test renderer lacks of a browser
 const globals = {
@@ -36,19 +36,17 @@ const Player = () => {
   React.useEffect(() => { playerMounts += 1; }, []);
   return <audio />;
 };
-const onTabChange = mock((_tab: MeetingDetailsTab) => {});
-const element = (width: number, activeTab: MeetingDetailsTab, isTranscriptOpen = true) => (
+const onClose = mock(() => {});
+const element = (width: number, side: MeetingSide | null) => (
   <MeetingDetailsSplitView
-    width={width} isWide={width >= 760} isTranscriptOpen={isTranscriptOpen} activeTab={activeTab} onTabChange={onTabChange}
-    summary={<Part name="summary" />} summaryToolbar={null} notes={<Part name="notes" />}
-    transcript={<Part name="transcript" />} transcriptToolbar={<nav />} player={<Player />}
+    width={width} side={side} onClose={onClose}
+    summary={<Part name="summary" />} summaryToolbar={<Part name="toolbar" />} notes={<Part name="notes" />}
+    transcript={<Part name="transcript" />} transcriptToolbar={null} player={<Player />}
   />
 );
 const show = (...args: Parameters<typeof element>) => act(async () => {
   if (view) view.update(element(...args)); else view = create(element(...args));
 });
-const tabs = () => view!.root.findAll((node) => node.type === 'button' && node.props.role === 'tab')
-  .map(({ props }) => `${props.children}${props['aria-selected'] ? '*' : ''}`);
 const shown = () => view!.root.findAllByType('output').filter((node) => {
   for (let parent = node.parent; parent; parent = parent.parent) {
     if (typeof parent.type === 'string' && String(parent.props.className).split(' ').includes('hidden')) return false;
@@ -58,59 +56,66 @@ const shown = () => view!.root.findAllByType('output').filter((node) => {
 const separator = () => view!.root.findByProps({ role: 'separator' });
 const press = (key: string) => act(async () => { separator().props.onKeyDown({ key, preventDefault() {} }); });
 
-test('a wide page shows the transcript next to a tab, a narrow one makes it a tab, and nothing is mounted again', async () => {
-  await show(900, 'transcript');
-  expect(tabs()).toEqual(['Summary*', 'Notes']);
-  expect(shown()).toEqual(['summary', 'transcript']);
-  await show(900, 'notes');
-  expect(shown()).toEqual(['notes', 'transcript']);
-  await show(900, 'notes', false);
-  expect(shown()).toEqual(['notes']);
-  await show(660, 'transcript', false);
-  expect(tabs()).toEqual(['Summary', 'Notes', 'Transcript*']);
+test('a wide page opens the summary or the notes beside the transcript, a narrow one in its place, and nothing is mounted again', async () => {
+  mounts = 0;
+  await show(900, null);
   expect(shown()).toEqual(['transcript']);
-  expect(mounts).toBe(3);
+  expect(view!.root.findAllByProps({ role: 'separator' })).toEqual([]);
+  await show(900, 'summary');
+  expect(shown()).toEqual(['transcript', 'toolbar', 'summary']);
+  await show(900, 'notes');
+  expect(shown()).toEqual(['transcript', 'notes']);
+  await show(660, 'notes');
+  expect(shown()).toEqual(['notes']);
+  await show(660, 'summary');
+  expect(shown()).toEqual(['toolbar', 'summary']);
+  await show(660, null);
+  expect(shown()).toEqual(['transcript']);
+  expect(mounts).toBe(4);
 });
 
-test('the player is over the summary and never over a transcript beside it, and plays on when that comes and goes', async () => {
+test('what is open says how it is called and can be closed there', async () => {
+  await show(900, 'notes');
+  const close = () => view!.root.findAll(({ type, props }) => type === 'button' && props.title === 'Close')[0].props;
+  expect(close()['aria-label']).toBe('Close the notes');
+  await show(900, 'summary');
+  expect(view!.root.findAllByType('h2').map(({ props }) => props.children)).toEqual(['Transcript', 'Summary']);
+  onClose.mockClear();
+  close().onClick();
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test('the player is over the transcript and never over what is beside it, and plays on when that comes and goes', async () => {
   playerMounts = 0;
   const right = () => view!.root.findByType('audio').parent!.parent!.props.style.right;
-  await show(900, 'summary');
-  expect(right()).toBe('40%');
+  await show(1000, null);
+  expect(right()).toBe(0);
+  await show(1000, 'summary');
+  expect(right()).toBe('48%');
   await press('ArrowLeft');
-  expect(right()).toBe('45%');
-  await show(900, 'summary', false);
+  expect(right()).toBe('53%');
+  await show(660, 'summary');
   expect(right()).toBe(0);
-  await show(660, 'transcript');
-  expect(right()).toBe(0);
-  await show(900, 'notes');
-  expect(right()).toBe('45%');
+  await show(1000, 'notes');
+  expect(right()).toBe('53%');
   expect(playerMounts).toBe(1);
 });
 
-test('the buttons of the transcript are there once whenever it is shown', async () => {
-  const count = async (...args: Parameters<typeof element>) => {
-    await show(...args);
-    return view!.root.findAllByType('nav').length;
-  };
-  expect(await count(900, 'notes')).toBe(1);
-  expect(await count(900, 'transcript', false)).toBe(0);
-  expect(await count(660, 'transcript')).toBe(1);
-  expect(await count(660, 'summary')).toBe(0);
-});
-
-test('the transcript is about 360 px wide until the divider is moved, and the arrows move the divider', async () => {
-  await show(900, 'summary');
+test('the arrows move the divider, both parts keep their room, and the width stays for the next meeting', async () => {
+  await show(1000, 'summary');
+  expect(separator().props['aria-valuenow']).toBe(48);
+  await press('ArrowRight');
+  await press('ArrowRight');
   expect(separator().props['aria-valuenow']).toBe(40);
-  await press('ArrowLeft');
-  expect(separator().props['aria-valuenow']).toBe(45);
-  await press('ArrowRight');
-  await press('ArrowRight');
-  expect(separator().props['aria-valuenow']).toBe(35);
-  expect(Number(stored.get(KEY))).toBeCloseTo(0.35);
+  expect(stored.get(KEY)).toBe('0.4');
   await press('End');
   await press('ArrowLeft');
-  expect(separator().props['aria-valuenow']).toBe(50);
-  await press('Home');
-  expect(stored.get(KEY)).toBe('0.3');
+  expect(separator().props['aria-valuenow']).toBe(64);
+  act(() => view!.unmount());
+  view = undefined;
+  await show(1000, 'notes');
+  expect(separator().props['aria-valuenow']).toBe(64);
+  // The narrowest page with both
+  await show(760, 'notes');
+  expect(separator().props['aria-valuenow']).toBe(53);
 });

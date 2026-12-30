@@ -4,7 +4,6 @@ import { RefObject } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { BlockNoteSummaryView, BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummaryView';
 import { EmptyStateSummary, type SummaryBasis } from '@/components/EmptyStateSummary';
-import { Listener } from '@/components/Listener';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { MeetingSummary, Summary } from '@/types';
@@ -61,7 +60,7 @@ export function SummaryPanel({
   if (!hasSummary && isGenerating) {
     return (
       <div role="status" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-sm text-ink-muted">
-        {isClaude ? <Listener isWriting className="size-8" /> : <Loader2 className="size-5 animate-spin" />}
+        <Loader2 className="size-5 animate-spin" />
         {isClaude ? 'Claude is writing the summary...' : 'Writing the summary...'}
       </div>
     );
@@ -75,7 +74,6 @@ export function SummaryPanel({
           basis={basis}
           isModelLoading={isModelLoading}
           error={error}
-          isClaude={isClaude}
         >
           <SummaryContextField value={context} onChange={onContextChange} />
         </EmptyStateSummary>
@@ -86,7 +84,7 @@ export function SummaryPanel({
     <div className="flex min-h-0 flex-1 flex-col">
       {isGenerating && (
         <p role="status" className="flex shrink-0 items-center justify-center gap-2 px-4 pb-2 text-xs text-ink-muted">
-          {isClaude ? <Listener isWriting className="size-4" /> : <Loader2 className="size-3.5 animate-spin" />}
+          <Loader2 className="size-3.5 animate-spin" />
           {isClaude ? 'Claude is writing a new summary...' : 'Writing a new summary...'}
         </p>
       )}

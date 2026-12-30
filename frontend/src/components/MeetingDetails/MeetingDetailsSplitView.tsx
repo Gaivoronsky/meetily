@@ -1,31 +1,28 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-const STORAGE_KEY = 'meetily.meetingDetails.transcriptPaneRatio';
+const STORAGE_KEY = 'tandem.meetingDetails.sideRatio';
 /** Until the user moves the divider */
-const DEFAULT_TRANSCRIPT_WIDTH = 360;
-const MIN_RATIO = 0.3;
-const MAX_RATIO = 0.5;
-/** Room for the tabs and the toolbar */
-const MIN_SUMMARY_WIDTH = 440;
+const DEFAULT_SIDE_WIDTH = 480;
+/** Room for the toolbar of the summary */
+const MIN_SIDE_WIDTH = 400;
+/** Room for the player */
+const MIN_TRANSCRIPT_WIDTH = 360;
+/** A narrower page shows the transcript or what is beside it. The sidebar is not a part of the page. */
+export const WIDE_PAGE = MIN_SIDE_WIDTH + MIN_TRANSCRIPT_WIDTH;
 
-export type MeetingDetailsTab = 'transcript' | 'summary' | 'notes';
+/** What the buttons in the header of a meeting open. At first there is only the transcript. */
+export type MeetingSide = 'summary' | 'notes';
 
-const TABS: Array<{ value: MeetingDetailsTab; label: string }> = [
-  { value: 'summary', label: 'Summary' },
-  { value: 'notes', label: 'Notes' },
-  { value: 'transcript', label: 'Transcript' },
-];
-
-/** Part of the page that the transcript takes, or null if the user has not chosen it. */
+/** Part of the page that the side takes, or null if the user has not chosen it. */
 function readStoredRatio(): number | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const n = raw == null ? NaN : Number(raw);
-    return Number.isFinite(n) && n >= MIN_RATIO && n <= MAX_RATIO ? n : null;
+    const n = Number(localStorage.getItem(STORAGE_KEY));
+    return n > 0 && n < 1 ? n : null;
   } catch {
     return null;
   }
@@ -40,43 +37,29 @@ function writeStoredRatio(value: number): void {
 }
 
 interface MeetingDetailsSplitViewProps {
-  summary: ReactNode;
-  /** Right of the tabs while the summary is shown */
-  summaryToolbar: ReactNode;
-  notes: ReactNode;
   transcript: ReactNode;
   /** Above the transcript */
   transcriptToolbar: ReactNode;
-  /** Floats over the lower end, and never over a transcript that has its own place */
+  summary: ReactNode;
+  /** Above the summary */
+  summaryToolbar: ReactNode;
+  notes: ReactNode;
+  /** Floats over the lower end, and never over what is open beside the transcript */
   player: ReactNode;
   /** Width of the page */
   width: number;
-  /** The transcript has its own place on the right. Otherwise it is one of the tabs. */
-  isWide: boolean;
-  /** Only for a wide page */
-  isTranscriptOpen: boolean;
-  activeTab: MeetingDetailsTab;
-  onTabChange: (tab: MeetingDetailsTab) => void;
+  side: MeetingSide | null;
+  onClose: () => void;
 }
 
-export function MeetingDetailsSplitView({
-  summary,
-  summaryToolbar,
-  notes,
-  transcript,
-  transcriptToolbar,
-  player,
-  width,
-  isWide,
-  isTranscriptOpen,
-  activeTab,
-  onTabChange,
-}: MeetingDetailsSplitViewProps) {
+export function MeetingDetailsSplitView({ transcript, transcriptToolbar, summary, summaryToolbar, notes, player, width, side, onClose }: MeetingDetailsSplitViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [chosenRatio, setChosenRatio] = useState<number | null>(null);
-  const maxRatio = Math.max(MIN_RATIO, Math.min(MAX_RATIO, 1 - MIN_SUMMARY_WIDTH / (width || 1)));
-  const clampRatio = (value: number) => Math.min(maxRatio, Math.max(MIN_RATIO, value));
-  const ratio = clampRatio(chosenRatio ?? DEFAULT_TRANSCRIPT_WIDTH / (width || 1));
+  const isWide = width >= WIDE_PAGE;
+  const minRatio = MIN_SIDE_WIDTH / (width || 1);
+  const maxRatio = 1 - MIN_TRANSCRIPT_WIDTH / (width || 1);
+  const clampRatio = (value: number) => Math.min(maxRatio, Math.max(minRatio, value));
+  const ratio = clampRatio(chosenRatio ?? DEFAULT_SIDE_WIDTH / (width || 1));
   const dragging = useRef(false);
 
   useEffect(() => {
@@ -102,11 +85,11 @@ export function MeetingDetailsSplitView({
   };
 
   const onSeparatorKeyDown = (event: React.KeyboardEvent) => {
-    // The transcript is on the right: moving the divider to the left makes it wider
+    // The side is on the right: moving the divider to the left makes it wider
     const next =
       event.key === 'ArrowLeft' ? clampRatio(ratio + 0.05) :
       event.key === 'ArrowRight' ? clampRatio(ratio - 0.05) :
-      event.key === 'Home' ? MIN_RATIO :
+      event.key === 'Home' ? minRatio :
       event.key === 'End' ? maxRatio :
       null;
     if (next === null) return;
@@ -115,51 +98,41 @@ export function MeetingDetailsSplitView({
     writeStoredRatio(next);
   };
 
-  // A wide page shows the transcript anyway, and the summary next to it
-  const shownTab = isWide && activeTab === 'transcript' ? 'summary' : activeTab;
-  const hasTranscriptPane = isWide && isTranscriptOpen;
+  const isBeside = isWide && side !== null;
+  const sideWidth = `${ratio * 100}%`;
   // All parts stay mounted: they hold edits and the place in the transcript
-  const panel = (isShown: boolean) => cn('mt-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden', isShown ? 'flex' : 'hidden');
+  const panel = (isShown: boolean) => cn('min-h-0 min-w-0 flex-1 flex-col overflow-hidden', isShown ? 'flex' : 'hidden');
 
   return (
-    <Tabs
+    <div
       ref={containerRef}
-      value={shownTab}
-      onValueChange={(value) => onTabChange(value as MeetingDetailsTab)}
-      className={cn('relative flex min-h-0 min-w-0 flex-1', !isWide && 'flex-col')}
+      className="relative flex min-h-0 min-w-0 flex-1"
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
     >
-      <div className={cn('flex min-h-0 min-w-0 flex-col', shownTab === 'transcript' ? 'flex-none' : 'flex-1')}>
-        <div className="shrink-0 @container">
-          <div className="flex h-12 items-center justify-between gap-3 px-4">
-            <TabsList>
-              {TABS.filter(({ value }) => !isWide || value !== 'transcript').map(({ value, label }) => (
-                <TabsTrigger key={value} value={value}>{label}</TabsTrigger>
-              ))}
-            </TabsList>
-            <div className={cn('min-w-0', shownTab !== 'summary' && 'hidden')}>{summaryToolbar}</div>
-            {shownTab === 'transcript' && transcriptToolbar}
-          </div>
+      <section
+        aria-label="Transcript"
+        className={panel(isWide || side === null)}
+        // Its lines are not longer than one can read, and in the middle of a wide page
+        style={{ '--transcript-side': 'max(20px, calc(50% - 380px))' } as React.CSSProperties}
+      >
+        <div className="flex h-12 shrink-0 items-center justify-between px-[var(--transcript-side)]">
+          <h2 className="text-sm font-medium">Transcript</h2>
+          {transcriptToolbar}
         </div>
-        <TabsContent value="summary" forceMount tabIndex={-1} className={panel(shownTab === 'summary')}>
-          {summary}
-        </TabsContent>
-        <TabsContent value="notes" forceMount tabIndex={-1} className={panel(shownTab === 'notes')}>
-          {notes}
-        </TabsContent>
-      </div>
+        {transcript}
+      </section>
 
-      {hasTranscriptPane && (
+      {isBeside && (
         <div
           role="separator"
           aria-orientation="vertical"
           aria-valuenow={Math.round(ratio * 100)}
-          aria-valuemin={Math.round(MIN_RATIO * 100)}
+          aria-valuemin={Math.round(minRatio * 100)}
           aria-valuemax={Math.round(maxRatio * 100)}
-          aria-valuetext={`Transcript panel ${Math.round(ratio * 100)} percent`}
-          aria-label="Resize transcript and summary"
+          aria-valuetext={`${side === 'notes' ? 'Notes' : 'Summary'} ${Math.round(ratio * 100)} percent`}
+          aria-label="Resize what is beside the transcript"
           tabIndex={0}
           // The line is thin, the place to grab it is not
           className="relative z-10 w-px shrink-0 cursor-col-resize bg-line transition-colors before:absolute before:inset-y-0 before:-left-1 before:w-[9px] hover:bg-line-strong focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:bg-brand-bright"
@@ -167,24 +140,24 @@ export function MeetingDetailsSplitView({
           onKeyDown={onSeparatorKeyDown}
         />
       )}
-      <TabsContent
-        value="transcript"
-        forceMount
-        tabIndex={-1}
-        className={cn(panel(hasTranscriptPane || shownTab === 'transcript'), hasTranscriptPane && 'flex-none')}
-        style={hasTranscriptPane ? { width: `${ratio * 100}%`, '--player': '0px' } as React.CSSProperties : undefined}
-        {...(isWide && { role: 'region', 'aria-label': 'Transcript' })}
+      <section
+        aria-label={side === 'notes' ? 'Notes' : 'Summary'}
+        className={cn(panel(side !== null), isBeside && 'flex-none duration-150 ease-out animate-in fade-in slide-in-from-right-2 motion-reduce:animate-none')}
+        style={isBeside ? { width: sideWidth, '--player': '0px' } as React.CSSProperties : undefined}
       >
-        {hasTranscriptPane && (
-          <div className="flex h-12 shrink-0 items-center justify-between pl-5 pr-3">
-            <h2 className="text-sm font-medium">Transcript</h2>
-            {transcriptToolbar}
+        <div className="shrink-0 @container">
+          <div className="flex h-12 items-center gap-2 pl-5 pr-3">
+            <h2 className="flex-1 text-sm font-medium">{side === 'notes' ? 'Notes' : 'Summary'}</h2>
+            {/* Mounted also without a summary to see: it has the dialog for the model */}
+            <div className={cn('min-w-0', side !== 'summary' && 'hidden')}>{summaryToolbar}</div>
+            <Button variant="ghost" size="icon" title="Close" aria-label={side === 'notes' ? 'Close the notes' : 'Close the summary'} onClick={onClose}><X /></Button>
           </div>
-        )}
-        {transcript}
-      </TabsContent>
-      {/* Always at the same place in the tree, or it would stop when the transcript comes or goes */}
-      <div className="absolute bottom-0 left-0" style={{ right: hasTranscriptPane ? `${ratio * 100}%` : 0 }}>{player}</div>
-    </Tabs>
+        </div>
+        <div className={panel(side === 'summary')}>{summary}</div>
+        <div className={panel(side === 'notes')}>{notes}</div>
+      </section>
+      {/* Always at the same place in the tree, or it would stop when the side comes or goes */}
+      <div className="absolute bottom-0 left-0" style={{ right: isBeside ? sideWidth : 0 }}>{player}</div>
+    </div>
   );
 }

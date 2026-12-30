@@ -72,6 +72,6 @@ test('what installed apps are known by has not changed', () => {
   expect(read('frontend/src/services/indexedDBService.ts')).toContain("'MeetilyRecoveryDB'");
   const stored = files.filter((file) => file.startsWith('frontend/src/')).flatMap((file) => read(file).match(/'meetily[._][\w.]+'/g) ?? []);
   expect([...new Set(stored)].sort()).toEqual([
-    "'meetily.meetingDetails.transcriptOpen'", "'meetily.meetingDetails.transcriptPaneRatio'", "'meetily.speakerOffer.closed'", "'meetily_user_id'",
+    "'meetily.speakerOffer.closed'", "'meetily_user_id'",
   ]);
 });

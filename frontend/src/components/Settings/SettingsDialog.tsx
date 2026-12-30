@@ -5,7 +5,6 @@ import { X } from 'lucide-react';
 import { About } from '@/components/About';
 import { AgentSettings } from '@/components/AgentSettings';
 import { ClaudeSettings } from '@/components/ClaudeSettings';
-import { Listener } from '@/components/Listener';
 import { ModelLibrary } from '@/components/ModelLibrary';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { AppearanceSettings } from '@/components/Settings/AppearanceSettings';
@@ -89,7 +88,7 @@ export function SettingsDialog() {
         shown === id ? 'bg-raised text-ink' : 'text-ink-muted hover:bg-hover hover:text-ink',
       )}
     >
-      {icon ? <IconTile icon={icon} color="grey" /> : <Listener className="size-[19px]" />}
+      <IconTile icon={icon} color="grey" />
       {label}
     </button>
   );

@@ -41,7 +41,6 @@ module.exports = {
         danger: { DEFAULT: '#d63a30', ink: 'var(--danger-ink)', soft: 'rgba(255, 69, 58, 0.14)' },
         ok: { DEFAULT: '#1d8238', ink: 'var(--ok-ink)', soft: 'rgba(48, 209, 88, 0.14)' },
         warn: { DEFAULT: '#a35c00', ink: 'var(--warn-ink)', soft: 'rgba(255, 179, 64, 0.13)' },
-        clay: { 500: 'var(--clay-ink)', body: '#D97757', 600: '#B4532F', soft: 'rgba(217, 119, 87, 0.18)' },
         sky: 'var(--sky)',
 
         // Names that the shadcn components use

@@ -1,5 +1,5 @@
 import {
-  AppWindow, AudioLines, Bot, Boxes, Ellipsis, Info, Keyboard, Mic, Palette, Sparkles, TextCursorInput, Volume2, type LucideIcon,
+  AppWindow, AudioLines, Bot, Boxes, Ellipsis, Info, Keyboard, MessageCircle, Mic, Palette, Sparkles, TextCursorInput, Volume2, type LucideIcon,
 } from 'lucide-react';
 
 export type SettingsSection =
@@ -11,8 +11,7 @@ export type SettingsSection =
 export interface SectionItem {
   id: SettingsSection;
   label: string;
-  /** Null: the character of the places where Claude works */
-  icon: LucideIcon | null;
+  icon: LucideIcon;
   /** Everything in it needs macOS */
   isMacOnly?: boolean;
 }
@@ -41,7 +40,7 @@ export const SECTION_GROUPS: Array<{ name?: string; items: SectionItem[] }> = [
     items: [
       { id: 'text-input', label: 'Text input', icon: TextCursorInput, isMacOnly: true },
       { id: 'agents', label: 'Agents', icon: Bot, isMacOnly: true },
-      { id: 'claude', label: 'Claude', icon: null },
+      { id: 'claude', label: 'Claude', icon: MessageCircle },
       { id: 'other', label: 'Other', icon: Ellipsis },
     ],
   },

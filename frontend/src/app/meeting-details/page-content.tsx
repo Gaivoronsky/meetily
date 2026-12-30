@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { Copy, PanelRight } from 'lucide-react';
+import { Copy, FileText, Loader2, NotebookPen, type LucideIcon } from 'lucide-react';
 import { MeetingSummary, SummaryProcessResponse, TranscriptSegmentData } from '@/types';
 import { Button } from '@/components/ui/button';
 import Analytics from '@/lib/analytics';
@@ -15,7 +15,7 @@ import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryToolbar } from '@/components/MeetingDetails/SummaryToolbar';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
 import { NotesPanel } from '@/components/MeetingDetails/NotesPanel';
-import { MeetingDetailsSplitView, type MeetingDetailsTab } from '@/components/MeetingDetails/MeetingDetailsSplitView';
+import { MeetingDetailsSplitView, WIDE_PAGE, type MeetingSide } from '@/components/MeetingDetails/MeetingDetailsSplitView';
 import type { SummaryBasis } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { hasVisibleSummaryContent, parseSummaryContent } from '@/lib/summary-content';
@@ -31,9 +31,10 @@ import { lineAt, useMeetingSound } from '@/hooks/meeting-details/useMeetingSound
 import { useMeetingSpeakers } from '@/hooks/useMeetingSpeakers';
 import { useConfig } from '@/contexts/ConfigContext';
 
-/** A narrower page shows the transcript as a tab. The sidebar is not a part of the page. */
-const WIDE_PAGE = 760;
-const TRANSCRIPT_OPEN_KEY = 'meetily.meetingDetails.transcriptOpen';
+const SIDES: Array<{ id: MeetingSide; label: string; icon: LucideIcon }> = [
+  { id: 'summary', label: 'Summary', icon: FileText },
+  { id: 'notes', label: 'Notes', icon: NotebookPen },
+];
 
 export default function PageContent({
   meeting,
@@ -75,18 +76,21 @@ export default function PageContent({
   // State
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const [notes, setNotes] = useState('');
-  const [activeTab, setActiveTab] = useState<MeetingDetailsTab>('transcript');
-  const [isTranscriptOpen, setIsTranscriptOpen] = useState(() => localStorage.getItem(TRANSCRIPT_OPEN_KEY) !== 'false');
+  // Every meeting begins with its transcript alone
+  const [side, setSide] = useState<MeetingSide | null>(null);
+  const sideButtons = useRef<Partial<Record<MeetingSide, HTMLButtonElement | null>>>({});
+  const closeSide = () => {
+    // The cross goes away with the side, and the focus would go with it
+    if (side) sideButtons.current[side]?.focus();
+    setSide(null);
+  };
 
   // Ref to store the modal open function from SummaryToolbar
   const openModelSettingsRef = useRef<(() => void) | null>(null);
-  const autoSwitchedSummaryMeetingIdsRef = useRef(new Set<string>());
-  const manuallySelectedTabMeetingIdsRef = useRef(new Set<string>());
   const autoGenerationStartedMeetingIdRef = useRef<string | null>(null);
 
   const pageRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const isWide = width >= WIDE_PAGE;
   useLayoutEffect(() => {
     const page = pageRef.current;
     if (!page) return;
@@ -158,8 +162,8 @@ export default function PageContent({
     updateMeetingTitle: meetingData.updateMeetingTitle,
     setAiSummary: meetingData.setAiSummary,
     onOpenModelSettings: handleOpenModelSettings,
-    // A wide page shows the transcript next to it
-    isSummaryShown: isWide ? activeTab !== 'notes' : activeTab === 'summary',
+    isSummaryShown: side === 'summary',
+    onShowSummary: () => setSide('summary'),
   });
 
   const copyOperations = useCopyOperations({
@@ -190,17 +194,6 @@ export default function PageContent({
   useEffect(() => {
     Analytics.trackPageView('meeting_details');
   }, []);
-
-  useEffect(() => {
-    if (
-      (meetingData.aiSummary || summaryGeneration.summaryStatus === 'completed')
-      && !autoSwitchedSummaryMeetingIdsRef.current.has(meeting.id)
-      && !manuallySelectedTabMeetingIdsRef.current.has(meeting.id)
-    ) {
-      autoSwitchedSummaryMeetingIdsRef.current.add(meeting.id);
-      setActiveTab('summary');
-    }
-  }, [meeting.id, meetingData.aiSummary, summaryGeneration.summaryStatus]);
 
   const { summaryStatus, summaryError, isFirstPartOnly } = summaryGeneration;
   const isDirtyRef = useRef(false);
@@ -248,6 +241,13 @@ export default function PageContent({
     : isShort && !hasNotes ? 'few words' : 'transcript';
   const isClaude = summaryModelConfig.provider === 'claude-code';
 
+  /** What the user would not know while the summary is closed */
+  const summaryNews = isGenerating ? 'being written'
+    : meetingData.isSummaryDirty ? 'unsaved changes'
+    : summaryError ? 'could not be written'
+    : isFirstPartOnly ? 'about the first part only'
+    : null;
+
   const generateSummary = () => {
     Analytics.trackButtonClick('generate_summary', 'meeting_details');
     void summaryGeneration.handleGenerateSummary(customPrompt);
@@ -263,12 +263,6 @@ export default function PageContent({
     void copyOperations.handleCopyTranscript();
   };
 
-  const toggleTranscript = () => {
-    localStorage.setItem(TRANSCRIPT_OPEN_KEY, String(!isTranscriptOpen));
-    setIsTranscriptOpen(!isTranscriptOpen);
-  };
-  const toggleTitle = isTranscriptOpen ? 'Hide transcript' : 'Show transcript';
-
   return (
     // What scrolls has room for the player at its end
     <div ref={pageRef} className="flex h-full min-w-0 flex-col" style={sound ? { '--player': '62px' } as React.CSSProperties : undefined}>
@@ -279,6 +273,27 @@ export default function PageContent({
         onDragOut={totalCount > 0 ? () => void copyOperations.handleExport('drag_meeting') : undefined}
         speakers={speakers}
       >
+        {SIDES.map(({ id, label, icon: Icon }) => {
+          const news = id === 'summary' && side !== id ? summaryNews : null;
+          const name = news ? `${label}, ${news}` : label;
+          return (
+            <Button
+              key={id}
+              ref={(element) => { sideButtons.current[id] = element; }}
+              variant="glass"
+              size={width >= WIDE_PAGE ? 'default' : 'icon'}
+              title={side === id ? `Close: ${label}` : name}
+              aria-label={name}
+              aria-pressed={side === id}
+              className="relative aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+              onClick={() => setSide(side === id ? null : id)}
+            >
+              {id === 'summary' && isGenerating ? <Loader2 className="animate-spin" /> : <Icon />}
+              {width >= WIDE_PAGE && label}
+              {news && !isGenerating && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-warn-ink" />}
+            </Button>
+          );
+        })}
         <DiscussInClaude disabled={totalCount === 0} onDiscuss={copyOperations.handleDiscuss} />
         <MeetingActions
           meetingId={meeting.id}
@@ -290,35 +305,18 @@ export default function PageContent({
           onOpenFolder={meetingOperations.handleOpenMeetingFolder}
           onRefetchTranscripts={onRefetchTranscripts}
         />
-        {isWide && (
-          <Button
-            variant="glass"
-            size="icon"
-            title={toggleTitle}
-            aria-label={toggleTitle}
-            onClick={toggleTranscript}
-          >
-            <PanelRight />
-          </Button>
-        )}
       </MeetingHeader>
 
       <MeetingDetailsSplitView
         width={width}
-        isWide={isWide}
-        isTranscriptOpen={isTranscriptOpen}
-        activeTab={activeTab}
-        onTabChange={(tab) => {
-          manuallySelectedTabMeetingIdsRef.current.add(meeting.id);
-          setActiveTab(tab);
-        }}
+        side={side}
+        onClose={closeSide}
         summaryToolbar={
           <SummaryToolbar
             meetingId={meeting.id}
             canSummarize={basis !== 'nothing'}
             hasSummary={hasSummary}
             isGenerating={isGenerating}
-            isClaude={isClaude}
             onGenerate={generateSummary}
             onStop={summaryGeneration.handleStopGeneration}
             context={customPrompt}

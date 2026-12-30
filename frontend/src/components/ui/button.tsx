@@ -11,8 +11,6 @@ const buttonVariants = cva(
       variant: {
         default: "bg-primary text-primary-foreground hover:brightness-110 active:brightness-95",
         destructive: "bg-destructive text-destructive-foreground hover:brightness-110 active:brightness-95",
-        // Claude works here
-        clay: "bg-clay-600 text-white hover:brightness-110 active:brightness-95",
         outline: "border border-line-strong bg-control text-ink hover:bg-raised",
         secondary: "bg-raised text-ink hover:bg-raised-hover",
         ghost: "text-ink-muted hover:bg-raised hover:text-ink",

@@ -20,8 +20,9 @@ mock.module('next/navigation', () => ({ usePathname: () => '/meeting-details', u
 mock.module('../../src/contexts/RecordingStateContext', () => ({
   ...originalRecordingState, useRecordingState: () => ({ isRecording: false }),
 }));
-const notify = mock(() => {});
-mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify } }));
+const notify = mock((): number | undefined => undefined);
+const dismiss = mock((_id: number) => {});
+mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify, dismiss } }));
 const trackCompletion = mock(async (..._args: Parameters<typeof originalAnalytics.default.trackSummaryGenerationCompleted>) => {});
 mock.module('../../src/lib/analytics', () => ({ default: {
   trackBackendConnection() {}, trackSummaryGenerationStarted: async () => {},
@@ -61,6 +62,7 @@ const response = (overrides: Partial<SummaryProcessResponse> = {}): SummaryProce
 });
 let configuredModel = 'test';
 let isSummaryShown = false;
+const onShowSummary = mock(() => {});
 let state: ReturnType<typeof useSummaryGeneration>;
 function Status({ initialSummary, meetingId = 'meeting-a' }: {
   initialSummary: SummaryProcessResponse; meetingId?: string;
@@ -71,7 +73,7 @@ function Status({ initialSummary, meetingId = 'meeting-a' }: {
     meeting: { id: meetingId, created_at: '2026-09-01T00:00:00Z' },
     transcripts: [], modelConfig: { provider: 'ollama', model: configuredModel, whisperModel: 'base' },
     isModelConfigLoading: false, selectedTemplate: 'daily_standup',
-    setAiSummary, updateMeetingTitle, initialSummary, isSummaryShown,
+    setAiSummary, updateMeetingTitle, initialSummary, isSummaryShown, onShowSummary,
   });
   return <output>{state.summaryStatus}:{state.summaryError}:{title}:{JSON.stringify(summary)}</output>;
 }
@@ -90,6 +92,7 @@ beforeEach(() => {
   renderer = undefined as unknown as ReactTestRenderer;
   configuredModel = 'test';
   isSummaryShown = false;
+  onShowSummary.mockClear();
   timers.clear(); notify.mockClear(); trackCompletion.mockClear(); invoke.mockClear();
   getSummary = async () => response();
   startProcess = async () => ({ process_id: 'attempt-a' });
@@ -192,16 +195,30 @@ describe('a meeting that was continued after its summary', () => {
 });
 
 describe('the end of a generation', () => {
-  test.each([true, false])('is told in a message only if the summary is not on the screen: shown=%s', async (shown) => {
+  test.each([true, false])('is told in a message that opens it, only if the summary is not on the screen: shown=%s', async (shown) => {
     isSummaryShown = true;
     await show(response());
-    // Another tab was opened while the model was writing
+    // It was closed while the model was writing
     isSummaryShown = shown;
     await show(response());
     getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary' } });
     await tick();
     expect(text()).toContain('Finished summary');
-    expect(notify.mock.calls as unknown[][]).toEqual(shown ? [] : [['The summary is ready']]);
+    expect(notify.mock.calls as unknown[][]).toEqual(shown ? [] : [['The summary is ready', { action: { label: 'Show', onClick: expect.any(Function) } }]]);
+    if (shown) return;
+    (notify.mock.calls as any)[0][1].action.onClick();
+    expect(onShowSummary).toHaveBeenCalledTimes(1);
+  });
+  test('its button is there also with something else to say, and goes with the page', async () => {
+    await show(response());
+    notify.mockImplementationOnce(() => 7);
+    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary', reasoning_stripped: true } });
+    await tick();
+    expect(notify.mock.calls as unknown[][]).toEqual([['The reasoning of the model was removed from the summary', { action: { label: 'Show', onClick: expect.any(Function) } }]]);
+    dismiss.mockClear();
+    await act(async () => renderer.unmount());
+    renderer = undefined as unknown as ReactTestRenderer;
+    expect(dismiss.mock.calls).toEqual([[7]]);
   });
 });
 
