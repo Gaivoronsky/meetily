@@ -13,6 +13,8 @@ let provider: string;
 let settings: { template: string } | null;
 let templates: Array<{ id: string; name: string }>;
 let tellLevels: ((levels: Levels) => void) | null;
+/** No levels come any more */
+let fallSilent: () => void;
 /** How often the recorder was put into the page, and what it knows */
 let recorders = 0;
 const [copyTranscript, showModal, showSidebar] = [mock(() => {}), mock((_name: string) => {}), mock(() => {})];
@@ -59,8 +61,8 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   '../../src/hooks/useRecordingStart': () => ({ useRecordingStart: () => ({ isAutoStarting: false }) }),
   '../../src/hooks/useRecordingStop': () => ({ useRecordingStop: () => ({}) }),
   '../../src/hooks/useTranscriptRecovery': () => ({ useTranscriptRecovery: () => ({ recoverableMeetings: [], checkForRecoverableTranscripts: async () => {} }) }),
-  '../../src/lib/recordingLevels': () => ({ watchLevels: (listener: (levels: Levels) => void) => {
-    tellLevels = listener;
+  '../../src/lib/recordingLevels': () => ({ watchLevels: (listener: (levels: Levels) => void, onSilence: () => void) => {
+    [tellLevels, fallSilent] = [listener, onSilence];
     return () => { tellLevels = null; stopLevels(); };
   } }),
 };
@@ -296,4 +298,17 @@ test('nothing moves in silence, in a pause or while nobody can see it', async ()
   expect(tellLevels).not.toBeNull();
   await become({ status: STOPPING });
   expect(tellLevels).toBeNull();
+});
+
+test('the wave does not stand still at its last height while a recording is discarded', async () => {
+  await record();
+  const still = bars();
+  await hear({ you: 1, others: 0 });
+  await hear({ you: 0.5, others: 0 });
+  expect(bars()).not.toEqual(still);
+  await act(async () => { fallSilent(); });
+  expect(bars()).toEqual(still);
+  // It was not discarded after all
+  await hear({ you: 1, others: 0 });
+  expect(bars()).not.toEqual(still);
 });

@@ -37,6 +37,8 @@ let stage: MeetingStage;
 let page: { visibilityState: string };
 let isReduced: boolean;
 let queue: InstanceType<typeof SpeakerQueue>;
+/** Whose end the queue tells in a message */
+let messages: Array<[string, string | null]>;
 let view: ReactTestRenderer | undefined;
 function Probe() {
   stage = useMeetingStage();
@@ -65,7 +67,8 @@ beforeEach(async () => {
   speakers = () => [];
   answers = () => [];
   invoke.mockClear();
-  queue = new SpeakerQueue({ start: async () => {}, cancel: async () => {}, isBusy: async () => false }, () => {});
+  messages = [];
+  queue = new SpeakerQueue({ start: async () => {}, cancel: async () => {}, isBusy: async () => false }, ({ meetingId }, error) => { messages.push([meetingId, error]); });
   await act(async () => { view = create(draw()); });
 });
 afterEach(async () => {
@@ -195,6 +198,30 @@ test('the whole way of a recording with speakers and a summary', async () => {
   expect([stage.takeSummaryShown('other'), stage.takeSummaryShown('new'), stage.takeSummaryShown('new')]).toEqual([false, true, false]);
   await pass(5000);
   expect(told()).toEqual(['off', null]);
+});
+
+describe('that the speakers are identified', () => {
+  test('has no message while the light tells it, and one after "Show the text"', async () => {
+    await recordAndOpen();
+    await finish();
+    expect(messages).toEqual([]);
+    await leave('/');
+
+    await recordAndOpen();
+    await act(async () => { stage.showText(); });
+    await finish();
+    expect(messages).toEqual([['new', null]]);
+  });
+
+  test('has a message if it is about another meeting, or if it has failed', async () => {
+    await recordAndOpen();
+    await inQueue(() => queue.add(job('old')));
+    await finish('No audio file found');
+    await pass(1000);
+    await inQueue(() => queue.handleFinished('old', null));
+    expect(stage.veil).not.toBeNull();
+    expect(messages).toEqual([['new', 'No audio file found'], ['old', null]]);
+  });
 });
 
 test('what begins while the light rises does not stop it, and goes on below the open page', async () => {

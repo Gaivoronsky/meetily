@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { aim, approach, framesPerSecond, litPart, OUT, RISE_SECONDS, type Levels, type LightMood, type LightState } from '../../src/lib/meetingLight';
+import { aim, approach, canvasPart, framesPerSecond, litPart, OUT, RISE_SECONDS, type Levels, type LightMood, type LightState } from '../../src/lib/meetingLight';
 
 const quiet: Levels = { you: 0, others: 0 };
 const loud: Levels = { you: 1, others: 1 };
@@ -61,11 +61,12 @@ test('the same question has the same answer, and both sides are as high unless s
 test('during a recording only the side that speaks rises', () => {
   const height = (levels: Levels) => { const { left, right } = aim('voice', 0, levels, 5, 5); return { left, right }; };
   const silence = height(quiet);
-  expect(silence.left).toBeLessThan(0.02);
-  expect(height({ you: 0.6, others: 0 }).left).toBeGreaterThan(0.04);
+  expect(silence.left).toBeCloseTo(0.012, 10);
+  expect(height({ you: 0.6, others: 0 }).left).toBeGreaterThan(0.025);
   expect(height({ you: 0.6, others: 0 }).right).toBe(silence.right);
   expect(height({ you: 0, others: 0.6 })).toEqual({ left: silence.left, right: height({ you: 0.6, others: 0 }).left });
-  expect(height(loud).left).toBeCloseTo(0.075, 10);
+  // A thin strip, also with the loudest voice
+  expect(height(loud).left).toBeCloseTo(0.04, 10);
   expect(height({ you: 9, others: -9 })).toEqual({ left: height(loud).left, right: silence.right });
 });
 
@@ -87,16 +88,29 @@ test('it is drawn only as often as it has to be', () => {
   expect(framesPerSecond('off', { ...OUT, alpha: 0.5 })).toBe(60);
   expect(framesPerSecond('fade', { ...OUT, alpha: 0.5 })).toBe(60);
   expect(framesPerSecond('fade', OUT)).toBe(0);
-  for (const mood of ['voice', 'strip'] as const) expect(framesPerSecond(mood, OUT)).toBe(30);
+  for (const mood of ['voice', 'strip'] as const) expect(framesPerSecond(mood, OUT)).toBe(24);
   for (const mood of ['write', 'voices', 'summary', 'rise'] as const) expect(framesPerSecond(mood, OUT)).toBe(60);
 });
 
 test('only the part of the canvas that has light is drawn', () => {
-  expect(litPart(settled('voice', 0, loud))).toBeLessThan(0.35);
+  expect(litPart(settled('voice', 0, loud))).toBeLessThan(0.2);
   expect(litPart(settled('voice'))).toBeLessThan(litPart(settled('voice', 0, { you: 0, others: 1 })));
   expect(litPart(settled('strip'))).toBeLessThan(0.35);
   expect(litPart(settled('rise'))).toBe(1);
   // A flash needs room too
   const writing = settled('write');
   expect(litPart({ ...writing, kick: 0.09 })).toBeGreaterThan(litPart(writing));
+});
+
+test('the canvas is low during a recording and below an open meeting, and has one height while something is processed', () => {
+  // Also when the strip is at its highest
+  const strip = approach(OUT, aim('strip', 0, quiet, 9, Math.PI / 1.8), Infinity);
+  for (const low of [OUT, settled('voice'), settled('voice', 0, loud), strip]) {
+    expect(canvasPart(low)).toBe(0.3);
+    expect(litPart(low)).toBeLessThan(0.3);
+  }
+  // From the lowest one on, so that it does not change with every breath
+  for (const mood of ['write', 'voices', 'summary', 'rise', 'fade'] as const) expect(canvasPart(settled(mood))).toBe(1);
+  // The words that sink need the room at once
+  expect(canvasPart({ ...settled('voice'), kick: 0.1 })).toBe(1);
 });

@@ -62,6 +62,25 @@ describe('speaker queue', () => {
     expect(queue.status('b')).toEqual({ running: true, percent: 0 });
   });
 
+  test('does not tell that a meeting is done while a veil tells it, but that it has failed', async () => {
+    queue.setPaused(false);
+    const finish = async (meetingId: string, error: string | null) => {
+      queue.add(job(meetingId));
+      await settle();
+      queue.handleFinished(meetingId, error);
+    };
+    queue.setVeiled('a');
+    await finish('a', null);
+    expect(queue.status('a')).toBeNull();
+    expect(finished).toEqual([]);
+    await finish('a', 'No audio file found');
+    // Another meeting, and the same one without its veil
+    await finish('b', null);
+    queue.setVeiled(null);
+    await finish('a', null);
+    expect(finished).toEqual([['a', 'No audio file found'], ['b', null], ['a', null]]);
+  });
+
   test('tells whether another meeting is worked on before this one', async () => {
     const both = () => [queue.status('a'), queue.status('b')];
     queue.add(job('a'));

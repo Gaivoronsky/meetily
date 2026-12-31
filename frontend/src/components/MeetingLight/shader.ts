@@ -5,7 +5,8 @@ const VERTEX = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
 /** Two streams of light, blue for the user and green for the others. `litPart` has to know how high `crest` can get. */
 const FRAGMENT = `
 precision highp float;
-// Size, a number for the grain, the way that the streams have gone, the pointer: its place and its strength
+// Size of the whole light, of which the canvas can be only the lower part, a number for the grain, the way that the streams
+// have gone, the pointer: its place and its strength
 uniform vec2 R; uniform float T,P; uniform vec2 M;
 uniform float left,right,split,rip,talk,alpha,day;
 const vec3 YOU=vec3(.10,.50,.98),OTHERS=vec3(.16,.82,.56),BRIGHT=vec3(.78,.98,.72);
@@ -32,9 +33,9 @@ vec4 stream(vec2 q,float who,float level,vec3 tint){
   float cloud=fbm(q*vec2(1.5,1.9)+w*1.7+who*3.);
   float body=1./(1.+exp(d*3.6));
   float depth=clamp((h-q.y)/max(h,.02),0.,1.);
-  vec3 deep=mix(tint*.42,tint*.55+vec3(.02,.03,.1),cloud);
+  vec3 deep=mix(mix(tint*.42,tint*.55+vec3(.02,.03,.1),cloud),mix(pow(tint,vec3(1.25)),vec3(1.),.30),day);
   vec3 c=mix(deep,tint,smoothstep(.0,.62,depth+(cloud-.5)*.7));
-  c=mix(c,BRIGHT,smoothstep(.55,1.2,depth+(cloud-.42)*.85)*.72);
+  c=mix(c,mix(BRIGHT,vec3(1.),day*.35),smoothstep(.55,1.2,depth+(cloud-.42)*.85)*.72);
   // When it fills the window, it is deep and not bright: a text has to come out of it
   float full=smoothstep(.55,1.45,level);
   float down=smoothstep(.95,-.05,q.y+(cloud-.5)*.55);
@@ -51,8 +52,8 @@ void main(){
   vec3 night=1.-(1.-clamp(a.rgb,0.,1.)*a.a)*(1.-clamp(b.rgb,0.,1.)*b.a*.9);
   float cover=1.-(1.-a.a)*(1.-b.a);
   vec3 tone=(a.rgb*a.a+b.rgb*b.a)/max(a.a+b.a,.001);
-  vec3 light=mix(tone,vec3(1.),.22)*cover;
-  vec3 c=mix(night,light*.86,day); float o=cover*mix(.92,.86,day);
+  vec3 light=mix(tone,vec3(1.),.10)*cover;
+  vec3 c=mix(night,light*.90,day); float o=cover*mix(.92,.90,day);
   float grain=(hash(gl_FragCoord.xy+T*61.)-.5)/180.;
   gl_FragColor=vec4(clamp(c+grain*o,0.,1.),o)*alpha;
 }`;
@@ -61,6 +62,8 @@ const NUMBERS = ['T', 'P', 'left', 'right', 'split', 'rip', 'talk', 'alpha', 'da
 
 /** What is seen in one frame */
 export interface Look extends LightState {
+  /** The whole light in points of the canvas, which can be only the lower part of it */
+  whole: { width: number; height: number };
   /** The way that the streams have gone */
   phase: number;
   /** 0 is the dark theme, 1 the light one */
@@ -75,7 +78,7 @@ export interface Brush {
   end: () => void;
 }
 
-/** From 0 to 1 across the canvas to the coordinate of the shader */
+/** From 0 to 1 across the whole light, which has this size, to the coordinate of the shader */
 export const placeAcross = (part: number, width: number, height: number) => (part - 0.5) * (width / height) * 1.25;
 
 /** Null if there is no WebGL, or if it cannot draw this */
@@ -108,7 +111,7 @@ export function makeBrush(canvas: HTMLCanvasElement): Brush | null {
   const [size, pointerPlace, numbers] = [place('R'), place('M'), NUMBERS.map((name) => [name, place(name)] as const)];
 
   return {
-    paint({ phase, day, pointer, kick, ...look }) {
+    paint({ whole, phase, day, pointer, kick, ...look }) {
       const { width, height } = canvas;
       gl.viewport(0, 0, width, height);
       gl.disable(gl.SCISSOR_TEST);
@@ -116,9 +119,9 @@ export function makeBrush(canvas: HTMLCanvasElement): Brush | null {
       gl.clear(gl.COLOR_BUFFER_BIT);
       if (!look.alpha) return;
       gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(0, 0, width, Math.ceil(height * litPart({ ...look, kick })));
+      gl.scissor(0, 0, width, Math.ceil(whole.height * litPart({ ...look, kick })));
       const values = { ...look, left: look.left + kick, right: look.right + kick, T: Math.random(), P: phase, day };
-      gl.uniform2f(size, width, height);
+      gl.uniform2f(size, whole.width, whole.height);
       gl.uniform2f(pointerPlace, pointer.x, pointer.pull);
       for (const [name, at] of numbers) gl.uniform1f(at, values[name]);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

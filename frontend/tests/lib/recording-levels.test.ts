@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, beforeEach, expect, jest, mock, test } from 'bun:test';
 import type { Levels } from '../../src/lib/meetingLight';
 
 const modules = ['@tauri-apps/api/core', '@tauri-apps/api/event'];
@@ -29,6 +29,7 @@ const { watchLevels } = await import('../../src/lib/recordingLevels');
 
 const ON = ['listen recording-levels', 'watch_recording_levels true'];
 const OFF = ['watch_recording_levels false'];
+const ignore = () => {};
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 const tell = (levels: Levels) => heard.forEach((listener) => listener({ payload: levels }));
 
@@ -39,8 +40,8 @@ beforeEach(() => {
 
 test('the first listener switches the levels on and the last one off', async () => {
   const got: Array<[string, Levels]> = [];
-  const stopFirst = watchLevels((levels) => got.push(['first', levels]));
-  const stopSecond = watchLevels((levels) => got.push(['second', levels]));
+  const stopFirst = watchLevels((levels) => got.push(['first', levels]), ignore);
+  const stopSecond = watchLevels((levels) => got.push(['second', levels]), ignore);
   await settled();
   expect(calls).toEqual(ON);
 
@@ -66,7 +67,7 @@ test('the first listener switches the levels on and the last one off', async () 
 
 test('the same function can listen twice', async () => {
   const listener = mock((_levels: Levels) => {});
-  const stops = [watchLevels(listener), watchLevels(listener)];
+  const stops = [watchLevels(listener, ignore), watchLevels(listener, ignore)];
   await settled();
   tell({ you: 0, others: 1 });
   expect(listener).toHaveBeenCalledTimes(2);
@@ -78,11 +79,39 @@ test('the same function can listen twice', async () => {
   expect(calls).toEqual([...ON, ...OFF]);
 });
 
+test('half a second without levels is silence, because they end without a last zero', async () => {
+  const told: string[] = [];
+  const stop = watchLevels(() => told.push('level'), () => told.push('silence'));
+  await settled();
+  jest.useFakeTimers();
+  try {
+    const loud = { you: 1, others: 0 };
+    tell(loud);
+    jest.advanceTimersByTime(499);
+    tell(loud);
+    jest.advanceTimersByTime(499);
+    expect(told).toEqual(['level', 'level']);
+    jest.advanceTimersByTime(1);
+    expect(told).toEqual(['level', 'level', 'silence']);
+    // Once, and until somebody is heard again
+    jest.advanceTimersByTime(5000);
+    tell(loud);
+    expect(told).toEqual(['level', 'level', 'silence', 'level']);
+    // Nobody listens any more
+    stop();
+    jest.advanceTimersByTime(5000);
+    expect(told).toHaveLength(4);
+  } finally {
+    jest.useRealTimers();
+  }
+  await settled();
+});
+
 test('on and off reach Rust one after another', async () => {
   let finish = () => {};
   answer = (on) => (on ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve());
-  watchLevels(() => {})();
-  const stop = watchLevels(() => {});
+  watchLevels(ignore, ignore)();
+  const stop = watchLevels(ignore, ignore);
   await settled();
   expect(calls).toEqual(ON);
   finish();
@@ -102,12 +131,12 @@ test('a failure is told once and the next page tries again', async () => {
   console.error = logged;
   try {
     answer = async () => { throw new Error('not now'); };
-    watchLevels(() => {})();
+    watchLevels(ignore, ignore)();
     await settled();
     expect(calls).toEqual([...ON, ...OFF]);
     expect(logged).toHaveBeenCalledTimes(2);
     answer = async () => {};
-    const stop = watchLevels(() => {});
+    const stop = watchLevels(ignore, ignore);
     await settled();
     expect(calls).toEqual([...ON, ...OFF, ...ON]);
     expect(heard.size).toBe(1);

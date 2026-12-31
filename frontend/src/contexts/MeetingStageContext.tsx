@@ -4,7 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { usePathname } from 'next/navigation';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
-import { useSpeakerJob } from '@/contexts/SpeakerQueueContext';
+import { useSpeakerJob, useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 import type { LightMood } from '@/lib/meetingLight';
 import { type Facts, follow, type Followed, HOME, isFinishing, type PageWork, WAITS, waitsFor } from '@/lib/meetingStage';
 import type { SpeakerJobStatus } from '@/lib/speakerQueue';
@@ -130,6 +130,10 @@ export function MeetingStageProvider({ children }: { children: React.ReactNode }
     const timer = setInterval(() => setNow((seconds) => seconds + 1), 1000);
     return () => clearInterval(timer);
   }, [isVeiled, isRising]);
+
+  const queue = useSpeakerQueue();
+  const veiledId = isVeiled ? followed?.meetingId ?? null : null;
+  useEffect(() => { queue?.setVeiled(veiledId); }, [queue, veiledId]);
 
   const followedRef = useRef(followed);
   followedRef.current = followed;

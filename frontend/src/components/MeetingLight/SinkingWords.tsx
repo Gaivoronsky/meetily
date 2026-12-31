@@ -7,34 +7,37 @@ const SINK_MS = 950;
 const APART_MS = 75;
 
 interface Words {
-  copies: Array<{ copy: HTMLElement; /** From here to the lower edge of the page */ depth: number }>;
+  /** Each with its place on the screen */
+  copies: Array<{ copy: HTMLElement; box: DOMRect }>;
   /** Above this the text is cut off, because it scrolls */
   top: number;
 }
 
-/** The lines of the live text that can be seen now, each at its place */
+/** The lines of the live text that can be seen now */
 function copyWords(page: HTMLElement | null): Words | null {
   const text = page?.querySelector('[data-live-text]');
-  if (!page || !text) return null;
-  const [around, seen] = [page.getBoundingClientRect(), text.getBoundingClientRect()];
+  if (!text) return null;
+  const seen = text.getBoundingClientRect();
   const copies = Array.from(text.querySelectorAll<HTMLElement>('[id^="segment-"]'), (line) => ({ line, box: line.getBoundingClientRect() }))
     .filter(({ box }) => box.bottom > seen.top && box.top < seen.bottom)
     .slice(-MOST)
     .map(({ line, box }) => {
       const copy = line.cloneNode(true) as HTMLElement;
       copy.removeAttribute('id');
-      Object.assign(copy.style, {
-        position: 'absolute', left: `${box.left - around.left}px`, top: `${box.top - around.top}px`, width: `${box.width}px`,
-      });
-      return { copy, depth: around.bottom - box.top };
+      return { copy, box };
     });
-  return { copies, top: seen.top - around.top };
+  return { copies, top: seen.top };
 }
 
-/** The newest line goes first */
+/** The newest line goes first. The layer is measured only now: the sidebar goes with the stop, and the page begins further left */
 function sink({ copies, top }: Words, layer: HTMLElement) {
-  layer.style.clipPath = `inset(${top}px 0 0)`;
-  [...copies].reverse().forEach(({ copy, depth }, index) => {
+  const around = layer.getBoundingClientRect();
+  layer.style.clipPath = `inset(${top - around.top}px 0 0)`;
+  [...copies].reverse().forEach(({ copy, box }, index) => {
+    const depth = around.bottom - box.top;
+    Object.assign(copy.style, {
+      position: 'absolute', left: `${box.left - around.left}px`, top: `${box.top - around.top}px`, width: `${box.width}px`,
+    });
     layer.append(copy);
     copy.animate([
       { transform: 'none', filter: 'blur(0)', opacity: 1 },

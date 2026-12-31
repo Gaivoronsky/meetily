@@ -10,6 +10,7 @@ import { transcriptService } from '@/services/transcriptService';
 import { invoke } from '@tauri-apps/api/core';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
+import { useMeetingStage } from '@/contexts/MeetingStageContext';
 import { takeCompany } from '@/lib/companyAfterRecording';
 import { onlyText, speakerJobFor, withCompany } from '@/lib/speakerQueue';
 import { saveRecordingEvent } from '@/lib/calendarEvent';
@@ -76,6 +77,11 @@ export function useRecordingStop(
   } = useSidebar();
 
   const router = useRouter();
+
+  // A ref: the stop takes many seconds, and the veil can come and go meanwhile
+  const { veil } = useMeetingStage();
+  const isVeiledRef = useRef(false);
+  isVeiledRef.current = veil !== null;
 
   const speakerQueue = useSpeakerQueue();
   const { identifySpeakersAfterRecording, transcriptModelConfig, selectedLanguage } = useConfig();
@@ -397,7 +403,7 @@ export function useRecordingStop(
           setStatus(RecordingStatus.COMPLETED);
 
           // Show success toast with navigation option
-          const savedMessage = toast.success('Recording saved', {
+          const tellSaved = () => toast.success('Recording saved', {
             description: note,
             action: {
               label: 'View meeting',
@@ -407,14 +413,19 @@ export function useRecordingStop(
             },
             duration: 10000,
           });
+          // The veil tells that already
+          const savedMessage = isVeiledRef.current ? null : tellSaved();
 
           // Auto-navigate after a short delay with source parameter
           setTimeout(() => {
             // The next recording was asked for meanwhile: stay with it
             if (sessionStorage.getItem('autoStartRecording') !== 'true') {
               router.push(`/meeting-details?id=${meetingId}&source=recording`);
-              // It offers to open the meeting that is open now
-              toast.dismiss(savedMessage);
+              // It offers to open the meeting that is open now. Without an ID all messages would go
+              if (savedMessage !== null) toast.dismiss(savedMessage);
+            } else if (savedMessage === null) {
+              // The veil goes, and nothing else leads to the meeting
+              tellSaved();
             }
             // It may have been open all the time. After the navigation, so that an automatic summary is written.
             if (isJoined) window.dispatchEvent(new Event('meeting-continued'));

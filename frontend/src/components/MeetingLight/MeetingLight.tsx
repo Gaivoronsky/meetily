@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { aim, approach, framesPerSecond, nearer, OUT, type Levels, type LightMood, type LightState } from '@/lib/meetingLight';
+import { aim, approach, canvasPart, framesPerSecond, nearer, OUT, type Levels, type LightMood, type LightState } from '@/lib/meetingLight';
 import { useTheme } from '@/lib/theme';
 import { isMotionReduced } from '@/lib/utils';
 import { makeBrush, placeAcross, type Brush } from './shader';
@@ -23,8 +23,8 @@ interface MeetingLightProps {
 }
 type Wish = MeetingLightProps & { isDay: boolean };
 
-/** Everything that moves. React only says what the light is for. */
-function light(canvas: HTMLCanvasElement) {
+/** Everything that moves, at the lower edge of `around`. React only says what the light is for. */
+function light(canvas: HTMLCanvasElement, around: HTMLElement) {
   let wish: Wish | null = null;
   let now: LightState = OUT;
   let day = 0;
@@ -33,16 +33,30 @@ function light(canvas: HTMLCanvasElement) {
   /** When the mood began, and when the last picture was made. Null: with the next one */
   let began: number | null = null;
   let last: number | null = null;
+  /** By how many milliseconds that one was later than wanted */
+  let late = 0;
   /** The next picture, 0 if none is wanted */
   let frame = 0;
   const pointer = { x: 0, pull: 0, wantedX: 0, isOver: false };
   /** Undefined until the first light: most of the time there is none. Null without WebGL */
   let brush: Brush | null | undefined;
+  /** Size of the whole light in points of the canvas */
+  const whole = { width: 0, height: 0 };
 
+  /** A strip needs only the lower part of the canvas: with each picture the window is put together anew where the canvas is */
+  const cut = () => {
+    const height = Math.ceil(whole.height * (brush ? canvasPart(now) : 1));
+    // Exactly as high as its points, so that they stay where they are on the screen
+    canvas.style.height = `${(height / whole.height) * 100}%`;
+    // The same size would empty it too
+    if (canvas.width !== whole.width) canvas.width = whole.width;
+    if (canvas.height !== height) canvas.height = height;
+  };
   const paint = () => {
+    cut();
     canvas.style.background = brush ? '' : `linear-gradient(to top, #1a80fa, #29d18f ${Math.round(now.left * 60)}%, transparent ${Math.round(now.left * 130)}%)`;
     canvas.style.opacity = brush ? '' : String(now.alpha);
-    brush?.paint({ ...now, phase, day, pointer });
+    brush?.paint({ ...now, whole, phase, day, pointer });
   };
 
   const step = (ms: number) => {
@@ -57,8 +71,12 @@ function light(canvas: HTMLCanvasElement) {
       return;
     }
     frame = requestAnimationFrame(step);
+    const apart = 1000 / often;
+    const passed = last === null ? apart : ms - last;
     // The screen can be faster than the light. 2 ms: its pictures do not come exactly on time
-    if (last !== null && ms - last < 1000 / often - 2) return;
+    if (passed < apart - late - 2) return;
+    // The next one comes earlier by that: 24 do not fit evenly into 60, and would become 20
+    late = Math.max(0, passed - apart + late) % apart;
     if (last === null) day = Number(isDay);
     const seconds = Math.max(0, ms - (last ?? ms)) / 1000;
     last = ms;
@@ -97,16 +115,16 @@ function light(canvas: HTMLCanvasElement) {
   };
 
   const fit = () => {
-    const [width, height] = [canvas.clientWidth, canvas.clientHeight].map((size) => Math.max(2, Math.round(size * RESOLUTION)));
-    if (canvas.width === width && canvas.height === height) return;
+    const [width, height] = [around.clientWidth, around.clientHeight].map((size) => Math.max(2, Math.round(size * RESOLUTION)));
+    if (whole.width === width && whole.height === height) return;
+    Object.assign(whole, { width, height });
     // This empties the canvas, so it is painted before anybody sees that
-    canvas.width = width;
-    canvas.height = height;
+    cut();
     if (brush && isVisible()) paint();
   };
   const sizes = new ResizeObserver(fit);
   fit();
-  sizes.observe(canvas);
+  sizes.observe(around);
 
   const listening = new AbortController();
   const { signal } = listening;
@@ -123,7 +141,7 @@ function light(canvas: HTMLCanvasElement) {
   }, { signal });
   window.addEventListener('pointermove', ({ clientX }) => {
     if (!frame) return;
-    const { left, width, height } = canvas.getBoundingClientRect();
+    const { left, width, height } = around.getBoundingClientRect();
     pointer.isOver = clientX >= left;
     pointer.wantedX = placeAcross((clientX - left) / width, width, height);
   }, { signal });
@@ -153,11 +171,11 @@ export function MeetingLight({ mood, progress, flash, levels }: MeetingLightProp
   const isDay = useTheme() === 'light';
 
   useEffect(() => {
-    if (!canvas.current) return;
-    shown.current = light(canvas.current);
+    if (!canvas.current?.parentElement) return;
+    shown.current = light(canvas.current, canvas.current.parentElement);
     return () => shown.current?.end();
   }, []);
   useEffect(() => { shown.current?.show({ mood, progress, flash, levels, isDay }); }, [mood, progress, flash, levels, isDay]);
 
-  return <canvas ref={canvas} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />;
+  return <canvas ref={canvas} aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-full w-full" />;
 }

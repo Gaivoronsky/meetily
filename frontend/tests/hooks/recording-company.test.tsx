@@ -1,5 +1,5 @@
 import React from 'react';
-import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 // From the start of a recording to the job in the queue: who may get the sound
@@ -39,7 +39,9 @@ const invoke = mock(async (command: string, args?: any): Promise<unknown> => {
   return null;
 });
 const warning = mock((_title: string, _options?: { description?: string }) => {});
-const quiet = { success: () => 1, info() {}, warning, error() {}, dismiss() {} };
+const success = mock((_title: string, _options?: { description?: string; action?: { label: string } }) => 1);
+const dismiss = mock((_id?: number) => {});
+const quiet = { success, info() {}, warning, error() {}, dismiss };
 const actual = (index: number, changed: object) => mock.module(names[index], () => ({ ...originals[index], ...changed }));
 actual(0, { invoke });
 /** How many listeners an event has now */
@@ -51,7 +53,8 @@ actual(1, { listen: async (name: string, listener: (event: { payload: unknown })
   listening.set(name, (listening.get(name) ?? 0) + 1);
   return () => { listening.set(name, listening.get(name)! - 1); };
 } });
-actual(2, { useRouter: () => ({ push() {} }) });
+const push = mock((_address: string) => {});
+actual(2, { useRouter: () => ({ push }) });
 actual(3, { toast: quiet });
 actual(4, { useTranscripts: () => ({ transcriptsRef: { get current() { return lines; } }, flushBuffer() {}, clearTranscripts() {}, meetingTitle: 'Weekly', markMeetingAsSaved: async () => {} }) });
 actual(5, { useRecordingState: () => ({ status: 'idle', setStatus() {} }) });
@@ -62,6 +65,7 @@ actual(9, { transcriptService: { getTranscriptionStatus: async () => ({ is_proce
 actual(10, { applyPinnedSummaryLanguageToMeeting: async () => true });
 const { RecordingPostProcessingProvider } = await import('../../src/contexts/RecordingPostProcessingProvider');
 const { SpeakerQueueContext } = await import('../../src/contexts/SpeakerQueueContext');
+const { MeetingStageContext } = await import('../../src/contexts/MeetingStageContext');
 const { keepCompanyChoice } = await import('../../src/lib/companyAfterRecording');
 const { wantToContinue } = await import('../../src/lib/continueMeeting');
 const { hasTypedTitle, keepRecordingTitle, readRecordingTitle } = await import('../../src/lib/recordingTitle');
@@ -81,8 +85,7 @@ beforeEach(async () => {
   lines = [{ text: 'Shall we begin?', duration: 3 }, { text: 'Yes, let us start with the plan.', duration: 4 }];
   [savesSound, withSpeakers, joins, provider] = [true, false, true, 'parakeet'];
   [event, titles, titleFailure] = [null, [], null];
-  add.mockClear();
-  warning.mockClear();
+  for (const fake of [add, warning, success, dismiss, push]) fake.mockClear();
   set('window', { dispatchEvent() {} });
   set('localStorage', storage());
   set('sessionStorage', storage());
@@ -234,4 +237,47 @@ test('a title that could not be saved is told, and stays', async () => {
   await stop();
   expect(warning.mock.calls).toEqual([['The meeting does not have your title', { description: expect.stringMatching(/“New office”.*locked/) }]]);
   expect(readRecordingTitle()).toBe('New office');
+});
+
+describe('that the recording is saved', () => {
+  /** What covers the page after the stop, see MeetingVeil */
+  const veil = (its: object | null) => act(async () => {
+    view.update((
+      <SpeakerQueueContext.Provider value={{ add } as any}>
+        <MeetingStageContext.Provider value={{ veil: its } as any}>
+          <RecordingPostProcessingProvider>{null}</RecordingPostProcessingProvider>
+        </MeetingStageContext.Provider>
+      </SpeakerQueueContext.Provider>
+    ));
+  });
+  const said = () => success.mock.calls.map(([title, options]) => [title, options?.action?.label]);
+  const SAVED = [['Recording saved', 'View meeting']];
+
+  test('has a message until the meeting opens', async () => {
+    await veil(null);
+    await stop();
+    expect(said()).toEqual(SAVED);
+    expect(push.mock.calls).toEqual([['/meeting-details?id=new&source=recording']]);
+    expect(dismiss.mock.calls).toEqual([[1]]);
+  });
+
+  test('has none under a veil, and no other message goes with it', async () => {
+    await veil({});
+    titleFailure = 'locked';
+    keepRecordingTitle('New office');
+    await stop();
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(said()).toEqual([]);
+    // Without an ID it would take all of them away
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(warning).toHaveBeenCalledTimes(1);
+  });
+
+  test('is told after all if the next recording begins, because the meeting does not open then', async () => {
+    await veil({});
+    sessionStorage.setItem('autoStartRecording', 'true');
+    await stop();
+    expect(push).not.toHaveBeenCalled();
+    expect(said()).toEqual(SAVED);
+  });
 });

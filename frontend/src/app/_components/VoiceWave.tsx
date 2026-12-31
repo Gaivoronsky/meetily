@@ -17,14 +17,14 @@ export function VoiceWave({ isPaused }: { isPaused: boolean }) {
 
   useEffect(() => {
     if (isPaused) return;
+    const fallSilent = () => setHeard(NOTHING_HEARD);
     const stop = watchLevels((levels) => {
       if (document.visibilityState !== 'visible') return;
       setHeard((last) => (isSilent(levels) && last.every(isSilent) ? last : [...last.slice(1), levels]));
-    });
+    }, fallSilent);
     return () => {
       stop();
-      // In a pause no levels come, and the last ones would stay
-      setHeard(NOTHING_HEARD);
+      fallSilent();
     };
   }, [isPaused]);
 

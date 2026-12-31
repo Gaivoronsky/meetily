@@ -15,11 +15,11 @@ function useVoices(isHeard: boolean) {
   const levels = useRef<Levels>(SILENCE);
   useEffect(() => {
     if (!isHeard) return;
-    const stop = watchLevels((heard) => { levels.current = heard; });
+    const fallSilent = () => { levels.current = SILENCE; };
+    const stop = watchLevels((heard) => { levels.current = heard; }, fallSilent);
     return () => {
       stop();
-      // They end without a last zero
-      levels.current = SILENCE;
+      fallSilent();
     };
   }, [isHeard]);
   return levels;
@@ -44,6 +44,8 @@ export function Stage({ children }: { children: React.ReactNode }) {
       <div className={cn('pointer-events-none absolute inset-y-0 right-0', isComingOut ? 'w-screen' : 'w-full')}>
         <MeetingLight mood={mood} progress={progress} flash={flash} levels={levels} />
       </div>
+      {/* Always there, because a screen reader only notices what changes in it */}
+      <p role="status" className="sr-only">{isComingOut ? 'The meeting is ready' : ''}</p>
       {/* Before the page, so that Tab goes on in the page when the button in it is gone */}
       <MeetingVeil />
       <div

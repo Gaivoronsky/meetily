@@ -12,6 +12,8 @@ let isFromPerson: boolean;
 /** What the page gives the view with its parts */
 let parts: any;
 let generation: object = {};
+/** What the page tells the hook of the summary */
+let summaryOptions: { isVeiled?: boolean };
 const tellEnd = mock((_isShown: boolean) => {});
 let isDirty = false;
 /** What Rust knows of the recording. A list is given one by one */
@@ -51,7 +53,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${details}/NotesPanel`]: () => ({ NotesPanel: Nothing }),
   [`${details}/MeetingDetailsSplitView`]: () => ({ WIDE_PAGE: 760, MeetingDetailsSplitView: (props: any) => { parts = props; return <>{props.transcript}{props.player}</>; } }),
   [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting, summaryData }: any) => ({ aiSummary: summaryData, isSummaryDirty: isDirty, transcripts: meeting.transcripts }) }),
-  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ summaryStatus: 'idle', tellEnd, ...generation }) }),
+  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: (options: typeof summaryOptions) => { summaryOptions = options; return { summaryStatus: 'idle', tellEnd, ...generation }; } }),
   [`${hooks}/useTemplates`]: () => ({ useTemplates: () => ({ isLoading: false }) }),
   [`${hooks}/useCopyOperations`]: () => ({ useCopyOperations: () => ({}) }),
   [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),
@@ -205,8 +207,11 @@ test('a meeting that comes out of the light with a new summary has it open, and 
   await showIn({});
   // Until then nobody knows how the veil ends
   expect([parts.side, takeSummaryShown.mock.calls, tellEnd.mock.calls]).toEqual([null, [], []]);
+  // Its message has to wait for that
+  expect(summaryOptions.isVeiled).toBe(true);
   await showIn(null);
   expect([parts.side, tellEnd.mock.calls]).toEqual(['summary', [[true]]]);
+  expect(summaryOptions.isVeiled).toBe(false);
   await press('Close: Summary');
   await leave();
   await showIn(null);

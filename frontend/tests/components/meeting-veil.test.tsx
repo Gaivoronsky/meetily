@@ -11,9 +11,10 @@ afterAll(() => { paths.forEach((path, index) => mock.module(path, () => original
 /** What the light gets, and who hears the voices for it */
 let light: { mood: string; progress: number; flash?: number; levels: { current: Levels } };
 let tellLevels: ((levels: Levels) => void) | null = null;
+let fallSilent: () => void;
 mock.module(paths[0], () => ({ ...originals[0], MeetingLight: (props: typeof light) => { light = props; return <canvas />; } }));
-mock.module(paths[1], () => ({ ...originals[1], watchLevels: (listener: (levels: Levels) => void) => {
-  tellLevels = listener;
+mock.module(paths[1], () => ({ ...originals[1], watchLevels: (listener: (levels: Levels) => void, onSilence: () => void) => {
+  [tellLevels, fallSilent] = [listener, onSilence];
   return () => { tellLevels = null; };
 } }));
 const { MeetingStageContext, useMeetingStage } = await import('../../src/contexts/MeetingStageContext');
@@ -33,6 +34,8 @@ const WRITING: Partial<MeetingStage> = { mood: 'write', isSidebarHidden: true, v
 interface Copy { style: Record<string, string>; id?: string; frames?: Keyframe[]; options?: KeyframeAnimationOptions; end?: () => void }
 const box = (top: number, height: number, left = 0, width = 1000) => ({ top, height, left, width, bottom: top + height, right: left + width });
 let lines: Array<{ id: string; top: number }>;
+/** The part of the window beside the sidebar: the page, and the words that sink */
+let around: ReturnType<typeof box>;
 let copies: Copy[];
 const line = ({ id, top }: { id: string; top: number }) => ({
   getBoundingClientRect: () => box(top, 40, 520, 440),
@@ -50,8 +53,8 @@ const line = ({ id, top }: { id: string; top: number }) => ({
   },
 });
 const text = { getBoundingClientRect: () => box(90, 610, 500, 500), querySelectorAll: () => lines.map(line) };
-const pageNode = { getBoundingClientRect: () => box(0, 700), querySelector: (selector: string) => (selector === '[data-live-text]' && lines.length > 0 ? text : null) };
-const layerNode = { style: {} as Record<string, string>, append: (copy: Copy) => { copies.push(copy); }, replaceChildren: () => { copies = []; } };
+const pageNode = { getBoundingClientRect: () => around, querySelector: (selector: string) => (selector === '[data-live-text]' && lines.length > 0 ? text : null) };
+const layerNode = { style: {} as Record<string, string>, getBoundingClientRect: () => around, append: (copy: Copy) => { copies.push(copy); }, replaceChildren: () => { copies = []; } };
 
 let stage: MeetingStage;
 let queue: InstanceType<typeof SpeakerQueue>;
@@ -70,6 +73,7 @@ const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 beforeEach(() => {
   [stage, isReduced, mounted, view, lines, copies, tellLevels] = [NOTHING, false, 0, null, [], [], null];
   changeLines = () => {};
+  around = box(0, 700);
   layerNode.style = {};
   showText.mockClear();
   queue = new SpeakerQueue({ start: async () => {}, cancel: async () => {}, isBusy: async () => false }, () => {});
@@ -99,7 +103,10 @@ const press = (name: string) => act(async () => { button(name).props.onClick(); 
 const said = (element: ReactTestInstance | string): string => (
   typeof element === 'string' ? element : element.props['aria-hidden'] ? '' : element.children.map(said).join('')
 );
-const status = () => view!.root.findByProps({ role: 'status' });
+/** What the veil tells */
+const status = () => view!.root.findAllByProps({ role: 'status' }).filter((element) => !classes(element).includes('sr-only'))[0];
+/** What only a screen reader gets */
+const ready = () => view!.root.findByProps({ role: 'status', className: 'sr-only' });
 
 test('the page below the veil is hidden and cannot be used, but it goes on', async () => {
   await become({});
@@ -142,6 +149,9 @@ test('the light follows the voices during a recording, and begins from silence',
   await become({ mood: 'voice' });
   tellLevels!({ you: 0.7, others: 0 });
   expect(light.levels.current).toEqual({ you: 0.7, others: 0 });
+  fallSilent();
+  expect(light.levels.current).toEqual({ you: 0, others: 0 });
+  tellLevels!({ you: 0.7, others: 0 });
   // The levels end in a pause without a last zero
   await become({ mood: 'off' });
   expect(tellLevels).toBeNull();
@@ -179,6 +189,26 @@ test('people have the colors that they have in the meeting', async () => {
   expect(people.map(said)).toEqual(['Anna', 'Boris']);
   const dots = people.map((person) => person.findAll(({ type, props }) => type === 'span' && props['aria-hidden'])[0]);
   expect(dots.map(({ props }) => props.style.backgroundColor)).toEqual(['var(--speaker-3)', 'var(--speaker-0)']);
+});
+
+test('a screen reader is told when the meeting is ready', async () => {
+  await become({});
+  const place = ready();
+  expect(said(place)).toBe('');
+  await become(WRITING);
+  await become({ mood: 'rise', isRising: true });
+  expect(said(place)).toBe('');
+  await become({ mood: 'fade', isRising: false, veil: null });
+  expect(said(place)).toBe('The meeting is ready');
+  // The same place all the time, or it would not be noticed, and not in the page, which cannot be read out until then
+  expect(ready()).toBe(place);
+  expect(page().findAllByProps({ role: 'status' })).toEqual([]);
+  await become({ mood: 'off' });
+  expect(said(place)).toBe('');
+  // Whoever has asked for the text has it already
+  await become(WRITING);
+  await become({ mood: 'strip', veil: null });
+  expect(said(place)).toBe('');
 });
 
 describe('a company that gets the sound', () => {
@@ -271,6 +301,18 @@ describe('the words of the recording', () => {
     expect(copies.map(({ style }) => style.top)).toEqual(['100px']);
     await become({ progress: 0.2, veil: veil() });
     expect(copies).toHaveLength(1);
+  });
+
+  test('stay where they are on the screen if the sidebar goes at the stop', async () => {
+    lines = [{ id: 'segment-a', top: 100 }];
+    around = box(0, 700, 220, 780);
+    // It begins further left then, and here also lower
+    changeLines = () => { around = box(20, 680); };
+    await stop();
+    expect(copies[0].style).toMatchObject({ left: '520px', top: '80px', width: '440px' });
+    expect(layerNode.style.clipPath).toBe('inset(70px 0 0)');
+    // 80% of what is left below them
+    expect(copies[0].frames!.at(-1)).toMatchObject({ transform: 'translateY(480px) scale(.96,.7)' });
   });
 
   test('are gone at once if the text is shown meanwhile', async () => {

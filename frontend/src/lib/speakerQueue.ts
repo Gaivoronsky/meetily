@@ -126,6 +126,8 @@ export class SpeakerQueue {
   private statuses = new Map<string, SpeakerJobStatus>();
   private listeners = new Set<() => void>();
   private summaryDue = new Set<string>();
+  /** The veil over this meeting tells that it is done, see MeetingStageContext. That something has failed is told as always. */
+  private veiled: string | null = null;
 
   constructor(
     private readonly backend: SpeakerQueueBackend,
@@ -186,6 +188,10 @@ export class SpeakerQueue {
     }
   }
 
+  setVeiled(meetingId: string | null): void {
+    this.veiled = meetingId;
+  }
+
   /** Paused while recording. The job in progress starts again afterwards. */
   setPaused(paused: boolean): void {
     if (paused === this.paused) return;
@@ -226,7 +232,8 @@ export class SpeakerQueue {
       // The company has failed or was refused. The speakers do not need it.
       const rest = wasCurrent && error !== null && !this.skipped && job.company ? onlyHere : () => null;
       this.replace(meetingId, rest);
-      if (wasCurrent && !((this.skipped || this.refused) && error !== null)) this.onFinished(job, error);
+      const isKnown = error === null ? this.veiled === meetingId : this.skipped || this.refused;
+      if (wasCurrent && !isKnown) this.onFinished(job, error);
     }
     this.publish();
     void this.run();

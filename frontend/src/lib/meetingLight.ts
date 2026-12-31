@@ -46,7 +46,7 @@ export function aim(mood: LightMood, progress: number, levels: Levels, since: nu
   const breath = 0.5 + 0.5 * Math.sin(t * 0.9);
   const both = (height: number) => ({ left: height, right: height, kick: 0 });
   const done = 0.13 + 0.3 * part(progress);
-  const side = (level: number) => 0.018 + 0.057 * part(level);
+  const side = (level: number) => 0.012 + 0.028 * part(level);
   switch (mood) {
     case 'voice':
       return { ...both(0), left: side(levels.you), right: side(levels.others), split: 0.5, rip: 0.5, talk: 0, flow: 0.7, alpha: 0.85, rate: 6 };
@@ -86,9 +86,9 @@ export function approach(now: LightState, to: LightState & { rate: number }, sec
 }
 
 /** How often it is drawn, 0 if there is nothing to see */
-export function framesPerSecond(mood: LightMood, now: LightState): 0 | 30 | 60 {
+export function framesPerSecond(mood: LightMood, now: LightState): 0 | 24 | 60 {
   if ((mood === 'off' || mood === 'fade') && now.alpha < UNSEEN) return 0;
-  return mood === 'voice' || mood === 'strip' ? 30 : 60;
+  return mood === 'voice' || mood === 'strip' ? 24 : 60;
 }
 
 /** Part of the height, from below, that has to be drawn */
@@ -99,3 +99,9 @@ export function litPart(now: LightState): number {
   const crest = level * (2.35 + 0.42 * now.split + 1.24 * now.talk) + now.rip * 0.034 * (0.5 + level * 2);
   return Math.min(1, crest + 1.6 * (0.035 + level * 0.3));
 }
+
+/** The strip is never higher than this, also with the loudest voice */
+const LOW = 0.3;
+
+/** Part of the height, from below, that the canvas covers. Only two, because another size empties it */
+export const canvasPart = (now: LightState) => (litPart(now) <= LOW ? LOW : 1);
