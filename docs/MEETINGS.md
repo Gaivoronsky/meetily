@@ -102,6 +102,7 @@ After the stop the text is written once more, from the whole recording and on yo
 
 - With a TinyASR model this is done after every recording. It takes a second or two for a minute of sound. The other models take longer and miss less in the phrases, so with them it is done only if the recording has no text at all.
 - The text of the recording stays if the new one has clearly less in it, if you select **Skip**, or if something fails.
+- What was said in a part of the sound that is lost, for example after a power failure, stays in the text, because no model can hear it any more. Only a phrase that is cut off there is written up to the cut. This is the same when you [retranscribe](#retranscribe) a meeting. For meetings from versions up to 0.6.0 Tandem cannot tell what is lost, and a new text takes the place of all.
 - It needs **Settings > Recording > Save audio recordings**. Nothing is sent.
 - An automatic summary waits for the new text. A new recording interrupts the work, which begins again afterwards. What is not finished when you quit Tandem is not continued.
 - If [speakers are identified](SPEAKERS.md#automatically-after-a-recording) after every recording, or if [a company](#let-a-company-write-every-meeting) writes the text, that takes the place of this.

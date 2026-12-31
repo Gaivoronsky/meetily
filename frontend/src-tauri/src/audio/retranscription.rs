@@ -355,6 +355,10 @@ async fn run_retranscription<R: Runtime>(
     .map_err(|e| anyhow!("Resample task panicked: {}", e))?;
     info!("Converted to 16kHz mono format: {} samples", audio_samples.len());
     without_start(&mut audio_samples, from);
+    let lost = {
+        let state = app.try_state::<AppState>().ok_or_else(|| anyhow!("App state not available"))?;
+        lines_without_sound(state.db_manager.pool(), &meeting_id, &folder_path, &audio_samples, from, speakers.is_some()).await?
+    };
     let audio_samples = Arc::new(audio_samples);
 
     emit_progress(&app, &meeting_id, "vad", 20, "Detecting speech segments...");
@@ -489,6 +493,9 @@ async fn run_retranscription<R: Runtime>(
     if after_recording.is_none() && texts.is_empty() {
         return Err(anyhow!("No words were recognized"));
     }
+    let lost = without_known(lost, &texts);
+    texts.extend(lost);
+    texts.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
     // What a company has written is paid, and was chosen
     let mut is_new = true;
     if after_recording.is_some() && company.is_none() {
@@ -619,17 +626,55 @@ fn with_user(mut turns: Vec<Turn>, user: &[SpeechSegment]) -> Vec<Turn> {
     turns
 }
 
+/// The lines of the meeting from this second on whose sound is lost, so no model can write them again: a power failure or a
+/// full disk has cost the recording its end, or silence took the place of that when the meeting went on, see join.rs. Nothing
+/// if the times of the text can be behind the sound, because a line after its end is only late then. Without a search for
+/// the speakers they keep theirs.
+async fn lines_without_sound(pool: &sqlx::SqlitePool, meeting_id: &str, folder: &Path, samples: &[f32], from: f64, is_search: bool) -> Result<Vec<TranscribedText>> {
+    /// What the format makes of silence. A quiet room is a hundred times louder.
+    const SILENCE: f32 = 0.0001;
+    if !fits_text(pool, meeting_id, folder).await {
+        return Ok(Vec::new());
+    }
+    let at = |ms: f64| (((ms / 1000.0 - from).max(0.0) * 16_000.0) as usize).min(samples.len());
+    let mut lines = texts_before(pool, meeting_id, from).await?;
+    lines.retain(|line| {
+        // Some lines have no end
+        let heard = &samples[at(line.start_ms)..at(line.end_ms.max(line.start_ms + 100.0))];
+        heard.is_empty() || super::sources::level(heard) < SILENCE
+    });
+    if is_search {
+        lines.iter_mut().for_each(|line| line.speaker = None);
+    }
+    if !lines.is_empty() {
+        info!("{} lines stay, because their sound is lost", lines.len());
+    }
+    Ok(lines)
+}
+
+/// Without the lines that the new text has at about the same time. A model can put a short word into the pause before it, and
+/// in a clean sound that is as silent as a part that is lost.
+fn without_known(mut lost: Vec<TranscribedText>, new: &[TranscribedText]) -> Vec<TranscribedText> {
+    const NEAR_MS: f64 = 1000.0;
+    let letters = |text: &str| text.chars().filter(|letter| letter.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    lost.retain(|old| {
+        let words = letters(&old.text);
+        !new.iter().any(|new| new.start_ms < old.end_ms + NEAR_MS && new.end_ms > old.start_ms - NEAR_MS && letters(&new.text).contains(&words))
+    });
+    lost
+}
+
 /// The text that the meeting has now, from this second on
 async fn texts_before(pool: &sqlx::SqlitePool, meeting_id: &str, from: f64) -> Result<Vec<TranscribedText>> {
-    let lines: Vec<(String, f64, f64)> = sqlx::query_as(
-        "SELECT transcript, COALESCE(audio_start_time, 0.0), COALESCE(audio_end_time, audio_start_time, 0.0) FROM transcripts
+    let lines: Vec<(String, f64, f64, Option<String>)> = sqlx::query_as(
+        "SELECT transcript, COALESCE(audio_start_time, 0.0), COALESCE(audio_end_time, audio_start_time, 0.0), speaker FROM transcripts
          WHERE meeting_id = ? AND COALESCE(audio_start_time, 0.0) >= ? ORDER BY audio_start_time",
     )
     .bind(meeting_id)
     .bind(from)
     .fetch_all(pool)
     .await?;
-    Ok(lines.into_iter().map(|(text, start, end)| TranscribedText { text, start_ms: start * 1000.0, end_ms: end * 1000.0, speaker: None }).collect())
+    Ok(lines.into_iter().map(|(text, start, end, speaker)| TranscribedText { text, start_ms: start * 1000.0, end_ms: end * 1000.0, speaker }).collect())
 }
 
 /// Who speaks when in the lines that the meeting has now, from this second on. They can overlap.
@@ -2169,6 +2214,42 @@ mod tests {
             assert_eq!(rows.first().map(|row| row.1.as_str()), Some(user));
             assert_eq!(rows.last(), Some(&("spk_1".to_string(), "Anna".to_string(), person)));
         }
+    }
+
+    #[test]
+    fn a_word_that_was_told_too_early_is_not_there_twice() {
+        let new = [line("Yes, I think so.", 10.0), line("Good.", 40.0)];
+        let lost = vec![line("Yes.", 9.0), line("Yes.", 30.0), line("Good", 38.5), line("Goodbye", 40.0), line("...", 41.0)];
+        let left: Vec<_> = without_known(lost, &new).into_iter().map(|line| (line.text, line.start_ms)).collect();
+        assert_eq!(left, [("Yes.".to_string(), 30_000.0), ("Goodbye".to_string(), 40_000.0)]);
+    }
+
+    #[tokio::test]
+    async fn what_was_said_in_a_lost_part_of_the_sound_stays() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        // The first part has lost its end at 10 s, and goes on at 20 s. The end of the second one is lost too.
+        let lines = [(Some("spk_0"), 1.0, 4.0), (Some("spk_1"), 8.0, 11.0), (Some("spk_1"), 12.0, 15.0), (None, 16.0, 19.0), (Some("spk_0"), 21.0, 24.0), (Some("spk_0"), 31.0, 34.0)];
+        add_meeting(&pool, &lines, &[("spk_0", "Anna")]).await;
+        // A line without an end that is heard, and one that is not
+        sqlx::query("UPDATE transcripts SET audio_end_time = NULL WHERE audio_start_time IN (16.0, 21.0)").execute(&pool).await.unwrap();
+        let sound: Vec<f32> = (0..30 * 16_000).map(|i| if (10 * 16_000..20 * 16_000).contains(&i) { 0.0 } else { (i as f32 * 0.05).sin() * 0.01 }).collect();
+        let folder = tempfile::tempdir().unwrap();
+        let lost = |from: f64, is_search: bool| {
+            let (pool, folder, sound) = (pool.clone(), folder.path().to_path_buf(), &sound[(from * 16_000.0) as usize..]);
+            async move {
+                let lines = lines_without_sound(&pool, "m", &folder, sound, from, is_search).await.unwrap();
+                lines.into_iter().map(|line| (line.start_ms / 1000.0, line.speaker)).collect::<Vec<_>>()
+            }
+        };
+        let speaker = |key: &str| Some(key.to_string());
+        let created = |at: &'static str| sqlx::query("UPDATE meetings SET created_at = ?1, updated_at = ?1").bind(at).execute(&pool);
+        // The times of an old meeting can be behind its sound
+        created("2026-12-20T10:00:00+00:00").await.unwrap();
+        assert_eq!(lost(0.0, false).await, []);
+        created("2026-12-31T10:00:00+00:00").await.unwrap();
+        assert_eq!(lost(0.0, false).await, [(12.0, speaker("spk_1")), (16.0, None), (31.0, speaker("spk_0"))]);
+        assert_eq!(lost(0.0, true).await, [(12.0, None), (16.0, None), (31.0, None)]);
+        assert_eq!(lost(20.0, false).await, [(31.0, speaker("spk_0"))]);
     }
 
     #[tokio::test]
