@@ -29,7 +29,7 @@ If the microphone stays silent for 10 seconds, the window says so, for a [dictat
 
 ### While Tandem is in front
 
-Tandem itself shows a recording [in its whole window](MEETINGS.md#while-something-is-recorded), with the same buttons. So the recording window of a meeting goes while Tandem is in front and shows the recording, or the [light](MEETINGS.md#after-the-stop) after it. It comes back to its place, as large as it was, when you go to another program, open another page or the settings, or minimize or hide Tandem.
+Tandem itself shows a recording [in its whole window](MEETINGS.md#while-something-is-recorded), with the same buttons. So the recording window of a meeting goes while Tandem is in front and shows the recording, or the [light](MEETINGS.md#after-the-stop) after it. It comes back to its place, as large as it was, when you go to another program, open another page or the settings, or hide Tandem. If you minimize Tandem, it comes back as a pill, see [above](#use).
 
 Some things it still shows then:
 

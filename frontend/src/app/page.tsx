@@ -218,8 +218,7 @@ export default function Home() {
 
       {isLive ? <RecordingHeader /> : <PageHeader title="Home" />}
 
-      {/* RecordingControls has the same place in both layouts, so that it keeps its state and listeners
-          when a recording starts */}
+      {/* RecordingControls has the same place in both layouts, so that it keeps its state when a recording starts */}
       <div className={isLive ? 'min-h-0 flex-1' : 'min-h-0 flex-1 overflow-y-scroll px-5 pb-6 pt-3'}>
         <div className={isLive ? 'flex h-full flex-col' : 'mx-auto max-w-[720px] space-y-1'}>
           {isLive ? (

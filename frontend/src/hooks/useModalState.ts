@@ -27,6 +27,7 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     setModals(prev => ({ ...prev, [name]: false }));
   }, []);
 
+  // Only told: Rust goes on recording when a phrase, or all of them, cannot be transcribed
   useEffect(() => {
     const listening = listen<TranscriptionErrorPayload>('transcription-error', ({ payload }) => {
       if (payload.actionable) {

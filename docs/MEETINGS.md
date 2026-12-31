@@ -111,10 +111,10 @@ Your voice gets the usual loudness in the recording, also if you speak quietly o
 
 - **At the top** are **Minimize**, the template of the next summary, the time with a wave of the voices, and the buttons that discard, pause and stop the recording. The last button brings the sidebar back until this recording is over. The template is the one of **Settings > Summary > Template**, so a choice here also counts for later meetings.
 - **On the left** you type the title and your [notes](#your-notes). A title that you type stays: neither the [calendar](CALLS.md#calendar) nor a summary replaces it. If the recording [continues a meeting](#continue-a-meeting), the title of that meeting is there and cannot be changed. Below the notes is the name of the microphone, or **Microphone silent** if it has sent nothing for 10 seconds (macOS).
-- **On the right** is the live text. The buttons above it copy the text and choose the language, unless the model decides about the language itself.
+- **On the right** is the live text. The buttons above it copy the text and show the chosen language, which can only be changed after the recording. The second one is missing if the model decides about the language itself.
 - **At the lower edge** is a thin strip of light, blue while you speak and green while the others do. The wave has these colors too. In a pause the light goes out.
 
-On a Mac the small [recording window](RECORDING_WINDOW.md#while-tandem-is-in-front) shows the recording as soon as you go to another program.
+On a Mac the small [recording window](RECORDING_WINDOW.md#while-tandem-is-in-front) shows the recording as soon as you go to another program, unless its style is **None**.
 
 ## After the stop
 

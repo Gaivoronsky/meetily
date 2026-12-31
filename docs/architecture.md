@@ -139,7 +139,7 @@ The facts are the status of the recording, the path, the job of the meeting in t
 
 ### Levels of the voices
 
-The wave and the strip of a recording show how loud each side is. With `watch_recording_levels` the page switches that on, and as long as sound is recorded, the main window gets the event `recording-levels` every 100 ms, with `you` and `others` from 0 to 1. See [levels.rs](../frontend/src-tauri/src/recording_window/levels.rs) and [recordingLevels.ts](../frontend/src/lib/recordingLevels.ts), which switches it off when nobody listens any more.
+The wave and the strip of a recording show how loud each side is. With `watch_recording_levels` the page switches that on, and as long as sound is recorded, the main window gets the event `recording-levels` every 100 ms, with `you` and `others` from 0 to 1. See [levels.rs](../frontend/src-tauri/src/recording_window/levels.rs) and [recordingLevels.ts](../frontend/src/lib/recordingLevels.ts), which switches it off when nobody listens any more, and while the window cannot be seen.
 
 - The audio callback only keeps the loudest sample of each side, and never waits. The recording window has a copy of the sound of its own, and neither takes anything from the other.
 - The noise of a room is silence. In a pause and after the end no levels come, also no last zero, so half a second without them is silence too.

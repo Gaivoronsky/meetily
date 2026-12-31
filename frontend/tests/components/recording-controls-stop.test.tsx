@@ -1,7 +1,7 @@
 import React from 'react';
 import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-const originals = await Promise.all(['@tauri-apps/api/core', '@tauri-apps/api/path', '@tauri-apps/api/event', '../../src/contexts/RecordingStateContext', '../../src/components/ui/tooltip', '../../src/components/ConfirmationModel/confirmation-modal'].map(async path =>
+const originals = await Promise.all(['sonner', '@tauri-apps/api/core', '@tauri-apps/api/path', '@tauri-apps/api/event', '../../src/contexts/RecordingStateContext', '../../src/components/ui/tooltip', '../../src/components/ConfirmationModel/confirmation-modal'].map(async path =>
   [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
@@ -9,7 +9,9 @@ afterAll(() => { for (const [path, exports] of originals) mock.module(path, () =
 let outcome = 'stopped';
 let globalStopping = false;
 let recording = { isPaused: false, activeDuration: 0 };
-const listeners = new Map<string, (event: { payload: unknown }) => void>();
+type Listener = (event: { payload: unknown }) => void;
+const listeners = new Map<Listener, string>();
+const showError = mock((_title: string, _options?: unknown) => {});
 let releaseStop: (() => void) | undefined;
 const invoke = mock(async (command: string) => {
   if (command !== 'stop_recording') return true;
@@ -20,12 +22,13 @@ const invoke = mock(async (command: string) => {
   if (outcome === 'failure') throw new Error('Save failed');
   return outcome;
 });
+mock.module('sonner', () => ({ toast: { error: showError } }));
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
 mock.module('@tauri-apps/api/path', () => ({ appDataDir: async () => '/tmp' }));
 mock.module('@tauri-apps/api/event', () => ({
-  listen: async (event: string, handler: (event: { payload: unknown }) => void) => {
-    listeners.set(event, handler);
-    return () => {};
+  listen: async (event: string, handler: Listener) => {
+    listeners.set(handler, event);
+    return () => { listeners.delete(handler); };
   },
 }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({
@@ -39,6 +42,7 @@ mock.module('../../src/components/ui/tooltip', () => ({
   Tooltip: Container, TooltipTrigger: Container, TooltipContent: Container, TooltipProvider: Container,
 }));
 const { RecordingControls } = await import('../../src/components/RecordingControls');
+const { useModalState } = await import('../../src/hooks/useModalState');
 let renderer: ReactTestRenderer | undefined;
 /** By its name for a screen reader */
 const button = (name: string) => renderer!.root.findAllByType('button').find(({ props }) => props['aria-label'] === name)!;
@@ -198,17 +202,19 @@ test('the reason of a failed recording stays until it is closed', async () => {
   expect(dismiss).toHaveBeenCalledTimes(1);
 });
 
-test('only an error of a running transcription ends the recording, with the newest handler', async () => {
-  const [first, newest] = [mock(() => {}), mock(() => {})];
-  const props = { isRecording: true, onRecordingStart: () => {}, isRecordingDisabled: false };
-  await act(async () => { renderer = create(<RecordingControls {...props} onRecordingStop={first} />); });
-  await act(async () => { renderer!.update(<RecordingControls {...props} onRecordingStop={newest} />); });
-  const fail = (phase: string) => act(async () => {
-    listeners.get('transcription-error')!({ payload: { error: 'x', userMessage: 'x', actionable: false, phase } });
-  });
-  await fail('startup');
-  expect(newest).not.toHaveBeenCalled();
-  await fail('active');
-  expect(newest).toHaveBeenCalledWith(false);
-  expect(first).not.toHaveBeenCalled();
+test('a phrase that cannot be transcribed is told, and the recording goes on', async () => {
+  const stop = mock(() => {});
+  // Both are on Home
+  function Page() {
+    useModalState();
+    return <RecordingControls isRecording onRecordingStop={stop} onRecordingStart={() => {}} isRecordingDisabled={false} />;
+  }
+  await act(async () => { renderer = create(<Page />); });
+  showError.mockClear();
+  const payload = { error: 'x', userMessage: 'Not enough memory', actionable: false, phase: 'active' };
+  await act(async () => { listeners.forEach((event, listener) => { if (event === 'transcription-error') listener({ payload }); }); });
+  expect(showError.mock.calls).toEqual([['Transcription problem', expect.objectContaining({ description: 'Not enough memory' })]]);
+  // Rust still records. Told that it has stopped, the window would show the veil and no way to stop it
+  expect(stop).not.toHaveBeenCalled();
+  expect(button('Stop recording').props.disabled).toBe(false);
 });

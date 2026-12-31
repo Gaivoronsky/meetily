@@ -4,15 +4,13 @@ import type { StopOutcome } from '@/services/recordingService';
 
 import { invoke } from '@tauri-apps/api/core';
 import { appDataDir } from '@tauri-apps/api/path';
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertCircle, Loader2, Mic, Pause, Play, Square, Trash2, X } from 'lucide-react';
-import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
-import type { TranscriptionErrorPayload } from '@/services/transcriptService';
 
 interface RecordingControlsProps {
   isRecording: boolean;
@@ -166,19 +164,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       toast.error('Could not discard the recording', { description: String(reason) });
     }
   };
-
-  // A ref, so that no event is missed while the handler changes
-  const onRecordingStopRef = useRef(onRecordingStop);
-  onRecordingStopRef.current = onRecordingStop;
-
-  // The message itself is shown by useModalState
-  useEffect(() => {
-    const listening = listen<TranscriptionErrorPayload>('transcription-error', ({ payload }) => {
-      console.error('Transcription error received:', payload);
-      if (payload.phase === 'active') onRecordingStopRef.current(false);
-    });
-    return () => { void listening.then((stop) => stop()); };
-  }, []);
 
   // The page tells what goes on, or the veil over it. The one who has stopped the recording still waits here for the answer
   if (isGloballyStopping) return null;

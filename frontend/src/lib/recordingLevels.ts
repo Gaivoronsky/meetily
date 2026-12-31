@@ -36,13 +36,29 @@ function watch(on: boolean) {
   });
 }
 
-/** Calls `hear` while something is recorded, whenever that begins, and `fallSilent` when no levels come any more. Returns what ends it. */
+let isWatching = false;
+
+/** Not while the window is hidden, as it mostly is in a call: nobody sees the levels then, and they would come for hours */
+function look() {
+  const isWanted = listeners.size > 0 && document.visibilityState === 'visible';
+  if (isWanted === isWatching) return;
+  isWatching = isWanted;
+  watch(isWanted);
+}
+
+/**
+ * Calls `hear` while something is recorded, whenever that begins, and `fallSilent` when no levels come any more, also
+ * because the window cannot be seen. Returns what ends it.
+ */
 export function watchLevels(hear: (levels: Levels) => void, fallSilent: () => void): () => void {
   // The same functions can listen twice
   const own = { hear, fallSilent };
   listeners.add(own);
-  if (listeners.size === 1) watch(true);
+  if (listeners.size === 1) document.addEventListener('visibilitychange', look);
+  look();
   return () => {
-    if (listeners.delete(own) && listeners.size === 0) watch(false);
+    listeners.delete(own);
+    if (listeners.size === 0) document.removeEventListener('visibilitychange', look);
+    look();
   };
 }

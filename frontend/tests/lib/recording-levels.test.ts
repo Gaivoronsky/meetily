@@ -25,6 +25,12 @@ const fakes = [
   },
 ];
 modules.forEach((path, index) => mock.module(path, () => ({ ...originals[index], ...fakes[index] })));
+const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+afterAll(() => {
+  if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+  else Reflect.deleteProperty(globalThis, 'document');
+});
+let page: EventTarget & { visibilityState: string };
 const { watchLevels } = await import('../../src/lib/recordingLevels');
 
 const ON = ['listen recording-levels', 'watch_recording_levels true'];
@@ -33,8 +39,16 @@ const ignore = () => {};
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 const tell = (levels: Levels) => heard.forEach((listener) => listener({ payload: levels }));
 
+const become = async (visibilityState: string) => {
+  page.visibilityState = visibilityState;
+  page.dispatchEvent(new Event('visibilitychange'));
+  await settled();
+};
+
 beforeEach(() => {
   calls = [];
+  page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: page });
   answer = async () => {};
 });
 
@@ -75,6 +89,39 @@ test('the same function can listen twice', async () => {
   await settled();
   expect(calls).toEqual(ON);
   stops[1]();
+  await settled();
+  expect(calls).toEqual([...ON, ...OFF]);
+});
+
+test('no levels come while the window cannot be seen', async () => {
+  const got: Levels[] = [];
+  const stop = watchLevels((levels) => got.push(levels), ignore);
+  await settled();
+  await become('hidden');
+  expect(calls).toEqual([...ON, ...OFF]);
+  expect(heard.size).toBe(0);
+  await become('visible');
+  expect(calls).toEqual([...ON, ...OFF, ...ON]);
+  tell({ you: 1, others: 0 });
+  expect(got).toHaveLength(1);
+  stop();
+  await settled();
+  expect(calls).toEqual([...ON, ...OFF, ...ON, ...OFF]);
+  // Nobody listens any more
+  await become('hidden');
+  await become('visible');
+  expect(calls).toEqual([...ON, ...OFF, ...ON, ...OFF]);
+});
+
+test('a recording that begins in a hidden window has levels as soon as that is seen', async () => {
+  page.visibilityState = 'hidden';
+  const stops = [watchLevels(ignore, ignore), watchLevels(ignore, ignore)];
+  await settled();
+  expect(calls).toEqual([]);
+  await become('visible');
+  expect(calls).toEqual(ON);
+  await become('hidden');
+  stops.forEach((stop) => stop());
   await settled();
   expect(calls).toEqual([...ON, ...OFF]);
 });

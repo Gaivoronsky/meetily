@@ -19,7 +19,6 @@ export function VoiceWave({ isPaused }: { isPaused: boolean }) {
     if (isPaused) return;
     const fallSilent = () => setHeard(NOTHING_HEARD);
     const stop = watchLevels((levels) => {
-      if (document.visibilityState !== 'visible') return;
       setHeard((last) => (isSilent(levels) && last.every(isSilent) ? last : [...last.slice(1), levels]));
     }, fallSilent);
     return () => {
@@ -33,7 +32,8 @@ export function VoiceWave({ isPaused }: { isPaused: boolean }) {
       {heard.map((levels, index) => (
         <span
           key={index}
-          className="h-[22px] w-[3px] rounded-full transition-transform duration-100"
+          // No transition: ten times a second for each bar, it costs more than the light below
+          className="h-[22px] w-[3px] rounded-full"
           style={{
             transform: `scaleY(${LOWEST + (1 - LOWEST) * Math.max(levels.you, levels.others)})`,
             background: isSilent(levels) ? 'var(--ink-faint)' : colorOf(levels),

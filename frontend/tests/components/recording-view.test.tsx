@@ -86,7 +86,6 @@ const { readRecordingTitle } = await import('../../src/lib/recordingTitle');
 const { recordingHasStarted, wantToContinue } = await import('../../src/lib/continueMeeting');
 
 let isSidebarHidden: boolean;
-let page: { visibilityState: string };
 let view: ReactTestRenderer;
 /** What covers the page after the stop, see MeetingVeil */
 let veil: object | null;
@@ -113,10 +112,9 @@ beforeEach(async () => {
   recording = { status: IDLE, isRecording: false, isPaused: false, activeDuration: null };
   [transcripts, provider, settings, isSidebarHidden, tellLevels, recorders] = [[], 'parakeet', { template: 'retro' }, true, null, 0];
   templates = [{ id: 'standard_meeting', name: 'Standard meeting' }, { id: 'retro', name: 'Retrospective' }];
-  page = { visibilityState: 'visible' };
   veil = null;
   [isSilent, tellSilence] = [false, () => {}];
-  const values = { window: new EventTarget(), document: page, localStorage: storage(), sessionStorage: storage() };
+  const values = { window: new EventTarget(), document: { visibilityState: 'visible' }, localStorage: storage(), sessionStorage: storage() };
   for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   for (const fake of [copyTranscript, showModal, showSidebar, change, minimize, stopLevels]) fake.mockClear();
   await act(async () => { view = create(draw()); });
@@ -317,16 +315,12 @@ test('the wave shows who is louder, the newest on the right', async () => {
   expect(bars()).toEqual(still);
 });
 
-test('nothing moves in silence, in a pause or while nobody can see it', async () => {
+test('nothing moves in silence or in a pause', async () => {
   await record();
   const still = bars();
   const drawn = view.toJSON();
   await hear(SILENT);
   expect(view.toJSON()).toEqual(drawn);
-  page.visibilityState = 'hidden';
-  await hear({ you: 1, others: 0 });
-  expect(bars()).toEqual(still);
-  page.visibilityState = 'visible';
   await hear({ you: 1, others: 0 });
   expect(bars()).not.toEqual(still);
   // The last levels come without an end
