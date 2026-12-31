@@ -48,11 +48,11 @@ const NOBODY_SPEAKS = 'No speech detected in audio file';
 export function notifyFinished(job: SpeakerJob, error: string | null) {
   const { title } = job;
   const company = companyOf(job);
+  // Not every error is a sentence
+  const reason = error?.replace(/([^.!?])$/, '$1.');
   if (company && error === null) {
     toast.success(`${company} has written the transcript`, { description: title });
   } else if (company) {
-    // Not every error is a sentence
-    const reason = error?.replace(/([^.!?])$/, '$1.');
     toast.error(`${company} has not written the transcript`, {
       description: `${title}: ${reason} The text of the recording stays.${job.company?.withSpeakers ? ' The speakers are identified on this computer.' : ''}`,
       duration: 15_000,
@@ -64,7 +64,7 @@ export function notifyFinished(job: SpeakerJob, error: string | null) {
     toast.success('Speakers identified', { description: title });
   } else {
     toast.error('Could not identify speakers', {
-      description: `${title}: ${error}. The transcript was not changed.`,
+      description: `${title}: ${reason} The transcript was not changed.`,
     });
   }
 }

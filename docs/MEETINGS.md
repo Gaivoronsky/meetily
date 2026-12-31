@@ -12,7 +12,19 @@ A recording takes the microphone of **Settings > Sound**. If that is the one of 
 
 **Settings > Recording > Recordings folder** shows where new meetings are saved, at first `tandem-recordings` in the Movies folder, on Windows in the folder for music and on Linux in the one for documents. If you have a folder `meetily-recordings` there, from the time when the app was called Meetily, it is used instead, also if another app on this Mac uses it. Every meeting has a folder of its own there. **Change...** chooses another place, also for imports. Older meetings stay where they are and work as before. Tandem refuses a folder that it cannot write to.
 
-If the folder is not there when a recording starts, for example on a disk that is not connected, the recording goes to the usual folder, and if that fails too, to the data folder of Tandem. If the disk gets full during a recording, the sound is kept in the memory, and Tandem tries again every 30 seconds. In all these cases the recording window and Tandem itself say so at once. If there is still no space at the stop, the sound of the meeting is not complete, and Tandem says that too. An import goes to the same places, but without a message.
+If the folder is not there when a recording starts, for example on a disk that is not connected, the recording goes to the usual folder, and if that fails too, to the data folder of Tandem. If the disk gets full during a recording, the sound is kept in the memory, and Tandem tries again every 30 seconds. In all these cases the recording window and Tandem itself say so at once. If there is still no space at the stop, the end of the sound is missing, and Tandem says that too. An import goes to the same places, but without a message.
+
+### If the sound is still in parts
+
+While something is recorded, its sound is saved in parts of half a minute, in the hidden folder `.checkpoints` in the folder of the meeting. After the stop Tandem puts them together into `audio.mp4`. That needs the room of the whole recording once more, about 86 MB for an hour, so it can fail if the disk is nearly full.
+
+The meeting is saved with its text then, and a message says that the parts are kept. Make room on the disk and open the meeting: Tandem tries again every time, by itself, and the player appears when the sound is whole. It does not try while something is recorded, or while this meeting is being transcribed. Until then **Retranscribe...** and **Identify speakers...** say that the sound is still in parts.
+
+If it does not help to make room, a part is damaged or missing. Tandem does not join the others then, because everything after it would no longer be at the time of its text. **Open recording folder** in the menu of the meeting shows the folder, and in the Finder Command+Shift+Period shows the hidden ones. The files in `.checkpoints` can be played one by one, in the order of their numbers.
+
+Only the last part can be left out: a power failure can cut it off. The others are joined then, and a message says that the end is missing. What is left of it is in the folder of the meeting, in `end-of-the-sound.mp4`. Some programs can perhaps still play a few seconds of it.
+
+Tandem deletes parts only when all of their sound is in `audio.mp4`.
 
 ## Folder with all data
 
@@ -78,7 +90,7 @@ FileVault protects the disk of the Mac, not another one. Encrypt that one in the
 
 `audio.mp4` in the folder of the meeting has your microphone and the sound of the computer mixed into one. That is what players play, in both ears.
 
-If both were heard, as in a call, the file has a second track with the microphone on the left and the computer on the right. Tandem uses it to [tell you from the others](SPEAKERS.md#you-and-the-others-in-a-call), and to write down both sides when you speak at the same time. Players do not play it by themselves; some of them, and programs for editing sound, let you choose it. It makes the recording of a call about a third larger, 115 instead of 86 MB for an hour. Whoever gets the file gets this track too, and can hear in it what you said while others were louder. Without a call the file has only the mixed sound, unless it was recovered after a crash.
+If both were heard, as in a call, the file has a second track with the microphone on the left and the computer on the right. Tandem uses it to [tell you from the others](SPEAKERS.md#you-and-the-others-in-a-call), and to write down both sides when you speak at the same time. Players do not play it by themselves; some of them, and programs for editing sound, let you choose it. It makes the recording of a call about a third larger, 115 instead of 86 MB for an hour. Whoever gets the file gets this track too, and can hear in it what you said while others were louder. Without a call the file has only the mixed sound, unless it was recovered after a crash or [put together later](#if-the-sound-is-still-in-parts).
 
 Your voice gets the usual loudness in the recording, also if you speak quietly or far from the microphone. The noise of a quiet room stays quiet.
 
@@ -121,7 +133,7 @@ A click on the time of a line in the transcript plays from there, and the line t
 
 - Only one sound plays in Tandem at a time. A dictation, a recording that begins, or leaving the meeting stops it. If you start it again during a recording with the sound of the computer, that recording has it too.
 - The first time, Tandem listens to the whole recording for the wave. This takes some seconds for a long meeting, and until then the lines are short. You can play it already. The wave is kept in the hidden file `.wave.json` in the folder of the meeting, and made again when the recording changes.
-- There is no player if a meeting has no sound, if its file is gone or its disk is not connected, and while the meeting is [continued](#continue-a-meeting).
+- There is no player if a meeting has no sound, if its file is gone or its disk is not connected, as long as the sound is [still in parts](#if-the-sound-is-still-in-parts), and while the meeting is [continued](#continue-a-meeting).
 - macOS cannot play some imported formats, such as `.mkv` and `.wma`, and `.webm` only up to 16 MB. The player says so then. Everything else works with them.
 
 ## Screen and sleep
@@ -132,7 +144,7 @@ The Mac does not go to sleep by itself during a recording, except while it is pa
 
 If you quit Tandem while a meeting is recorded, it asks first. **Save and Quit** stops the recording, waits until the meeting is saved and quits then. **Keep Recording** changes nothing. This is the same for **Quit** in the menu bar, Command+Q, the Dock and the end of your session; macOS says then that Tandem has interrupted the logout, so log out again after it has quit. While a meeting is being saved or a recording is discarded, there is no question, and Tandem quits when it is ready. If the meeting or its sound cannot be saved, Tandem stays open and says so.
 
-If Tandem is ended in another way, it still puts the end of the sound into the files of the recording, and the next start offers to recover the meeting. After a crash up to 30 seconds of the sound can be missing. A recording that is a meeting already is not offered, and it never becomes a second one.
+If Tandem is ended in another way, it still puts the end of the sound into the files of the recording, and the next start offers to recover the meeting. After a crash or a power failure up to 30 seconds of the sound can be missing. If the sound cannot be put together, the meeting is recovered with its text, and [the parts stay](#if-the-sound-is-still-in-parts). A recording that is a meeting already is not offered, and it never becomes a second one.
 
 **Stop** does not ask: a recording that was stopped too early can be continued. The button with the bin next to **Pause** discards a recording, as **Cancel** in the [recording window](RECORDING_WINDOW.md#discard-a-recording) does.
 
@@ -147,6 +159,7 @@ If Tandem is ended in another way, it still puts the end of the sound into the f
 - If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays. Without automatic summaries, **Settings > Summary > Write it again after a meeting is continued** does this only for meetings that have a summary. It is off by default: a model on the internet gets the whole meeting then without a click.
 - A summary that you have changed by hand is never replaced without a question. The button **Summary** gets a dot, the summary says that it is about the first part only, and **Write it again** makes a new one. This is the same if both settings are off, or if the first summary was still being written.
 - One part with sound and one without cannot be joined.
+- Sound that is [still in parts](#if-the-sound-is-still-in-parts) is put together first. If that fails, they stay two meetings, and a message says so.
 - If only one part has the [second track](#sound-of-a-meeting), it is silent during the other part.
 - **Cancel** in the recording window discards only the new part.
 

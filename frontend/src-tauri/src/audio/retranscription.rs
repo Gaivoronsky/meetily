@@ -13,6 +13,7 @@ use crate::dictation::cloud;
 use crate::dictation::text::without_inventions;
 use crate::tinyasr_engine::engine::join_words;
 use crate::tinyasr_engine::TinyAsrSession;
+use super::checkpoints;
 use super::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse, create_transcript_segments, split_segment_at_silence};
 use super::constants::AUDIO_EXTENSIONS;
 use super::recording_commands::{recording, Recording};
@@ -190,16 +191,22 @@ pub async fn start_retranscription<R: Runtime>(
 ) -> Result<RetranscriptionResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = RetranscriptionGuard::acquire().map_err(|e| anyhow!(e))?;
-    let _meeting = MeetingInUse::take(&meeting_id).ok_or_else(|| anyhow!("A new part is being added to this meeting"))?;
+    let meeting = MeetingInUse::take(&meeting_id);
 
     // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
 
-    let batch_engine = BatchEngine::from_provider(provider.as_deref());
-    let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider, company, speakers, after_recording).await;
+    let result = if meeting.is_some() {
+        let batch_engine = BatchEngine::from_provider(provider.as_deref());
+        let result = run_retranscription(app.clone(), meeting_id.clone(), meeting_folder_path, language, model, provider, company, speakers, after_recording).await;
 
-    // Unload the engine after the batch job (success, failure, or cancellation)
-    super::common::unload_engine_after_batch(batch_engine).await;
+        // Unload the engine after the batch job (success, failure, or cancellation)
+        super::common::unload_engine_after_batch(batch_engine).await;
+        result
+    } else {
+        // Told like every other failure: the window and the queue wait for it
+        Err(anyhow!(why_in_use(Path::new(&meeting_folder_path))))
+    };
 
     // Guard will automatically clear flag on drop
     // No need for manual: RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
@@ -231,9 +238,18 @@ pub async fn start_retranscription<R: Runtime>(
     result
 }
 
+/// For the user, if another task has the meeting: its sound is being put together, or it is continued
+fn why_in_use(folder: &Path) -> &'static str {
+    if checkpoints::are_left(folder) { checkpoints::IN_PARTS } else { "A new part is being added to this meeting" }
+}
+
 /// Find audio file in meeting folder
 /// Tries common names first, then scans for any file with an audio extension
+/// Without a recording that is whole the error is for the user, if Tandem can still make one of its parts
 pub(crate) fn find_audio_file(folder: &Path) -> Result<PathBuf> {
+    if checkpoints::is_in_parts(folder) {
+        return Err(anyhow!(checkpoints::IN_PARTS));
+    }
     let candidates = [
         "audio.mp4", "audio.m4a", "audio.wav", "audio.mp3",
         "audio.flac", "audio.ogg", "recording.mp4",
@@ -253,7 +269,7 @@ pub(crate) fn find_audio_file(folder: &Path) -> Result<PathBuf> {
             let path = entry.path();
             if let Some(ext) = path.extension() {
                 let ext = ext.to_string_lossy().to_lowercase();
-                if AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+                if AUDIO_EXTENSIONS.contains(&ext.as_str()) && !checkpoints::is_end(&path) {
                     return Ok(path);
                 }
             }
@@ -1801,6 +1817,26 @@ mod tests {
         std::fs::write(dir.path().join("audio.mp4"), b"fake").unwrap();
         let found = find_audio_file(dir.path()).unwrap();
         assert_eq!(found.file_name().unwrap(), "audio.mp4");
+    }
+
+    #[test]
+    fn a_meeting_whose_sound_is_in_parts_says_so() {
+        use crate::audio::checkpoints::{made_up::record, settle, IN_PARTS};
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(why_in_use(dir.path()), "A new part is being added to this meeting");
+        record(dir.path(), 1);
+        // With or without a half-written recording of an older version
+        for is_half_written in [false, true] {
+            if is_half_written {
+                std::fs::write(dir.path().join("audio.mp4"), b"fake").unwrap();
+            }
+            assert_eq!(find_audio_file(dir.path()).unwrap_err().to_string(), IN_PARTS);
+            assert_eq!([why_in_use(dir.path()), speaker_sound::why_no_sound(dir.path())], [IN_PARTS; 2]);
+        }
+        settle(dir.path(), true).unwrap();
+        assert_eq!(find_audio_file(dir.path()).unwrap(), dir.path().join("audio.mp4"));
+        std::fs::remove_file(dir.path().join("audio.mp4")).unwrap();
+        assert_eq!(speaker_sound::why_no_sound(dir.path()), speaker_sound::NO_RECORDING);
     }
 
     #[test]

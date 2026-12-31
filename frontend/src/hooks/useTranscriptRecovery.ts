@@ -15,7 +15,7 @@ import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-pref
 import { toast } from 'sonner';
 
 interface AudioRecoveryStatus {
-  status: string; // "success" | "partial" | "failed" | "none"
+  status: string; // "success" | "partial" (without its end) | "failed" | "none"
   chunk_count: number;
   estimated_duration_seconds: number;
   audio_file_path?: string;
@@ -32,6 +32,18 @@ type Recovered = {
   /** There was a meeting of this recording already, and it was not saved again */
   wasSaved?: boolean;
 };
+
+/** If Rust does not say it, see `not_joined` in checkpoints.rs */
+const NOT_JOINED = 'The sound of the recording could not be put together. Its parts are kept in the folder of the meeting, and Tandem tries again when the meeting is opened.';
+
+/** What the user is told. The warning has to be read: this sound cannot be recorded again. */
+export function aboutRecovery({ wasSaved, audioRecoveryStatus: sound }: Recovered): { description?: string; warning?: string } {
+  if (wasSaved) return {};
+  if (sound?.status === 'success') return { description: 'Transcripts and audio recovered' };
+  if (sound?.status === 'partial') return { description: 'Transcripts and audio recovered', warning: sound.message };
+  if (!sound || sound.status === 'none') return { description: 'Transcripts recovered (no audio available)' };
+  return { description: 'Transcripts recovered', warning: sound.message };
+}
 
 export interface UseTranscriptRecoveryReturn {
   recoverableMeetings: MeetingMetadata[];
@@ -180,7 +192,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
             status: 'failed',
             chunk_count: 0,
             estimated_duration_seconds: 0,
-            message: error instanceof Error ? error.message : 'Unknown error'
+            message: NOT_JOINED
           };
         }
       } else {
@@ -239,8 +251,8 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
       await indexedDBService.markMeetingSaved(meetingId);
 
 
-      // 8. Clean up checkpoint files
-      if (folderPath) {
+      // 8. Clean up checkpoint files. Without the recording they are the only sound
+      if (folderPath && ['success', 'partial'].includes(audioRecoveryStatus?.status ?? '')) {
         try {
           await invoke('cleanup_checkpoints', { meetingFolder: folderPath });
         } catch (error) {

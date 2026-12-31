@@ -87,7 +87,8 @@ With the first voice of all, Tandem offers to turn on **Identify speakers after 
 
 | What Tandem says | What it means |
 | --- | --- |
-| “The voice cannot be remembered without a recording.”, “The recording of this meeting is not there any more.” | There never was a sound, as with an imported text, or its file is gone or its disk is not connected. |
+| “The voice cannot be remembered without a recording.”, “The recording of this meeting is not there any more.” | There never was a sound, as with an imported text, or its file is gone or its disk is not connected, or the sound is [still in parts](MEETINGS.md#if-the-sound-is-still-in-parts). |
+| “The sound of this meeting is still in parts. If the disk was full, make room and open the meeting again. If that does not help, a part is damaged or missing.” | It could not be put together after the recording, see [there](MEETINGS.md#if-the-sound-is-still-in-parts). |
 | “The voice cannot be remembered from less than 10 seconds of speech.”, “There is too little speech of Anna in this meeting: at least 10 seconds are needed.” | Only what somebody says alone counts. The seconds at the label also have what was said while others spoke, so they can be more. |
 | “There seems to be more than one voice here, so Tandem has not remembered it.” | The search has taken two people for one, or two people were at one microphone. |
 | “The times in this transcript are from an older version of Tandem.” | Before version 0.6 the lines of a new text could be some seconds behind the sound, and a sample could have the voice of somebody else. **Identify speakers...** writes the text again with the right times. |

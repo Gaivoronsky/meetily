@@ -422,6 +422,9 @@ impl RecordingManager {
         match self.recording_saver.stop_and_save(app, recording_duration).await {
             Ok(Some(file_path)) => {
                 info!("Recording saved successfully to: {}", file_path);
+                if self.recording_saver.has_sound_problem() {
+                    crate::quit::stay_open();
+                }
             }
             Ok(None) => {
                 debug!("Recording not saved (auto-save disabled or no audio data)");
@@ -444,8 +447,8 @@ impl RecordingManager {
     }
 
     /// Leave the files of an interrupted recording for its recovery. Works also when the manager is gone.
-    pub fn keep_files(&self) -> impl std::future::Future<Output = ()> {
-        self.recording_saver.keep()
+    pub fn keep_files(&mut self, limit: std::time::Duration) -> impl std::future::Future<Output = ()> {
+        self.recording_saver.keep(limit)
     }
 
     /// Stop recording and save audio (legacy method)

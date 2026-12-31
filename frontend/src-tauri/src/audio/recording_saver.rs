@@ -4,11 +4,13 @@ use anyhow::Result;
 use log::{info, warn, error};
 use tauri::{AppHandle, Runtime, Emitter};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use serde::{Serialize, Deserialize};
 use std::path::PathBuf;
 
 use super::recording_state::AudioChunk;
 use super::audio_processing::create_meeting_folder;
+use super::checkpoints::{self, because, not_joined, without_end};
 use super::incremental_saver::IncrementalAudioSaver;
 use crate::meeting_program::Program;
 
@@ -54,8 +56,22 @@ pub struct DeviceInfo {
 }
 
 const DISK_PROBLEM: &str = "The sound cannot be saved now. Is the disk full?";
-/// The reason is in the log: FFmpeg writes whole pages
-const NOT_COMPLETE: &str = "The sound of this recording is not complete.";
+/// The meeting itself has the text
+const NO_TEXT: &str = "The sound of the recording is saved, but its text could not be written into the same folder.";
+
+/// What the user has to know about the sound of a recording that has ended. Nothing if all of it is there
+fn about_sound(joined: &Result<PathBuf>, lost_end: Option<&anyhow::Error>, has_parts: bool) -> Option<String> {
+    match (joined, lost_end) {
+        (Ok(_), end) => end.map(without_end),
+        (Err(why), None) if has_parts => Some(not_joined("The sound of the recording", because(why))),
+        (Err(why), Some(end)) if has_parts => {
+            // The same reason is said once
+            let reason = if because(why) == because(end) { "" } else { because(why) };
+            Some(format!("The end of the sound could not be saved{}. {}", because(end), not_joined("The rest", reason)))
+        }
+        (Err(why), end) => Some(format!("The sound of the recording could not be saved{}.", because(end.unwrap_or(why)))),
+    }
+}
 
 type ProblemListener = Box<dyn Fn(Option<&str>) + Send + Sync>;
 
@@ -102,10 +118,13 @@ pub struct RecordingSaver {
     meeting_name: Option<String>,
     metadata: Option<MeetingMetadata>,
     transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
-    is_saving: Arc<Mutex<bool>>,
+    /// The task that writes the sound. It ends when the pipeline does, and everything is in the saver then
+    writer: Option<JoinHandle<()>>,
     /// Where the folder of the meeting can be, the best place first
     folders: Vec<PathBuf>,
     storage: Arc<Storage>,
+    /// What is wrong with the sound of the recording that has ended, for the user
+    sound_problem: Option<String>,
 }
 
 impl RecordingSaver {
@@ -116,9 +135,10 @@ impl RecordingSaver {
             meeting_name: None,
             metadata: None,
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
-            is_saving: Arc::new(Mutex::new(false)),
+            writer: None,
             folders: vec![super::recording_preferences::get_default_recordings_folder()],
             storage: Arc::default(),
+            sound_problem: None,
         }
     }
 
@@ -249,27 +269,15 @@ impl RecordingSaver {
         }
 
         // Start accumulation task
-        let is_saving_clone = self.is_saving.clone();
         let incremental_saver_arc = self.incremental_saver.clone();
         let storage = self.storage.clone();
         let save_audio = auto_save;
 
-        tokio::spawn(async move {
+        self.writer = Some(tokio::spawn(async move {
             info!("Recording saver accumulation task started (save_audio: {})", save_audio);
             let mut has_failed = false;
 
             while let Some(chunk) = receiver.recv().await {
-                // Check if we should continue
-                let should_continue = if let Ok(is_saving) = is_saving_clone.lock() {
-                    *is_saving
-                } else {
-                    false
-                };
-
-                if !should_continue {
-                    break;
-                }
-
                 // Only process audio chunks if auto_save is enabled
                 if save_audio {
                     // Add chunk to incremental saver
@@ -294,12 +302,7 @@ impl RecordingSaver {
             }
 
             info!("Recording saver accumulation task ended");
-        });
-
-        // Set saving flag
-        if let Ok(mut is_saving) = self.is_saving.lock() {
-            *is_saving = true;
-        }
+        }));
     }
 
     /// Create the meeting folder in the first place that takes it, and tell if that is not the right one.
@@ -462,13 +465,10 @@ impl RecordingSaver {
         recording_duration: Option<f64>
     ) -> Result<Option<String>, String> {
         let finished = self.finish_files(recording_duration).await;
-        if finished.is_err() {
-            self.storage.set(Some(NOT_COMPLETE.to_string()));
-        }
+        self.tell_how_it_ended(finished.is_ok());
         let Some(final_audio_path) = finished? else {
             return Ok(None);
         };
-        self.storage.end_disk_problem();
 
         // Emit save event with audio and transcript paths
         let save_event = serde_json::json!({
@@ -492,12 +492,29 @@ impl RecordingSaver {
         Ok(Some(final_audio_path.to_string_lossy().to_string()))
     }
 
+    fn tell_how_it_ended(&self, is_complete: bool) {
+        match (&self.sound_problem, is_complete) {
+            (Some(problem), _) => self.storage.set(Some(problem.clone())),
+            (None, false) => self.storage.set(Some(NO_TEXT.to_string())),
+            (None, true) => self.storage.end_disk_problem(),
+        }
+    }
+
+    /// Whether the user has to be told something about the sound of the recording that has ended
+    pub fn has_sound_problem(&self) -> bool {
+        self.sound_problem.is_some()
+    }
+
     /// Write what is only in the memory into a checkpoint. The checkpoints stay, because a recovery joins them.
-    pub fn keep(&self) -> impl std::future::Future<Output = ()> {
-        let saver = self.incremental_saver.clone();
+    /// `limit`: a device that hangs keeps the pipeline open, and the writer waits for more
+    pub fn keep(&mut self, limit: std::time::Duration) -> impl std::future::Future<Output = ()> {
+        let (saver, writer) = (self.incremental_saver.clone(), self.writer.take());
         async move {
-            // Give time for final chunks
-            tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+            if let Some(writer) = writer {
+                if tokio::time::timeout(limit, writer).await.is_err() {
+                    warn!("The recording still gets sound, and is kept as it is now");
+                }
+            }
             if let Some(saver) = saver {
                 if let Err(e) = saver.lock().await.save_rest() {
                     error!("The end of the interrupted recording is lost: {}", e);
@@ -537,13 +554,12 @@ impl RecordingSaver {
     async fn finish_files(&mut self, recording_duration: Option<f64>) -> Result<Option<PathBuf>, String> {
         info!("Stopping recording saver");
 
-        // Stop accumulation
-        if let Ok(mut is_saving) = self.is_saving.lock() {
-            *is_saving = false;
+        // The pipeline has ended, but what it has sent can still wait: a long part takes its time after a full disk
+        if let Some(writer) = self.writer.take() {
+            if let Err(e) = writer.await {
+                error!("The task that writes the sound has failed: {}", e);
+            }
         }
-
-        // Give time for final chunks
-        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
 
         // Check if incremental saver exists (indicates auto_save was enabled)
         let should_save_audio = self.incremental_saver.is_some();
@@ -554,19 +570,15 @@ impl RecordingSaver {
             return Ok(None);
         }
 
-        // Finalize incremental saver (merge checkpoints into final audio.mp4)
+        // Finalize incremental saver (merge checkpoints into final audio.mp4). The text is saved also without the sound
         let final_audio_path = if let Some(saver_arc) = &self.incremental_saver {
             let mut saver = saver_arc.lock().await;
-            match saver.finalize().await {
-                Ok(path) => {
-                    info!("Successfully finalized audio");
-                    path
-                }
-                Err(e) => {
-                    error!("Failed to finalize incremental saver");
-                    return Err(format!("Failed to finalize audio: {}", e));
-                }
-            }
+            let joined = saver.finalize().await;
+            self.sound_problem = about_sound(&joined, saver.lost_end(), checkpoints::are_left(saver.get_meeting_folder()));
+            joined.inspect(|_| info!("Successfully finalized audio")).map_err(|e| {
+                error!("Failed to finalize incremental saver: {:#}", e);
+                format!("Failed to finalize audio: {}", e)
+            })
         } else {
             error!("No incremental saver initialized - cannot save recording");
             return Err("No incremental saver initialized".to_string());
@@ -611,7 +623,7 @@ impl RecordingSaver {
             info!("✅ Metadata updated with duration: {:?}s", metadata.duration_seconds);
         }
 
-        Ok(Some(final_audio_path))
+        final_audio_path.map(Some)
     }
 
     /// Get the meeting folder path (for passing to backend)
@@ -736,6 +748,144 @@ mod storage_tests {
     }
 
     #[test]
+    fn what_is_said_about_the_sound_is_true() {
+        let full = || anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::StorageFull));
+        let other = || anyhow::anyhow!("Something else");
+        let whole = || Ok(PathBuf::from("audio.mp4"));
+        const KEPT: &str = "Its parts are kept in the folder of the meeting, and Tandem tries again when the meeting is opened.";
+        let cases = [
+            (whole(), None, true, None),
+            (whole(), Some(full()), false, Some("The end of the sound could not be saved because the disk is full. The rest is in the recording.".to_string())),
+            (whole(), Some(other()), false, Some("The end of the sound could not be saved. The rest is in the recording.".to_string())),
+            (Err(full()), None, true, Some(format!("The sound of the recording could not be put together because the disk is full. {KEPT}"))),
+            (Err(other()), None, true, Some(format!("The sound of the recording could not be put together. {KEPT}"))),
+            // The reason is said once
+            (Err(full()), Some(full()), true, Some(format!("The end of the sound could not be saved because the disk is full. The rest could not be put together. {KEPT}"))),
+            (Err(full()), Some(other()), true, Some(format!("The end of the sound could not be saved. The rest could not be put together because the disk is full. {KEPT}"))),
+            // Shorter than a part, or nothing was heard at all
+            (Err(other()), Some(full()), false, Some("The sound of the recording could not be saved because the disk is full.".to_string())),
+            (Err(other()), None, false, Some("The sound of the recording could not be saved.".to_string())),
+        ];
+        for (joined, lost_end, has_parts, text) in cases {
+            assert_eq!(about_sound(&joined, lost_end.as_ref(), has_parts), text);
+        }
+    }
+
+    /// A recording that has ended with these parts, and what is told about it
+    async fn end(damage: impl Fn(&std::path::Path)) -> (tempfile::TempDir, PathBuf, Result<Option<PathBuf>, String>, Vec<Option<String>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut saver, told) = saver(vec![dir.path().to_path_buf()]);
+        saver.start_accumulation(true, mpsc::unbounded_channel().1);
+        listen(&saver, &told);
+        let folder = saver.get_meeting_folder().unwrap().clone();
+        for _ in 0..7 {
+            let chunk = AudioChunk {
+                data: vec![0.1; 48000 * 5], sample_rate: 48000, timestamp: 0.0, chunk_id: 0,
+                device_type: super::super::recording_state::DeviceType::Microphone, source: None, apart: None,
+            };
+            saver.incremental_saver.as_ref().unwrap().lock().await.add_chunk(chunk).unwrap();
+        }
+        // While it was recorded
+        saver.storage.set(Some(DISK_PROBLEM.to_string()));
+        damage(&folder);
+        let finished = saver.finish_files(Some(35.0)).await;
+        saver.tell_how_it_ended(finished.is_ok());
+        let told = told.lock().unwrap().clone();
+        (dir, folder, finished, told)
+    }
+
+    /// A recorder that waits for its disk, and seven seconds that were said meanwhile
+    async fn waiting() -> (tempfile::TempDir, RecordingSaver, mpsc::UnboundedSender<AudioChunk>, tokio::sync::OwnedMutexGuard<IncrementalAudioSaver>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut saver, _) = saver(vec![dir.path().to_path_buf()]);
+        let (sender, receiver) = mpsc::unbounded_channel();
+        saver.start_accumulation(true, receiver);
+        let disk = saver.incremental_saver.clone().unwrap().lock_owned().await;
+        for _ in 0..7 {
+            sender.send(AudioChunk {
+                data: vec![0.1; 48000], sample_rate: 48000, timestamp: 0.0, chunk_id: 0,
+                device_type: super::super::recording_state::DeviceType::Microphone, source: None, apart: None,
+            }).unwrap();
+        }
+        (dir, saver, sender, disk)
+    }
+
+    async fn after_a_while(disk: tokio::sync::OwnedMutexGuard<IncrementalAudioSaver>) {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        drop(disk);
+    }
+
+    fn seconds_of(file: &std::path::Path) -> f64 {
+        crate::audio::decoder::decode_audio_file(file).unwrap().duration_seconds
+    }
+
+    #[tokio::test]
+    async fn what_was_said_while_the_disk_was_busy_is_in_the_recording() {
+        let (_dir, mut saver, sender, disk) = waiting().await;
+        // The pipeline has ended
+        drop(sender);
+        let (finished, ()) = tokio::join!(saver.finish_files(None), after_a_while(disk));
+        let seconds = seconds_of(&finished.unwrap().unwrap());
+        assert!((seconds - 7.0).abs() < 0.2, "{seconds}");
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_recording_keeps_what_was_said_while_the_disk_was_busy() {
+        use super::super::incremental_saver::recover_audio_from_checkpoints;
+        for has_stopped in [true, false] {
+            let (_dir, mut saver, sender, disk) = waiting().await;
+            let folder = saver.get_meeting_folder().unwrap().clone();
+            if has_stopped {
+                drop(sender);
+                tokio::join!(saver.keep(std::time::Duration::from_secs(600)), after_a_while(disk));
+            } else {
+                // A device that hangs keeps the channel open, and Tandem has to end all the same
+                drop(disk);
+                saver.keep(std::time::Duration::from_millis(10)).await;
+                drop(sender);
+            }
+            assert_eq!(recover_audio_from_checkpoints(folder.to_string_lossy().into(), 48000).await.unwrap().status, "success");
+            let seconds = seconds_of(&folder.join("audio.mp4"));
+            assert!((seconds - 7.0).abs() < 0.2, "{has_stopped}: {seconds}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_recording_whose_sound_is_not_joined_still_has_its_text() {
+        use super::super::checkpoints::{are_left, made_up::damage};
+        let (_dir, folder, finished, told) = end(|folder| drop(damage(folder, 0))).await;
+        assert!(finished.is_err() && are_left(&folder) && !folder.join("audio.mp4").exists());
+        let problem = told.last().unwrap().as_ref().unwrap();
+        assert!(problem.starts_with("The sound of the recording could not be put together. Its parts are kept"), "{problem}");
+        assert!(folder.join("transcripts.json").exists());
+        let about: MeetingMetadata = serde_json::from_slice(&std::fs::read(folder.join("metadata.json")).unwrap()).unwrap();
+        assert_eq!((about.status.as_str(), about.duration_seconds), ("completed", Some(35.0)));
+    }
+
+    #[tokio::test]
+    async fn a_recording_without_its_end_says_so() {
+        use super::super::checkpoints::{are_left, made_up::part};
+        // Something is where the last part should be written
+        let block = |folder: &std::path::Path| std::fs::create_dir(part(folder, 1).with_extension("mp4.part")).unwrap();
+        let (_dir, folder, finished, told) = end(block).await;
+        assert!(finished.unwrap().unwrap().exists() && !are_left(&folder));
+        assert_eq!(told.last().unwrap().as_deref(), Some("The end of the sound could not be saved. The rest is in the recording."));
+        // Everything is there after all
+        let (_dir, _, finished, told) = end(|_| {}).await;
+        assert!(finished.is_ok());
+        assert_eq!(told, [Some(DISK_PROBLEM.to_string()), None]);
+    }
+
+    #[tokio::test]
+    async fn sound_is_not_called_damaged_if_only_the_text_beside_it_is_missing() {
+        // Something is where the text should be written
+        let block = |folder: &std::path::Path| std::fs::create_dir(folder.join(".transcripts.json.tmp")).unwrap();
+        let (_dir, folder, finished, told) = end(block).await;
+        assert!(finished.is_err() && folder.join("audio.mp4").exists());
+        assert_eq!(told.last().unwrap().as_deref(), Some(NO_TEXT));
+    }
+
+    #[test]
     fn a_problem_is_told_once_and_its_end_too() {
         let (saver, told) = saver(Vec::new());
         listen(&saver, &told);
@@ -795,7 +945,7 @@ mod discard_tests {
             device_type: super::super::recording_state::DeviceType::Microphone, source: None, apart: None,
         };
         saver.incremental_saver.as_ref().unwrap().lock().await.add_chunk(chunk).unwrap();
-        let kept = saver.keep();
+        let kept = saver.keep(std::time::Duration::from_secs(3));
         // A device that does not stop can still hold the rest of the recording
         drop(saver);
         kept.await;

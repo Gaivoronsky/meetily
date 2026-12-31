@@ -8,7 +8,7 @@ use super::fingerprint::{areas, model, voice_in, Ears, Models, NoVoice, Until, V
 use super::{data_dir, erased, files, watched, Gone};
 use crate::audio::recording_commands::{recording, Recording};
 use crate::audio::retranscription::{find_audio_file, has_exact_times, is_in_use, lines_before};
-use crate::audio::speaker_sound::{MeetingSound, NO_RECORDING};
+use crate::audio::speaker_sound::{why_no_sound, MeetingSound, NO_RECORDING};
 use crate::claude::meetings::parse_time;
 use crate::database::repositories::meeting::MeetingsRepository;
 use crate::database::repositories::person::PeopleRepository;
@@ -159,7 +159,7 @@ fn as_one(mut lines: Vec<Turn>, keys: &BTreeSet<&str>) -> Option<(Vec<Turn>, Str
 /// What can be said before the sound is read. Blocks.
 fn why_not(folder: &Path, created: DateTime<Utc>) -> Option<&'static str> {
     if find_audio_file(folder).is_err() {
-        return Some(NO_RECORDING);
+        return Some(why_no_sound(folder));
     }
     (!has_exact_times(folder, created)).then_some(OLD_TIMES)
 }
@@ -183,7 +183,7 @@ fn listen(app: &impl Surroundings, folder: &Path, lines: Vec<Turn>, key: &str) -
     };
     let sound = MeetingSound::read(folder, lines, &|| app.is_recording());
     // The disk can go away at any time
-    let sound = sound.map_err(|e| in_words(e, if find_audio_file(folder).is_ok() { UNREADABLE } else { NO_RECORDING }))?;
+    let sound = sound.map_err(|e| in_words(e, if find_audio_file(folder).is_ok() { UNREADABLE } else { why_no_sound(folder) }))?;
     let Some(sound) = sound.only_of(key) else { return Ok(Err(NoVoice::TooLittle)) };
     voice_in(&sound, &areas, &mut Until { ears: app.ears()?, is_over: || app.is_recording() }).map_err(|e| in_words(e, FAILED))
 }
@@ -824,6 +824,8 @@ mod tests {
         let no_recording = "The recording of this meeting is not there any more.";
         std::fs::remove_file(place.folder("m").join("audio.wav")).unwrap();
         refused(app(), no_recording).await;
+        crate::audio::checkpoints::made_up::record(&place.folder("m"), 1);
+        refused(app(), crate::audio::checkpoints::IN_PARTS).await;
         // The disk is away
         std::fs::remove_dir_all(place.folder("m")).unwrap();
         refused(app(), no_recording).await;

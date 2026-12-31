@@ -1320,7 +1320,7 @@ const KEEP_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 pub(crate) async fn keep_for_recovery() {
     let Ok(Ok((mut manager, _stopping_guard))) = admit_stop(None) else { return };
     warn!("The app ends during a recording, keeping its files for a recovery");
-    let kept = manager.keep_files();
+    let kept = manager.keep_files(KEEP_LIMIT);
     let stop = async move {
         let _ = manager.stop_streams_and_force_flush().await;
     };

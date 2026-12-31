@@ -58,7 +58,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 | Audio permissions | [permissions.rs](frontend/src-tauri/src/audio/permissions.rs) |
 | Audio capture | [capture/](frontend/src-tauri/src/audio/capture/) |
 | Mixing, resampling, VAD, and what a model gets of a meeting | [pipeline.rs](frontend/src-tauri/src/audio/pipeline.rs), [vad.rs](frontend/src-tauri/src/audio/vad.rs), [phrases.rs](frontend/src-tauri/src/audio/phrases.rs), [architecture.md](docs/architecture.md#phrases) |
-| Recording output | [recording_saver.rs](frontend/src-tauri/src/audio/recording_saver.rs) |
+| Recording output, and its parts, which are the only sound until `audio.mp4` is whole | [recording_saver.rs](frontend/src-tauri/src/audio/recording_saver.rs), [checkpoints.rs](frontend/src-tauri/src/audio/checkpoints.rs), [architecture.md](docs/architecture.md#parts-of-a-recording) |
 | Transcription providers and workers | [transcription/](frontend/src-tauri/src/audio/transcription/) |
 | Whisper model loading and acceleration | [whisper_engine/](frontend/src-tauri/src/whisper_engine/) |
 | Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |

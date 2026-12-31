@@ -7,11 +7,14 @@ const saved: Array<{ meetingId: string; title: string }> = [];
 /** Meetings that are there already, by their folder */
 let meetings: Record<string, string> = {};
 let isDatabaseBusy = false;
+/** What becomes of the sound of a recording, or the error */
+let joining: () => unknown = () => null;
 const invoke = mock(async (command: string, args?: any): Promise<unknown> => {
   if (command === 'calendar_event_for_recording') return { title: 'Weekly sync', attendees: ['Anna'] };
   if (command === 'meetings_of_recordings' && isDatabaseBusy) throw new Error('database is locked');
   if (command === 'meetings_of_recordings') return Object.fromEntries(Object.entries(meetings).filter(([folder]) => args.folders.includes(folder)));
   if (command === 'has_audio_checkpoints') return true;
+  if (command === 'recover_audio_from_checkpoints') return joining();
   if (command === 'get_meeting_folder_path') return '/last';
   if (command === 'api_save_transcript') return { meeting_id: `saved ${args.meetingTitle}` };
   if (command === 'keep_calendar_event') saved.push({ meetingId: args.meetingId, title: args.event.title });
@@ -21,7 +24,7 @@ const mockCore = () => mock.module('@tauri-apps/api/core', () => ({ ...originalC
 mockCore();
 const { indexedDBService } = await import('../../src/services/indexedDBService');
 const { rememberRecordingEvent } = await import('../../src/lib/calendarEvent');
-const { useTranscriptRecovery } = await import('../../src/hooks/useTranscriptRecovery');
+const { aboutRecovery, useTranscriptRecovery } = await import('../../src/hooks/useTranscriptRecovery');
 afterAll(() => { mock.module('@tauri-apps/api/core', () => originalCore); });
 
 const HOUR = 3_600_000;
@@ -32,7 +35,7 @@ let view: ReactTestRenderer;
 beforeEach(() => {
   mockCore();
   saved.length = 0;
-  [meetings, isDatabaseBusy] = [{}, false];
+  [meetings, isDatabaseBusy, joining] = [{}, false, () => null];
   invoke.mockClear();
   kept.clear();
   (globalThis as any).localStorage = {
@@ -102,4 +105,33 @@ test('a recording without a folder does not get the one of another meeting', asy
   meetings = { '/last': 'the meeting' };
   await act(async () => { await recovery.recoverMeeting('crashed'); });
   expect(savedFolders()).toEqual(['/last', null]);
+});
+
+test('the parts of the sound are deleted only if the recording was made of them', async () => {
+  const kept = 'The sound of the recording could not be put together because the disk is full. Its parts are kept.';
+  const answer = (status: string, message = '') => () => ({ status, message, chunk_count: 2, estimated_duration_seconds: 60 });
+  const cases: Array<[() => unknown, boolean, { description?: string; warning?: string }]> = [
+    [answer('success'), true, { description: 'Transcripts and audio recovered' }],
+    [answer('failed', kept), false, { description: 'Transcripts recovered', warning: kept }],
+    [() => { throw 'The folder cannot be read'; }, false, { description: 'Transcripts recovered', warning: expect.stringContaining('Its parts are kept in the folder of the meeting') }],
+    // Its end was cut off, and nobody can play it
+    [answer('partial', 'The end is missing.'), true, { description: 'Transcripts and audio recovered', warning: 'The end is missing.' }],
+    [answer('something new', kept), false, { description: 'Transcripts recovered', warning: kept }],
+    [answer('none'), false, { description: 'Transcripts recovered (no audio available)' }],
+  ];
+  await open();
+  const error = spyOn(console, 'error').mockImplementation(() => {});
+  spies.push(error);
+  for (const [answers, isDeleted, texts] of cases) {
+    joining = answers;
+    invoke.mockClear();
+    let result: any;
+    await act(async () => { result = await recovery.recoverMeeting('last'); });
+    // Its text is a meeting in any case
+    expect(result).toMatchObject({ success: true, meetingId: 'saved last' });
+    expect(savedFolders()).toEqual(['/recording']);
+    expect(invoke.mock.calls.filter(([command]) => command === 'cleanup_checkpoints')).toHaveLength(isDeleted ? 1 : 0);
+    expect(aboutRecovery(result)).toEqual(texts);
+  }
+  expect(aboutRecovery({ success: true, wasSaved: true })).toEqual({});
 });

@@ -28,7 +28,7 @@ import { useMeetingCards } from '@/hooks/useMeetingCards';
 import { useModalState } from '@/hooks/useModalState';
 import { useRecordingStart } from '@/hooks/useRecordingStart';
 import { useRecordingStop } from '@/hooks/useRecordingStop';
-import { useTranscriptRecovery } from '@/hooks/useTranscriptRecovery';
+import { aboutRecovery, useTranscriptRecovery } from '@/hooks/useTranscriptRecovery';
 import { TranscriptRecovery } from '@/components/TranscriptRecovery';
 import { indexedDBService } from '@/services/indexedDBService';
 import { toast } from 'sonner';
@@ -151,10 +151,11 @@ export default function Home() {
           clearTranscripts();
           setStatus(RecordingStatus.IDLE);
         }
+        const { description, warning } = aboutRecovery(result);
+        // It stays until the user has read it, also when the page of the meeting opens
+        if (warning) toast.warning(warning, { duration: Infinity });
         const recoveredMessage = toast.success(result.wasSaved ? 'This recording was saved already' : 'Meeting recovered', {
-          description: result.wasSaved ? undefined : result.audioRecoveryStatus?.status === 'success'
-            ? 'Transcripts and audio recovered'
-            : 'Transcripts recovered (no audio available)',
+          description,
           action: result.meetingId ? {
             label: 'View meeting',
             onClick: () => {

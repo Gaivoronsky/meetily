@@ -17,7 +17,7 @@ export interface MeetingSound {
 
 /**
  * The recording of a meeting. Null without one, and if its file is gone. Undefined as long as that is not known, and while
- * the meeting is being continued.
+ * the meeting is being continued. A sound that is still in parts is put together before the answer comes.
  */
 export function useMeetingSound(meetingId: string): MeetingSound | null | undefined {
   const [sound, setSound] = useState<MeetingSound | null>();

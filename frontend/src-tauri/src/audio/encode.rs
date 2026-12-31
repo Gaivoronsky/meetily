@@ -1,9 +1,10 @@
 use super::ffmpeg::find_ffmpeg_path; // Correct path to encode module
 use super::AudioDevice;
+use anyhow::Context;
 use std::io::Write;
 use std::sync::Arc;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use log::{debug, error};
@@ -47,7 +48,17 @@ fn encode(
     let ffmpeg_path = find_ffmpeg_path().ok_or_else(|| {
         anyhow::anyhow!("FFmpeg not found. Please install FFmpeg to save recordings.")
     })?;
+    encode_by(&ffmpeg_path, data, sample_rate, channels, options, output_path)
+}
 
+fn encode_by(
+    ffmpeg_path: &Path,
+    data: &[u8],
+    sample_rate: u32,
+    channels: u16,
+    options: &[&str],
+    output_path: &PathBuf,
+) -> anyhow::Result<()> {
     debug!("Using FFmpeg at: {:?}", ffmpeg_path);
 
     let mut command = Command::new(ffmpeg_path);
@@ -91,16 +102,17 @@ fn encode(
     debug!("FFmpeg command: {:?}", command);
 
     #[allow(clippy::zombie_processes)]
-    let mut ffmpeg = command.spawn().expect("Failed to spawn FFmpeg process");
+    let mut ffmpeg = command.spawn().context("FFmpeg could not be started")?;
     debug!("FFmpeg process spawned");
-    let mut stdin = ffmpeg.stdin.take().expect("Failed to open stdin");
+    let mut stdin = ffmpeg.stdin.take().context("FFmpeg takes no sound")?;
 
-    stdin.write_all(data)?;
+    // If it ends too early, FFmpeg says why
+    let sent = stdin.write_all(data);
 
     debug!("Dropping stdin");
     drop(stdin);
     debug!("Waiting for FFmpeg process to exit");
-    let output = ffmpeg.wait_with_output().unwrap();
+    let output = ffmpeg.wait_with_output()?;
     let status = output.status;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -112,11 +124,9 @@ fn encode(
     if !status.success() {
         error!("FFmpeg process failed with status: {}", status);
         error!("FFmpeg stderr: {}", stderr);
-        return Err(anyhow::anyhow!(
-            "FFmpeg process failed with status: {}",
-            status
-        ));
+        return Err(super::ffmpeg::failure(&output));
     }
+    sent?;
 
     Ok(())
 }
@@ -142,4 +152,19 @@ pub(crate) fn wav_header(rate: u32, size: u32) -> [u8; 44] {
     ];
     header.copy_from_slice(&fields.concat());
     header
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ffmpeg_that_cannot_be_started_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        // The app was moved while it records, or the file is no program
+        std::fs::write(dir.path().join("ffmpeg"), "x").unwrap();
+        for ffmpeg in [dir.path().join("gone"), dir.path().join("ffmpeg")] {
+            assert!(encode_by(&ffmpeg, &[0; 64], 48_000, 1, &[], &dir.path().join("sound.mp4")).is_err());
+        }
+    }
 }

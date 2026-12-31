@@ -218,6 +218,18 @@ test('a meeting without a recording has no player, and its times are no buttons'
   expect(asked.map(([command]) => command)).not.toContain('get_meeting_peaks');
 });
 
+test('sound that is still in parts is put together first, and the open page gets its player then', async () => {
+  let joined!: () => void;
+  looksFor = new Promise((done) => { joined = done; });
+  await show();
+  expect(view!.root.findAllByType('audio')).toHaveLength(0);
+  expect(transcript.onPlayFrom).toBeUndefined();
+  await act(async () => { joined(); });
+  looksFor = null;
+  expect(view!.root.findAllByType('audio')).toHaveLength(1);
+  expect(transcript.onPlayFrom).toBeDefined();
+});
+
 test('the window of a speaker says that there is no recording only when that is known', async () => {
   for (const [length, hasSound] of [[null, false], [600, true]] as const) {
     let found!: () => void;

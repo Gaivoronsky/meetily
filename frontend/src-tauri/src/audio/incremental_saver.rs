@@ -1,11 +1,11 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow};
 use log::{info, warn, error};
+use super::checkpoints;
 use super::encode::{encode_single_audio, encode_with_tracks};
 use super::recording_state::AudioChunk;
+use super::retranscription::find_audio_file;
 use serde::{Serialize, Deserialize};
-
-use super::ffmpeg::find_ffmpeg_path;
 
 /// Audio data without device type
 #[derive(Clone)]
@@ -34,6 +34,8 @@ pub struct IncrementalAudioSaver {
     has_tracks: bool,
     /// Whether the microphone and the system have been heard
     heard: [bool; 2],
+    /// Why the last seconds are not in the recording
+    lost_end: Option<anyhow::Error>,
 }
 
 impl IncrementalAudioSaver {
@@ -60,6 +62,7 @@ impl IncrementalAudioSaver {
             sample_rate,
             has_tracks: false,
             heard: [false; 2],
+            lost_end: None,
         })
     }
 
@@ -113,24 +116,27 @@ impl IncrementalAudioSaver {
             return Ok(());
         }
 
-        // Generate checkpoint filename
-        let checkpoint_path = self.checkpoints_dir
-            .join(format!("audio_chunk_{:03}.mp4", self.checkpoint_count));
+        // Generate checkpoint filename. Until it is whole it has another one: after a crash a damaged checkpoint would keep all
+        // others from being joined
+        let checkpoint_path = self.checkpoints_dir.join(checkpoints::name(self.checkpoint_count));
+        let unfinished = checkpoint_path.with_extension("mp4.part");
+
+        // FFmpeg does not write over a file
+        let _ = std::fs::remove_file(&unfinished);
 
         // Encode and save checkpoint
         let encoded = if self.has_tracks {
-            encode_with_tracks(bytemuck::cast_slice(&audio_data), self.sample_rate, &checkpoint_path)
+            encode_with_tracks(bytemuck::cast_slice(&audio_data), self.sample_rate, &unfinished)
         } else {
             encode_single_audio(
                 bytemuck::cast_slice(&audio_data),
                 self.sample_rate,
                 1,  // mono
-                &checkpoint_path
+                &unfinished
             )
         };
-        encoded.inspect_err(|_| {
-            // FFmpeg does not write over a file, and a recovery would take a part of one for sound
-            let _ = std::fs::remove_file(&checkpoint_path);
+        encoded.and_then(|_| Ok(checkpoints::give_name(&unfinished, &checkpoint_path)?)).inspect_err(|_| {
+            let _ = std::fs::remove_file(&unfinished);
         })?;
 
         let sample_count = audio_data.len() / channels;
@@ -168,103 +174,36 @@ impl IncrementalAudioSaver {
         Ok(())
     }
 
-    /// Finalize the recording: save final checkpoint, merge all checkpoints, cleanup
+    /// Finalize the recording: save final checkpoint, merge all checkpoints, cleanup. Without the final checkpoint, for which
+    /// there can be no room, the others are merged, see `lost_end`.
     ///
-    /// Returns the path to the final merged audio.mp4 file
+    /// Returns the path to the final merged audio.mp4 file. After an error the checkpoints are still there.
     pub async fn finalize(&mut self) -> Result<PathBuf> {
         info!("Finalizing incremental recording...");
 
-        self.save_rest()?;
+        self.lost_end = self.save_rest().inspect_err(|e| error!("The end of the recording is lost: {:#}", e)).err();
 
         if self.checkpoint_count == 0 {
             return Err(anyhow!("No audio checkpoints to merge - recording may have failed"));
         }
+        let count = checkpoints::parts(&self.meeting_folder)?.len();
+        if count != self.checkpoint_count as usize {
+            return Err(anyhow!("Checkpoint files missing: {} of {} are there", count, self.checkpoint_count));
+        }
 
-        // Merge all checkpoints using FFmpeg concat
-        let final_audio_path = self.meeting_folder.join("audio.mp4");
-        self.merge_checkpoints(&final_audio_path).await?;
-
-        // Clean up checkpoints directory
-        info!("Cleaning up {} checkpoint files", self.checkpoint_count);
-        if let Err(_) = std::fs::remove_dir_all(&self.checkpoints_dir) {
-            warn!("Failed to clean up checkpoints");
-            // Non-fatal - user can manually delete
+        // Without a call the second track would tell nothing
+        if checkpoints::settle(&self.meeting_folder, self.heard == [true; 2])? && self.lost_end.is_none() {
+            self.lost_end = Some(checkpoints::CutOff.into());
         }
 
         info!("Finalized recording");
 
-        Ok(final_audio_path)
+        Ok(self.meeting_folder.join("audio.mp4"))
     }
 
-    /// Merge all checkpoint files into final audio.mp4 using FFmpeg concat
-    /// Uses concat demuxer for fast merging without re-encoding
-    async fn merge_checkpoints(&self, output: &PathBuf) -> Result<()> {
-        info!("Merging {} checkpoints into final audio file...", self.checkpoint_count);
-
-        // Create concat list file for FFmpeg
-        let list_file = self.checkpoints_dir.join("concat_list.txt");
-        let mut list_content = String::new();
-
-        for i in 0..self.checkpoint_count {
-            let checkpoint_path = self.checkpoints_dir
-                .join(format!("audio_chunk_{:03}.mp4", i));
-
-            // Verify checkpoint exists
-            if !checkpoint_path.exists() {
-                return Err(anyhow!("Checkpoint file missing: {}", checkpoint_path.display()));
-            }
-
-            // Use absolute path for FFmpeg (required for safe mode)
-            let abs_path = checkpoint_path.canonicalize()?;
-            list_content.push_str(&format!("file '{}'\n", abs_path.display()));
-        }
-
-        std::fs::write(&list_file, list_content)?;
-
-        let ffmpeg_path = find_ffmpeg_path()
-            .ok_or_else(|| anyhow!("FFmpeg not found. Please install FFmpeg to finalize recordings."))?;
-        info!("FFmpeg selected");
-
-        // Run FFmpeg concat command
-        // Using concat demuxer with copy codec for fast merging (no re-encoding)
-        
-        let mut command = std::process::Command::new(ffmpeg_path);
-        
-        command.args(&[
-            "-f", "concat",          // Use concat demuxer
-            "-safe", "0",            // Allow absolute paths
-            "-i", list_file.to_str().unwrap(),
-            // Without a call the second track would tell nothing
-            "-map", if self.heard == [true; 2] { "0:a" } else { "0:a:0" },
-            "-c", "copy",            // Copy codec - no re-encoding!
-            "-y",                    // Overwrite output file
-            output.to_str().unwrap()
-        ]);
-
-        // Hide console window on Windows to prevent CMD popup during finalization
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        let ffmpeg_output = command.output()?;
-
-        if !ffmpeg_output.status.success() {
-            let stderr = String::from_utf8_lossy(&ffmpeg_output.stderr);
-            error!("FFmpeg merge failed");
-            return Err(anyhow!("FFmpeg concat failed: {}", stderr));
-        }
-
-        // Verify output file was created
-        if !output.exists() {
-            return Err(anyhow!("Merged audio file was not created: {}", output.display()));
-        }
-
-        info!("Successfully merged {} checkpoints", self.checkpoint_count);
-
-        Ok(())
+    /// Why the end of the recording could not be saved. Known after `finalize`
+    pub fn lost_end(&self) -> Option<&anyhow::Error> {
+        self.lost_end.as_ref()
     }
 
     /// Get the meeting folder path
@@ -281,14 +220,14 @@ impl IncrementalAudioSaver {
 /// Audio recovery status for transcript recovery feature
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioRecoveryStatus {
-    pub status: String, // "success" | "partial" | "failed" | "none"
+    pub status: String, // "success" | "partial" (without its end) | "failed" | "none"
     pub chunk_count: u32,
     pub estimated_duration_seconds: f64,
     pub audio_file_path: Option<String>,
     pub message: String,
 }
 
-/// Recover audio from checkpoint files
+/// Recover audio from checkpoint files, which stay until `cleanup_checkpoints`
 /// This is called by the transcript recovery system to merge audio chunks after a crash
 #[tauri::command]
 pub async fn recover_audio_from_checkpoints(
@@ -296,175 +235,53 @@ pub async fn recover_audio_from_checkpoints(
     _sample_rate: u32
 ) -> Result<AudioRecoveryStatus, String> {
     info!("Starting audio recovery");
+    let folder = PathBuf::from(&meeting_folder);
+    checkpoints::in_turn(move || Ok(recover(&folder))).await.map_err(|e| e.to_string())
+}
 
-    let folder_path = PathBuf::from(&meeting_folder);
-    let checkpoints_dir = folder_path.join(".checkpoints");
-
-    // Check if checkpoints directory exists
-    if !checkpoints_dir.exists() {
-        info!("No checkpoints directory found");
-        return Ok(AudioRecoveryStatus {
-            status: "none".to_string(),
-            chunk_count: 0,
-            estimated_duration_seconds: 0.0,
-            audio_file_path: None,
-            message: "No audio checkpoints found".to_string(),
-        });
+fn recover(folder: &Path) -> AudioRecoveryStatus {
+    let parts = checkpoints::parts(folder);
+    let chunk_count = parts.as_ref().map_or(0, Vec::len) as u32;
+    let recovered = |status: &str, file: Option<PathBuf>, message: String| AudioRecoveryStatus {
+        status: status.to_string(),
+        chunk_count,
+        estimated_duration_seconds: chunk_count as f64 * 30.0, // 30 seconds per chunk
+        audio_file_path: file.map(|file| file.to_string_lossy().into_owned()),
+        message,
+    };
+    if chunk_count == 0 && parts.is_ok() {
+        // Tandem can have ended after the end of the recording, but before the meeting was saved
+        return match find_audio_file(folder) {
+            Ok(file) => recovered("success", Some(file), "The recording is whole".to_string()),
+            Err(_) => recovered("none", None, "No audio checkpoint files found".to_string()),
+        };
     }
-
-    // Scan for checkpoint files
-    let mut checkpoint_files: Vec<_> = std::fs::read_dir(&checkpoints_dir)
-        .map_err(|e| format!("Failed to read checkpoints directory: {}", e))?
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            entry.path().extension().and_then(|s| s.to_str()) == Some("mp4")
-        })
-        .collect();
-
-    if checkpoint_files.is_empty() {
-        info!("No checkpoint files found");
-        return Ok(AudioRecoveryStatus {
-            status: "none".to_string(),
-            chunk_count: 0,
-            estimated_duration_seconds: 0.0,
-            audio_file_path: None,
-            message: "No audio checkpoint files found".to_string(),
-        });
-    }
-
-    // Sort by filename (audio_chunk_000.mp4, audio_chunk_001.mp4, etc.)
-    checkpoint_files.sort_by_key(|entry| entry.path());
-
-    let chunk_count = checkpoint_files.len() as u32;
-    let estimated_duration = (chunk_count as f64) * 30.0; // 30 seconds per chunk
-
-    info!("Found {} checkpoint files, estimated duration: {:.2}s", chunk_count, estimated_duration);
-
-    // Create FFmpeg concat file
-    let concat_file_path = checkpoints_dir.join("concat_list.txt");
-    let mut concat_content = String::new();
-
-    for entry in &checkpoint_files {
-        let path = entry.path().canonicalize()
-            .map_err(|e| format!("Failed to canonicalize path: {}", e))?;
-        concat_content.push_str(&format!("file '{}'\n", path.display()));
-    }
-
-    std::fs::write(&concat_file_path, concat_content)
-        .map_err(|e| format!("Failed to write concat file: {}", e))?;
-
-    // Run FFmpeg to merge chunks
-    let output_path = folder_path.join("audio.mp4");
-    let output_path_str = output_path.to_str()
-        .ok_or("Invalid output path")?
-        .to_string();
-
-    let ffmpeg_path = find_ffmpeg_path()
-        .ok_or_else(|| "FFmpeg not found. Please install FFmpeg to recover audio.".to_string())?;
-    info!("FFmpeg selected for recovery");
-
-    let mut command = std::process::Command::new(ffmpeg_path);
-
-    command.args(&[
-        "-f", "concat",
-        "-safe", "0",
-        "-i", concat_file_path.to_str().unwrap(),
-        "-map", "0:a", // Both tracks, if there are two
-        "-c", "copy",
-        "-y", // Overwrite if exists
-        &output_path_str
-    ]);
-
-    // Hide console window on Windows
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let ffmpeg_result = command.output();
-
-    match ffmpeg_result {
-        Ok(output) if output.status.success() => {
-            // Clean up concat file
-            let _ = std::fs::remove_file(concat_file_path);
-
-            info!("Successfully recovered audio from {} checkpoints", chunk_count);
-
-            Ok(AudioRecoveryStatus {
-                status: "success".to_string(),
-                chunk_count,
-                estimated_duration_seconds: estimated_duration,
-                audio_file_path: Some(output_path_str),
-                message: format!("Successfully recovered {} audio chunks", chunk_count),
-            })
-        }
-        Ok(output) => {
-            let error = String::from_utf8_lossy(&output.stderr);
-            error!("FFmpeg recovery failed");
-            Ok(AudioRecoveryStatus {
-                status: "failed".to_string(),
-                chunk_count,
-                estimated_duration_seconds: estimated_duration,
-                audio_file_path: None,
-                message: format!("FFmpeg failed: {}", error),
-            })
-        }
+    // Both tracks, if there are two
+    match parts.and_then(|_| checkpoints::join(folder, true)) {
+        Ok(joined) if joined.lacks_end => recovered("partial", Some(joined.file), checkpoints::without_end(&checkpoints::CutOff.into())),
+        Ok(checkpoints::Joined { file, .. }) => recovered("success", Some(file), format!("Successfully recovered {} audio chunks", chunk_count)),
         Err(e) => {
-            error!("Failed to run FFmpeg");
-            Ok(AudioRecoveryStatus {
-                status: "failed".to_string(),
-                chunk_count,
-                estimated_duration_seconds: estimated_duration,
-                audio_file_path: None,
-                message: format!("Failed to run FFmpeg: {}", e),
-            })
+            error!("The sound of an interrupted recording was not recovered: {:#}", e);
+            recovered("failed", None, checkpoints::not_joined("The sound of the recording", checkpoints::because(&e)))
         }
     }
 }
 
-/// Clean up checkpoint files after successful recording or recovery
-/// This command is called by the frontend after successful save to clean up checkpoint files
+/// Clean up checkpoint files after successful recovery
+/// This command is called by the frontend after successful save. It refuses to delete the only sound.
 #[tauri::command]
 pub async fn cleanup_checkpoints(meeting_folder: String) -> Result<(), String> {
     info!("Cleaning up checkpoints");
-
-    let folder_path = PathBuf::from(&meeting_folder);
-    let checkpoints_dir = folder_path.join(".checkpoints");
-
-    if checkpoints_dir.exists() {
-        std::fs::remove_dir_all(&checkpoints_dir)
-            .map_err(|e| format!("Failed to remove checkpoints directory: {}", e))?;
-        info!("Successfully cleaned up checkpoints directory");
-    } else {
-        info!("No checkpoints directory to clean up");
-    }
-
-    Ok(())
+    let folder = PathBuf::from(&meeting_folder);
+    checkpoints::in_turn(move || checkpoints::remove(&folder)).await.map_err(|e| format!("Failed to remove checkpoints: {}", e))
 }
 
 /// Check if a meeting folder has audio checkpoint files
-/// Returns true if .checkpoints/ directory exists and contains .mp4 files
+/// Returns true if .checkpoints/ directory exists and contains them
 #[tauri::command]
 pub async fn has_audio_checkpoints(meeting_folder: String) -> Result<bool, String> {
-    let folder_path = PathBuf::from(&meeting_folder);
-    let checkpoints_dir = folder_path.join(".checkpoints");
-
-    // Check if checkpoints directory exists
-    if !checkpoints_dir.exists() {
-        return Ok(false);
-    }
-
-    // Scan for .mp4 checkpoint files
-    let has_mp4_files = std::fs::read_dir(&checkpoints_dir)
-        .map_err(|e| format!("Failed to read checkpoints directory: {}", e))?
-        .filter_map(|entry| entry.ok())
-        .any(|entry| {
-            entry.path().extension().and_then(|s| s.to_str()) == Some("mp4")
-        });
-
-    Ok(has_mp4_files)
+    let parts = checkpoints::parts(Path::new(&meeting_folder)).map_err(|e| format!("Failed to read checkpoints directory: {}", e))?;
+    Ok(!parts.is_empty())
 }
 
 #[cfg(test)]
@@ -669,6 +486,197 @@ mod tests {
             let second = 31 * RATE..58 * RATE;
             assert!(loudness(&sounds[0][second.clone()]) > 0.05);
             assert!(loudness(&sounds[2][second]) < 0.0001);
+        }
+    }
+
+    /// What stays of a recording that could not be finished
+    mod parts {
+        use super::*;
+        use crate::audio::checkpoints::made_up::{damage, part, record};
+        use crate::audio::decoder::decode_audio_file;
+
+        async fn recover(folder: &Path) -> AudioRecoveryStatus {
+            recover_audio_from_checkpoints(folder.to_string_lossy().into(), 48000).await.unwrap()
+        }
+
+        fn sound_of(folder: &Path) -> f64 {
+            decode_audio_file(&find_audio_file(folder).unwrap()).unwrap().duration_seconds
+        }
+
+        #[tokio::test]
+        async fn a_damaged_part_deletes_nothing() {
+            let dir = tempdir().unwrap();
+            let folder = dir.path();
+            let place = || folder.to_string_lossy().into_owned();
+            record(folder, 3);
+            // FFmpeg fails only without the first part. It leaves out the others, and calls that a success.
+            for (number, length) in [(0, 0), (0, 20_000), (1, 0), (1, 20_000)] {
+                let whole = std::fs::read(part(folder, number)).unwrap();
+                std::fs::write(part(folder, number), if length == 0 { b"No sound" } else { &whole[..length] }).unwrap();
+                let recovered = recover(folder).await;
+                assert_eq!((recovered.status.as_str(), recovered.audio_file_path), ("failed", None), "{number} {length}");
+                assert_eq!(recovered.message, "The sound of the recording could not be put together. Its parts are kept in the folder of the meeting, and Tandem tries again when the meeting is opened.");
+                // Nothing that looks like the recording, and also a wrong wish does not delete the parts
+                assert!(find_audio_file(folder).is_err());
+                assert!(cleanup_checkpoints(place()).await.is_err());
+                assert!((0..3).all(|number| part(folder, number).exists()) && has_audio_checkpoints(place()).await.unwrap());
+                std::fs::write(part(folder, number), whole).unwrap();
+            }
+            assert_eq!(recover(folder).await.status, "success");
+            assert!((sound_of(folder) - 9.0).abs() < 0.2, "{}", sound_of(folder));
+            // Until the meeting is saved
+            assert!(part(folder, 0).exists());
+            cleanup_checkpoints(place()).await.unwrap();
+            assert!(!folder.join(".checkpoints").exists() && !has_audio_checkpoints(place()).await.unwrap());
+            // After a crash before it was saved
+            assert_eq!(recover(folder).await.status, "success");
+        }
+
+        const NO_END: &str = "The end of the sound could not be saved. The rest is in the recording. What is left of the end is in the folder of the meeting.";
+
+        #[tokio::test]
+        async fn only_the_last_part_can_be_left_out() {
+            // Empty, zeros, no sound, and cut off in the table or in the sound: after a power failure, or by an older version
+            let ends: [fn(Vec<u8>) -> Vec<u8>; 5] = [
+                |_| Vec::new(), |whole| vec![0; whole.len()], |_| b"No sound".to_vec(), |whole| whole[..300].to_vec(), |whole| whole[..whole.len() - 1].to_vec(),
+            ];
+            for (index, end) in ends.into_iter().enumerate() {
+                let dir = tempdir().unwrap();
+                let folder = dir.path();
+                record(folder, 3);
+                std::fs::write(part(folder, 2), end(std::fs::read(part(folder, 2)).unwrap())).unwrap();
+                // Twice: Tandem can end before the meeting is saved
+                for _ in 0..2 {
+                    let recovered = recover(folder).await;
+                    assert_eq!((recovered.status.as_str(), recovered.message.as_str()), ("partial", NO_END), "{index}");
+                    assert!((sound_of(folder) - 6.0).abs() < 0.2 && part(folder, 2).exists(), "{index}");
+                }
+                cleanup_checkpoints(folder.to_string_lossy().into()).await.unwrap();
+                assert!(!folder.join(".checkpoints").exists() && folder.join("audio.mp4").exists());
+                assert!(folder.join("end-of-the-sound.mp4").exists() && !has_audio_checkpoints(folder.to_string_lossy().into()).await.unwrap());
+            }
+        }
+
+        #[tokio::test]
+        async fn the_only_part_is_never_left_out() {
+            let dir = tempdir().unwrap();
+            record(dir.path(), 1);
+            damage(dir.path(), 0);
+            assert_eq!(recover(dir.path()).await.status, "failed");
+            assert!(cleanup_checkpoints(dir.path().to_string_lossy().into()).await.is_err() && part(dir.path(), 0).exists());
+        }
+
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn a_last_part_that_cannot_be_read_now_is_not_a_damaged_one() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempdir().unwrap();
+            record(dir.path(), 2);
+            let allow = |mode| std::fs::set_permissions(part(dir.path(), 1), PermissionsExt::from_mode(mode)).unwrap();
+            allow(0o000);
+            let recovered = recover(dir.path()).await;
+            allow(0o600);
+            assert_eq!(recovered.status, "failed");
+            assert_eq!(recover(dir.path()).await.status, "success");
+            assert!((sound_of(dir.path()) - 6.0).abs() < 0.2);
+        }
+
+        #[tokio::test]
+        async fn at_the_end_of_a_recording_a_damaged_last_part_is_told() {
+            let dir = tempdir().unwrap();
+            let mut saver = recorder(dir.path());
+            saver.save_rest().unwrap();
+            damage(dir.path(), 2);
+            assert!(saver.finalize().await.is_ok() && saver.lost_end().is_some());
+            assert!((sound_of(dir.path()) - 60.0).abs() < 0.3);
+        }
+
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn a_part_that_has_not_reached_the_disk_is_none() {
+            use crate::audio::checkpoints::made_up::BROKEN_DISK;
+            let dir = tempdir().unwrap();
+            let mut saver = recorder(dir.path());
+            // Ten seconds are in the memory, and after twenty more it is time for the next part
+            let chunk = || AudioChunk { data: vec![0.5; 48000 * 10], sample_rate: 48000, timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone, source: None, apart: None };
+            saver.add_chunk(chunk()).unwrap();
+            BROKEN_DISK.set(Some(libc::EIO));
+            assert!(saver.add_chunk(chunk()).is_err());
+            BROKEN_DISK.set(None);
+            assert_eq!(saver.checkpoint_count, 2);
+            assert_eq!(checkpoints::parts(dir.path()).unwrap().len(), 2);
+            assert!(!part(dir.path(), 2).with_extension("mp4.part").exists());
+            assert!(saver.finalize().await.is_ok() && saver.lost_end().is_none());
+            assert!((sound_of(dir.path()) - 90.0).abs() < 0.3, "{}", sound_of(dir.path()));
+        }
+
+        #[tokio::test]
+        async fn a_leftover_does_not_keep_the_end_from_being_saved() {
+            let dir = tempdir().unwrap();
+            let mut saver = recorder(dir.path());
+            std::fs::write(part(dir.path(), 2).with_extension("mp4.part"), "x").unwrap();
+            assert!(saver.finalize().await.is_ok() && saver.lost_end().is_none());
+            assert!((sound_of(dir.path()) - 70.0).abs() < 0.3);
+        }
+
+        #[tokio::test]
+        async fn every_title_can_be_a_folder() {
+            let dir = tempdir().unwrap();
+            for title in ["Anna's plan", "C# and 100% of it", "Встреча 'А'"] {
+                let folder = dir.path().join(title);
+                record(&folder, 2);
+                assert_eq!(recover(&folder).await.status, "success", "{title}");
+                assert!((sound_of(&folder) - 6.0).abs() < 0.2, "{title}");
+            }
+        }
+
+        /// A recorder that has saved two parts, and has ten seconds in the memory
+        fn recorder(folder: &Path) -> IncrementalAudioSaver {
+            std::fs::create_dir(folder.join(".checkpoints")).unwrap();
+            let mut saver = IncrementalAudioSaver::new(folder.to_path_buf(), 48000).unwrap();
+            for _ in 0..7 {
+                let data = vec![0.5; 48000 * 10];
+                saver.add_chunk(AudioChunk { data, sample_rate: 48000, timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone, source: None, apart: None }).unwrap();
+            }
+            saver
+        }
+
+        #[tokio::test]
+        async fn at_the_end_the_parts_go_only_after_the_recording_is_whole() {
+            let dir = tempdir().unwrap();
+            let folder = dir.path();
+            let mut saver = recorder(folder);
+            let whole = damage(folder, 1);
+            assert!(saver.finalize().await.is_err());
+            assert!(find_audio_file(folder).is_err());
+            assert!((0..3).all(|number| part(folder, number).exists()));
+            std::fs::write(part(folder, 1), whole).unwrap();
+            assert_eq!(recover(folder).await.status, "success");
+            assert!((sound_of(folder) - 70.0).abs() < 0.3, "{}", sound_of(folder));
+        }
+
+        #[tokio::test]
+        async fn without_its_end_the_rest_is_joined() {
+            let dir = tempdir().unwrap();
+            let folder = dir.path();
+            let mut saver = recorder(folder);
+            // Something is where the last part should be written
+            std::fs::create_dir(part(folder, 2).with_extension("mp4.part")).unwrap();
+            assert!(saver.finalize().await.is_ok() && saver.lost_end().is_some());
+            assert!((sound_of(folder) - 60.0).abs() < 0.3, "{}", sound_of(folder));
+            assert!(!folder.join(".checkpoints").exists());
+        }
+
+        #[tokio::test]
+        async fn what_a_crash_has_cut_off_does_not_keep_the_rest_from_being_joined() {
+            let dir = tempdir().unwrap();
+            record(dir.path(), 2);
+            std::fs::write(part(dir.path(), 2).with_extension("mp4.part"), "x").unwrap();
+            let recovered = recover(dir.path()).await;
+            assert_eq!((recovered.status.as_str(), recovered.chunk_count), ("success", 2));
+            assert!((sound_of(dir.path()) - 6.0).abs() < 0.2);
+            cleanup_checkpoints(dir.path().to_string_lossy().into()).await.unwrap();
+            assert!(!dir.path().join(".checkpoints").exists());
         }
     }
 

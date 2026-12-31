@@ -6,7 +6,9 @@ use ffmpeg_sidecar::{
 };
 use log::{debug, error};
 use once_cell::sync::Lazy;
+use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::process::Output;
 use which::which;
 
 #[cfg(not(windows))]
@@ -19,6 +21,19 @@ static FFMPEG_PATH: Lazy<Option<PathBuf>> = Lazy::new(find_ffmpeg_path_internal)
 
 pub fn find_ffmpeg_path() -> Option<PathBuf> {
     FFMPEG_PATH.as_ref().map(|p| p.clone())
+}
+
+/// Why FFmpeg has ended without success. A full disk is the reason that the user has to know.
+pub(super) fn failure(output: &Output) -> anyhow::Error {
+    // FFmpeg calls it so on every system
+    if String::from_utf8_lossy(&output.stderr).contains("No space left on device") {
+        return std::io::Error::from(ErrorKind::StorageFull).into();
+    }
+    anyhow::anyhow!("FFmpeg process failed with status: {}", output.status)
+}
+
+pub(super) fn is_disk_full(error: &anyhow::Error) -> bool {
+    error.chain().filter_map(|cause| cause.downcast_ref::<std::io::Error>()).any(|error| error.kind() == ErrorKind::StorageFull)
 }
 
 fn find_ffmpeg_path_internal() -> Option<PathBuf> {

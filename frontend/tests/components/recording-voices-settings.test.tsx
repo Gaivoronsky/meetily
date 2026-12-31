@@ -164,4 +164,9 @@ test('the text that is written once more sends nothing, and says nothing', async
   notifyFinished({ ...again, onlyText: undefined }, 'No speech detected in audio file');
   expect(showSuccess).not.toHaveBeenCalled();
   expect(showError).not.toHaveBeenCalled();
+  // Whether it is a sentence or not
+  for (const error of ['The sound of this meeting is still in parts.', 'The sound of this meeting is still in parts']) {
+    notifyFinished({ ...again, onlyText: undefined }, error);
+    expect(showError.mock.calls.at(-1)![1]!.description).toBe('Weekly: The sound of this meeting is still in parts. The transcript was not changed.');
+  }
 });

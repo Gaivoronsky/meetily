@@ -1,6 +1,7 @@
 //! Continues a finished meeting: the new recording is saved as a meeting of its own, and then joined to the old one.
 //! Until the database has taken it, both are whole. The old files go to the Trash.
 
+use super::checkpoints;
 use super::ffmpeg::find_ffmpeg_path;
 use super::retranscription::{find_audio_file, MeetingInUse};
 use super::tracks;
@@ -57,6 +58,13 @@ async fn join(pool: &SqlitePool, meeting: &str, added: &str) -> Result<Joined> {
         MeetingsRepository::get_meeting_metadata(pool, &id).await?.with_context(|| "The meeting does not exist any more".to_string())
     };
     let (old, new) = (find(meeting.to_string()).await?, find(added.to_string()).await?);
+    // Sound that is still in parts would be missing in the meeting, and that of the new part would go to the Trash
+    for folder in [&old.folder_path, &new.folder_path].into_iter().flatten().filter(|folder| !folder.is_empty()).map(PathBuf::from) {
+        checkpoints::in_turn(move || checkpoints::settle(&folder, true)).await.map_err(|e| {
+            log::error!("The parts of a recording were not joined: {:#}", e);
+            anyhow!("The sound of one of the recordings is still in parts{}, so they stay two meetings", checkpoints::because(&e))
+        })?;
+    }
     let sound = |folder: &Option<String>| folder.as_ref().map(PathBuf::from).and_then(|folder| find_audio_file(&folder).ok());
     let (old_sound, new_sound) = (sound(&old.folder_path), sound(&new.folder_path));
 
@@ -95,7 +103,10 @@ async fn join(pool: &SqlitePool, meeting: &str, added: &str) -> Result<Joined> {
         if let Err(e) = join_notes(Path::new(old), Path::new(new), whole) {
             log::warn!("What is known about the sound was not joined: {}", e);
         }
-        put_away(Path::new(new));
+        match checkpoints::move_ends(Path::new(new), Path::new(old)) {
+            Ok(()) if !checkpoints::are_left(Path::new(new)) => put_away(Path::new(new)),
+            result => log::warn!("The folder of the new part stays, because what is left of its end was not moved: {:?}", result),
+        }
     }
     Ok(Joined { title: old.title, folder_path: old.folder_path, begins_at: offset })
 }
@@ -555,6 +566,54 @@ mod tests {
         let text: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         let lines: Vec<_> = text["segments"].as_array().unwrap().iter().map(|line| (line["text"].as_str().unwrap(), line["audio_start_time"].as_f64().unwrap(), line["speaker"].as_str())).collect();
         assert_eq!(lines, [("One", 1.0, Some("Anna")), ("Two", 5.0, Some("Speaker 2")), ("Three", 8.0, Some("Speaker 3")), ("Four", 10.0, Some("Boris")), ("Five", 12.0, None)]);
+    }
+
+    #[tokio::test]
+    async fn sound_that_is_still_in_parts_is_never_left_out() {
+        use super::super::checkpoints::{are_left, made_up::{damage, part, record}};
+        // Which of both could not be put together at its end
+        for in_parts in [[true, false], [false, true], [true, true]] {
+            let pool = database().await;
+            let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+            for ((id, folder), in_parts) in ["old", "new"].into_iter().zip(&folders).zip(in_parts) {
+                sqlx::query("UPDATE meetings SET folder_path = ? WHERE id = ?").bind(folder.path().to_str()).bind(id).execute(&pool).await.unwrap();
+                record(folder.path(), 3);
+                if !in_parts {
+                    checkpoints::settle(folder.path(), true).unwrap();
+                }
+            }
+            let last = in_parts.iter().rposition(|in_parts| *in_parts).unwrap();
+            let whole = damage(folders[last].path(), 1);
+            let error = join(&pool, "old", "new").await.unwrap_err().to_string();
+            assert_eq!(error, "The sound of one of the recordings is still in parts, so they stay two meetings");
+            assert!(are_left(folders[last].path()));
+            assert_eq!(lines(&pool).await.len(), 2);
+
+            // There is room again
+            std::fs::write(part(folders[last].path(), 1), whole).unwrap();
+            let joined = join(&pool, "old", "new").await.unwrap();
+            assert!((joined.begins_at - 9.0).abs() < 0.1, "{}", joined.begins_at);
+            let sound = find_audio_file(folders[0].path()).unwrap();
+            assert!((length(&find_ffmpeg_path().unwrap(), &sound).unwrap() - 18.0).abs() < 0.2);
+            assert_eq!(lines(&pool).await.len(), 5);
+        }
+    }
+
+    #[tokio::test]
+    async fn what_is_left_of_an_end_does_not_go_to_the_trash() {
+        use super::super::checkpoints::made_up::{damage, record};
+        let pool = database().await;
+        let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let ends = |folder: usize| ["end-of-the-sound.mp4", "end-of-the-sound 2.mp4"].map(|name| folders[folder].path().join(name).exists());
+        for (id, folder) in ["old", "new"].into_iter().zip(&folders) {
+            sqlx::query("UPDATE meetings SET folder_path = ? WHERE id = ?").bind(folder.path().to_str()).bind(id).execute(&pool).await.unwrap();
+            record(folder.path(), 2);
+            damage(folder.path(), 1);
+        }
+        join(&pool, "old", "new").await.unwrap();
+        // Both are in the folder of the meeting, and the other folder can go
+        assert_eq!([ends(0), ends(1)], [[true, true], [false, false]]);
+        assert_eq!(find_audio_file(folders[0].path()).unwrap(), folders[0].path().join("audio.mp4"));
     }
 
     #[test]

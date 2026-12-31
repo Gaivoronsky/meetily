@@ -7,9 +7,11 @@
 //! A file can have two tracks, see `tracks`. The web view of macOS plays the one that is enabled, which is the mix, and
 //! the wave is that of the first track too.
 
+use super::checkpoints;
 use super::ffmpeg::find_ffmpeg_path;
 use super::join::length;
-use super::retranscription::find_audio_file;
+use super::recording_commands::{self, Recording};
+use super::retranscription::{find_audio_file, MeetingInUse};
 use crate::database::repositories::meeting::MeetingsRepository;
 use crate::state::AppState;
 use anyhow::{bail, Context, Result};
@@ -20,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 use tauri::http::{header, Request, Response, StatusCode};
-use tauri::{command, AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
+use tauri::{command, AppHandle, Emitter, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 /// Also in `media-src` of tauri.conf.json, and in MeetingPlayer.tsx
 pub const SCHEME: &str = "recording";
@@ -30,11 +32,33 @@ const SOME: u64 = 1024 * 1024;
 /// at all then. The largest are the tables at the beginning of an MP4 file: 4 bytes for 1024 samples, 5.4 MB for eight hours.
 const MOST: u64 = 16 * SOME;
 
+async fn folder_of(pool: &SqlitePool, meeting_id: &str) -> Option<PathBuf> {
+    let meeting = MeetingsRepository::get_meeting_metadata(pool, meeting_id).await.ok()??;
+    Some(PathBuf::from(meeting.folder_path.filter(|folder| !folder.is_empty())?))
+}
+
 /// The recording of a meeting. Nothing if there is none, or if it is gone.
 async fn recording(pool: &SqlitePool, meeting_id: &str) -> Option<PathBuf> {
-    let meeting = MeetingsRepository::get_meeting_metadata(pool, meeting_id).await.ok()??;
-    let folder = PathBuf::from(meeting.folder_path.filter(|folder| !folder.is_empty())?);
+    let folder = folder_of(pool, meeting_id).await?;
     tokio::task::spawn_blocking(move || find_audio_file(&folder).ok()).await.ok()?
+}
+
+/// If the sound of this meeting is still in parts, for example because the disk was full at the end of the recording, it
+/// becomes one file now. Not if another task has the meeting, and not while something is recorded: that needs the room
+/// itself, and can be the next part of this meeting. True if the end is missing in the new file.
+async fn put_together(pool: &SqlitePool, meeting_id: &str, is_recording: impl Fn() -> bool + Send + 'static) -> bool {
+    let Some(folder) = folder_of(pool, meeting_id).await else { return false };
+    let place = folder.clone();
+    // Most meetings do not wait for the sound of another one
+    if !tokio::task::spawn_blocking(move || checkpoints::are_left(&place)).await.unwrap_or(false) {
+        return false;
+    }
+    let id = meeting_id.to_string();
+    let joined = checkpoints::in_turn(move || match MeetingInUse::take(&id) {
+        Some(_meeting) if !is_recording() => checkpoints::settle(&folder, true),
+        _ => Ok(false),
+    });
+    joined.await.inspect_err(|e| log::warn!("The sound of a meeting stays in parts: {:#}", e)).unwrap_or(false)
 }
 
 async fn recording_of<R: Runtime>(app: &AppHandle<R>, meeting_id: &str) -> Option<PathBuf> {
@@ -236,9 +260,15 @@ fn unhurried(ffmpeg: &Path) -> Command {
     super::join::quiet(ffmpeg)
 }
 
-/// The length in seconds, or nothing if there is no recording that could be played
+/// The length in seconds, or nothing if there is no recording that could be played. The page of a meeting asks for it when it
+/// opens. Sound that is still in parts is put together first, and the page waits for it without its player.
 #[command]
 pub async fn find_meeting_sound<R: Runtime>(app: AppHandle<R>, meeting_id: String) -> Option<f64> {
+    let is_recording = || recording_commands::recording() != Recording::None;
+    if put_together(app.try_state::<AppState>()?.db_manager.pool(), &meeting_id, is_recording).await && !is_recording() {
+        // In the place of the message that the sound could not be put together, if that is still there
+        let _ = app.emit("recording-storage-problem", checkpoints::without_end(&checkpoints::CutOff.into()));
+    }
     let file = recording_of(&app, &meeting_id).await?;
     tokio::task::spawn_blocking(move || seconds(&file)).await.ok()?
 }
@@ -339,6 +369,51 @@ mod tests {
         for id in ["meeting-2", "meeting-3", "meeting-4", "meeting-5", "", "..", &file.to_string_lossy(), &folder, "meeting-1/audio.mp4"] {
             assert_eq!(recording(&pool, id).await, None, "{id}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_opened_meeting_gets_its_sound_out_of_the_parts() {
+        use super::super::checkpoints::{are_left, made_up::{damage, part, record}};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES ('parts-1', 'One', ?, ?, ?)")
+            .bind(chrono::Utc::now()).bind(chrono::Utc::now()).bind(folder.to_str()).execute(&pool).await.unwrap();
+        // Without parts there is nothing to do, also without a folder or a meeting
+        for id in ["parts-1", "parts-2"] {
+            put_together(&pool, id, || false).await;
+        }
+        record(folder, 2);
+        // What an older version has left on a full disk is no recording
+        std::fs::write(folder.join("audio.mp4"), "x").unwrap();
+        assert_eq!(recording(&pool, "parts-1").await, None);
+
+        put_together(&pool, "parts-1", || true).await;
+        assert!(are_left(folder) && recording(&pool, "parts-1").await.is_none());
+        let transcription = MeetingInUse::take("parts-1").unwrap();
+        put_together(&pool, "parts-1", || false).await;
+        assert!(are_left(folder) && recording(&pool, "parts-1").await.is_none());
+        drop(transcription);
+        let whole = damage(folder, 0);
+        put_together(&pool, "parts-1", || false).await;
+        assert!(are_left(folder) && recording(&pool, "parts-1").await.is_none());
+
+        std::fs::write(part(folder, 0), whole).unwrap();
+        // Also if two pages ask at once
+        tokio::join!(put_together(&pool, "parts-1", || false), put_together(&pool, "parts-1", || false));
+        assert!(!are_left(folder));
+        let file = recording(&pool, "parts-1").await.unwrap();
+        assert!((seconds(&file).unwrap() - 6.0).abs() < 0.1);
+        // The end was cut off by a power failure
+        std::fs::remove_file(&file).unwrap();
+        record(folder, 2);
+        damage(folder, 1);
+        assert!(put_together(&pool, "parts-1", || false).await && !are_left(folder));
+        assert!((seconds(&file).unwrap() - 3.0).abs() < 0.1);
+        assert!(!put_together(&pool, "parts-1", || false).await);
+        // Nobody has the meeting any more
+        assert!(MeetingInUse::take("parts-1").is_some());
     }
 
     #[test]

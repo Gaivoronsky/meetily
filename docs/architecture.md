@@ -92,6 +92,18 @@ For audio changes, start in the relevant subsystem:
 - Mixing and speech segmentation: [pipeline.rs](../frontend/src-tauri/src/audio/pipeline.rs), [phrases.rs](../frontend/src-tauri/src/audio/phrases.rs) and [vad.rs](../frontend/src-tauri/src/audio/vad.rs).
 - Provider dispatch and transcript emission: [transcription/](../frontend/src-tauri/src/audio/transcription/).
 
+## Parts of a Recording
+
+[incremental_saver.rs](../frontend/src-tauri/src/audio/incremental_saver.rs) saves the sound of a running recording in parts of half a minute, `.checkpoints/audio_chunk_000.mp4` and so on, and [checkpoints.rs](../frontend/src-tauri/src/audio/checkpoints.rs) joins them to `audio.mp4`. Until that file is whole the parts are the only sound of the meeting, so these rules hold for everything that touches them:
+
+- A file gets its name only when it is whole and has reached the disk, see `give_name`. Before that a part ends with `.part`, and the recording is `.audio.mp4.part`, which `find_audio_file` does not take for sound. A crash, a power failure or a full disk leaves nothing that looks like a recording. If the disk does not take a file, a part stays in the memory for the next attempt, and the parts of a recording stay where they are.
+- FFmpeg ends with success also if it could not read a part, and leaves out its sound. So the boxes of every part are checked before, and the length of the result after that. A part that is damaged or missing stops everything, because the lines after it would be at the wrong times. Only a damaged last one is left out: older versions gave a part its name while it was written. It becomes `end-of-the-sound.mp4` beside the recording, which `find_audio_file` never takes for one, and which goes along when a meeting is continued.
+- `remove` is the only function that deletes parts, and it refuses if `audio.mp4` has less sound than they have, or if a damaged last one cannot be moved out of their folder. The recovery in [useTranscriptRecovery.ts](../frontend/src/hooks/useTranscriptRecovery.ts) asks for it after the meeting is saved, and only if there is a recording.
+- One task writes the parts. At the stop it is awaited, and it ends when the pipeline does: after a full disk minutes of sound can be encoded at once, and what is said meanwhile waits in its channel.
+- FFmpeg runs in the folder of the parts and gets only their names. The path has the title of the meeting, and an apostrophe in it would end the name in the list of FFmpeg.
+
+If the parts could not be joined at the end, `find_meeting_sound` in [player.rs](../frontend/src-tauri/src/audio/player.rs) does it when the page of the meeting asks for its sound, and answers after that. It goes one meeting after the other, and takes the meeting with `MeetingInUse`, as a transcription does. [join.rs](../frontend/src-tauri/src/audio/join.rs) does it for both parts of a continued meeting. `find_audio_file` finds nothing before that, also if an older version of Tandem has left a half-written `audio.mp4`.
+
 ## Playing a Recording
 
 The page of a meeting plays its recording with an `<audio>` element from the address `recording://localhost/<ID of the meeting>`, which [player.rs](../frontend/src-tauri/src/audio/player.rs) answers. It looks for the folder in the database, so no path comes from the page, and nothing but the sound of a meeting can be asked for. The scheme is in `media-src` of the CSP in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json), and not in `connect-src`: scripts cannot read the bytes.

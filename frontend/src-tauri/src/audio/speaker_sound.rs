@@ -3,6 +3,7 @@
 //! In a call the microphone and the computer are apart, see `tracks`: the others are heard in the sound of the computer, the
 //! user in what the microphone has without their echo. Everybody else is in the mix.
 
+use super::checkpoints;
 use super::decoder::decode_audio_file;
 use super::retranscription::{find_audio_file, is_imported};
 use super::tracks::Tracks;
@@ -17,6 +18,11 @@ use std::path::Path;
 /// For the user
 pub(crate) const NO_RECORDING: &str = "The recording of this meeting is not there any more.";
 
+/// For the user, if there is no file with the sound of a meeting
+pub(crate) fn why_no_sound(folder: &Path) -> &'static str {
+    if checkpoints::are_left(folder) { checkpoints::IN_PARTS } else { NO_RECORDING }
+}
+
 /// At 16 kHz and with the times of the lines. An hour of one sound is 230 MB.
 pub struct MeetingSound {
     /// And who is heard in each of them
@@ -29,7 +35,7 @@ impl MeetingSound {
         let go_on = || if cancelled() { Err(Cancelled) } else { Ok(()) };
         go_on()?;
         // Not the error itself: it has the path, and with it the title of the meeting
-        let file = find_audio_file(folder).map_err(|_| anyhow!(NO_RECORDING))?;
+        let file = find_audio_file(folder).map_err(|_| anyhow!(why_no_sound(folder)))?;
         let decoded = decode_audio_file(&file)?;
         go_on()?;
         let mix = decoded.to_whisper_format();
