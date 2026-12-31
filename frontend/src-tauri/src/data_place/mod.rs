@@ -128,6 +128,8 @@ pub fn start(_identifier: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 pub use begin::{has_news, start};
+#[cfg(target_os = "macos")]
+pub use question::ask;
 
 /// The app holds it as long as it runs, together with a second one that is about to end. Who moves the data has it alone.
 #[cfg(target_os = "macos")]

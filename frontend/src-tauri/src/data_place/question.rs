@@ -81,6 +81,12 @@ fn texts(title: &str, text: &str, buttons: &[&str]) -> CFDictionary<CFString, CF
     CFDictionary::from_CFType_pairs(&pairs)
 }
 
+/// For the rest of the start, which has no window either. The number of the button, or nothing if macOS does not show it.
+pub fn ask(title: &str, text: &str, buttons: &[&str]) -> Option<usize> {
+    let answer = Alert::show(CAUTION, title, text, buttons)?.answer(Duration::ZERO)?;
+    Some(answer as usize)
+}
+
 #[derive(Default)]
 pub struct Alerts {
     progress: Option<(Alert, Instant)>,

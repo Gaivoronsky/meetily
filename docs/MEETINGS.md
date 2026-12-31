@@ -86,6 +86,17 @@ The same question comes if the folder is empty, if macOS does not open it, if no
 
 FileVault protects the disk of the Mac, not another one. Encrypt that one in the Finder if somebody else could get it, and see whether your backup includes it.
 
+### If the meetings do not open
+
+If the database with your meetings does not open when Tandem starts, a message says why, and in which folder it is. On a Mac nothing else begins until it is open, so no recording is started that could not be saved.
+
+- **Another version of Tandem has changed it.** That happens if you go back to an older version. Install the latest one.
+- **The disk is full.** Make room.
+- **Another program is using it**, or its folder has other permissions now.
+- **It is damaged.** If you have a backup, quit Tandem, give the folder another name, and put the one from the backup in its place. Keep the renamed one: the sound of your dictations and everything newer than the backup is in it. Most recordings also have their sound and text in the [folder of the recordings](#folder-of-the-recordings).
+
+**Try Again** opens it as soon as the reason is gone. **Show in Finder** shows the file. On Windows and Linux there is only **Quit**: open Tandem again then.
+
 ## Sound of a meeting
 
 `audio.mp4` in the folder of the meeting has your microphone and the sound of the computer mixed into one. That is what players play, in both ears.
@@ -261,6 +272,7 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Choice of the microphone | `automatic_microphone` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs), `Settings::microphone` in [settings.rs](../frontend/src-tauri/src/dictation/settings.rs) |
 | Test of the microphone | [level_monitor.rs](../frontend/src-tauri/src/audio/level_monitor.rs), [MicrophoneTest.tsx](../frontend/src/components/MicrophoneTest.tsx) |
 | Folder of the recordings, and what happens without it | `recording_folders` in [recording_preferences.rs](../frontend/src-tauri/src/audio/recording_preferences.rs), [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs) |
+| A database that does not open | [not_open.rs](../frontend/src-tauri/src/database/not_open.rs) |
 | Folder with all data | [data_place/](../frontend/src-tauri/src/data_place/), [DataFolderRow.tsx](../frontend/src/components/Settings/DataFolderRow.tsx), [DataPlaceNotice.tsx](../frontend/src/components/DataPlaceNotice.tsx), see [architecture.md](architecture.md#folder-of-the-data) |
 | Mixed sound and second track | [tracks.rs](../frontend/src-tauri/src/audio/tracks.rs), [incremental_saver.rs](../frontend/src-tauri/src/audio/incremental_saver.rs) |
 | Retranscribing, also by a company | [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs), [cloud.rs](../frontend/src-tauri/src/dictation/cloud.rs), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
