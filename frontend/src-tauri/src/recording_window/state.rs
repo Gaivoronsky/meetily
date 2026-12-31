@@ -80,6 +80,8 @@ pub struct WindowState {
     next_wanted: bool,
     /// The recording was made, but its meeting could not be saved
     saving_failed: bool,
+    /// See Event::CaptureEnded
+    sound_ended: bool,
     /// When the phase ends by itself
     deadline: Option<Instant>,
 }
@@ -100,6 +102,12 @@ impl WindowState {
 
     pub fn saving_failed(&self) -> bool {
         self.saving_failed
+    }
+
+    /// The main window can show the same: a meeting from its start until it is saved. But only this window tells why a
+    /// recording did not start, or that its sound has ended.
+    pub fn can_make_room(&self) -> bool {
+        matches!(self.phase(), Phase::Starting | Phase::Recording | Phase::Paused | Phase::Processing) && !self.sound_ended
     }
 
     pub fn deadline(&self) -> Option<Instant> {
@@ -185,6 +193,7 @@ impl WindowState {
             Event::CaptureEnded(reason) => {
                 if has_recording {
                     self.message = Some(reason);
+                    self.sound_ended = true;
                 }
             }
             Event::StorageProblem(problem) => {
@@ -513,6 +522,46 @@ mod tests {
         for saving in [Saving::Processing, Saving::Idle, Saving::Failed] {
             assert_eq!(clock.on(Event::Saving(saving, None)).0, Phase::Recording);
         }
+    }
+
+    #[test]
+    fn a_running_meeting_can_be_shown_by_tandem_itself() {
+        let mut clock = Clock::new();
+        assert!(!clock.state.can_make_room());
+        for event in [Event::StartRequested, Event::Begun, Event::Starting, Event::Started, Event::Paused, Event::Resumed, Event::Stopping, Event::Stopped] {
+            clock.on(event.clone());
+            assert!(clock.state.can_make_room(), "{event:?}");
+        }
+        clock.on(Event::Saving(Saving::Idle, None));
+        assert!(!clock.state.can_make_room());
+        // A recording that is discarded is gone at once
+        assert!(!Clock::after(&[Event::Starting, Event::Started, Event::CancelRequested]).state.can_make_room());
+    }
+
+    #[test]
+    fn a_failure_brings_the_window_back() {
+        for events in [
+            vec![Event::Starting, Event::StartFailed("No microphone".into())],
+            vec![Event::StartRequested, Event::Saving(Saving::Refused, None)],
+            vec![Event::Starting, Event::Started, Event::Stopping, Event::Stopped, Event::Saving(Saving::Failed, None)],
+        ] {
+            let mut clock = Clock::after(&events);
+            assert!(!clock.state.can_make_room(), "{events:?}");
+            // The next recording has nothing to do with it
+            clock.on(Event::Starting);
+            assert!(clock.state.can_make_room());
+        }
+    }
+
+    #[test]
+    fn only_the_window_says_that_the_sound_has_ended() {
+        let mut clock = Clock::after(&[Event::Starting, Event::Started, Event::StorageProblem(Some("Disk full".into()))]);
+        // Tandem itself has a message for this
+        assert!(clock.state.can_make_room());
+        clock.on(Event::CaptureEnded("Audio device was disconnected".into()));
+        assert!(!clock.state.can_make_room());
+        clock.on(Event::Stopping);
+        assert!(clock.state.can_make_room());
     }
 
     #[test]

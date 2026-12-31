@@ -20,6 +20,7 @@ import { loadBetaFeatures } from '@/types/betaFeatures'
 import { UpdateCheckProvider } from '@/components/UpdateCheckProvider'
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider'
 import { RecordingAnnouncer } from '@/components/RecordingAnnouncer'
+import { RecordingInFront } from '@/components/RecordingInFront'
 import { RecordingPhaseReporter } from '@/components/RecordingPhaseReporter'
 import { RecordingRequestListener } from '@/components/RecordingRequestListener'
 import { DamagedSettings } from '@/components/DamagedSettings'
@@ -278,6 +279,7 @@ export default function RootLayout({
                                   <RecordingRequestListener />
                                   <RecordingAnnouncer />
                                   <RecordingPhaseReporter />
+                                  <RecordingInFront />
                                   <Sidebar />
                                   <Stage>{children}</Stage>
                                   <SettingsDialog />

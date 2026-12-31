@@ -35,6 +35,18 @@ pub async fn watch_recording_levels<R: Runtime>(app: AppHandle<R>, on: bool) {
     levels::watch(&app, on);
 }
 
+/// The page tells that its window is in front and shows a recording, if there is one, and also when that is over.
+#[command]
+pub async fn set_recording_in_front(on: bool) {
+    super::set_in_front(on);
+}
+
+/// For a page that has just opened. The event `recording-microphone-silent` tells every change.
+#[command]
+pub async fn is_recording_microphone_silent() -> bool {
+    super::is_microphone_silent()
+}
+
 /// The interface tells how the saving of a meeting goes.
 #[command]
 pub async fn set_recording_window_phase<R: Runtime>(app: AppHandle<R>, phase: Saving, message: Option<String>) {

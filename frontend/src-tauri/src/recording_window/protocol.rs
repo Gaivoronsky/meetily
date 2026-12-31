@@ -34,6 +34,8 @@ pub struct View<'a> {
     pub kind: Kind,
     pub style: Style,
     pub keep_on_screen: bool,
+    /// The main window is in front and shows the same
+    pub makes_room: bool,
     pub live_text: bool,
     pub phase: Phase,
     /// Instead of the usual title of a failure
@@ -139,6 +141,7 @@ mod tests {
             title: None,
             style: Style::Classic,
             keep_on_screen: false,
+            makes_room: true,
             live_text: false,
             phase: Phase::Recording,
             message: None,
@@ -166,7 +169,7 @@ mod tests {
             mini_position: None,
         };
         let agreed = json!({
-            "kind": "meeting", "title": null, "style": "classic", "keepOnScreen": false, "liveText": false,
+            "kind": "meeting", "title": null, "style": "classic", "keepOnScreen": false, "makesRoom": true, "liveText": false,
             "phase": "recording", "message": null, "isText": false, "offersModels": true, "downloadMb": 670, "savingFailed": false, "elapsed": 12.5,
             "micSilent": false, "shortcut": "alt+shift+KeyR", "cancelShortcut": null,
             "meetingShortcut": "alt+shift+KeyR", "meeting": 2,

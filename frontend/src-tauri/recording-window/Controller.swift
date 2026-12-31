@@ -158,6 +158,8 @@ final class Controller {
     get { closed.contains(model.state.kind) }
     set { if newValue { closed.insert(model.state.kind) } else { closed.remove(model.state.kind) } }
   }
+  /// Where it was when it made room for the main window. It comes back to that screen, and not to that of the pointer.
+  private var leftFrom: CGPoint?
   private var isMenuOpen = false
   /// Before the last state arrived
   private var wasAsking = false
@@ -182,10 +184,8 @@ final class Controller {
     model.$isChoosingTemplate.removeDuplicates().dropFirst().sink { [weak self] isOpen in
       self?.model.markedTemplate = nil
       self?.makeRoom(isChoosing: isOpen)
-      DispatchQueue.main.async {
-        self?.watchClicks()
-        self?.takeShrinkKey()
-      }
+      // An open list has kept the window here
+      DispatchQueue.main.async { self?.refresh() }
     }.store(in: &watching)
     model.$isChoosingTemplate.combineLatest(model.$isPointerInside).map { $0 && $1 }.removeDuplicates()
       .sink { [weak self] in self?.takeListKeys($0) }.store(in: &watching)
@@ -254,13 +254,17 @@ final class Controller {
     let needsWords = state.phase == .failed && !isToldByMac || model.isAskingToDiscard || state.choosing != nil
     // Without a window nobody would know that the text was only copied
     let hasNoOtherWindow = state.style == .mini || state.kind == .dictation
-    let wantsClassic = isActive ? !isClosed && (state.style == .classic || needsWords && hasNoOtherWindow) : isOpenIdle
-    let wantsMini = !wantsClassic && (isActive ? !isClosed && state.style == .mini : state.keepOnScreen && state.style != .none)
+    // What the user has opened here is finished here
+    let isAway = state.makesRoom && !model.isAskingToDiscard && !model.isChoosingTemplate
+    let wantsClassic = isActive ? !isAway && !isClosed && (state.style == .classic || needsWords && hasNoOtherWindow) : isOpenIdle
+    let wantsMini = !wantsClassic && (isActive ? !isAway && !isClosed && state.style == .mini : state.keepOnScreen && state.style != .none)
     takeEscape(model.isPointerInside)
     let isExchange = wantsClassic && stage.isMiniShown || wantsMini && stage.isClassicShown
-    let farewell = isActive ? nil : last
+    let farewell = isActive && !isAway ? nil : last
+    if isAway { leftFrom = shownAt ?? leftFrom }
     if wantsClassic { showClassic() } else { hideClassic(farewell) }
     if wantsMini { showMini() } else { hideMini(farewell) }
+    if !isAway { leftFrom = nil }
     makeRoom(isChoosing: model.isChoosingTemplate)
     watchClicks()
     takeShrinkKey()
@@ -376,7 +380,7 @@ final class Controller {
     guard !stage.isClassicShown else { return }
     let panel = classic ?? makeClassic()
     classic = panel
-    if let screen = screen() { place(panel, on: screen) }
+    if let screen = leftFrom.flatMap({ screen(of: $0) }) ?? screen() { place(panel, on: screen) }
     fadeIn(panel)
     stage.classicFarewell = nil
     stage.isClassicShown = true
@@ -408,7 +412,9 @@ final class Controller {
     guard !stage.isMiniShown else { return }
     let panel = mini ?? makeMini()
     mini = panel
-    if let screen = screen() { snap(panel, to: nearest(model.state.miniPosition ?? Place(x: 0.5, y: 1)), on: screen, animated: false) }
+    if let screen = leftFrom.flatMap({ screen(of: $0) }) ?? screen() {
+      snap(panel, to: nearest(model.state.miniPosition ?? Place(x: 0.5, y: 1)), on: screen, animated: false)
+    }
     fadeIn(panel)
     stage.miniFarewell = nil
     stage.isMiniShown = true
@@ -485,6 +491,13 @@ final class Controller {
 
   /// The screen where the user sees a window. NSWindow.screen also counts the large empty part above the big one.
   private func screen(of point: CGPoint) -> NSScreen? { NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } }
+
+  /// The middle of the window that is on the screen
+  private var shownAt: CGPoint? {
+    if stage.isClassicShown, let classic { return classicCenter(classic.frame.origin) }
+    if stage.isMiniShown, let mini { return CGPoint(x: mini.frame.midX, y: mini.frame.midY) }
+    return nil
+  }
 
   private func classicCenter(_ origin: CGPoint) -> CGPoint {
     CGPoint(x: origin.x + ClassicPanel.size.width / 2, y: origin.y + ClassicPanel.bottom + ClassicView.size.height / 2)

@@ -40,6 +40,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   ...without(`${parts}/shared/DownloadProgressToast`, 'DownloadProgressToastProvider'),
   ...without(`${parts}/RecordingAnnouncer`, 'RecordingAnnouncer'),
   ...without(`${parts}/RecordingPhaseReporter`, 'RecordingPhaseReporter'),
+  ...without(`${parts}/RecordingInFront`, 'RecordingInFront'),
   ...without(`${parts}/RecordingRequestListener`, 'RecordingRequestListener'),
   ...without(`${parts}/DamagedSettings`, 'DamagedSettings'),
   ...without(`${parts}/DataPlaceNotice`, 'DataPlaceNotice'),

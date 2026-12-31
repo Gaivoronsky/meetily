@@ -44,6 +44,8 @@ enum Message {
     DictationAnswer(String),
     /// The menu bar has shown long enough that something is done
     DoneShown,
+    /// See `set_in_front`
+    InFront(bool),
 }
 
 /// A dictation in the window. It covers a meeting that is recorded.
@@ -88,6 +90,7 @@ pub struct DictationOffer {
 
 static LIVE_TEXT: AtomicBool = AtomicBool::new(false);
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+static MICROPHONE_SILENT: AtomicBool = AtomicBool::new(false);
 
 /// The window shows words instead of the wave.
 pub fn wants_live_text() -> bool {
@@ -102,6 +105,17 @@ pub fn has_live_text<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 /// The user wants no window: macOS tells the notices.
 pub fn is_hidden() -> bool {
     HIDDEN.load(Ordering::Relaxed)
+}
+
+/// The microphone of the meeting that is recorded has sent nothing for a while. The page also gets
+/// `recording-microphone-silent` when that changes.
+fn is_microphone_silent() -> bool {
+    MICROPHONE_SILENT.load(Ordering::Relaxed)
+}
+
+/// The main window is in front, on a page that shows a recording, or is not any more. This window makes room meanwhile.
+pub fn set_in_front(on: bool) {
+    send(Message::InFront(on));
 }
 
 /// Can be told as often as you like.

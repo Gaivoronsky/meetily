@@ -15,6 +15,9 @@ let templates: Array<{ id: string; name: string }>;
 let tellLevels: ((levels: Levels) => void) | null;
 /** No levels come any more */
 let fallSilent: () => void;
+/** Whether Rust says that the microphone is silent, when it is asked, and later */
+let isSilent: boolean;
+let tellSilence: (isSilent: boolean) => void;
 /** How often the recorder was put into the page, and what it knows */
 let recorders = 0;
 const [copyTranscript, showModal, showSidebar] = [mock(() => {}), mock((_name: string) => {}), mock(() => {})];
@@ -24,7 +27,13 @@ const stopLevels = mock(() => {});
 
 const home = '../../src/app/_components';
 const fakes: Record<string, () => Record<string, unknown>> = {
-  '@tauri-apps/api/core': () => ({ invoke: async (command: string) => (command === 'api_list_templates' ? templates : null) }),
+  '@tauri-apps/api/core': () => ({ invoke: async (command: string) => (
+    command === 'api_list_templates' ? templates : command === 'is_recording_microphone_silent' ? isSilent : null
+  ) }),
+  '@tauri-apps/api/event': () => ({ listen: async (name: string, handler: (event: { payload: boolean }) => void) => {
+    if (name === 'recording-microphone-silent') tellSilence = (payload) => handler({ payload });
+    return () => {};
+  } }),
   '@tauri-apps/api/window': () => ({ getCurrentWindow: () => ({ minimize }) }),
   'next/navigation': () => ({ useRouter: () => ({ push() {} }) }),
   '../../src/contexts/RecordingStateContext': () => ({ useRecordingState: () => ({
@@ -106,6 +115,7 @@ beforeEach(async () => {
   templates = [{ id: 'standard_meeting', name: 'Standard meeting' }, { id: 'retro', name: 'Retrospective' }];
   page = { visibilityState: 'visible' };
   veil = null;
+  [isSilent, tellSilence] = [false, () => {}];
   const values = { window: new EventTarget(), document: page, localStorage: storage(), sessionStorage: storage() };
   for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   for (const fake of [copyTranscript, showModal, showSidebar, change, minimize, stopLevels]) fake.mockClear();
@@ -243,6 +253,35 @@ test('the microphone is named as long as it records', async () => {
   expect(words()).toContain('AirPods Pro');
   await become({ status: STOPPING, isRecording: false });
   expect(words()).not.toContain('AirPods Pro');
+});
+
+test('a silent microphone is told in place of its name, as long as that lasts', async () => {
+  await record();
+  await act(async () => { tellSilence(true); });
+  expect(words()).toContain('Microphone silent');
+  expect(words()).toContain('text-warn-ink');
+  // Which one it is
+  expect(view.root.findAllByProps({ title: 'AirPods Pro' })).toHaveLength(1);
+  await act(async () => { tellSilence(false); });
+  expect(words()).not.toContain('Microphone silent');
+  expect(words()).toContain('AirPods Pro');
+  await act(async () => { tellSilence(true); });
+  await become({ status: STOPPING });
+  expect(words()).not.toContain('Microphone silent');
+});
+
+test('a page that opens later asks whether the microphone is silent, and a newer word counts more', async () => {
+  isSilent = true;
+  await record();
+  expect(words()).toContain('Microphone silent');
+  // Another page was open, and the microphone is heard again before the answer is there
+  await act(async () => { view.unmount(); });
+  await act(async () => {
+    view = create(draw());
+    await Promise.resolve();
+    tellSilence(false);
+  });
+  expect(words()).not.toContain('Microphone silent');
 });
 
 test('the text can be copied when there is one, and has a language if the model knows several', async () => {

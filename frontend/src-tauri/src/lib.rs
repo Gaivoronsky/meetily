@@ -793,12 +793,17 @@ pub fn run() {
             Ok(())
         })
         .on_page_load(|webview, page| {
-            // The page before cannot say any more that it does not watch
+            // The page before cannot say any more that it does not watch, or does not show a recording
             if webview.label() == "main" && page.event() == tauri::webview::PageLoadEvent::Started {
                 recording_window::levels::watch(webview.app_handle(), false);
+                recording_window::set_in_front(false);
             }
         })
         .on_window_event(|window, event| {
+            // Its page cannot say that either
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                recording_window::set_in_front(false);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
@@ -901,6 +906,8 @@ pub fn run() {
             recording_window::commands::set_recording_window_phase,
             recording_window::commands::pause_recording_shortcut,
             recording_window::commands::watch_recording_levels,
+            recording_window::commands::set_recording_in_front,
+            recording_window::commands::is_recording_microphone_silent,
             dictation::commands::get_dictation_overview,
             dictation::live::get_live_dictation,
             dictation::commands::set_dictation_settings,

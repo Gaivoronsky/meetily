@@ -37,6 +37,8 @@ struct WindowState: Decodable, Equatable {
   var title: String?
   var style = Style.classic
   var keepOnScreen = false
+  /// The main window is in front and shows the same meeting
+  var makesRoom = false
   var liveText = false
   var phase = Phase.idle
   /// Why a recording failed or has no sound, or what is being processed

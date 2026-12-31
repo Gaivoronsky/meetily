@@ -6,7 +6,7 @@ use super::phrases::{last_words, last_words_steadily, Phrases};
 use super::protocol::{Asked, Kind, Request, Template, View};
 use super::settings::{self, Choices, Position, Settings, Style};
 use super::state::{Action, Event, Phase, WindowState};
-use super::{send, DictationOffer, DictationView, Message, CONTROLLER, HIDDEN, LIVE_TEXT};
+use super::{send, DictationOffer, DictationView, Message, CONTROLLER, HIDDEN, LIVE_TEXT, MICROPHONE_SILENT};
 use crate::tray::Status;
 use crate::audio::recording_commands::{self, StopOutcome, TranscriptUpdate};
 use std::sync::atomic::Ordering;
@@ -40,6 +40,7 @@ pub fn start(app: &AppHandle) {
         size: Size::default(),
         status: None,
         meetings: 0,
+        is_in_front: false,
     };
     tauri::async_runtime::spawn(controller.run(receiver));
 }
@@ -102,6 +103,8 @@ struct Controller {
     /// In the menu bar
     status: Option<Status>,
     meetings: u32,
+    /// The main window, see `set_in_front`
+    is_in_front: bool,
 }
 
 /// Another style than that of the settings, until nothing is recorded any more
@@ -166,13 +169,19 @@ impl Controller {
     }
 
     fn needs_levels(&self) -> bool {
-        let phase = self.dictation.as_ref().map_or(self.state.phase(), |dictation| dictation.phase);
-        phase == Phase::Recording && self.style() != Style::None
+        needs_levels(self.dictation.as_ref(), self.state.phase(), self.style())
+    }
+
+    fn makes_room(&self) -> bool {
+        makes_room(self.is_in_front, self.dictation.as_ref(), &self.state)
     }
 
     async fn show_levels(&mut self) {
         let (peaks, microphone_peak) = TAP.read();
-        macos::show_levels(&self.wave.heights(&peaks));
+        let heights = self.wave.heights(&peaks);
+        if self.style() != Style::None && !self.makes_room() {
+            macos::show_levels(&heights);
+        }
         if (self.dictation.is_some() || self.has_microphone) && self.silence.update(Instant::now(), microphone_peak) {
             self.show().await;
         }
@@ -189,6 +198,7 @@ impl Controller {
         if !self.needs_levels() {
             self.silence = Silence::default();
         }
+        self.tell_silence();
         if let Some(dictation) = &self.dictation {
             return self.show_dictation(dictation);
         }
@@ -205,6 +215,7 @@ impl Controller {
             title: None,
             style: self.style(),
             keep_on_screen: choices.keep_on_screen,
+            makes_room: self.makes_room(),
             live_text: choices.live_text,
             phase,
             message: self.state.message(),
@@ -231,6 +242,14 @@ impl Controller {
             classic_position: self.settings.classic_position,
             mini_position: self.settings.mini_position,
         });
+    }
+
+    /// The page of the main window says so too, whether this window is there or not.
+    fn tell_silence(&self) {
+        let is_silent = is_meeting_silent(self.dictation.as_ref(), &self.silence);
+        if MICROPHONE_SILENT.swap(is_silent, Ordering::Relaxed) != is_silent {
+            self.emit("recording-microphone-silent", is_silent);
+        }
     }
 
     /// A dot at the icon in the menu bar
@@ -307,6 +326,13 @@ impl Controller {
                 if self.status == Some(Status::Done) {
                     self.status = None;
                     crate::tray::show_status(&self.app, None, macos::is_motion_reduced());
+                }
+            }
+            Message::InFront(is_in_front) => {
+                let made_room = self.makes_room();
+                self.is_in_front = is_in_front;
+                if self.makes_room() != made_room {
+                    self.show().await;
                 }
             }
             Message::Recording(event) => {
@@ -565,6 +591,24 @@ fn next_status(last: Option<Status>, phase: Phase, is_done: bool) -> Option<Stat
     }
 }
 
+/// The main window shows the meeting, so this window would only cover it. A dictation is shown nowhere else.
+fn makes_room(is_in_front: bool, dictation: Option<&DictationView>, meeting: &WindowState) -> bool {
+    is_in_front && dictation.is_none() && meeting.can_make_room()
+}
+
+/// For the wave, and to notice a silent microphone. The main window tells that of a meeting, also if there is no other.
+fn needs_levels(dictation: Option<&DictationView>, meeting: Phase, style: Style) -> bool {
+    match dictation {
+        Some(dictation) => dictation.phase == Phase::Recording && style != Style::None,
+        None => meeting == Phase::Recording,
+    }
+}
+
+/// During a dictation `silence` is about its microphone, and that of the meeting is silent on purpose.
+fn is_meeting_silent(dictation: Option<&DictationView>, silence: &Silence) -> bool {
+    dictation.is_none() && silence.is_silent()
+}
+
 /// Whether words stand there instead of the wave
 fn has_live_text(dictation: Option<&DictationView>, choices: &Choices) -> bool {
     dictation.and_then(|dictation| dictation.live_text).unwrap_or(choices.live_text)
@@ -577,6 +621,7 @@ fn dictation_view<'a>(dictation: &'a DictationView, settings: &'a Settings, styl
         title: dictation.title.as_deref(),
         style,
         keep_on_screen: choices.keep_on_screen,
+        makes_room: false,
         live_text: has_live_text(Some(dictation), choices),
         phase: dictation.phase,
         message: dictation.message.as_deref(),
@@ -709,6 +754,40 @@ mod tests {
         let at = |phase| Some(dictation(phase));
         assert!(begins(&None, &at(Phase::Starting)) && begins(&at(Phase::Failed), &at(Phase::Starting)));
         assert!(!begins(&at(Phase::Starting), &at(Phase::Starting)) && !begins(&at(Phase::Starting), &at(Phase::Recording)));
+    }
+
+    #[test]
+    fn the_window_makes_room_only_while_tandem_shows_the_same() {
+        let mut meeting = WindowState::default();
+        meeting.handle(Instant::now(), Event::Starting);
+        assert!(makes_room(true, None, &meeting));
+        assert!(!makes_room(false, None, &meeting));
+        // A dictation covers the meeting, and is shown nowhere else
+        assert!(!makes_room(true, Some(&dictation(Phase::Recording)), &meeting));
+        // The pill that stays without a recording
+        assert!(!makes_room(true, None, &WindowState::default()));
+    }
+
+    #[test]
+    fn a_silent_microphone_is_noticed_without_a_window() {
+        for style in [Style::Classic, Style::Mini, Style::None] {
+            assert!(needs_levels(None, Phase::Recording, style));
+            assert!(![Phase::Idle, Phase::Starting, Phase::Paused, Phase::Processing, Phase::Failed].into_iter().any(|phase| needs_levels(None, phase, style)));
+        }
+        // That of a dictation is told only by the window
+        let dictates = |phase, style| needs_levels(Some(&dictation(phase)), Phase::Recording, style);
+        assert!(dictates(Phase::Recording, Style::Mini));
+        assert!(!dictates(Phase::Recording, Style::None) && !dictates(Phase::Processing, Style::Classic));
+    }
+
+    #[test]
+    fn the_page_hears_only_of_the_microphone_of_the_meeting() {
+        let (mut silence, start) = (Silence::default(), Instant::now());
+        silence.update(start, 0.0);
+        assert!(!is_meeting_silent(None, &silence));
+        silence.update(start + Duration::from_secs(10), 0.0);
+        assert!(is_meeting_silent(None, &silence));
+        assert!(!is_meeting_silent(Some(&dictation(Phase::Recording)), &silence));
     }
 
     #[test]

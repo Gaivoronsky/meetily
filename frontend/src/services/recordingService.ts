@@ -129,6 +129,14 @@ export class RecordingService {
     return invoke('resume_recording');
   }
 
+  /**
+   * Whether the microphone of the recording has sent nothing for a while (macOS only)
+   * @returns Promise<boolean>
+   */
+  async isMicrophoneSilent(): Promise<boolean> {
+    return invoke<boolean>('is_recording_microphone_silent');
+  }
+
   // Event Listeners
 
   /**
@@ -270,6 +278,15 @@ export class RecordingService {
    */
   async onStorageProblem(callback: (problem: string | null) => void): Promise<UnlistenFn> {
     return listen<string | null>('recording-storage-problem', (event) => callback(event.payload));
+  }
+
+  /**
+   * Listen for recording-microphone-silent event (the microphone has sent nothing for a while, or does again)
+   * @param callback - Gets whether it is silent now
+   * @returns Promise that resolves to unlisten function
+   */
+  async onMicrophoneSilence(callback: (isSilent: boolean) => void): Promise<UnlistenFn> {
+    return listen<boolean>('recording-microphone-silent', (event) => callback(event.payload));
   }
 
   /**

@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { MicOff } from 'lucide-react';
 import { continuedMeeting } from '@/lib/continueMeeting';
 import { keepRecordingNotes, readRecordingNotes } from '@/lib/recordingNotes';
 import { keepRecordingTitle, readRecordingTitle } from '@/lib/recordingTitle';
 import { cn } from '@/lib/utils';
+import { useMicrophoneSilence } from './useMicrophoneSilence';
 
 // They have no frame, and the caret shows where one types
 const FIELD = 'w-full bg-transparent placeholder:text-ink-muted focus-visible:outline-none';
@@ -12,6 +14,17 @@ interface RecordingNotesProps {
   microphone?: string;
   /** The meeting gets both now, or has them already */
   isReadOnly: boolean;
+}
+
+/** The name of the microphone, or that it sends nothing. The recording window says that too, but makes room for this page */
+function Microphone({ name }: { name: string }) {
+  const isSilent = useMicrophoneSilence();
+  return (
+    <p role="status" title={name} className={cn('flex items-center gap-1.5 text-xs', isSilent ? 'text-warn-ink' : 'text-ink-muted')}>
+      {isSilent && <MicOff aria-hidden="true" className="size-3.5 shrink-0" />}
+      <span className="truncate">{isSilent ? 'Microphone silent' : name}</span>
+    </p>
+  );
 }
 
 /** The left half of the page: the title, and what the user wants to remember. The meeting gets both when it is saved. */
@@ -40,7 +53,7 @@ export function RecordingNotes({ microphone, isReadOnly }: RecordingNotesProps) 
           value={notes}
           onChange={(event) => { setNotes(event.target.value); keepRecordingNotes(event.target.value); }}
         />
-        {microphone && <p className="truncate text-xs text-ink-muted" title={microphone}>{microphone}</p>}
+        {microphone && <Microphone name={microphone} />}
       </div>
     </section>
   );
