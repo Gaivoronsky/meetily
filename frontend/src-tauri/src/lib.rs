@@ -1166,6 +1166,7 @@ pub fn run() {
                     dictation::restore_sound();
                     tauri::async_runtime::block_on(async {
                         audio::recording_commands::keep_for_recovery().await;
+                        audio::import::end_before_quitting().await;
 
                         // Clean up database connection and checkpoint WAL
                         if let Some(app_state) = _app_handle.try_state::<state::AppState>() {

@@ -112,6 +112,24 @@ pub fn cancel_import() {
     IMPORT_CANCELLED.store(true, Ordering::SeqCst);
 }
 
+/// Before the app ends, so that an import takes its folder with it. Not for longer than a moment: it looks whether it is
+/// cancelled only between two phrases.
+pub async fn end_before_quitting() {
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
+    if !is_import_in_progress() {
+        return;
+    }
+    cancel_import();
+    let is_over = async {
+        while is_import_in_progress() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    if tokio::time::timeout(PATIENCE, is_over).await.is_err() {
+        warn!("An import does not end, so its folder stays");
+    }
+}
+
 /// Validate an audio file and return its info using metadata-only approach
 /// Falls back to full decode if metadata is unavailable
 pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
@@ -303,6 +321,30 @@ pub async fn start_import<R: Runtime>(
     result
 }
 
+/// The folder of an import, which has made it. It goes with all that is in it, unless a meeting was made of it.
+struct NewFolder(Option<PathBuf>);
+
+impl NewFolder {
+    fn path(&self) -> &Path {
+        self.0.as_deref().unwrap_or(Path::new(""))
+    }
+
+    fn keep(mut self) -> PathBuf {
+        self.0.take().unwrap_or_default()
+    }
+}
+
+impl Drop for NewFolder {
+    fn drop(&mut self) {
+        let Some(folder) = &self.0 else { return };
+        // Not its name, which is the title of the meeting
+        match std::fs::remove_dir_all(folder) {
+            Ok(()) => info!("The folder of the import that was not finished is deleted"),
+            Err(e) => warn!("The folder of the import that was not finished stays: {}", e),
+        }
+    }
+}
+
 /// Internal function to run import
 async fn run_import<R: Runtime>(
     app: AppHandle<R>,
@@ -336,10 +378,12 @@ async fn run_import<R: Runtime>(
 
     // Create meeting folder
     let folders = recording_folders(&app, &load_recording_preferences(&app).await.unwrap_or_default());
-    let meeting_folder = folders
+    let new_folder = folders
         .iter()
         .find_map(|folder| create_meeting_folder(folder, &title, false).ok())
+        .map(|folder| NewFolder(Some(folder)))
         .ok_or_else(|| anyhow!("The folder of the meeting cannot be created"))?;
+    let meeting_folder = new_folder.path().to_path_buf();
 
     // Copy audio file to meeting folder
     emit_progress(&app, "copying", 10, "Copying audio file...");
@@ -364,8 +408,6 @@ async fn run_import<R: Runtime>(
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        // Cleanup: remove the meeting folder
-        let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
 
@@ -396,7 +438,6 @@ async fn run_import<R: Runtime>(
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
 
@@ -422,7 +463,6 @@ async fn run_import<R: Runtime>(
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
 
@@ -496,7 +536,6 @@ async fn run_import<R: Runtime>(
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
 
@@ -543,7 +582,6 @@ async fn run_import<R: Runtime>(
     if let Some(session) = &tinyasr_session {
         let begin = |i: usize, count: usize, seconds: f64| {
             if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-                let _ = std::fs::remove_dir_all(&meeting_folder);
                 return Err(anyhow!("Import cancelled"));
             }
             let progress = 30 + (i as f32 / count as f32 * 50.0) as u32;
@@ -584,7 +622,6 @@ async fn run_import<R: Runtime>(
 
     for (i, segment) in processable_segments.iter().enumerate() {
         if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-            let _ = std::fs::remove_dir_all(&meeting_folder);
             return Err(anyhow!("Import cancelled"));
         }
 
@@ -662,7 +699,6 @@ async fn run_import<R: Runtime>(
 
     // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
-        let _ = std::fs::remove_dir_all(&meeting_folder);
         return Err(anyhow!("Import cancelled"));
     }
 
@@ -683,6 +719,9 @@ async fn run_import<R: Runtime>(
         meeting_folder.to_string_lossy().to_string(),
     )
     .await?;
+
+    // The meeting is in the database now, and has this folder
+    new_folder.keep();
 
     // Write transcripts.json and metadata.json to the meeting folder
     emit_progress(&app, "saving", 90, "Writing transcript files...");
@@ -1071,6 +1110,30 @@ mod tests {
         assert_eq!(segments[0].text, "Hello world");
         assert_eq!(segments[0].audio_start_time, Some(0.0));
         assert_eq!(segments[0].audio_end_time, Some(1.5));
+    }
+
+    #[test]
+    fn the_folder_of_a_failed_import_goes_with_it() {
+        let recordings = tempfile::tempdir().unwrap();
+        let import = |is_saved: bool| -> Result<PathBuf> {
+            let folder = NewFolder(Some(create_meeting_folder(&recordings.path().to_path_buf(), "Planning", false)?));
+            std::fs::write(folder.path().join("audio.mp3"), "sound")?;
+            if !is_saved {
+                return Err(anyhow!("Failed to decode"));
+            }
+            Ok(folder.keep())
+        };
+        let count = || std::fs::read_dir(recordings.path()).unwrap().count();
+        let kept = import(true).unwrap();
+        assert!(import(false).is_err());
+        assert_eq!(count(), 1);
+        assert_eq!(std::fs::read(kept.join("audio.mp3")).unwrap(), b"sound");
+        // Also if something in it panics
+        assert!(std::panic::catch_unwind(|| {
+            let _folder = NewFolder(Some(create_meeting_folder(&recordings.path().to_path_buf(), "Planning", false).unwrap()));
+            panic!("on purpose");
+        }).is_err());
+        assert_eq!(count(), 1);
     }
 
     #[test]
