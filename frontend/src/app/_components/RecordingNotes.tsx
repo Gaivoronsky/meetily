@@ -22,7 +22,8 @@ export function RecordingNotes({ microphone, isReadOnly }: RecordingNotesProps) 
   const [notes, setNotes] = useState(readRecordingNotes);
   return (
     <section aria-label="Title and notes" className="flex min-w-0 flex-1 flex-col">
-      <div className="mx-auto flex min-h-0 w-full max-w-[776px] flex-1 flex-col gap-3 px-7 pb-4 pt-6">
+      {/* The light of the voices is below the name of the microphone */}
+      <div className="mx-auto flex min-h-0 w-full max-w-[776px] flex-1 flex-col gap-3 px-7 pb-9 pt-6">
         <input
           aria-label="Meeting title"
           placeholder={isReadOnly ? undefined : 'Meeting title'}

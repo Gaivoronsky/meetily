@@ -31,6 +31,7 @@ import { useMeetingOperations } from '@/hooks/meeting-details/useMeetingOperatio
 import { lineAt, useMeetingSound } from '@/hooks/meeting-details/useMeetingSound';
 import { useMeetingSpeakers } from '@/hooks/useMeetingSpeakers';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useMeetingStage } from '@/contexts/MeetingStageContext';
 
 const SIDES: Array<{ id: MeetingSide; label: string; icon: LucideIcon }> = [
   { id: 'summary', label: 'Summary', icon: FileText },
@@ -86,7 +87,7 @@ export default function PageContent({
   // State
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const [notes, setNotes] = useState('');
-  // Every meeting begins with its transcript alone
+  // Every meeting begins with its transcript alone, except one that comes out of the light with a new summary
   const [side, setSide] = useState<MeetingSide | null>(null);
   const sideButtons = useRef<Partial<Record<MeetingSide, HTMLButtonElement | null>>>({});
   const closeSide = () => {
@@ -164,6 +165,8 @@ export default function PageContent({
     }
   };
 
+  const { veil, takeSummaryShown } = useMeetingStage();
+  const isVeiled = veil !== null;
   const summaryGeneration = useSummaryGeneration({
     initialSummary,
     meeting,
@@ -176,6 +179,7 @@ export default function PageContent({
     setAiSummary: meetingData.setAiSummary,
     onOpenModelSettings: handleOpenModelSettings,
     isSummaryShown: side === 'summary',
+    isVeiled,
     onShowSummary: () => setSide('summary'),
   });
 
@@ -203,7 +207,15 @@ export default function PageContent({
     setHeardId(null);
   }, [sound]);
 
-  const { summaryStatus, summaryError, isFirstPartOnly, handleGenerateSummary } = summaryGeneration;
+  const { summaryStatus, summaryError, isFirstPartOnly, handleGenerateSummary, tellEnd } = summaryGeneration;
+  // Before the page is seen, or it would be there for a moment without the summary
+  useLayoutEffect(() => {
+    if (isVeiled) return;
+    const isNew = takeSummaryShown(meeting.id);
+    if (isNew) setSide('summary');
+    tellEnd(isNew);
+  }, [isVeiled, takeSummaryShown, meeting.id, tellEnd]);
+
   const isDirtyRef = useRef(false);
   isDirtyRef.current = meetingData.isSummaryDirty;
   const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';

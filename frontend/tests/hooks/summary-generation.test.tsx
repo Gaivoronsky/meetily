@@ -56,6 +56,7 @@ const response = (overrides: Partial<SummaryProcessResponse> = {}): SummaryProce
   data: null, error: null, meetingName: 'Meeting A', ...overrides,
 });
 let isSummaryShown = false;
+let isVeiled = false;
 const onShowSummary = mock(() => {});
 let state: ReturnType<typeof useSummaryGeneration>;
 function Status({ initialSummary, meetingId = 'meeting-a' }: {
@@ -67,7 +68,7 @@ function Status({ initialSummary, meetingId = 'meeting-a' }: {
     meeting: { id: meetingId },
     transcripts: [], modelConfig: { provider: 'ollama', model: 'test', whisperModel: 'base' },
     isModelConfigLoading: false, selectedTemplate: 'daily_standup',
-    setAiSummary, updateMeetingTitle, initialSummary, isSummaryShown, onShowSummary,
+    setAiSummary, updateMeetingTitle, initialSummary, isSummaryShown, isVeiled, onShowSummary,
   });
   return <output>{state.summaryStatus}:{state.summaryError}:{title}:{JSON.stringify(summary)}</output>;
 }
@@ -84,7 +85,7 @@ beforeEach(() => {
     value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   });
   renderer = undefined as unknown as ReactTestRenderer;
-  isSummaryShown = false;
+  [isSummaryShown, isVeiled] = [false, false];
   onShowSummary.mockClear();
   timers.clear(); notify.mockClear(); invoke.mockClear();
   getSummary = async () => response();
@@ -212,6 +213,45 @@ describe('the end of a generation', () => {
     await act(async () => renderer.unmount());
     renderer = undefined as unknown as ReactTestRenderer;
     expect(dismiss.mock.calls).toEqual([[7]]);
+  });
+});
+
+describe('a generation that ends below the light', () => {
+  const end = async (data: object = {}) => {
+    isVeiled = true;
+    await show(response());
+    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary', ...data } });
+    await tick();
+    expect(text()).toContain('Finished summary');
+    expect(notify).not.toHaveBeenCalled();
+  };
+  const withButton = { action: { label: 'Show', onClick: expect.any(Function) } };
+
+  test('is not told if the page comes out of it with the summary', async () => {
+    await end();
+    await act(async () => { state.tellEnd(true); });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  test('is told once if the page is there without it', async () => {
+    await end();
+    await act(async () => { state.tellEnd(false); });
+    await act(async () => { state.tellEnd(false); });
+    expect(notify.mock.calls as unknown[][]).toEqual([['The summary is ready', withButton]]);
+  });
+
+  test('is told with what the summary itself does not say, also beside the open summary', async () => {
+    await end({ reasoning_stripped: true });
+    await act(async () => { state.tellEnd(true); });
+    expect(notify.mock.calls as unknown[][]).toEqual([['The reasoning of the model was removed from the summary', {}]]);
+  });
+
+  test('does not hide that the summary could not be written', async () => {
+    isVeiled = true;
+    await show(response());
+    getSummary = async () => response({ status: 'failed', error: 'Model unavailable' });
+    await tick();
+    expect(notify.mock.calls as unknown[][]).toEqual([['Failed to generate summary', { description: 'Model unavailable' }]]);
   });
 });
 

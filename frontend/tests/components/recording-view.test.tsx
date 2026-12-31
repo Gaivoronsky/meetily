@@ -77,7 +77,9 @@ const { recordingHasStarted, wantToContinue } = await import('../../src/lib/cont
 let isSidebarHidden: boolean;
 let page: { visibilityState: string };
 let view: ReactTestRenderer;
-const draw = () => <MeetingStageContext.Provider value={{ isSidebarHidden, showSidebar } as any}><Home /></MeetingStageContext.Provider>;
+/** What covers the page after the stop, see MeetingVeil */
+let veil: object | null;
+const draw = () => <MeetingStageContext.Provider value={{ isSidebarHidden, showSidebar, veil } as any}><Home /></MeetingStageContext.Provider>;
 const become = (next: Partial<typeof recording>) => act(async () => {
   recording = { ...recording, ...next };
   view.update(draw());
@@ -101,6 +103,7 @@ beforeEach(async () => {
   [transcripts, provider, settings, isSidebarHidden, tellLevels, recorders] = [[], 'parakeet', { template: 'retro' }, true, null, 0];
   templates = [{ id: 'standard_meeting', name: 'Standard meeting' }, { id: 'retro', name: 'Retrospective' }];
   page = { visibilityState: 'visible' };
+  veil = null;
   const values = { window: new EventTarget(), document: page, localStorage: storage(), sessionStorage: storage() };
   for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   for (const fake of [copyTranscript, showModal, showSidebar, change, minimize, stopLevels]) fake.mockClear();
@@ -139,6 +142,20 @@ test('without a veil the page tells from the first moment on that something is s
   expect(has('data-text')).toBe(true);
   await become({ status: IDLE });
   expect(words()).not.toContain('Opening the meeting...');
+});
+
+test('the veil tells that already, and the page does not repeat it', async () => {
+  transcripts = [{ id: '1', text: 'Hello' }];
+  await record();
+  veil = {};
+  await become({ status: STOPPING });
+  expect(words()).not.toContain('Finalizing');
+  // The words that sink are found by this, see SinkingWords
+  expect(view.root.findAllByProps({ 'data-live-text': true })).toHaveLength(1);
+  // The user has asked for the text
+  veil = null;
+  await become({ status: SAVING, isRecording: false, activeDuration: null });
+  expect(words()).toContain('Saving transcript...');
 });
 
 test('the header has the time, and what belongs to a pause', async () => {

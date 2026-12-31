@@ -129,7 +129,8 @@ export function LiveText({ onLanguage }: {
         </Button>
         {onLanguage && <Button variant="ghost" size="icon" title="Language" aria-label="Language" onClick={onLanguage}><Globe /></Button>}
       </div>
-      <div className="min-h-0 flex-1 [mask-image:linear-gradient(transparent,black_16px,black_calc(100%-24px),transparent)]">
+      {/* Its words sink into the light at the stop, see SinkingWords */}
+      <div data-live-text className="min-h-0 flex-1 [mask-image:linear-gradient(transparent,black_16px,black_calc(100%-24px),transparent)]">
         <TranscriptPanel isProcessing={isProcessing} isStopping={isStopping} isLive />
       </div>
     </section>

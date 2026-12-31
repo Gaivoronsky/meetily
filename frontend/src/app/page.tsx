@@ -11,6 +11,7 @@ import { usePermissionCheck } from '@/hooks/usePermissionCheck';
 import { useRecordingState, RecordingStatus } from '@/contexts/RecordingStateContext';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useMeetingStage } from '@/contexts/MeetingStageContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { HomeSummary } from './_components/HomeSummary';
 import { RecentMeetings } from './_components/RecentMeetings';
@@ -52,6 +53,7 @@ export default function Home() {
   const { transcriptModelConfig, betaFeatures } = useConfig();
   const { openImportDialog } = useImportDialog();
   const { isRecording, isStopping, status, statusMessage, setStatus } = useRecordingState();
+  const { veil } = useMeetingStage();
 
   // Hooks
   const { hasMicrophone, hasSystemAudio, isChecking, checkPermissions } = usePermissionCheck();
@@ -236,7 +238,8 @@ export default function Home() {
             />
           )}
 
-          {isEnding && <div className="shrink-0 pb-4 pt-2"><SavingProgress status={status} /></div>}
+          {/* The veil tells it itself */}
+          {isEnding && !veil && <div className="shrink-0 pb-4 pt-2"><SavingProgress status={status} /></div>}
           {(!isEnding || isStopping) && (
             <RecordingControls
               isRecording={isRecording}

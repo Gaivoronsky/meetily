@@ -52,6 +52,7 @@ const become = (next: Partial<App>) => act(async () => {
 /** The made-up clock goes on */
 const pass = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
 const told = () => [stage.mood, stage.veil?.caption ?? null];
+const names = () => stage.veil?.names.map(({ name }) => name);
 
 const globals = ['document', 'window'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
 beforeEach(async () => {
@@ -163,13 +164,13 @@ test('the whole way of a recording with speakers and a summary', async () => {
   await finish();
   await report({ isSummarizing: true });
   expect(told()).toEqual(['summary', 'This sounds like Anna']);
-  expect(stage.veil?.names).toEqual(['Anna']);
+  expect(names()).toEqual(['Anna']);
   flashes.push(stage.flash);
   await pass(1600);
-  expect(stage.veil).toMatchObject({ caption: 'This sounds like Boris', names: ['Anna', 'Boris'] });
+  expect(stage.veil).toMatchObject({ caption: 'This sounds like Boris', names: [{ key: 'spk_1', name: 'Anna' }, { key: 'spk_3', name: 'Boris' }] });
   flashes.push(stage.flash);
   await pass(1600);
-  expect(stage.veil).toMatchObject({ caption: 'Writing the summary', names: ['Anna', 'Boris'] });
+  expect(stage.veil).toMatchObject({ caption: 'Writing the summary', names: [{ key: 'spk_1', name: 'Anna' }, { key: 'spk_3', name: 'Boris' }] });
   expect(new Set(flashes).size).toBe(3);
   seen.push(stage.progress);
   await pass(20_000);
@@ -524,7 +525,7 @@ test('the next recording does not have the names of the one before', async () =>
   await recordAndOpen();
   await progress(80, 'recognizing');
   await finish();
-  expect(stage.veil?.names).toEqual(['Anna']);
+  expect(names()).toEqual(['Anna']);
   await leave('/');
   await record();
   await stop();
@@ -545,10 +546,10 @@ test('the user is not told who they are, also if Tandem knows their voice and ha
   await progress(80, 'recognizing');
   const before = stage.flash;
   await finish();
-  expect(stage.veil).toMatchObject({ caption: 'This sounds like Anna', names: ['Anna'] });
+  expect(stage.veil).toMatchObject({ caption: 'This sounds like Anna', names: [{ key: 'spk_1', name: 'Anna' }] });
   await pass(1600);
   await pass(1600);
-  expect(stage.veil?.names).toEqual(['Anna', 'Boris']);
+  expect(names()).toEqual(['Anna', 'Boris']);
   expect(stage.flash).toBe(before + 2);
 });
 

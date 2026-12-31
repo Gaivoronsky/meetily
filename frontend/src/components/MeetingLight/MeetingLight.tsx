@@ -6,7 +6,7 @@ import { makeBrush, placeAcross, type Brush } from './shader';
 
 /** It is soft, so not every point of the screen is needed */
 const RESOLUTION = 0.6;
-const SILENCE: Levels = { you: 0, others: 0 };
+export const SILENCE: Levels = { you: 0, others: 0 };
 /** How much higher the light is for a moment: when a name is found, and when the words of a recording sink into it */
 const [NAME, WORDS] = [0.09, 0.1];
 /** The streams do not jump after a pause, they go on from where they were */

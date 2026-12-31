@@ -23,7 +23,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${details}/NotesPanel`]: () => ({ NotesPanel: ({ onChange }: any) => { noteText = onChange; return null; } }),
   [`${details}/MeetingDetailsSplitView`]: () => ({ MeetingDetailsSplitView: (props: any) => <>{props.summary}{props.notes}</> }),
   [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting }: any) => ({ ...data, transcripts: meeting.transcripts }) }),
-  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ ...summary, handleGenerateSummary: generate }) }),
+  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ ...summary, handleGenerateSummary: generate, tellEnd() {} }) }),
   [`${hooks}/useTemplates`]: () => ({ useTemplates: (template: any) => { templateOfSummary = template; return { isLoading: false }; } }),
   [`${hooks}/useCopyOperations`]: () => ({ useCopyOperations: () => ({}) }),
   [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),

@@ -80,6 +80,8 @@ interface UseSummaryGenerationProps {
   onOpenModelSettings?: () => void;
   /** Otherwise the end is told in a message */
   isSummaryShown?: boolean;
+  /** The page is below the light, and can come out of it with the summary. What there is to tell waits for `tellEnd` */
+  isVeiled?: boolean;
   onShowSummary?: () => void;
 }
 
@@ -95,6 +97,7 @@ export function useSummaryGeneration({
   setAiSummary,
   onOpenModelSettings,
   isSummaryShown = false,
+  isVeiled = false,
   onShowSummary,
 }: UseSummaryGenerationProps) {
   const restored = initialSummary?.meeting_id === meeting.id ? initialSummary : null;
@@ -109,10 +112,18 @@ export function useSummaryGeneration({
   // A ref, because the polling keeps the callbacks from when it started
   const isSummaryShownRef = useRef(isSummaryShown);
   isSummaryShownRef.current = isSummaryShown;
+  const isVeiledRef = useRef(isVeiled);
+  isVeiledRef.current = isVeiled;
   const showSummaryRef = useRef(onShowSummary);
   showSummaryRef.current = onShowSummary;
   /** Its button is only for this page */
   const messageRef = useRef<string | number | null>(null);
+  /** Shows the message about the end, once */
+  const untoldRef = useRef<((isShown: boolean) => void) | null>(null);
+  const tellEnd = useCallback((isShown: boolean) => {
+    untoldRef.current?.(isShown);
+    untoldRef.current = null;
+  }, []);
   const mountedRef = useRef(true);
   const visibleMeetingIdRef = useRef(meeting.id);
   visibleMeetingIdRef.current = meeting.id;
@@ -220,21 +231,24 @@ export function useSummaryGeneration({
       setIsFirstPartOnly(!!pollingResult.first_part_only);
       activeProcessIdRef.current = null;
       setSummaryError(null);
-      const way = isSummaryShownRef.current ? {} : { action: { label: 'Show', onClick: () => showSummaryRef.current?.() } };
-      if (metadata.normalizationFallback) {
-        messageRef.current = toast.warning('Summary generated with fallback', {
-          description: 'English normalization failed, so the original sanitized summary was kept.', ...way,
-        });
-      } else if (metadata.reasoningStripped) {
-        messageRef.current = toast.info('The reasoning of the model was removed from the summary', way);
-      } else if (way.action) {
-        messageRef.current = toast.success('The summary is ready', way);
-      }
+      untoldRef.current = (isShown) => {
+        const way = isShown ? {} : { action: { label: 'Show', onClick: () => showSummaryRef.current?.() } };
+        if (metadata.normalizationFallback) {
+          messageRef.current = toast.warning('Summary generated with fallback', {
+            description: 'English normalization failed, so the original sanitized summary was kept.', ...way,
+          });
+        } else if (metadata.reasoningStripped) {
+          messageRef.current = toast.info('The reasoning of the model was removed from the summary', way);
+        } else if (way.action) {
+          messageRef.current = toast.success('The summary is ready', way);
+        }
+      };
+      if (!isVeiledRef.current) tellEnd(isSummaryShownRef.current);
       if (meetingName && onMeetingUpdated) {
         await onMeetingUpdated();
       }
     }
-  }, [failGeneration, meeting.id, onMeetingUpdated, setAiSummary, updateMeetingTitle]);
+  }, [failGeneration, meeting.id, onMeetingUpdated, setAiSummary, tellEnd, updateMeetingTitle]);
 
   // Keep polling attached across ordinary rerenders without retaining stale view callbacks.
   const pollingResultRef = useRef(handlePollingResult);
@@ -528,5 +542,6 @@ export function useSummaryGeneration({
     handleGenerateSummary,
     handleRegenerateSummary,
     handleStopGeneration,
+    tellEnd,
   };
 }

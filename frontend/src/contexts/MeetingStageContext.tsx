@@ -12,13 +12,16 @@ import { SpeakersAPI } from '@/lib/speakers';
 import { isMotionReduced } from '@/lib/utils';
 import { shownAnswer, VoicesAPI } from '@/lib/voices';
 
+/** Somebody whom Tandem has recognized in the meeting. The key gives them the color that they have on its page */
+export type Recognized = { key: string; name: string };
+
 export interface MeetingStage {
   mood: LightMood;
   progress: number;
   /** Another number: somebody was recognized */
   flash: number;
   /** The page is hidden, and this is shown instead */
-  veil: { caption: string; names: string[]; meetingId: string | null; job: SpeakerJobStatus | null } | null;
+  veil: { caption: string; names: Recognized[]; meetingId: string | null; job: SpeakerJobStatus | null } | null;
   /** The light fills the window and the page comes out of it. The veil is there until the end of that */
   isRising: boolean;
   isSidebarHidden: boolean;
@@ -45,16 +48,16 @@ const NAME_MS = 1600;
 /** The light has gone out then, see `fade` in lib/meetingLight.ts */
 const FADE_MS = 3000;
 
-const NOBODY: { names: string[]; newest: string | null } = { names: [], newest: null };
+const NOBODY: { names: Recognized[]; newest: Recognized | null } = { names: [], newest: null };
 
 const isVisible = () => document.visibilityState === 'visible';
 
 /** Whom Tandem has recognized in a meeting. Names like "You" belong to nobody, and the user can have a real one in its place */
-async function namesIn(meetingId: string): Promise<string[]> {
+async function namesIn(meetingId: string): Promise<Recognized[]> {
   try {
     const [speakers, answers] = await Promise.all([SpeakersAPI.list(meetingId), VoicesAPI.answers(meetingId)]);
     return speakers.flatMap((speaker) => (
-      speaker.name && speaker.person_id && !shownAnswer(speaker, answers)?.is_user ? [speaker.name] : []
+      speaker.name && speaker.person_id && !shownAnswer(speaker, answers)?.is_user ? [{ key: speaker.key, name: speaker.name }] : []
     ));
   } catch (error) {
     console.error('Failed to load who was recognized:', error);
@@ -70,7 +73,7 @@ function useNames(meetingId: string | null, isFollowing: boolean) {
     if (!meetingId) return;
     let isOver = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const tellNext = (names: string[], count: number) => {
+    const tellNext = (names: Recognized[], count: number) => {
       const newest = names[count - 1] ?? null;
       setTold({ names: names.slice(0, count), newest });
       if (newest === null) return;
@@ -180,7 +183,7 @@ export function MeetingStageProvider({ children }: { children: React.ReactNode }
   const isSidebarHidden = (isLive && !isSidebarWanted) || isVeiled;
   const progress = followed?.progress ?? 0;
   const meetingId = followed?.meetingId ?? null;
-  const caption = newest === null ? followed?.caption ?? '' : `This sounds like ${newest}`;
+  const caption = newest === null ? followed?.caption ?? '' : `This sounds like ${newest.name}`;
   const stage = useMemo<MeetingStage>(() => ({
     mood, progress, flash, isRising, isSidebarHidden, showSidebar, showText, report, takeSummaryShown,
     veil: isVeiled ? { caption, names, meetingId, job } : null,

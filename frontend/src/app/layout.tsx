@@ -29,6 +29,7 @@ import { LinkQuestion } from '@/components/LinkQuestion'
 import { SharedShortcuts } from '@/components/SharedShortcuts'
 import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
 import { MeetingStageProvider } from '@/contexts/MeetingStageContext'
+import { Stage } from '@/components/MeetingLight/Stage'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
 import { SettingsProvider } from '@/contexts/SettingsContext'
@@ -278,7 +279,7 @@ export default function RootLayout({
                                   <RecordingAnnouncer />
                                   <RecordingPhaseReporter />
                                   <Sidebar />
-                                  <main className="h-full min-w-0 flex-1 overflow-hidden bg-surface">{children}</main>
+                                  <Stage>{children}</Stage>
                                   <SettingsDialog />
                                   <LinkQuestion />
                                   <SharedShortcuts />

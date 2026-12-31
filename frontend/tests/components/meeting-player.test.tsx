@@ -12,6 +12,7 @@ let isFromPerson: boolean;
 /** What the page gives the view with its parts */
 let parts: any;
 let generation: object = {};
+const tellEnd = mock((_isShown: boolean) => {});
 let isDirty = false;
 /** What Rust knows of the recording. A list is given one by one */
 let seconds: number | null;
@@ -50,7 +51,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${details}/NotesPanel`]: () => ({ NotesPanel: Nothing }),
   [`${details}/MeetingDetailsSplitView`]: () => ({ WIDE_PAGE: 760, MeetingDetailsSplitView: (props: any) => { parts = props; return <>{props.transcript}{props.player}</>; } }),
   [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting, summaryData }: any) => ({ aiSummary: summaryData, isSummaryDirty: isDirty, transcripts: meeting.transcripts }) }),
-  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ summaryStatus: 'idle', ...generation }) }),
+  [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ summaryStatus: 'idle', tellEnd, ...generation }) }),
   [`${hooks}/useTemplates`]: () => ({ useTemplates: () => ({ isLoading: false }) }),
   [`${hooks}/useCopyOperations`]: () => ({ useCopyOperations: () => ({}) }),
   [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),
@@ -62,6 +63,7 @@ const originals = await Promise.all(Object.keys(fakes).map(async (path) => [path
 for (const [path, exports] of originals) mock.module(path, () => ({ ...exports, ...fakes[path]() }));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 const { default: PageContent } = await import('../../src/app/meeting-details/page-content');
+const { MeetingStageContext } = await import('../../src/contexts/MeetingStageContext');
 const { Player } = await import('../../src/components/Dictation/Player');
 const { recordingHasStarted, takeContinued, wantToContinue } = await import('../../src/lib/continueMeeting');
 
@@ -187,6 +189,38 @@ test('a meeting opens with its transcript alone, also with a summary, and the bu
   expect([parts.side, pressed()]).toEqual([null, [false, false]]);
   // Where it was before
   expect(focused).toEqual(['Summary']);
+});
+
+test('a meeting that comes out of the light with a new summary has it open, and later it has not', async () => {
+  let isNew = true;
+  const takeSummaryShown = mock((meetingId: string) => {
+    const taken = isNew && meetingId === 'meeting-1';
+    if (taken) isNew = false;
+    return taken;
+  });
+  const showIn = (veil: object | null) => show((
+    <MeetingStageContext.Provider value={{ veil, takeSummaryShown } as any}>{page({ summaryData: { markdown: 'Done' } })}</MeetingStageContext.Provider>
+  ) as any);
+  tellEnd.mockClear();
+  await showIn({});
+  // Until then nobody knows how the veil ends
+  expect([parts.side, takeSummaryShown.mock.calls, tellEnd.mock.calls]).toEqual([null, [], []]);
+  await showIn(null);
+  expect([parts.side, tellEnd.mock.calls]).toEqual(['summary', [[true]]]);
+  await press('Close: Summary');
+  await leave();
+  await showIn(null);
+  expect([parts.side, tellEnd.mock.calls]).toEqual([null, [[true], [false]]]);
+});
+
+test('the text that is shown before the end has no summary beside it, and the page tells what came meanwhile', async () => {
+  tellEnd.mockClear();
+  const showIn = (veil: object | null) => show((
+    <MeetingStageContext.Provider value={{ veil, takeSummaryShown: () => false } as any}>{page()}</MeetingStageContext.Provider>
+  ) as any);
+  await showIn({});
+  await showIn(null);
+  expect([parts.side, tellEnd.mock.calls]).toEqual([null, [[false]]]);
 });
 
 test('the button says what the closed summary would say', async () => {

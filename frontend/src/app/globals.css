@@ -384,6 +384,56 @@
   max-width: 100% !important;
 }
 
+/* The words over the light, see components/MeetingLight/MeetingVeil.tsx: the next ones come from below, the last ones go up */
+@keyframes into-focus {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(10px);
+  }
+}
+
+@keyframes out-of-focus {
+  to {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(-10px);
+  }
+}
+
+.into-focus {
+  animation: into-focus 600ms ease;
+}
+
+.out-of-focus {
+  animation: out-of-focus 600ms ease forwards;
+}
+
+/* A finished meeting comes out of the light from above, see components/MeetingLight/Stage.tsx. The mask is 2.5 times as
+   high as the page: at first its clear lower part is over the page, at the end its upper part, which is opaque */
+@keyframes out-of-light {
+  from {
+    mask-position: 0 100%;
+    filter: blur(9px);
+  }
+
+  60% {
+    filter: blur(0);
+  }
+
+  to {
+    mask-position: 0 0;
+    filter: blur(0);
+  }
+}
+
+.out-of-light {
+  mask-image: linear-gradient(black 40%, transparent 60%);
+  mask-size: 100% 250%;
+  mask-repeat: no-repeat;
+  animation: out-of-light 900ms ease-out;
+}
+
 /* An open dialog turns off the pointer for the rest of the page. Messages lie above it. */
 [data-sonner-toaster] {
   pointer-events: auto;
