@@ -15,10 +15,26 @@ Tandem is a desktop app. It turns speech into text on your computer, unless you 
 
 ## What it does
 
-**Meetings.** Tandem records your microphone and the sound of the computer, so it does not matter in which program a call is held. It also records a talk in one room. The text appears while people speak. Afterwards you have the recording, the transcript, your own notes and a summary.
+**Meetings.** Tandem records your microphone and the sound of the computer, so it does not matter in which program a call is held. It also records a talk in one room. The text appears while people speak. Your notes stand beside it, and the summary takes them into account.
+
+<p align="center">
+    <img src="docs/images/recording.png" width="750" alt="Tandem while it records a meeting: notes on the left, the text on the right, and a line of light at the lower edge" />
+</p>
+
+After the stop a light rises while Tandem finishes the text and, if you like, tells the voices apart and writes a summary. The finished meeting comes out of it, with the recording, the transcript, your notes and the summary.
+
+<p align="center">
+    <img src="docs/images/light.png" width="750" alt="The light in Tandem after a recording, while it writes the summary, with the names of the people it has recognized" />
+</p>
 
 <p align="center">
     <img src="docs/images/meeting.png" width="750" alt="The page of a finished meeting in Tandem" />
+</p>
+
+**People.** Give a speaker a name, and this person gets [a page](docs/SPEAKERS.md#people) with everything that they have said in your meetings. If you let Tandem remember a [voice](docs/SPEAKERS.md#voices), it recognizes this person in later meetings. The voices stay on your computer. Ask people first: a voice tells who somebody is.
+
+<p align="center">
+    <img src="docs/images/people.png" width="750" alt="The page of a person in Tandem, with what they have said in several meetings" />
 </p>
 
 **Dictation** (macOS). Press Option+Space in any program, speak, and press it again: the text appears where the cursor is. [Modes](docs/DICTATION.md#modes) decide what happens to it. One writes down what you say, others make a message, a mail or a note of it with a language model. A mode can belong to a program or a site.
@@ -29,7 +45,7 @@ Tandem is a desktop app. It turns speech into text on your computer, unless you 
 
 There is more, some of it [only on a Mac](#what-works-where):
 
-- [Speakers](docs/SPEAKERS.md): who said what, with names that you give, and [people](docs/SPEAKERS.md#people): what each of them has said in all meetings. If you let Tandem remember a [voice](docs/SPEAKERS.md#voices), it recognizes this person in later meetings.
+- [Speakers](docs/SPEAKERS.md): who said what, for every new recording if you like, and how exact that is.
 - [Calls and calendar](docs/CALLS.md): Tandem can offer to record when a call starts, and remind you of the next meeting.
 - [Recording window](docs/RECORDING_WINDOW.md): a small window over all programs that shows and controls a recording or a dictation.
 - [Meetings later](docs/MEETINGS.md): continue one, import sounds, videos and transcripts, write the text again with another model, share it as a Markdown file.
@@ -44,7 +60,7 @@ There is more, some of it [only on a Mac](#what-works-where):
 | | macOS 14.2 or later | Windows | Linux |
 | --- | --- | --- | --- |
 | Recording the microphone and the sound of the computer | yes | yes | yes, with PulseAudio or `pipewire-pulse` |
-| Live transcript, speakers, notes, summaries | yes | yes | yes |
+| Live transcript, speakers, people, notes, summaries | yes | yes | yes |
 | Import, continuing a meeting, saving it as Markdown | yes | yes | yes |
 | Claude reads meetings | yes | yes | yes |
 | Dictation, modes and vocabulary | yes | no | no |
@@ -105,7 +121,7 @@ At the first start macOS asks for these permissions, each after a click in the s
 
 Tandem has no automatic updates and does not look for new versions. GitHub can tell you about them: choose **Watch > Custom > Releases** at the top of [this page](https://github.com/Gaivoronsky/tandem).
 
-To update, quit Tandem and put the new one into Applications in place of the old one. Your meetings and settings stay. But without the membership macOS takes every version for another app. So it can refuse the first start again, asks for the permissions again, and asks once whether Tandem may use its API keys in the keychain.
+To update, quit Tandem and put the new one into Applications in place of the old one. Your meetings and settings stay. An older Tandem cannot open them any more after that, so copy the [folder with all data](docs/MEETINGS.md#folder-with-all-data) first if you may want to go back. Without the membership macOS takes every version for another app. So it can refuse the first start again, asks for the permissions again, and asks once whether Tandem may use its API keys in the keychain.
 
 ### Windows and Linux
 
