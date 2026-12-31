@@ -152,11 +152,12 @@ impl SummaryProcessesRepository {
             .map_err(|e| sqlx::Error::Protocol(format!("Failed to serialize result: {}", e)))?;
 
         let mut transaction = pool.begin().await?;
-        // `end_time` is still that of the one before
+        // `end_time` is still that of the summary before. Its text is in `result`: the user may have changed it since
+        // `result_backup` was made. That is why it comes first here, and wherever a summary ends without a new text.
         sqlx::query(
             "INSERT INTO summary_versions (meeting_id, result, created_at)
-             SELECT meeting_id, result_backup, COALESCE(end_time, result_backup_timestamp, updated_at) FROM summary_processes
-             WHERE meeting_id = ? AND start_time = ? AND LOWER(status) = 'pending' AND result_backup IS NOT NULL AND result_backup != ?",
+             SELECT meeting_id, COALESCE(result, result_backup), COALESCE(end_time, result_backup_timestamp, updated_at) FROM summary_processes
+             WHERE meeting_id = ? AND start_time = ? AND LOWER(status) = 'pending' AND COALESCE(result, result_backup) != ?",
         )
         .bind(meeting_id)
         .bind(started_at)
@@ -275,7 +276,7 @@ impl SummaryProcessesRepository {
                 error = ?,
                 updated_at = ?,
                 end_time = ?,
-                result = COALESCE(result_backup, result),
+                result = COALESCE(result, result_backup),
                 result_backup = NULL,
                 result_backup_timestamp = NULL
             WHERE meeting_id = ? AND start_time = ? AND LOWER(status) = 'pending'
@@ -289,6 +290,22 @@ impl SummaryProcessesRepository {
         .execute(pool)
         .await?;
         Ok(update.rows_affected() == 1)
+    }
+
+    /// After a start nothing is being written any more. A meeting that had a summary before keeps that one, and the time
+    /// when it was written.
+    pub async fn end_pending(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
+        let now = Utc::now();
+        let update = sqlx::query(
+            "UPDATE summary_processes
+             SET status = 'failed', error = 'Tandem was closed before the summary was written.', updated_at = ?,
+                 result = COALESCE(result, result_backup), result_backup = NULL, result_backup_timestamp = NULL
+             WHERE LOWER(status) = 'pending'",
+        )
+        .bind(now)
+        .execute(pool)
+        .await?;
+        Ok(update.rows_affected())
     }
 
     pub async fn update_process_cancelled(
@@ -306,7 +323,7 @@ impl SummaryProcessesRepository {
                 updated_at = ?,
                 end_time = ?,
                 error = 'Generation was cancelled by user',
-                result = COALESCE(result_backup, result),
+                result = COALESCE(result, result_backup),
                 result_backup = NULL,
                 result_backup_timestamp = NULL
             WHERE meeting_id = ? AND start_time = ? AND LOWER(status) = 'pending'
@@ -373,6 +390,38 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    /// The page lets the user change the old summary again if the new one takes very long
+    #[tokio::test]
+    async fn what_the_user_changes_while_a_new_one_is_written_is_kept() {
+        type Summaries = SummaryProcessesRepository;
+        for end in ["completed", "failed", "cancelled", "closed"] {
+            let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+            sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+            sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('m', '', '', '')").execute(&pool).await.unwrap();
+            let (first, second) = (Utc::now() - chrono::Duration::days(3), Utc::now());
+            Summaries::create_or_reset_process(&pool, "m", first).await.unwrap();
+            assert!(Summaries::update_process_completed(&pool, "m", first, json!({ "markdown": "Old" }), 1, 1.0).await.unwrap());
+            sqlx::query("UPDATE summary_processes SET end_time = ?").bind(first).execute(&pool).await.unwrap();
+            Summaries::create_or_reset_process(&pool, "m", second).await.unwrap();
+            assert!(Summaries::update_meeting_summary(&pool, "m", &json!({ "markdown": "Changed" })).await.unwrap());
+            match end {
+                "completed" => assert!(Summaries::update_process_completed(&pool, "m", second, json!({ "markdown": "New" }), 1, 1.0).await.unwrap()),
+                "failed" => assert!(Summaries::update_process_failed(&pool, "m", second, "x").await.unwrap()),
+                "cancelled" => assert!(Summaries::update_process_cancelled(&pool, "m", second).await.unwrap()),
+                _ => assert_eq!(Summaries::end_pending(&pool).await.unwrap(), 1),
+            }
+            let process = Summaries::get_summary_data(&pool, "m").await.unwrap().unwrap();
+            if end == "completed" {
+                assert_eq!(Summaries::versions(&pool, "m").await.unwrap()[0].beginning, "Changed");
+            } else {
+                assert_eq!((process.result.unwrap(), process.result_backup), (json!({ "markdown": "Changed" }).to_string(), None), "{end}");
+            }
+            if end == "closed" {
+                assert_eq!(process.end_time, Some(first), "the old one was not written at the start");
+            }
+        }
     }
 
     #[tokio::test]

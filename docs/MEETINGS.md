@@ -114,6 +114,8 @@ A finished meeting opens with its transcript. **Summary** and **Notes** at the t
 
 If a summary is written while it is not open, its button shows that, and a message says when it is ready. A dot on the button means that something needs you: changes that are not saved, a summary that could not be written, or one about the first part of a [continued meeting](#continue-a-meeting) only. Point at the button to read it.
 
+If you quit Tandem while a summary is being written, it is not continued. The meeting says so at the next start, and you can have it written again. A summary from before is still there.
+
 ## Program of a call
 
 On macOS a meeting shows the program in which its call was held, for example Zoom, with its icon: in the lists, in the search and at the top of its page. Tandem finds it by itself during every recording, also with **Do nothing** for **When a call starts**, and in apps with **Never for ...**. It uses the same check as for [offers to record calls](CALLS.md#what-counts-as-a-call), which needs macOS 14.2 or later.

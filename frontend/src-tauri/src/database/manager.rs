@@ -1,4 +1,5 @@
 use sqlx::{migrate::MigrateDatabase, sqlite::{SqliteConnectOptions, SqlitePoolOptions}, Connection, Result, Sqlite, SqlitePool};
+use crate::database::repositories::summary::SummaryProcessesRepository;
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
@@ -56,6 +57,12 @@ impl DatabaseManager {
         MIGRATIONS.run(&pool).await?;
         if is_import {
             crate::api_keys::note_import(&pool).await?;
+        }
+        // Not a reason to have no meetings: the disk may be full
+        match SummaryProcessesRepository::end_pending(&pool).await {
+            Ok(0) => {}
+            Ok(count) => log::info!("{count} summaries were not finished before the last end of the app"),
+            Err(e) => log::error!("Unfinished summaries are not marked: {e}"),
         }
 
         Ok(DatabaseManager { pool })
@@ -247,6 +254,43 @@ mod tests {
             manager.cleanup().await.unwrap();
             fs::copy(&database, &older).unwrap();
         }
+    }
+
+    /// Tandem has ended while the summaries of `new` and `again` were written. `again` had one before.
+    #[tokio::test]
+    async fn no_summary_is_being_written_after_a_start() {
+        use SummaryProcessesRepository as Summaries;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("meeting_minutes.sqlite").to_str().unwrap().to_string();
+        let manager = DatabaseManager::new(&file, "").await.unwrap();
+        let pool = manager.pool();
+        let (before, now) = (chrono::Utc::now() - chrono::Duration::minutes(5), chrono::Utc::now());
+        let summary = serde_json::json!({ "markdown": "Plan" });
+        for id in ["new", "again", "ready"] {
+            add_meeting(pool, id).await.unwrap();
+            if id != "new" {
+                Summaries::create_or_reset_process(pool, id, before).await.unwrap();
+                assert!(Summaries::update_process_completed(pool, id, before, summary.clone(), 1, 1.0).await.unwrap());
+            }
+            if id != "ready" {
+                Summaries::create_or_reset_process(pool, id, now).await.unwrap();
+            }
+        }
+        let ready = Summaries::get_summary_data(pool, "ready").await.unwrap().unwrap();
+        manager.cleanup().await.unwrap();
+
+        let manager = DatabaseManager::new(&file, "").await.unwrap();
+        let pool = manager.pool();
+        for (id, result) in [("new", None), ("again", Some(summary.to_string()))] {
+            let process = Summaries::get_summary_data(pool, id).await.unwrap().unwrap();
+            assert_eq!((process.status.as_str(), process.result), ("failed", result), "{id}");
+            assert!(process.error.unwrap().contains("Tandem was closed"));
+            // What was written before the end cannot come any more, and the user can begin again
+            assert!(!Summaries::update_process_completed(pool, id, now, summary.clone(), 1, 1.0).await.unwrap());
+            Summaries::create_or_reset_process(pool, id, chrono::Utc::now()).await.unwrap();
+        }
+        let after = Summaries::get_summary_data(pool, "ready").await.unwrap().unwrap();
+        assert_eq!((after.status, after.updated_at, after.error), (ready.status, ready.updated_at, None));
     }
 
     /// The pool of the app, and another program, which does not wait. All connections but one are taken, so that each
