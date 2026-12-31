@@ -1,4 +1,6 @@
 import { type RefObject, useEffect, useMemo, useRef } from 'react';
+import { Copy, Globe } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useTranscripts } from '@/contexts/TranscriptContext';
@@ -91,8 +93,8 @@ export function TranscriptPanel({ isProcessing, isStopping, isLive }: Transcript
     <div
       ref={panelRef}
       className={cn('selectable h-full [&>div]:overflow-y-scroll', isLive
-        // As wide as the page, so that the scroll bar is at the edge. The text is a column of 720 px, as on the other pages
-        ? '[&>div]:px-[max(20px,calc(50%-365px))] [&>div]:py-5'
+        // As wide as its half of the page, so that the scroll bar is at the edge. The text is at most 720 px wide in it
+        ? '[&>div]:px-[max(20px,calc(50%-365px))] [&>div]:pb-5 [&>div]:pt-2'
         : '[&>div]:px-4 [&>div]:pb-4 [&>div]:pt-1')}
     >
       {hasView && (
@@ -109,5 +111,27 @@ export function TranscriptPanel({ isProcessing, isStopping, isLive }: Transcript
         />
       )}
     </div>
+  );
+}
+
+/** The right half of the page while something is recorded and saved: the text, and above it what can be done with it. */
+export function LiveText({ onLanguage }: {
+  /** Missing if the model decides about the language itself */
+  onLanguage?: () => void;
+}) {
+  const { transcripts, copyTranscript } = useTranscripts();
+  const { isProcessing, isStopping } = useRecordingState();
+  return (
+    <section aria-label="Live text" className="flex min-w-0 flex-1 flex-col border-l">
+      <div className="flex shrink-0 justify-end gap-1 px-3 pt-2">
+        <Button variant="ghost" size="icon" title="Copy transcript" aria-label="Copy transcript" disabled={transcripts.length === 0} onClick={copyTranscript}>
+          <Copy />
+        </Button>
+        {onLanguage && <Button variant="ghost" size="icon" title="Language" aria-label="Language" onClick={onLanguage}><Globe /></Button>}
+      </div>
+      <div className="min-h-0 flex-1 [mask-image:linear-gradient(transparent,black_16px,black_calc(100%-24px),transparent)]">
+        <TranscriptPanel isProcessing={isProcessing} isStopping={isStopping} isLive />
+      </div>
+    </section>
   );
 }

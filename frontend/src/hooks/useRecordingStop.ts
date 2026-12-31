@@ -15,6 +15,7 @@ import { onlyText, speakerJobFor, withCompany } from '@/lib/speakerQueue';
 import { saveRecordingEvent } from '@/lib/calendarEvent';
 import { takeContinued } from '@/lib/continueMeeting';
 import { saveRecordingNotes } from '@/lib/recordingNotes';
+import { readRecordingTitle, saveRecordingTitle } from '@/lib/recordingTitle';
 import { errorText } from '@/lib/utils';
 import {
   applyPinnedSummaryLanguageToMeeting,
@@ -328,6 +329,12 @@ export function useRecordingStop(
             title = await saveRecordingEvent(meetingId) ?? title;
           } catch (error) {
             console.error('The meeting has no title from the calendar:', error);
+          }
+          try {
+            // After the calendar: what the user has typed wins
+            title = await saveRecordingTitle(meetingId) ?? title;
+          } catch (error) {
+            toast.warning('The meeting does not have your title', { description: `“${readRecordingTitle()}” could not be saved. ${errorText(error)}` });
           }
           let folder = folderPath;
           let note = `${freshTranscripts.length} transcript ${freshTranscripts.length === 1 ? 'segment' : 'segments'}`;

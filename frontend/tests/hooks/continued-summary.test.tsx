@@ -69,6 +69,24 @@ test('a continued meeting gets a new summary with the old template, and keeps it
   expect(generate.mock.calls).toEqual([['', true, expect.any(Function)]]);
 });
 
+test('a summary does not replace the title that was typed during the recording', async () => {
+  summary = { summaryStatus: 'idle', isFirstPartOnly: false };
+  const typedFor = (meetingId: string) => {
+    (globalThis as any).localStorage.getItem = (key: string) => (key === 'meetings_with_typed_title' ? JSON.stringify([meetingId]) : null);
+  };
+  typedFor('m');
+  await show('word '.repeat(30), true);
+  expect(generate.mock.calls).toEqual([['', true, expect.any(Function)]]);
+  // Without automatic summaries the first one is written by hand
+  await act(async () => { panel.onGenerate(); });
+  expect(generate.mock.calls.at(-1)).toEqual(['', true]);
+  await act(async () => view.unmount());
+  generate.mockClear();
+  typedFor('another meeting');
+  await show('word '.repeat(30), true);
+  expect(generate.mock.calls).toEqual([['', false, expect.any(Function)]]);
+});
+
 test('changes that begin while the model is checked are not replaced either', async () => {
   await show('word '.repeat(30), true);
   const isWanted = generate.mock.calls[0][2]!;

@@ -7,11 +7,13 @@
 
 import { saveRecordingEvent } from '@/lib/calendarEvent';
 import { saveRecordingNotes } from '@/lib/recordingNotes';
+import { readRecordingTitle, saveRecordingTitle } from '@/lib/recordingTitle';
 import { useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { indexedDBService, MeetingMetadata, StoredTranscript } from '@/services/indexedDBService';
 import { storageService } from '@/services/storageService';
 import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-preferences';
+import { errorText } from '@/lib/utils';
 import { toast } from 'sonner';
 
 interface AudioRecoveryStatus {
@@ -245,6 +247,11 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         await saveRecordingEvent(savedMeetingId, metadata.startTime);
       } catch (error) {
         console.warn('The recovered meeting has no title from the calendar:', error);
+      }
+      try {
+        await saveRecordingTitle(savedMeetingId, meetingId);
+      } catch (error) {
+        toast.warning('The meeting does not have your title', { description: `“${readRecordingTitle()}” could not be saved. ${errorText(error)}` });
       }
 
       // 7. Mark as saved in IndexedDB

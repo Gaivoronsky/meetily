@@ -8,6 +8,7 @@ import { forgetRecordingEvent, rememberRecordingEvent } from '@/lib/calendarEven
 import { forgetCompanyChoice, rememberCompanyChoice } from '@/lib/companyAfterRecording';
 import { forgetContinued, recordingHasStarted } from '@/lib/continueMeeting';
 import { forgetRecordingNotes } from '@/lib/recordingNotes';
+import { forgetRecordingTitle } from '@/lib/recordingTitle';
 
 /**
  * RecordingPostProcessingProvider
@@ -48,12 +49,15 @@ export function RecordingPostProcessingProvider({ children }: { children: React.
   useEffect(() => {
     const started = listen('recording-started', () => {
       forgetRecordingNotes();
+      forgetRecordingTitle();
       rememberCompanyChoice();
       rememberRecordingEvent().catch((error) => console.error('The recording has no title from the calendar:', error));
       const meeting = recordingHasStarted();
       if (meeting) toast.info(`This recording continues “${meeting.title}”`);
     });
-    const cancelled = listen('recording-cancelled', () => { forgetContinued(); forgetCompanyChoice(); forgetRecordingNotes(); forgetRecordingEvent(); });
+    const cancelled = listen('recording-cancelled', () => {
+      for (const forget of [forgetContinued, forgetCompanyChoice, forgetRecordingNotes, forgetRecordingTitle, forgetRecordingEvent]) forget();
+    });
     return () => { for (const listening of [started, cancelled]) void listening.then((stop) => stop()); };
   }, []);
 

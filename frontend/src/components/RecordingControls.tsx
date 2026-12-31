@@ -11,9 +11,6 @@ import { toast } from 'sonner';
 import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { RecordingDot } from '@/components/RecordingStatusBar';
-import { formatDuration } from '@/lib/time';
-import { cn } from '@/lib/utils';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import type { TranscriptionErrorPayload } from '@/services/transcriptService';
 
@@ -27,8 +24,6 @@ interface RecordingControlsProps {
   isAutoStarting?: boolean;
   /** What a new recording will contain */
   sources?: string;
-  /** Name of the microphone that records */
-  microphone?: string;
   /** Why the last recording failed */
   error?: string;
   onDismissError?: () => void;
@@ -72,45 +67,7 @@ function describeStartError(message: string): Failure {
   };
 }
 
-/** The floating panel at the bottom of a live transcript. */
-export function RecorderPanel({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="mx-auto w-[440px] max-w-[calc(100%-32px)] shrink-0 rounded-[24px] border border-line-strong bg-popover p-2 shadow-float">
-      {children}
-    </div>
-  );
-}
-
-export function RecorderProgress({ text, detail }: { text: string; detail?: string }) {
-  return (
-    <RecorderPanel>
-      <div role="status" className="flex min-h-[44px] items-center gap-3 px-3">
-        <Loader2 className="size-4 shrink-0 animate-spin text-ink-muted" />
-        <div>
-          <p>{text}</p>
-          {detail && <p className="text-xs text-ink-muted">{detail}</p>}
-        </div>
-      </div>
-    </RecorderPanel>
-  );
-}
-
-/** Only a decoration: it does not show the level of the sound. */
-function Bars({ isPaused }: { isPaused: boolean }) {
-  return (
-    <span aria-hidden="true" className="flex h-5 items-center gap-0.5">
-      {[6, 12, 18, 10, 16, 20, 12, 7].map((height, index) => (
-        <span
-          key={index}
-          className={cn('w-0.5 rounded-full', isPaused ? 'bg-ink-faint' : 'animate-pulse bg-ink')}
-          style={{ height: isPaused ? 3 : height, animationDelay: `${index * 180}ms` }}
-        />
-      ))}
-    </span>
-  );
-}
-
-/** The card that starts a recording and, during one, the panel that controls it. */
+/** The card that starts a recording and, during one, the buttons in the header of the page that control it. */
 export const RecordingControls: React.FC<RecordingControlsProps> = ({
   isRecording,
   onRecordingStop,
@@ -119,7 +76,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   isRecordingDisabled,
   isAutoStarting = false,
   sources = 'Microphone and system audio',
-  microphone = 'Default microphone',
   error,
   onDismissError,
   children,
@@ -127,10 +83,9 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   // Use global recording state context for pause state (syncs with tray operations)
   const { isPaused, activeDuration, isStopping: isGloballyStopping, isStartingRecording } = useRecordingState();
 
-  const [isProcessing, setIsProcessing] = useState(false);
   const [isRequested, setIsRequested] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
-  const [pauseChange, setPauseChange] = useState<'Pausing...' | 'Resuming...' | null>(null);
+  const [isChangingPause, setIsChangingPause] = useState(false);
   const [isAskingToDiscard, setIsAskingToDiscard] = useState(false);
   const [deviceError, setDeviceError] = useState<Failure | null>(null);
   const isStarting = isRequested || isAutoStarting || isStartingRecording;
@@ -161,7 +116,6 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
     if (!isRecording || isStopping || isGloballyStopping || isStartingRecording) return;
 
     setIsStopping(true);
-    setIsProcessing(true);
     try {
       const dataDir = await appDataDir();
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -171,24 +125,21 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       // Only the one who stopped the recording saves it
       if (result !== 'stopped') return;
       onStopInitiated?.();
-      setIsProcessing(false);
       onRecordingStop(true);
     } catch (reason) {
       console.error('Failed to stop recording:', reason);
       if (String(reason).includes('No recording in progress')) return;
       toast.error('The recording did not stop properly', { description: String(reason) });
-      setIsProcessing(false);
       onRecordingStop(false);
     } finally {
-      setIsProcessing(false);
       setIsStopping(false);
     }
   };
 
   const handlePauseOrResume = async () => {
-    if (!isRecording || pauseChange) return;
+    if (!isRecording || isChangingPause) return;
 
-    setPauseChange(isPaused ? 'Resuming...' : 'Pausing...');
+    setIsChangingPause(true);
     try {
       // RecordingStateContext learns the new state from an event
       await invoke(isPaused ? 'resume_recording' : 'pause_recording');
@@ -196,7 +147,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       console.error('Failed to pause or resume recording:', reason);
       toast.error(isPaused ? 'Could not resume the recording' : 'Could not pause the recording', { description: String(reason) });
     } finally {
-      setPauseChange(null);
+      setIsChangingPause(false);
     }
   };
 
@@ -224,46 +175,40 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
   useEffect(() => {
     const listening = listen<TranscriptionErrorPayload>('transcription-error', ({ payload }) => {
       console.error('Transcription error received:', payload);
-      setIsProcessing(false);
       if (payload.phase === 'active') onRecordingStopRef.current(false);
     });
     return () => { void listening.then((stop) => stop()); };
   }, []);
 
-  if (isProcessing || isGloballyStopping) return <RecorderProgress text="Processing recording..." />;
+  // The page tells what goes on, or the veil over it. The one who has stopped the recording still waits here for the answer
+  if (isGloballyStopping) return null;
 
   if (isRecording) {
-    const isBusy = pauseChange !== null || isStopping;
+    const isBusy = isChangingPause || isStopping;
+    const pauseName = isPaused ? 'Resume recording' : 'Pause recording';
     return (
-      <RecorderPanel>
-        <div className="flex h-11 items-center gap-2.5 px-3">
-          <RecordingDot isPaused={isPaused} />
-          <span className="text-lg font-medium tabular-nums">{formatDuration(activeDuration ?? 0)}</span>
-          <span className={isPaused ? 'text-warn-ink' : 'text-ink-muted'}>{isPaused ? 'Paused' : 'Recording'}</span>
-          <span className="ml-auto"><Bars isPaused={isPaused} /></span>
-        </div>
-        <div className="flex h-11 items-center gap-2 rounded-b-[16px] rounded-t-md bg-[var(--field)] pl-3 pr-2">
-          <Mic aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
-          <span className="min-w-0 flex-1 truncate text-ink-muted" title={microphone}>{microphone}</span>
-          <Button
-            variant="ghost" size="icon" title="Discard recording" aria-label="Discard recording" disabled={isBusy}
-            onClick={() => ((activeDuration ?? 0) < CHEAP_SECONDS ? handleDiscard() : setIsAskingToDiscard(true))}
-          >
-            <Trash2 />
-          </Button>
-          <Button variant="secondary" onClick={handlePauseOrResume} disabled={isBusy}>
-            {isPaused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
-            {pauseChange ?? (isPaused ? 'Resume' : 'Pause')}
-          </Button>
-          <Button variant="destructive" onClick={handleStopRecording} disabled={isBusy || isStartingRecording}>
-            <Square fill="currentColor" /> Stop
-          </Button>
-        </div>
+      // In the header of the page, see RecordingHeader. It has 49 px above its line, and its own button on the right
+      <div className="absolute right-12 top-0 flex h-[49px] items-center gap-2">
+        <Button
+          variant="glass" size="icon" title="Discard recording" aria-label="Discard recording" disabled={isBusy}
+          onClick={() => ((activeDuration ?? 0) < CHEAP_SECONDS ? handleDiscard() : setIsAskingToDiscard(true))}
+        >
+          <Trash2 />
+        </Button>
+        <Button variant="glass" size="icon" title={pauseName} aria-label={pauseName} disabled={isBusy} onClick={handlePauseOrResume}>
+          {isPaused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
+        </Button>
+        <Button
+          variant="glass" size="icon" title="Stop recording" aria-label="Stop recording" className="text-danger-ink"
+          disabled={isBusy || isStartingRecording} onClick={handleStopRecording}
+        >
+          <Square fill="currentColor" />
+        </Button>
         <ConfirmationModal
           isOpen={isAskingToDiscard} onConfirm={handleDiscard} onCancel={() => setIsAskingToDiscard(false)}
           title="Discard this recording?" action="Discard" text="It does not become a meeting, and its files go to the Trash."
         />
-      </RecorderPanel>
+      </div>
     );
   }
 

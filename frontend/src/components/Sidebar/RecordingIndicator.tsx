@@ -3,10 +3,10 @@ import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { Loader2, Pause, Play, Square } from 'lucide-react';
 import { toast } from 'sonner';
-import { RecordingDot } from '@/components/RecordingStatusBar';
 import { Button } from '@/components/ui/button';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import { formatDuration } from '@/lib/time';
+import { cn } from '@/lib/utils';
 
 const BUSY: Partial<Record<RecordingStatus, string>> = {
   [RecordingStatus.STARTING]: 'Starting...',
@@ -50,7 +50,10 @@ export function RecordingIndicator() {
         title="Show the recording"
         className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <RecordingDot isPaused={isPaused} />
+        <span
+          aria-hidden="true"
+          className={cn('size-2 shrink-0 rounded-full', isPaused ? 'bg-warn-ink' : 'animate-pulse bg-[#ff453a]')}
+        />
         <span>
           <span className="block text-sm tabular-nums leading-4 text-ink">{formatDuration(activeDuration ?? 0)}</span>
           <span className="block text-2xs text-ink">{isPaused ? 'Paused' : 'Recording'}</span>

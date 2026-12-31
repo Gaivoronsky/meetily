@@ -68,6 +68,7 @@
                         "core:window:allow-set-title",
                         "core:window:allow-set-theme",
             "core:window:allow-start-dragging",
+                        "core:window:allow-minimize",
                         "store:default",
                         "notification:default",
                         "notification:allow-is-permission-granted",

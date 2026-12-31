@@ -8,6 +8,7 @@ import Logo from '@/components/Logo';
 import { IconTile } from '@/components/ui/icon-tile';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useDictation } from '@/contexts/DictationContext';
+import { useMeetingStage } from '@/contexts/MeetingStageContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { cn } from '@/lib/utils';
 import { RecordingIndicator } from './RecordingIndicator';
@@ -22,6 +23,7 @@ const item = (isActive: boolean) => cn(
 export default function Sidebar() {
   const pathname = usePathname();
   const { doodlePath, doodleDate } = useSidebar();
+  const { isSidebarHidden } = useMeetingStage();
   const { section, openSettings } = useSettings();
   const { isModelsInSidebar } = useConfig();
   // Until it is known, as on a Mac: nothing moves then
@@ -34,7 +36,8 @@ export default function Sidebar() {
   return (
     <aside
       data-tauri-drag-region="deep"
-      className="flex w-[200px] shrink-0 flex-col border-r border-line bg-sidebar px-3 pb-3 pt-4 macos:pt-[54px]"
+      // Not out of the tree: the downloads in it go on, and nobody else knows how far they are
+      className={cn('w-[200px] shrink-0 flex-col border-r border-line bg-sidebar px-3 pb-3 pt-4 macos:pt-[54px]', isSidebarHidden ? 'hidden' : 'flex')}
     >
       <nav aria-label="Main">
         {page('/', 'Home', <IconTile icon={Home} color="orange" />, pathname === '/' || pathname === '/dictations')}

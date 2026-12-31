@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
@@ -24,8 +24,13 @@ replace(4, { useDictation: () => ({ overview }) });
 replace(5, { default: Nothing });
 replace(6, { RecordingIndicator: Nothing });
 replace(7, { useSidebar: () => ({ doodlePath: null, doodleDate: null }) });
-replace(8, { DownloadProgressToastProvider: Nothing });
+let downloads = 0;
+replace(8, { DownloadProgressToastProvider: () => {
+  useEffect(() => { downloads += 1; }, []);
+  return null;
+} });
 const { default: Sidebar } = await import('../../src/components/Sidebar');
+const { MeetingStageContext } = await import('../../src/contexts/MeetingStageContext');
 
 let view: ReactTestRenderer;
 const show = () => act(async () => { view = create(<Sidebar />); });
@@ -66,4 +71,18 @@ test('the people come after the meetings on every system, and are marked on the 
   pathname = '/people';
   await show();
   expect(view.root.findAllByProps({ 'aria-current': 'page' }).filter(({ type }) => type === 'a').map(({ props }) => props.href)).toEqual(['/people']);
+});
+
+test('a recording has the whole window, and what the sidebar knows about downloads stays', async () => {
+  const draw = (isSidebarHidden: boolean) => (
+    <MeetingStageContext.Provider value={{ isSidebarHidden } as any}><Sidebar /></MeetingStageContext.Provider>
+  );
+  const isShown = () => !String(view.root.findByType('aside').props.className).split(' ').includes('hidden');
+  downloads = 0;
+  await act(async () => { view = create(draw(false)); });
+  expect(isShown()).toBe(true);
+  await act(async () => { view.update(draw(true)); });
+  expect(isShown()).toBe(false);
+  await act(async () => { view.update(draw(false)); });
+  expect([isShown(), downloads]).toEqual([true, 1]);
 });

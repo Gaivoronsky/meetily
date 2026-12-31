@@ -40,10 +40,8 @@ mock.module('../../src/components/ui/tooltip', () => ({
 }));
 const { RecordingControls } = await import('../../src/components/RecordingControls');
 let renderer: ReactTestRenderer | undefined;
-/** By its text or its name for a screen reader */
-const button = (name: string) => renderer!.root.findAllByType('button').find(({ props }) => (
-  props['aria-label'] === name || [props.children].flat().some((child) => typeof child === 'string' && child.trim() === name)
-))!;
+/** By its name for a screen reader */
+const button = (name: string) => renderer!.root.findAllByType('button').find(({ props }) => props['aria-label'] === name)!;
 afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); });
 
 for (const result of ['stopped', 'already_stopping', 'not_active']) {
@@ -57,12 +55,11 @@ for (const result of ['stopped', 'already_stopping', 'not_active']) {
         isRecordingDisabled={false} onStopInitiated={initiate} />);
     });
     await act(async () => {
-      button('Stop').props.onClick();
+      button('Stop recording').props.onClick();
     });
     if (result === 'stopped') expect(postprocess).toHaveBeenCalledWith(true);
     else expect(postprocess).not.toHaveBeenCalled();
     expect(initiate).toHaveBeenCalledTimes(result === 'stopped' ? 1 : 0);
-    expect(JSON.stringify(renderer!.toJSON())).not.toContain('Processing recording...');
   });
 }
 
@@ -76,9 +73,11 @@ test('owner completion waits for the native stop and preserves errors', async ()
         onRecordingStart={() => {}}
         isRecordingDisabled={false} />);
     });
-    await act(async () => { button('Stop').props.onClick(); });
+    await act(async () => { button('Stop recording').props.onClick(); });
     if (result === 'pending') {
       expect(postprocess).not.toHaveBeenCalled();
+      // Until the answer nothing else can be asked for
+      for (const name of ['Discard recording', 'Pause recording', 'Stop recording']) expect(button(name).props.disabled).toBe(true);
       expect(releaseStop).toBeDefined();
       await act(async () => releaseStop!());
       expect(postprocess).toHaveBeenCalledWith(true);
@@ -115,32 +114,33 @@ test('an unknown error of Start is shown with its reason', async () => {
   for (const text of ['The recording did not start', 'Stream configuration is not supported']) expect(shown).toContain(text);
 });
 
-test('global stopping keeps the processing indicator after a losing Stop', async () => {
+test('nothing is left to press while the recording ends, also after a losing Stop', async () => {
   outcome = 'already_stopping';
   globalStopping = false;
   const postprocess = mock(() => {});
   const props = { isRecording: true, onRecordingStop: postprocess,
     onRecordingStart: () => {}, isRecordingDisabled: false };
   await act(async () => { renderer = create(<RecordingControls {...props} />); });
-  await act(async () => { button('Stop').props.onClick(); });
+  await act(async () => { button('Stop recording').props.onClick(); });
   globalStopping = true;
   await act(async () => { renderer!.update(<RecordingControls {...props} />); });
-  expect(JSON.stringify(renderer!.toJSON())).toContain('Processing recording...');
+  // The veil or the page tells what goes on
+  expect(renderer!.toJSON()).toBeNull();
   expect(postprocess).not.toHaveBeenCalled();
   globalStopping = false;
 });
 
-test('a paused recording shows its hours, says so and offers to resume', async () => {
-  recording = { isPaused: true, activeDuration: 7530 };
-  await act(async () => {
-    renderer = create(<RecordingControls isRecording microphone="AirPods Pro" onRecordingStop={() => {}}
-      onRecordingStart={() => {}} isRecordingDisabled={false} />);
-  });
-  const shown = JSON.stringify(renderer!.toJSON());
-  for (const text of ['2:05:30', 'Paused', 'Resume', 'Stop', 'AirPods Pro']) expect(shown).toContain(text);
+test('a recording offers to pause, and a paused one to resume', async () => {
+  const props = { isRecording: true, onRecordingStop() {}, onRecordingStart() {}, isRecordingDisabled: false };
+  await act(async () => { renderer = create(<RecordingControls {...props} />); });
   invoke.mockClear();
-  await act(async () => { button('Resume').props.onClick(); });
-  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['resume_recording']);
+  await act(async () => { button('Pause recording').props.onClick(); });
+  recording = { isPaused: true, activeDuration: 7530 };
+  await act(async () => { renderer!.update(<RecordingControls {...props} />); });
+  expect(button('Pause recording')).toBeUndefined();
+  expect(button('Stop recording').props.disabled).toBe(false);
+  await act(async () => { button('Resume recording').props.onClick(); });
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['pause_recording', 'resume_recording']);
   recording = { isPaused: false, activeDuration: 0 };
 });
 

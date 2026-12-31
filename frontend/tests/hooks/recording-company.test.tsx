@@ -19,7 +19,18 @@ let withSpeakers: boolean;
 let provider: string;
 let joins: boolean;
 const listeners = new Map<string, (event: { payload: unknown }) => unknown>();
-const invoke = mock(async (command: string): Promise<unknown> => {
+/** What the calendar says about a recording that begins */
+let event: { title: string; attendees: string[] } | null;
+/** The titles that the new meeting gets, one after the other */
+let titles: string[];
+let titleFailure: string | null;
+const invoke = mock(async (command: string, args?: any): Promise<unknown> => {
+  if (command === 'calendar_event_for_recording') return event;
+  if (command === 'keep_calendar_event') titles.push(args.event.title);
+  if (command === 'api_save_meeting_title') {
+    if (titleFailure) throw titleFailure;
+    titles.push(args.title);
+  }
   if (command === 'get_recording_preferences') return { auto_save: savesSound };
   if (command === 'join_meetings') {
     if (!joins) throw 'Only one of the recordings has sound';
@@ -27,7 +38,8 @@ const invoke = mock(async (command: string): Promise<unknown> => {
   }
   return null;
 });
-const quiet = { success: () => 1, info() {}, warning() {}, error() {}, dismiss() {} };
+const warning = mock((_title: string, _options?: { description?: string }) => {});
+const quiet = { success: () => 1, info() {}, warning, error() {}, dismiss() {} };
 const actual = (index: number, changed: object) => mock.module(names[index], () => ({ ...originals[index], ...changed }));
 actual(0, { invoke });
 /** How many listeners an event has now */
@@ -52,6 +64,7 @@ const { RecordingPostProcessingProvider } = await import('../../src/contexts/Rec
 const { SpeakerQueueContext } = await import('../../src/contexts/SpeakerQueueContext');
 const { keepCompanyChoice } = await import('../../src/lib/companyAfterRecording');
 const { wantToContinue } = await import('../../src/lib/continueMeeting');
+const { hasTypedTitle, keepRecordingTitle, readRecordingTitle } = await import('../../src/lib/recordingTitle');
 
 const add = mock((_job: any) => {});
 let view: ReactTestRenderer;
@@ -67,7 +80,9 @@ beforeEach(async () => {
   listening.clear();
   lines = [{ text: 'Shall we begin?', duration: 3 }, { text: 'Yes, let us start with the plan.', duration: 4 }];
   [savesSound, withSpeakers, joins, provider] = [true, false, true, 'parakeet'];
+  [event, titles, titleFailure] = [null, [], null];
   add.mockClear();
+  warning.mockClear();
   set('window', { dispatchEvent() {} });
   set('localStorage', storage());
   set('sessionStorage', storage());
@@ -194,4 +209,29 @@ test('the end of a recording has one listener, however often the page changes', 
   await act(async () => { for (let i = 0; i < 5; i++) change(); });
   await act(async () => { change(); change(); });
   expect(listening.get('recording-stop-complete')).toBe(1);
+});
+
+test('the title that was typed comes after the one of the calendar, and is not taken for the next recording', async () => {
+  event = { title: 'Weekly sync', attendees: [] };
+  keepRecordingTitle('An earlier one');
+  await start();
+  expect(readRecordingTitle()).toBe('');
+  keepRecordingTitle('New office');
+  await stop();
+  expect(titles).toEqual(['Weekly sync', 'New office']);
+  expect(hasTypedTitle('new')).toBe(true);
+
+  await start();
+  keepRecordingTitle('Discarded');
+  await act(async () => { listeners.get('recording-cancelled')!({ payload: null }); });
+  expect(readRecordingTitle()).toBe('');
+});
+
+test('a title that could not be saved is told, and stays', async () => {
+  await start();
+  keepRecordingTitle('New office');
+  titleFailure = 'locked';
+  await stop();
+  expect(warning.mock.calls).toEqual([['The meeting does not have your title', { description: expect.stringMatching(/“New office”.*locked/) }]]);
+  expect(readRecordingTitle()).toBe('New office');
 });

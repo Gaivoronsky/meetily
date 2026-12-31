@@ -18,12 +18,14 @@ const invoke = mock(async (command: string, args?: any): Promise<unknown> => {
   if (command === 'get_meeting_folder_path') return '/last';
   if (command === 'api_save_transcript') return { meeting_id: `saved ${args.meetingTitle}` };
   if (command === 'keep_calendar_event') saved.push({ meetingId: args.meetingId, title: args.event.title });
+  if (command === 'api_save_meeting_title') saved.push({ meetingId: args.meetingId, title: args.title });
   return null;
 });
 const mockCore = () => mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
 mockCore();
 const { indexedDBService } = await import('../../src/services/indexedDBService');
 const { rememberRecordingEvent } = await import('../../src/lib/calendarEvent');
+const { keepRecordingTitle } = await import('../../src/lib/recordingTitle');
 const { aboutRecovery, useTranscriptRecovery } = await import('../../src/hooks/useTranscriptRecovery');
 afterAll(() => { mock.module('@tauri-apps/api/core', () => originalCore); });
 
@@ -62,6 +64,20 @@ test('after two crashes the event goes to the recording that it belongs to', asy
   expect(saved).toEqual([]);
   await act(async () => { await recovery.recoverMeeting('last'); });
   expect(saved).toEqual([{ meetingId: 'saved last', title: 'Weekly sync' }]);
+});
+
+test('a title that was typed wins over the one of the calendar, and goes to its own recording too', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: () => 'last' } });
+  await open();
+  await rememberRecordingEvent();
+  keepRecordingTitle('New office');
+  if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+  else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  await act(async () => { await recovery.recoverMeeting('older'); });
+  expect(saved).toEqual([]);
+  await act(async () => { await recovery.recoverMeeting('last'); });
+  expect(saved).toEqual([{ meetingId: 'saved last', title: 'Weekly sync' }, { meetingId: 'saved last', title: 'New office' }]);
 });
 
 const open = async () => {

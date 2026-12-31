@@ -18,6 +18,7 @@ import { MeetingDetailsSplitView, WIDE_PAGE, type MeetingSide } from '@/componen
 import type { SummaryBasis } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { NO_SUMMARY_WORK, type SummaryWork } from '@/lib/meetingStage';
+import { hasTypedTitle } from '@/lib/recordingTitle';
 import { hasVisibleSummaryContent, parseSummaryContent } from '@/lib/summary-content';
 import { isTooShort } from '@/lib/summaryInput';
 
@@ -238,7 +239,7 @@ export default function PageContent({
     const isWanted = () => !isFirstPartOnly || !isDirtyRef.current;
     if (!isWanted()) return;
     console.log(`🤖 Auto-generating summary with ${modelConfig.provider}/${modelConfig.model}...`);
-    void startSummary('', isFirstPartOnly, isWanted);
+    void startSummary('', isFirstPartOnly || hasTypedTitle(meeting.id), isWanted);
   }, [
     shouldAutoGenerate,
     meeting.id,
@@ -268,7 +269,7 @@ export default function PageContent({
     : null;
 
   const generateSummary = () => {
-    void startSummary(customPrompt);
+    void startSummary(customPrompt, hasTypedTitle(meeting.id));
   };
 
   const rewriteSummary = () => {

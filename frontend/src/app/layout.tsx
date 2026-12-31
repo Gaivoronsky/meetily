@@ -312,7 +312,7 @@ export default function RootLayout({
         <DamagedSettings />
         <DataPlaceNotice />
         {/* Below the header, and in a meeting below the toolbar too: a message under the pointer does not go away.
-            At the bottom are the controls of a recording */}
+            At the bottom is the newest text of a recording */}
         <Toaster theme={theme} position="top-center" offset={{ top: pathname === '/meeting-details' ? 106 : 58 }} richColors closeButton style={TOAST_COLORS}
           toastOptions={{ actionButtonStyle: { background: 'var(--raised)', color: 'var(--ink)', height: 28, borderRadius: 8, padding: '0 12px', fontSize: 13, fontWeight: 400 } }} />
       </body>
