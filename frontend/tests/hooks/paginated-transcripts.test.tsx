@@ -15,7 +15,8 @@ const invoke = mock((command: string, args: Record<string, unknown>) => new Prom
 }));
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
 const { usePaginatedTranscripts } = await import('../../src/hooks/usePaginatedTranscripts');
-afterAll(() => mock.module('@tauri-apps/api/core', () => originalCore));
+// With braces: if it is what the hook returns, bun ignores what later files put in the place of this module
+afterAll(() => { mock.module('@tauri-apps/api/core', () => originalCore); });
 
 let state: ReturnType<typeof usePaginatedTranscripts>;
 let renderer: ReactTestRenderer | undefined;

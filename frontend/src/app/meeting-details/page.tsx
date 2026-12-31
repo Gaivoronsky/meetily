@@ -11,8 +11,10 @@ import { BackButton } from "@/components/MeetingDetails/MeetingHeader";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { useConfig } from "@/contexts/ConfigContext";
+import { useMeetingStage } from "@/contexts/MeetingStageContext";
 import { useSpeakerJob, useSpeakerQueue } from "@/contexts/SpeakerQueueContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
+import { NO_SUMMARY_WORK } from "@/lib/meetingStage";
 import { parseSummaryContent } from "@/lib/summary-content";
 import { isWorthASummary } from "@/lib/summaryInput";
 
@@ -285,33 +287,47 @@ function MeetingDetailsContent() {
     return () => { cancelled = true; };
   }, [meetingId]);
 
+  // Only auto-generate if:
+  // 1. We have meeting details
+  // 2. No summary exists, or it is out of date
+  // 3. Haven't checked yet
+  // 4. The speakers are known, if they are to be identified, and the text is the last one
+  const isCheckDue = !waitsForSpeakers &&
+    !isTextOld &&
+    !isLoadingTranscripts &&
+    meetingDetails !== null &&
+    !isLoading &&
+    ((summaryResponse?.status === 'idle' && meetingSummary === null) || canRewrite) &&
+    !hasCheckedAutoGen;
+
   // Auto-generation check: runs when meeting is loaded with no summary, or with one of its first part only
   useEffect(() => {
     const checkAutoGen = async () => {
-      // Only auto-generate if:
-      // 1. We have meeting details
-      // 2. No summary exists, or it is out of date
-      // 3. Haven't checked yet
-      // 4. The speakers are known, if they are to be identified, and the text is the last one
-      if (
-        !waitsForSpeakers &&
-        !isTextOld &&
-        !isLoadingTranscripts &&
-        meetingDetails &&
-        !isLoading &&
-        ((summaryResponse?.status === 'idle' && meetingSummary === null) || canRewrite) &&
-        !hasCheckedAutoGen
-      ) {
+      if (isCheckDue) {
         console.log('No summary of the whole meeting found, checking for auto-generation...');
         await setupAutoGeneration(transcripts.map(({ text }) => text));
       }
     };
 
     checkAutoGen();
-  }, [meetingDetails, transcripts, meetingSummary, summaryResponse, canRewrite, isLoading, isLoadingTranscripts, isTextOld, hasCheckedAutoGen, setupAutoGeneration, waitsForSpeakers]);
+  }, [isCheckDue, meetingDetails, transcripts, meetingSummary, summaryResponse, setupAutoGeneration]);
 
   // An open meeting stays, because it can hold unsaved edits: the transcript shows the error itself
-  if (error && !meetingDetails) {
+  const isBroken = error !== null && !meetingDetails;
+
+  // The light waits for the end of all this, see lib/meetingStage.ts. An error is an end too
+  const { report } = useMeetingStage();
+  const [{ isStarting, isSummarizing, hasFailed }, setSummaryWork] = useState(NO_SUMMARY_WORK);
+  const isPreparing = !isBroken && (
+    isLoading || meetingDetails?.id !== meetingId || waitsForSpeakers || isTextOld || isCheckDue || shouldAutoGenerate || isStarting
+  );
+  const isFromRecording = source === 'recording';
+  useEffect(() => {
+    report(meetingId ? { meetingId, isFromRecording, isPreparing, isSummarizing, hasFailed, isBroken } : null);
+  }, [report, meetingId, isFromRecording, isPreparing, isSummarizing, hasFailed, isBroken]);
+  useEffect(() => () => report(null), [report]);
+
+  if (isBroken) {
     return (
       <EmptyPage isFromPerson={isFromPerson}>
         <AlertCircle aria-hidden="true" strokeWidth={1.5} className="mb-3 size-8 text-ink-faint" />
@@ -345,6 +361,7 @@ function MeetingDetailsContent() {
     summaryData={meetingSummary}
     shouldAutoGenerate={shouldAutoGenerate}
     onAutoGenerateComplete={() => setShouldAutoGenerate(false)}
+    onSummaryWork={setSummaryWork}
     onMeetingUpdated={async () => {
       // Refetch meeting details to get updated title from backend
       await fetchMeetingDetails();

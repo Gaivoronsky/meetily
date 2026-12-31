@@ -17,6 +17,7 @@ import { NotesPanel } from '@/components/MeetingDetails/NotesPanel';
 import { MeetingDetailsSplitView, WIDE_PAGE, type MeetingSide } from '@/components/MeetingDetails/MeetingDetailsSplitView';
 import type { SummaryBasis } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
+import { NO_SUMMARY_WORK, type SummaryWork } from '@/lib/meetingStage';
 import { hasVisibleSummaryContent, parseSummaryContent } from '@/lib/summary-content';
 import { isTooShort } from '@/lib/summaryInput';
 
@@ -41,6 +42,7 @@ export default function PageContent({
   initialSummary,
   shouldAutoGenerate = false,
   onAutoGenerateComplete,
+  onSummaryWork,
   onMeetingUpdated,
   onRefetchTranscripts,
   // Pagination props for efficient transcript loading
@@ -61,6 +63,8 @@ export default function PageContent({
   initialSummary: SummaryProcessResponse | null;
   shouldAutoGenerate?: boolean;
   onAutoGenerateComplete?: () => void;
+  /** For the light, which goes on until the summary is written */
+  onSummaryWork?: (work: SummaryWork) => void;
   onMeetingUpdated?: () => Promise<void>;
   onRefetchTranscripts: () => Promise<void>;
   // Pagination props
@@ -198,10 +202,23 @@ export default function PageContent({
     setHeardId(null);
   }, [sound]);
 
-  const { summaryStatus, summaryError, isFirstPartOnly } = summaryGeneration;
+  const { summaryStatus, summaryError, isFirstPartOnly, handleGenerateSummary } = summaryGeneration;
   const isDirtyRef = useRef(false);
   isDirtyRef.current = meetingData.isSummaryDirty;
   const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
+
+  const [isStarting, setIsStarting] = useState(false);
+  const startSummary = useCallback(async (...args: Parameters<typeof handleGenerateSummary>) => {
+    setIsStarting(true);
+    try {
+      await handleGenerateSummary(...args);
+    } finally {
+      setIsStarting(false);
+    }
+  }, [handleGenerateSummary]);
+  const hasFailed = !!summaryError;
+  useEffect(() => { onSummaryWork?.({ isStarting, isSummarizing: isGenerating, hasFailed }); }, [onSummaryWork, isStarting, isGenerating, hasFailed]);
+  useEffect(() => () => onSummaryWork?.(NO_SUMMARY_WORK), [onSummaryWork]);
 
   // Auto-generate only after the model configuration has settled and the default template is known.
   useEffect(() => {
@@ -221,7 +238,7 @@ export default function PageContent({
     const isWanted = () => !isFirstPartOnly || !isDirtyRef.current;
     if (!isWanted()) return;
     console.log(`🤖 Auto-generating summary with ${modelConfig.provider}/${modelConfig.model}...`);
-    void summaryGeneration.handleGenerateSummary('', isFirstPartOnly, isWanted);
+    void startSummary('', isFirstPartOnly, isWanted);
   }, [
     shouldAutoGenerate,
     meeting.id,
@@ -231,7 +248,7 @@ export default function PageContent({
     templates.isLoading,
     modelConfig.provider,
     modelConfig.model,
-    summaryGeneration.handleGenerateSummary,
+    startSummary,
     summaryGeneration.summaryStatus,
     onAutoGenerateComplete,
   ]);
@@ -251,11 +268,11 @@ export default function PageContent({
     : null;
 
   const generateSummary = () => {
-    void summaryGeneration.handleGenerateSummary(customPrompt);
+    void startSummary(customPrompt);
   };
 
   const rewriteSummary = () => {
-    void summaryGeneration.handleGenerateSummary(customPrompt, true);
+    void startSummary(customPrompt, true);
   };
 
   const copyTranscript = () => {

@@ -27,6 +27,8 @@ export interface SpeakerJob {
 
 export interface SpeakerJobStatus {
   running: boolean;
+  /** It does not run yet, because the job of another meeting does */
+  isBehind?: boolean;
   percent: number;
   /** Who gets the sound */
   company?: string;
@@ -35,6 +37,17 @@ export interface SpeakerJobStatus {
   /** The text is written, and the voices are compared with those of known people */
   isRecognizing?: boolean;
   onlyText?: boolean;
+  /** What a running job does, as retranscription.rs names it. Not there before it has said so */
+  stage?: string;
+}
+
+/** What the user reads about a job */
+export function whatHappens({ running, company, isSent, isRecognizing, onlyText }: SpeakerJobStatus): string {
+  if (isRecognizing) return 'Recognizing people...';
+  if (company && isSent) return `${company} writes the transcript...`;
+  if (company) return running ? `Preparing the sound for ${company}...` : `The sound of this meeting will be sent to ${company}`;
+  if (onlyText) return running ? 'Writing the text once more from the whole recording...' : 'The text will be written once more from the whole recording';
+  return running ? 'Identifying speakers...' : 'Waiting to identify speakers';
 }
 
 export interface SpeakerQueueBackend {
@@ -105,7 +118,7 @@ export class SpeakerQueue {
   private refused = false;
   /** The company of the current job has got the first part of the sound. */
   private isSent = false;
-  private isRecognizing = false;
+  private stage: string | undefined;
   /** Since then the page of the newest meeting can show who gets the sound. */
   private shownSince = 0;
   private paused = true;
@@ -169,7 +182,7 @@ export class SpeakerQueue {
   setCompany(model: string | null): void {
     for (const job of [...this.jobs]) {
       const isPaid = job === this.current && this.isSent;
-      if (job.company && job.company.model !== model && !(isPaid && (model || this.isRecognizing))) this.refuseCompany(job.meetingId);
+      if (job.company && job.company.model !== model && !(isPaid && (model || this.stage === 'recognizing'))) this.refuseCompany(job.meetingId);
     }
   }
 
@@ -199,7 +212,7 @@ export class SpeakerQueue {
     if (this.current?.meetingId !== meetingId) return;
     this.percent = percent;
     if (this.current.company && stage === 'transcribing') this.isSent = true;
-    this.isRecognizing = stage === 'recognizing';
+    this.stage = stage;
     this.publish();
   }
 
@@ -241,7 +254,7 @@ export class SpeakerQueue {
         this.skipped = false;
         this.refused = false;
         this.isSent = false;
-        this.isRecognizing = false;
+        this.stage = undefined;
         this.publish();
         try {
           await this.backend.start(job);
@@ -288,7 +301,8 @@ export class SpeakerQueue {
       const company = companyOf(job);
       return [job.meetingId, {
         running, percent: running ? this.percent : 0, ...(company && { company, isSent: running && this.isSent }),
-        ...(running && this.isRecognizing && { isRecognizing: true }), ...(job.onlyText && { onlyText: true }),
+        ...(running && this.stage && { stage: this.stage }), ...(running && this.stage === 'recognizing' && { isRecognizing: true }),
+        ...(job.onlyText && { onlyText: true }), ...(!running && this.current && { isBehind: true }),
       }];
     }));
     this.listeners.forEach((listener) => listener());

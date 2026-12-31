@@ -662,7 +662,7 @@ where
         move |data: &[T], _: &cpal::InputCallbackInfo| {
             let mono = to_mono(data, channels);
             if sound.lock().unwrap_or_else(|e| e.into_inner()).add(&mono, most) {
-                TAP.copy(&DeviceType::Microphone, &mono);
+                TAP.copy_to_window(&DeviceType::Microphone, &mono);
             }
         },
         // cpal tells this also about devices that are not used any more

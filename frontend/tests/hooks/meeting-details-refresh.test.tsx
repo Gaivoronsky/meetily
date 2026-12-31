@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { SummaryProcessResponse } from '../../src/types';
 
@@ -80,6 +80,9 @@ let page: { transcript: string; autoSummary: boolean };
 let shownId: string | null;
 let isFromPerson: boolean;
 let program: unknown;
+/** What the content tells about its summary, and that it has begun one by itself */
+let tellWork: (work: { isStarting: boolean; isSummarizing: boolean; hasFailed: boolean }) => void;
+let autoSummaryBegins: () => void;
 const showText = (text: string) => {
   readTranscripts = async () => ({ ...transcriptPage, transcripts: [{ ...transcriptPage.transcripts[0], text }] });
 };
@@ -96,6 +99,7 @@ function SummaryView(props: any) {
   page = { transcript: props.segments[0]?.text, autoSummary: props.shouldAutoGenerate };
   program = props.meeting.program;
   [shownId, isFromPerson] = [props.shownId, props.isFromPerson];
+  [tellWork, autoSummaryBegins] = [props.onSummaryWork, props.onAutoGenerateComplete];
   useEffect(() => { mounts += 1; }, []);
   return <output>{props.meeting.id}:{summaryState.summaryStatus}:{JSON.stringify(data.aiSummary)}</output>;
 }
@@ -103,9 +107,13 @@ mock.module('../../src/app/meeting-details/page-content', () => ({ default: Summ
 const { default: MeetingDetails } = await import('../../src/app/meeting-details/page');
 const { SpeakerQueueContext } = await import('../../src/contexts/SpeakerQueueContext');
 const { SpeakerQueue } = await import('../../src/lib/speakerQueue');
+const { MeetingStageContext } = await import('../../src/contexts/MeetingStageContext');
 
 let renderer: ReactTestRenderer | undefined;
 let queue: InstanceType<typeof SpeakerQueue>;
+/** What the page has told about itself, for the light */
+const report = mock((_work: unknown) => {});
+const stage = { report } as unknown as React.ContextType<typeof MeetingStageContext>;
 const timers = new Map<number, () => Promise<void>>();
 let nextTimer = 0;
 const realSetInterval = globalThis.setInterval;
@@ -128,7 +136,7 @@ beforeEach(() => {
   readTranscripts = async () => transcriptPage;
   saveSummary = async () => {};
   savedSummary = { meeting_id: selectedMeeting, status: 'pending', start: 'attempt-a', end: null, data: null, error: null, meetingName: 'Meeting A' };
-  mounts = 0; timers.clear(); invoke.mockClear(); notify.mockClear();
+  mounts = 0; timers.clear(); invoke.mockClear(); notify.mockClear(); report.mockClear();
   globalThis.setInterval = ((callback: () => Promise<void>) => {
     const id = ++nextTimer; timers.set(id, callback); return id;
   }) as typeof setInterval;
@@ -148,7 +156,7 @@ async function show() {
   await act(async () => {
     const view = (
       <SpeakerQueueContext.Provider value={queue}>
-        <SidebarProvider><MeetingDetails /></SidebarProvider>
+        <SidebarProvider><MeetingStageContext.Provider value={stage}><MeetingDetails /></MeetingStageContext.Provider></SidebarProvider>
       </SpeakerQueueContext.Provider>
     );
     if (renderer) renderer.update(view); else renderer = create(view);
@@ -460,4 +468,94 @@ test('the open meeting knows whether the page of a person has opened it', async 
     found.push(isFromPerson);
   }
   expect(found).toEqual([true, true, false]);
+});
+
+describe('the page tells whether it has something left to do', () => {
+  const work = (more: object = {}) => ({ meetingId: 'meeting-a', isFromRecording: true, isPreparing: false, isSummarizing: false, hasFailed: false, isBroken: false, ...more });
+  const told = () => report.mock.calls.at(-1)![0];
+  beforeEach(() => {
+    source = 'recording';
+    isAutoSummary = true;
+    savedSummary = { ...savedSummary, status: 'idle', start: null };
+    showText(LONG);
+  });
+
+  test('from the first moment until its summary is written, without a gap', async () => {
+    queue.add({ meetingId: 'meeting-a', title: 'Meeting A', folderPath: '/a', provider: 'tinyasr', model: 'en-ru-uk', language: null });
+    const finishLoading = deferMetadata();
+    await show();
+    expect(told()).toEqual(work({ isPreparing: true }));
+    await finishLoading();
+    expect(page.autoSummary).toBe(false);
+    expect(told()).toEqual(work({ isPreparing: true }));
+    // The speakers are there, and the page still has the old text
+    const finishRefresh = deferMetadata();
+    await act(async () => { queue.handleFinished('meeting-a', null); });
+    expect(told()).toEqual(work({ isPreparing: true }));
+    let answer!: () => void;
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'api_get_model_config') await new Promise<void>((resolve) => { answer = resolve; });
+      return usual(command, args);
+    });
+    // It is not decided yet whether there will be a summary
+    await finishRefresh();
+    expect(page.autoSummary).toBe(false);
+    expect(told()).toEqual(work({ isPreparing: true }));
+    invoke.mockImplementation(usual);
+    await act(async () => { answer(); });
+    expect(page.autoSummary).toBe(true);
+    await act(async () => { autoSummaryBegins(); tellWork({ isStarting: true, isSummarizing: false, hasFailed: false }); });
+    expect(page.autoSummary).toBe(false);
+    expect(report.mock.calls.map(([told]) => told)).toEqual([work({ isPreparing: true })]);
+    await act(async () => { tellWork({ isStarting: true, isSummarizing: true, hasFailed: false }); });
+    expect(told()).toEqual(work({ isPreparing: true, isSummarizing: true }));
+    await act(async () => { tellWork({ isStarting: false, isSummarizing: true, hasFailed: false }); });
+    expect(told()).toEqual(work({ isSummarizing: true }));
+    await act(async () => { tellWork({ isStarting: false, isSummarizing: false, hasFailed: true }); });
+    expect(told()).toEqual(work({ hasFailed: true }));
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    expect(told()).toBeNull();
+  });
+
+  test.each(['automatic summaries are off', 'there are only a few words', 'it has its summary'])('nothing is left if %s', async (reason) => {
+    if (reason === 'automatic summaries are off') isAutoSummary = false;
+    if (reason === 'there are only a few words') showText('Can you hear me?');
+    if (reason === 'it has its summary') savedSummary = { ...savedSummary, status: 'completed', data: { markdown: 'Summary' } };
+    await show();
+    expect(told()).toEqual(work());
+  });
+
+  test('that it shows an error instead of the meeting, until that is loaded', async () => {
+    const fail = async () => { throw new Error('Database is locked'); };
+    queue.add({ meetingId: 'meeting-a', title: 'Meeting A', folderPath: '/a', provider: 'tinyasr', model: 'en-ru-uk', language: null });
+    readMetadata = fail;
+    await show();
+    expect(text()).toContain('Try again');
+    expect(told()).toEqual(work({ isBroken: true }));
+    const finishLoading = deferMetadata();
+    await act(async () => { renderer!.root.findByProps({ children: 'Try again' }).props.onClick(); });
+    expect(told()).toEqual(work({ isPreparing: true }));
+    await finishLoading();
+    expect(page.transcript).toBe(LONG);
+    expect(told()).toEqual(work({ isPreparing: true }));
+
+    // An open meeting stays, and has the error in its transcript
+    readMetadata = fail;
+    await act(async () => { await refresh(); });
+    expect(transcriptError).toBe('Failed to load meeting details');
+    expect(told()).toEqual(work({ isPreparing: true }));
+  });
+
+  test('a meeting that is opened later is not a new recording, and another one is told at once', async () => {
+    source = null;
+    await show();
+    expect(told()).toEqual(work({ isFromRecording: false }));
+    selectedMeeting = 'meeting-b';
+    readTranscripts = () => new Promise(() => {});
+    await show();
+    expect(told()).toEqual(work({ meetingId: 'meeting-b', isFromRecording: false, isPreparing: true }));
+    expect(report.mock.calls).not.toContainEqual([null]);
+  });
 });

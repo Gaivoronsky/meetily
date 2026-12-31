@@ -28,6 +28,7 @@ import { ClaudeChangesNotice } from '@/components/Dictation/ClaudeChanges'
 import { LinkQuestion } from '@/components/LinkQuestion'
 import { SharedShortcuts } from '@/components/SharedShortcuts'
 import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
+import { MeetingStageProvider } from '@/contexts/MeetingStageContext'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
 import { SettingsProvider } from '@/contexts/SettingsContext'
@@ -262,6 +263,7 @@ export default function RootLayout({
                     <UpdateCheckProvider>
                       <SidebarProvider>
                         <SpeakerQueueProvider>
+                        <MeetingStageProvider>
                         <TooltipProvider>
                           <RecordingPostProcessingProvider>
                             <ImportDialogProvider onOpen={handleOpenImportDialog}>
@@ -296,6 +298,7 @@ export default function RootLayout({
                             </ImportDialogProvider>
                           </RecordingPostProcessingProvider>
                         </TooltipProvider>
+                        </MeetingStageProvider>
                         </SpeakerQueueProvider>
                       </SidebarProvider>
                     </UpdateCheckProvider>

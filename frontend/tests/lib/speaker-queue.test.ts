@@ -43,15 +43,16 @@ describe('speaker queue', () => {
     expect(finished).toEqual([['a', null]]);
   });
 
-  test('tells when known people are recognized', async () => {
+  test('tells what the job does, and when known people are recognized', async () => {
     queue.setPaused(false);
     queue.add(job('a'));
     await settle();
     const seen = ['transcribing', 'recognizing', 'saving'].map((stage) => {
       queue.handleProgress('a', 80, stage);
-      return queue.status('a')?.isRecognizing;
+      const { isRecognizing, stage: told } = queue.status('a')!;
+      return [isRecognizing, told];
     });
-    expect(seen).toEqual([undefined, true, undefined]);
+    expect(seen).toEqual([[undefined, 'transcribing'], [true, 'recognizing'], [undefined, 'saving']]);
 
     // The next one begins with something else
     queue.handleProgress('a', 80, 'recognizing');
@@ -59,6 +60,20 @@ describe('speaker queue', () => {
     queue.add(job('b'));
     await settle();
     expect(queue.status('b')).toEqual({ running: true, percent: 0 });
+  });
+
+  test('tells whether another meeting is worked on before this one', async () => {
+    const both = () => [queue.status('a'), queue.status('b')];
+    queue.add(job('a'));
+    queue.add(job('b'));
+    // They wait for the end of a recording
+    expect(both()).toEqual([{ running: false, percent: 0 }, { running: false, percent: 0 }]);
+    queue.setPaused(false);
+    await settle();
+    expect(both()).toEqual([{ running: false, percent: 0, isBehind: true }, { running: true, percent: 0 }]);
+    queue.handleFinished('b', null);
+    await settle();
+    expect(both()).toEqual([{ running: true, percent: 0 }, null]);
   });
 
   test('makes way for a new recording and starts again afterwards', async () => {
@@ -246,10 +261,10 @@ describe('a company that writes the text', () => {
     queue.handleProgress('a', 40, 'speakers');
     expect(queue.status('a')).toMatchObject({ running: true, isSent: false });
     queue.handleProgress('a', 45, 'transcribing');
-    expect(queue.status('a')).toEqual({ running: true, percent: 45, company: 'Deepgram', isSent: true });
+    expect(queue.status('a')).toEqual({ running: true, percent: 45, company: 'Deepgram', isSent: true, stage: 'transcribing' });
     // Its text is there, and a recording does not stop what is left
     queue.handleProgress('a', 80, 'recognizing');
-    expect(queue.status('a')).toEqual({ running: true, percent: 80, company: 'Deepgram', isSent: true, isRecognizing: true });
+    expect(queue.status('a')).toEqual({ running: true, percent: 80, company: 'Deepgram', isSent: true, stage: 'recognizing', isRecognizing: true });
     queue.setPaused(true);
     await settle();
     expect(cancels).toBe(0);

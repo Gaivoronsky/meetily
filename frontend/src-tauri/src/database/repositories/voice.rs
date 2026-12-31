@@ -307,6 +307,8 @@ pub struct VoiceAnswer {
     /// Of this person, as it is now
     pub name: String,
     pub state: Shown,
+    /// The name stands in place of "You"
+    pub is_user: bool,
 }
 
 /// At the end of an INSERT: of two answers about one speaker and person one stays, a name before a refusal before a question.
@@ -354,7 +356,7 @@ impl AnswersRepository {
         sqlx::query_as(
             "SELECT a.speaker_key, a.person_id, p.name, iif(a.state = 'ask' AND EXISTS (
                  SELECT 1 FROM meeting_speakers o JOIN transcripts t ON t.meeting_id = o.meeting_id AND t.speaker = o.speaker_key
-                 WHERE o.meeting_id = a.meeting_id AND o.person_id = a.person_id AND o.speaker_key <> a.speaker_key), 'also', a.state) AS state
+                 WHERE o.meeting_id = a.meeting_id AND o.person_id = a.person_id AND o.speaker_key <> a.speaker_key), 'also', a.state) AS state, a.is_user
              FROM voice_answers a
              JOIN people p ON p.id = a.person_id
              LEFT JOIN meeting_speakers s ON s.meeting_id = a.meeting_id AND s.speaker_key = a.speaker_key
@@ -796,17 +798,17 @@ mod tests {
         add_names(&pool, "m", &[("spk_0", "anna"), ("spk_1", "boris"), ("spk_9", "vera")]).await;
         sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name) VALUES ('m', 'spk_5', 'Speaker 7')").execute(&pool).await.unwrap();
         add_answers(&pool, &[
-            "m spk_0 named anna", "m spk_2 ask anna", "m spk_2 refused boris", "m spk_3 ask vera", "n spk_0 ask anna",
+            "m spk_0 named anna user", "m spk_2 ask anna", "m spk_2 refused boris", "m spk_3 ask vera", "n spk_0 ask anna",
             // The user has given another name by now, or none is left, or nobody speaks
             "m spk_1 named anna", "m spk_1 ask vera", "m spk_4 named boris", "m spk_5 ask anna", "m spk_9 ask boris", "m spk_9 refused anna",
             // What the user has refused is still true with another name
             "m spk_5 refused vera",
         ]).await;
-        let answer = |key: &str, person: &str, name: &str, state: Shown| VoiceAnswer { speaker_key: key.into(), person_id: person.into(), name: name.into(), state };
+        let answer = |key: &str, person: &str, name: &str, state: Shown| VoiceAnswer { speaker_key: key.into(), person_id: person.into(), name: name.into(), state, is_user: false };
         let shown = || AnswersRepository::of_meeting(&pool, "m");
         // Vera has a name there, but says nothing
         assert_eq!(shown().await.unwrap(), [
-            answer("spk_0", "anna", "Anna", Shown::Named), answer("spk_2", "anna", "Anna", Shown::Also), answer("spk_2", "boris", "Boris", Shown::Refused),
+            VoiceAnswer { is_user: true, ..answer("spk_0", "anna", "Anna", Shown::Named) }, answer("spk_2", "anna", "Anna", Shown::Also), answer("spk_2", "boris", "Boris", Shown::Refused),
             answer("spk_3", "vera", "Vera", Shown::Ask), answer("spk_5", "vera", "Vera", Shown::Refused),
         ]);
 
@@ -820,7 +822,7 @@ mod tests {
         assert!(AnswersRepository::of_meeting(&pool, "gone").await.unwrap().is_empty());
         assert_eq!(
             serde_json::to_value(answer("spk_2", "anna", "Anna", Shown::Also)).unwrap(),
-            serde_json::json!({"speaker_key": "spk_2", "person_id": "anna", "name": "Anna", "state": "also"})
+            serde_json::json!({"speaker_key": "spk_2", "person_id": "anna", "name": "Anna", "state": "also", "is_user": false})
         );
     }
 

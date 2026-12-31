@@ -82,7 +82,7 @@ const { VirtualizedTranscriptView } = await import('../../src/components/Virtual
 const { useMeetingSpeakers } = await import('../../src/hooks/useMeetingSpeakers');
 const { SpeakerQueueProvider } = await import('../../src/contexts/SpeakerQueueContext');
 
-const about = (state: VoiceAnswer['state'], speaker_key: string, person_id = 'anna', name = 'Anna'): VoiceAnswer => ({ speaker_key, person_id, name, state });
+const about = (state: VoiceAnswer['state'], speaker_key: string, person_id = 'anna', name = 'Anna'): VoiceAnswer => ({ speaker_key, person_id, name, state, is_user: false });
 /** Speaker 2, whose window is opened */
 const second = named('spk_1', null, null);
 const boris = named('spk_0', 'Boris', 'boris');

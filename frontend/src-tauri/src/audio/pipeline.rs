@@ -749,7 +749,7 @@ impl AudioCapture {
             mono_data.fill(0.0);
         }
 
-        // The recording window draws the sound as the devices send it
+        // The recording window and the page draw the sound as the devices send it
         crate::recording_window::levels::TAP.copy(&self.device_type, &mono_data);
 
         // AUDIO ENHANCEMENT PIPELINE (Microphone Only)

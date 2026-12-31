@@ -20,6 +20,8 @@ export interface VoiceAnswer {
    * - `refused`: the user has said no. Never shown, see `personMeant`.
    */
   state: 'named' | 'ask' | 'also' | 'refused';
+  /** The name stands in place of "You" */
+  is_user: boolean;
 }
 
 /** `yes` and `no` fit `named` and `ask`, `both` and `no` fit `also` */

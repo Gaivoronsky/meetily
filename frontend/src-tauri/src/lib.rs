@@ -783,6 +783,7 @@ pub fn run() {
 
             // After the templates: the window offers them
             recording_window::start(_app.handle());
+            recording_window::levels::start(_app.handle());
             dictation::start(_app.handle());
             agents::start(_app.handle());
             quit::start(_app.handle());
@@ -790,6 +791,12 @@ pub fn run() {
             links::ready(_app.handle());
 
             Ok(())
+        })
+        .on_page_load(|webview, page| {
+            // The page before cannot say any more that it does not watch
+            if webview.label() == "main" && page.event() == tauri::webview::PageLoadEvent::Started {
+                recording_window::levels::watch(webview.app_handle(), false);
+            }
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -893,6 +900,7 @@ pub fn run() {
             recording_window::commands::set_recording_window_settings,
             recording_window::commands::set_recording_window_phase,
             recording_window::commands::pause_recording_shortcut,
+            recording_window::commands::watch_recording_levels,
             dictation::commands::get_dictation_overview,
             dictation::live::get_live_dictation,
             dictation::commands::set_dictation_settings,

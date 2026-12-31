@@ -1,5 +1,6 @@
 //! Tauri commands of the recording window.
 
+use super::levels;
 use super::settings::{self, Choices};
 use super::state::{Event, Saving};
 use serde::Serialize;
@@ -26,6 +27,12 @@ pub async fn set_recording_window_settings<R: Runtime>(app: AppHandle<R>, settin
 #[command]
 pub async fn pause_recording_shortcut(paused: bool) {
     super::send(super::Message::PauseShortcut(paused));
+}
+
+/// While it is on, the page gets `recording-levels` ten times a second as long as something is recorded.
+#[command]
+pub async fn watch_recording_levels<R: Runtime>(app: AppHandle<R>, on: bool) {
+    levels::watch(&app, on);
 }
 
 /// The interface tells how the saving of a meeting goes.

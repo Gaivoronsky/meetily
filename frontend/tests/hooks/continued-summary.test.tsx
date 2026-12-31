@@ -8,7 +8,8 @@ let panel: any;
 let noteText: (notes: string) => void;
 let templateOfSummary: string | null | undefined;
 const generate = mock(async (_context: string, _keepsTitle?: boolean, _isWanted?: () => boolean) => {});
-let summary: { summaryStatus: string; isFirstPartOnly: boolean };
+let summary: { summaryStatus: string; isFirstPartOnly: boolean; summaryError?: string | null };
+const tellWork = mock((_work: unknown) => {});
 let data: { aiSummary: unknown; isSummaryDirty: boolean };
 const details = '../../src/components/MeetingDetails';
 const hooks = '../../src/hooks/meeting-details';
@@ -45,7 +46,7 @@ const show = (text: string | null, shouldAutoGenerate: boolean) => act(async () 
       {...{ transcriptError: null, isLoadingTranscripts: false, hasMore: false, isLoadingMore: false, loadMoreFailed: false, totalCount: 1, loadedCount: 1 }}
       meeting={{ id: 'm', transcripts: lines }} segments={lines as any} summaryData={null} shouldAutoGenerate={shouldAutoGenerate}
       initialSummary={{ first_part_only: summary.isFirstPartOnly ? { template_id: 'retro', may_be_edited: false } : null } as any}
-      onRefetchTranscripts={async () => {}} onLoadMore={() => {}} shownId={null}
+      onRefetchTranscripts={async () => {}} onLoadMore={() => {}} shownId={null} onSummaryWork={tellWork}
     />,
   );
 });
@@ -53,6 +54,7 @@ beforeEach(() => {
   summary = { summaryStatus: 'completed', isFirstPartOnly: true };
   data = { aiSummary: { markdown: 'First part' }, isSummaryDirty: false };
   generate.mockClear();
+  tellWork.mockClear();
   (globalThis as any).localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
 });
@@ -104,4 +106,40 @@ test('the page knows what a summary would be written from', async () => {
   expect(panel.basis).toBe('nothing');
   await act(async () => { noteText('Ask Anna'); });
   expect(panel.basis).toBe('notes');
+});
+
+test('the page tells from the start on that a summary is on its way, and how that ends', async () => {
+  const told = () => tellWork.mock.calls.at(-1)![0];
+  let draws = 0;
+  const draw = () => act(async () => { noteText(`${draws++}`); });
+  let finishStart!: () => void;
+  generate.mockImplementationOnce(() => new Promise<void>((resolve) => { finishStart = resolve; }));
+  await show('word '.repeat(30), true);
+  // The model is checked, and the status does not know about it yet
+  expect(told()).toEqual({ isStarting: true, isSummarizing: false, hasFailed: false });
+  summary = { ...summary, summaryStatus: 'processing' };
+  await draw();
+  expect(told()).toEqual({ isStarting: true, isSummarizing: true, hasFailed: false });
+  await act(async () => { finishStart(); });
+  expect(told()).toEqual({ isStarting: false, isSummarizing: true, hasFailed: false });
+  summary = { ...summary, summaryStatus: 'error', summaryError: 'No connection' };
+  await draw();
+  expect(told()).toEqual({ isStarting: false, isSummarizing: false, hasFailed: true });
+  // The next meeting begins without all that
+  await act(async () => view.update(<></>));
+  expect(told()).toEqual({ isStarting: false, isSummarizing: false, hasFailed: false });
+});
+
+test('a start by hand counts too, also if it fails', async () => {
+  summary = { summaryStatus: 'idle', isFirstPartOnly: false };
+  await show('word '.repeat(30), false);
+  let finishStart!: () => void;
+  generate.mockImplementation(() => new Promise<void>((resolve) => { finishStart = resolve; }));
+  for (const start of [() => panel.onGenerate(), () => panel.onRewrite()]) {
+    await act(async () => { start(); });
+    expect(tellWork.mock.calls.at(-1)![0]).toMatchObject({ isStarting: true });
+    await act(async () => { finishStart(); });
+    expect(tellWork.mock.calls.at(-1)![0]).toMatchObject({ isStarting: false });
+  }
+  generate.mockImplementation(async () => {});
 });
