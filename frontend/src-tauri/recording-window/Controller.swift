@@ -56,7 +56,7 @@ class FloatingPanel: NSPanel {
   var onMenu: ((NSEvent) -> Void)?
   private var isMenuClick = false
   private var grip: (mouse: CGPoint, origin: CGPoint)?
-  private var isDragged = false
+  private(set) var isDragged = false
 
   /// The window can be dragged from everywhere, also from its buttons. SwiftUI takes the mouse for itself,
   /// so isMovableByWindowBackground has no effect.
@@ -90,7 +90,9 @@ class FloatingPanel: NSPanel {
       grip = nil
       if isDragged {
         isDragged = false
-        return onDrop()
+        onDrop()
+        // The pointer is looked for again, see Pointer
+        return NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: self)
       }
     default: break
     }
@@ -263,7 +265,8 @@ final class Controller {
     let farewell = isActive && !isAway ? nil : last
     if isAway { leftFrom = shownAt ?? leftFrom }
     if wantsClassic { showClassic() } else { hideClassic(farewell) }
-    if wantsMini { showMini() } else { hideMini(farewell) }
+    // The pill goes as it was. It does not show the recording that the big window begins to show.
+    if wantsMini { showMini() } else { hideMini(last) }
     if !isAway { leftFrom = nil }
     makeRoom(isChoosing: model.isChoosingTemplate)
     watchClicks()
@@ -595,7 +598,7 @@ final class Controller {
     guard let screen = (panel === mini ? nil : screen(of: classicCenter(frame.origin))) ?? screen() else { return }
     let area = screen.visibleFrame
     if panel === mini {
-      let size = MiniView.size(isOpen: model.isPointerInside)
+      let size = MiniView.size(isOpen: model.isPointerInside, isIdle: model.state.phase == .idle)
       let pill = MiniPanel.pill(size, at: stage.miniEdge).offsetBy(dx: frame.minX, dy: frame.minY)
       let edge = nearest(Place(x: (pill.midX - area.minX) / area.width, y: (pill.midY - area.minY) / area.height))
       // It has another place in its window now, but must not jump on the screen
@@ -603,6 +606,7 @@ final class Controller {
       panel.displayIfNeeded()
       let next = MiniPanel.pill(size, at: edge)
       panel.setFrameOrigin(CGPoint(x: pill.minX - next.minX, y: pill.minY - next.minY))
+      followShadow()
       snap(panel, to: edge, on: screen, animated: true)
       model.state.miniPosition = edge
       model.send("position", ["style": "mini", "x": edge.x, "y": edge.y])

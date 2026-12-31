@@ -103,6 +103,8 @@ struct Pointer: NSViewRepresentable {
     /// The view can move, appear or disappear under a pointer that rests, and then there is no event.
     private func look() {
       guard let window, (window as? FloatingPanel)?.isShown ?? true else { return change(false) }
+      // The window follows the pointer, but a little later
+      guard (window as? FloatingPanel)?.isDragged != true else { return }
       // Not CGRect.contains, which leaves out the topmost row, where the pointer usually comes in
       change(isMousePoint(convert(window.mouseLocationOutsideOfEventStream, from: nil), in: bounds))
     }
@@ -110,7 +112,10 @@ struct Pointer: NSViewRepresentable {
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
     override func mouseEntered(with event: NSEvent) { look() }
-    override func mouseExited(with event: NSEvent) { change(false) }
+    /// The word can still come for a place where the view was before
+    override func mouseExited(with event: NSEvent) {
+      if trackingAreas.contains(where: { $0 === event.trackingArea }), (window as? FloatingPanel)?.isDragged != true { change(false) } else { look() }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     private func change(_ inside: Bool) {
