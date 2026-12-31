@@ -163,6 +163,7 @@ If Tandem is ended in another way, it still puts the end of the sound into the f
 - One part with sound and one without cannot be joined.
 - Sound that is [still in parts](#if-the-sound-is-still-in-parts) is put together first. If that fails, they stay two meetings, and a message says so.
 - If only one part has the [second track](#sound-of-a-meeting), it is silent during the other part.
+- If the end of the first sound was lost, for example in a power failure, there is silence in its place. So every line is still where it is heard.
 - **Cancel** in the recording window discards only the new part.
 
 ## Retranscribe

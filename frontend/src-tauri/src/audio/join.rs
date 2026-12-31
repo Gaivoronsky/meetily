@@ -72,10 +72,8 @@ async fn join(pool: &SqlitePool, meeting: &str, added: &str) -> Result<Joined> {
     let end = end.unwrap_or(0.0);
     let (offset, files) = match (old_sound, new_sound) {
         (Some(first), Some(second)) => {
-            let files = tokio::task::spawn_blocking(move || Files::prepare(first, second)).await??;
-            // In a sound of hours the times of a second transcription go some seconds beyond the length in the file.
-            // The lines must not mix.
-            (files.length.max(end), Some(files))
+            let files = tokio::task::spawn_blocking(move || Files::prepare(first, second, end)).await??;
+            (files.begins_at, Some(files))
         }
         (None, None) => (end, None),
         // The times of the text would not fit the sound any more
@@ -118,18 +116,22 @@ struct Files {
     aside: PathBuf,
     joined: PathBuf,
     result: PathBuf,
-    /// Seconds of the old one
-    length: f64,
+    /// Where the new one begins, in seconds
+    begins_at: f64,
     /// Seconds of both
     whole: f64,
 }
 
 impl Files {
     /// Writes both into a new file. Nothing else changes yet.
-    fn prepare(first: PathBuf, second: PathBuf) -> Result<Self> {
+    fn prepare(first: PathBuf, second: PathBuf, end: f64) -> Result<Self> {
         let folder = first.parent().context("The recording has no folder")?.to_path_buf();
         let ffmpeg = find_ffmpeg_path().context("FFmpeg was not found")?;
+        // The text can be longer than the sound: a power failure or a full disk has cost the sound its end, or, in a sound of
+        // hours, the times of a second transcription go some seconds beyond the length in the file. The lines of both parts
+        // must not mix, and each must stay where it is heard, so there is silence in between.
         let length = length(&ffmpeg, &first)?;
+        let begins_at = length.max(end);
         let joined = folder.join(".joined.mp4");
         let has_tracks = [&first, &second].map(|file| tracks::are_in(file));
         // Written anew, because an imported file can have another format
@@ -138,7 +140,7 @@ impl Files {
             .arg(&first)
             .arg("-i")
             .arg(&second)
-            .args(["-filter_complex", &filter(has_tracks), "-map", "[mix]"])
+            .args(["-filter_complex", &filter(has_tracks, begins_at - length), "-map", "[mix]"])
             .args(if has_tracks.contains(&true) { &["-map", "[apart]"][..] } else { &[] })
             .args(["-c:a", "aac", "-b:a", "192k"])
             .args(if has_tracks.contains(&true) { &tracks::OPTIONS[..] } else { &[] })
@@ -151,14 +153,14 @@ impl Files {
         }
         let lengths = self::length(&ffmpeg, &second).and_then(|added| Ok((added, self::length(&ffmpeg, &joined)?)));
         let whole = match lengths {
-            Ok((added, whole)) if (whole - length - added).abs() < 2.0 => whole,
+            Ok((added, whole)) if (whole - begins_at - added).abs() < 2.0 => whole,
             _ => {
                 let _ = std::fs::remove_file(&joined);
                 bail!("The joined sound has not the right length");
             }
         };
         let extension = first.extension().map(|extension| extension.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(Self { aside: folder.join(format!(".before-joining.{extension}")), result: folder.join("audio.mp4"), joined, old: first, length, whole })
+        Ok(Self { aside: folder.join(format!(".before-joining.{extension}")), result: folder.join("audio.mp4"), joined, old: first, begins_at, whole })
     }
 
     fn exchange(&self) -> Result<()> {
@@ -186,14 +188,17 @@ impl Files {
 }
 
 /// For FFmpeg: one file after the other. `has_tracks` tells which of them have the microphone and the system apart
-/// in a second track, see `tracks`. If only one has, that track is silent as long as the other one lasts.
-fn filter(has_tracks: [bool; 2]) -> String {
-    let mix = |file: usize| format!("[{file}:a:0]aresample=48000,aformat=channel_layouts=mono");
+/// in a second track, see `tracks`. If only one has, that track is silent as long as the other one lasts. After
+/// the first one there are so many seconds of silence. It is not filled up to a length: that would hide that FFmpeg has not
+/// read all of it, which does not count as a failure there. The length of the whole shows it, see `prepare`.
+fn filter(has_tracks: [bool; 2], silence: f64) -> String {
+    let silence = |file: usize| if file == 0 && silence > 0.0 { format!(",apad=pad_dur={silence:.6}") } else { String::new() };
+    let mix = |file: usize| format!("[{file}:a:0]aresample=48000,aformat=channel_layouts=mono{}", silence(file));
     if has_tracks == [false; 2] {
         return format!("{}[a];{}[b];[a][b]concat=n=2:v=0:a=1[mix]", mix(0), mix(1));
     }
     let part = |file: usize| match has_tracks[file] {
-        true => format!("{}[m{file}];[{file}:a:1]aresample=48000,aformat=channel_layouts=stereo[t{file}];", mix(file)),
+        true => format!("{}[m{file}];[{file}:a:1]aresample=48000,aformat=channel_layouts=stereo{}[t{file}];", mix(file), silence(file)),
         false => format!("{},asplit[m{file}][n{file}];[n{file}]pan=stereo|c0=0*c0|c1=0*c0[t{file}];", mix(file)),
     };
     format!("{}{}[m0][t0][m1][t1]concat=n=2:v=0:a=2[mix][apart]", part(0), part(1))
@@ -444,8 +449,8 @@ mod tests {
         tone(&first, 3, 44_100);
         tone(&second, 2, 48_000);
         let before = std::fs::read(&first).unwrap();
-        let files = Files::prepare(first.clone(), second.clone()).unwrap();
-        assert!((files.length - 3.0).abs() < 0.1);
+        let files = Files::prepare(first.clone(), second.clone(), 2.0).unwrap();
+        assert!((files.begins_at - 3.0).abs() < 0.1);
         files.exchange().unwrap();
         let whole = crate::audio::decoder::decode_audio_file(&old.path().join("audio.mp4")).unwrap();
         assert!((whole.duration_seconds - 5.0).abs() < 0.2, "{}", whole.duration_seconds);
@@ -477,7 +482,7 @@ mod tests {
             // Not whole frames of the format
             write(&first, 3.0123, has_tracks[0]);
             write(&second, 4.0, has_tracks[1]);
-            let files = Files::prepare(first, second).unwrap();
+            let files = Files::prepare(first, second, 0.0).unwrap();
             assert!((files.whole - 14.02).abs() < 0.1, "{}", files.whole);
             assert_eq!(are_in(&files.joined), has_tracks != [false, false]);
             if has_tracks == [false, false] {
@@ -543,14 +548,51 @@ mod tests {
         }
         let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (one, two) = (speech(64.0, 1), speech(4.0, 2));
-        let files = Files::prepare(record(old.path(), &one).await, record(new.path(), &two).await).unwrap();
+        let files = Files::prepare(record(old.path(), &one).await, record(new.path(), &two).await, 60.0).unwrap();
         let [whole, ..] = decoded(&files.joined);
         // Encoded twice, all of it is about 0.04 s late. Each border would add 1792 samples, if its silence counted.
         const LATE: usize = 2048;
-        for (sound, begin, second) in [(&one, 0.0, 5.0), (&one, 0.0, 61.0), (&two, files.length, 1.0)] {
+        for (sound, begin, second) in [(&one, 0.0, 5.0), (&one, 0.0, 61.0), (&two, files.begins_at, 1.0)] {
             let part = |samples: &[f32], second: f64| samples[(second * RATE as f64) as usize..][..2 * RATE].to_vec();
             let (samples, likeness) = delay(&part(sound, second), &part(&whole[LATE..], begin + second));
             assert!(samples.abs() < 1000 && likeness > 0.95, "{begin} {second}: {samples} {likeness}");
+        }
+    }
+
+    /// A power failure or a full disk has cost the first part the end of its sound, but not of its text
+    #[test]
+    fn silence_takes_the_place_of_a_lost_end() {
+        use super::super::encode::{encode_single_audio, encode_with_tracks};
+        use super::super::tracks::made_up::{decoded, delay, loudness, speech, RATE};
+        const END: f64 = 12.345;
+        // The format begins with some silence of its own
+        const LATE: usize = 1024;
+        for has_tracks in [[true, true], [false, true], [true, false], [false, false]] {
+            let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (first, second) = (old.path().join("audio.mp4"), new.path().join("audio.mp4"));
+            let (one, two) = (speech(5.0, 1), speech(4.0, 2));
+            for (path, sound, has_tracks) in [(&first, &one, has_tracks[0]), (&second, &two, has_tracks[1])] {
+                if has_tracks {
+                    let all: Vec<f32> = sound.iter().flat_map(|sample| [*sample, *sample, *sample * 0.5]).collect();
+                    encode_with_tracks(bytemuck::cast_slice(&all), RATE as u32, path).unwrap();
+                } else {
+                    encode_single_audio(bytemuck::cast_slice(sound), RATE as u32, 1, path).unwrap();
+                }
+            }
+            let files = Files::prepare(first, second, END).unwrap();
+            assert_eq!(files.begins_at, END);
+            assert!((files.whole - END - 4.0).abs() < 0.1, "{has_tracks:?}: {}", files.whole);
+            let whole = match has_tracks {
+                [false, false] => vec![crate::audio::decoder::decode_audio_file(&files.joined).unwrap().samples],
+                _ => decoded(&files.joined).to_vec(),
+            };
+            assert!(whole.iter().all(|sound| sound.len() == whole[0].len()));
+            let part = |samples: &[f32], from: f64| samples[(from * RATE as f64) as usize..][..RATE * 2].to_vec();
+            for (sound, begin) in [(&one, 0.0), (&two, END)] {
+                let (samples, likeness) = delay(&part(sound, 1.0), &part(&whole[0][LATE..], begin + 1.0));
+                assert!(samples.abs() < 1000 && likeness > 0.95, "{has_tracks:?} {begin}: {samples} {likeness}");
+            }
+            assert!(whole.iter().all(|sound| loudness(&part(sound, 6.0)) < 0.0001 && loudness(&part(sound, 9.0)) < 0.0001), "{has_tracks:?}");
         }
     }
 
@@ -634,12 +676,28 @@ mod tests {
     }
 
     #[test]
+    fn silence_does_not_hide_a_sound_that_is_not_read_to_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("audio.mp4"), dir.path().join("new.mp4"));
+        tone(&first, 20, 48_000);
+        tone(&second, 2, 48_000);
+        let whole = std::fs::read(&first).unwrap();
+        // It still says that it has 20 seconds
+        std::fs::write(&first, &whole[..whole.len() / 2]).unwrap();
+        for end in [0.0, 20.5, 40.0] {
+            assert!(Files::prepare(first.clone(), second.clone(), end).is_err(), "{end}");
+        }
+        std::fs::write(&first, &whole).unwrap();
+        assert!(Files::prepare(first, second, 40.0).is_ok());
+    }
+
+    #[test]
     fn a_damaged_file_changes_nothing() {
         let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (first, second) = (old.path().join("audio.mp4"), new.path().join("audio.mp4"));
         std::fs::write(&first, "x").unwrap();
         std::fs::write(&second, "x").unwrap();
-        assert!(Files::prepare(first, second).is_err());
+        assert!(Files::prepare(first, second, 0.0).is_err());
         assert_eq!(std::fs::read_dir(old.path()).unwrap().count(), 1);
     }
 }
