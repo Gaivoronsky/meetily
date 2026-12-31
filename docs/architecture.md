@@ -47,6 +47,7 @@ The interface and the core talk through Tauri commands and events.
 - Frontend code calls Rust commands with `invoke` from `@tauri-apps/api/core`. Command registration lives in [lib.rs](../frontend/src-tauri/src/lib.rs); implementations delegate to the relevant Rust service.
 - Rust emits events through Tauri, and frontend listeners update React state. Check the current command arguments and event payloads before changing either side of the interface.
 - [SidebarProvider.tsx](../frontend/src/components/Sidebar/SidebarProvider.tsx) manages meeting navigation and summary polling, and uses the recording-state context. Preserve the existing state ownership rather than introducing a second source of truth.
+- [MeetingStageContext.tsx](../frontend/src/contexts/MeetingStageContext.tsx) decides whether the page, the sidebar and the light are seen while a meeting is recorded and processed, see [The Light over a Meeting](#the-light-over-a-meeting).
 
 ## Audio Pipeline
 
@@ -117,6 +118,32 @@ A recording is put together from parts of half a minute, and the encoder adds so
 The wave shows how loud each part of the first track is. FFmpeg decodes it at 8 kHz and with a low priority, about two hours of sound in 4 seconds on an M-series Mac, and only the loudness of each tenth of a second stays in the memory. The result is in `.wave.json` next to the recording, with the name, the size and the time of the file that it belongs to.
 
 [usePlayer.ts](../frontend/src/hooks/usePlayer.ts) plays the sounds of meetings, dictations and samples of voices. It knows which element is heard, and stops it for another one, at the events `recording-starting`, `dictation-starting` and `live-dictation`, and when its page goes. `dictation-starting` comes before the microphone is opened. If the dictation does not begin after all, `dictation-cancelled` follows.
+
+## The Light over a Meeting
+
+While a meeting is recorded and processed, the main window has a [light](DESIGN.md#light) at its lower edge. After the stop a veil in place of the page [tells what is done](MEETINGS.md#after-the-stop). Both only look at the work: stopping, saving, queueing and summarizing go on as without them.
+
+| Part | Location |
+| --- | --- |
+| The rules, without a clock. `follow` gives the next state, `tell` the words and the progress, `waitsFor` what is waited for | [meetingStage.ts](../frontend/src/lib/meetingStage.ts) |
+| The facts, the clock and the names. The only place that decides what is seen | [MeetingStageContext.tsx](../frontend/src/contexts/MeetingStageContext.tsx) |
+| The light, the page above it and the veil | `Stage` in [MeetingLight/](../frontend/src/components/MeetingLight/) |
+
+The facts are the status of the recording, the path, the job of the meeting in the queue of [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), and what the [page of the meeting](../frontend/src/app/meeting-details/page.tsx) reports about itself: that it is not decided yet whether there is something to do, that a summary is written, or that something has failed. New work after a recording has to be in one of them. Otherwise the light ends before it.
+
+- **The page under the veil stays mounted**, because Home saves the meeting and the page of the meeting starts its summary. It is `inert` and has `visibility: hidden`.
+- **The veil comes** when a recording stops that Home shows in a visible window. If another page is open, nothing is veiled, and there is only the strip.
+- **It ends with the rise** when nothing has been left to do for 0.4 seconds, because two kinds of work do not always touch. If the window cannot be seen then, or with reduced motion, there is no rise.
+- **It ends at once** if another page or another meeting is open, if the recording is discarded or the next one begins, and if the meeting cannot be saved or loaded. It does not wait for ever either: 8 seconds for the page of a saved meeting, and 20 seconds for a page that does not say what it does.
+- **The progress never goes back.** The text has the first quarter, the job the part up to 65%, and the summary the part up to 95%. Nobody knows how long a text or a summary takes, so these two go by the time.
+
+### Levels of the voices
+
+The wave and the strip of a recording show how loud each side is. With `watch_recording_levels` the page switches that on, and as long as sound is recorded, the main window gets the event `recording-levels` every 100 ms, with `you` and `others` from 0 to 1. See [levels.rs](../frontend/src-tauri/src/recording_window/levels.rs) and [recordingLevels.ts](../frontend/src/lib/recordingLevels.ts), which switches it off when nobody listens any more.
+
+- The audio callback only keeps the loudest sample of each side, and never waits. The recording window has a copy of the sound of its own, and neither takes anything from the other.
+- The noise of a room is silence. In a pause and after the end no levels come, also no last zero, so half a second without them is silence too.
+- The levels are not logged and do not leave the app. What is dictated is not in them.
 
 ## Transcription and Model Management
 

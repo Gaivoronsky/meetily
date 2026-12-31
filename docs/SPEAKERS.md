@@ -192,7 +192,7 @@ If the others came from loudspeakers, the microphone heard them again. Tandem ta
 
 Turn on **Settings > Recording > Identify speakers after recording**. It is off by default and needs **Save audio recordings**. As long as it is off, the page of a meeting that was just recorded offers it above the transcript: for this meeting, or after every recording. The cross closes this offer for good. There is no offer if [a company](MEETINGS.md#let-a-company-write-every-meeting) writes every meeting, because the text would be replaced.
 
-- The meeting opens at once with the text from the recording. The text with speakers replaces it when it is ready; 17 minutes of audio took about 40 seconds on an Apple silicon Mac. **Skip** keeps the current text.
+- The [light after the stop](MEETINGS.md#after-the-stop) stays until the text with speakers is ready; 17 minutes of audio took about 40 seconds on an Apple silicon Mac. Until then **Show the text** shows the text from the recording, and **Skip** above it keeps that one.
 - The number of people is always detected, so an extra speaker may need to be merged.
 - The model and languages are those of the recording. The sound goes to no company, unless you choose one for [a meeting](MEETINGS.md#retranscribe-with-a-model-of-a-company) or for [every meeting](MEETINGS.md#let-a-company-write-every-meeting). It writes only the words then.
 - If you have saved [voices](#voices), the people whom Tandem knows have their names then.

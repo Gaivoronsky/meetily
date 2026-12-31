@@ -105,14 +105,46 @@ If both were heard, as in a call, the file has a second track with the microphon
 
 Your voice gets the usual loudness in the recording, also if you speak quietly or far from the microphone. The noise of a quiet room stays quiet.
 
+## While something is recorded
+
+**Home** shows the recording in the whole window, and the sidebar is hidden.
+
+- **At the top** are **Minimize**, the template of the next summary, the time with a wave of the voices, and the buttons that discard, pause and stop the recording. The last button brings the sidebar back until this recording is over. The template is the one of **Settings > Summary > Template**, so a choice here also counts for later meetings.
+- **On the left** you type the title and your [notes](#your-notes). A title that you type stays: neither the [calendar](CALLS.md#calendar) nor a summary replaces it. If the recording [continues a meeting](#continue-a-meeting), the title of that meeting is there and cannot be changed. Below the notes is the name of the microphone, or **Microphone silent** if it has sent nothing for 10 seconds (macOS).
+- **On the right** is the live text. The buttons above it copy the text and choose the language, unless the model decides about the language itself.
+- **At the lower edge** is a thin strip of light, blue while you speak and green while the others do. The wave has these colors too. In a pause the light goes out.
+
+On a Mac the small [recording window](RECORDING_WINDOW.md#while-tandem-is-in-front) shows the recording as soon as you go to another program.
+
+## After the stop
+
+If you see the recording when it stops, its words sink into the light. The light tells what is done with the meeting, and the more is done, the higher it is:
+
+| It says | What is done |
+| --- | --- |
+| **Writing the text** | The meeting is saved, or its text is [written once more](#the-text-of-a-recording) |
+| **Waiting for the meeting before** | The work on another meeting has to end first |
+| **Telling the voices apart** | The [speakers](SPEAKERS.md#automatically-after-a-recording) are looked for |
+| **Recognizing people**, **This sounds like Anna** | Their voices are compared with [those that Tandem remembers](SPEAKERS.md#voices) |
+| The name of a company | The sound goes to [the company that writes your meetings](#let-a-company-write-every-meeting). The button below it stops that |
+| **Writing the summary** | The automatic summary is written |
+
+When everything is ready, the light fills the window for a moment, and the meeting comes out of it. If a summary was written, it is open beside the text.
+
+- **Show the text** ends the waiting: you see the text of the recording, and the meeting as soon as it is saved. The work goes on, and a thin strip of light at the lower edge stays until it is done. Every open meeting has this strip while its summary is written, or while the text or the speakers of a new recording are worked on.
+- If a recording stops while another page is open or Tandem is hidden, the meeting opens with the text of the recording as soon as it is saved.
+- The light never hides that something has failed: the page or a message says why.
+
+If the system is set to reduce motion, the light stands still, and the meeting is there at once when it is ready.
+
 ## The text of a recording
 
 While something is recorded, its text comes phrase by phrase. A long phrase is written as soon as it is over. After a short one Tandem waits about two seconds for the next words, because models often do not understand a single “yes” alone. In a call it does not wait when the other side answers.
 
-After the stop the text is written once more, from the whole recording and on your computer: the model finds words there that it has missed in the phrases. The meeting opens at once with the text of the recording, and the new one replaces it.
+After the stop the text is written once more, from the whole recording and on your computer: the model finds words there that it has missed in the phrases. Until it is ready, **Show the text** [shows](#after-the-stop) the text of the recording, which the new one replaces.
 
 - With a TinyASR model this is done after every recording. It takes a second or two for a minute of sound. The other models take longer and miss less in the phrases, so with them it is done only if the recording has no text at all.
-- The text of the recording stays if the new one has clearly less in it, if you select **Skip**, or if something fails.
+- The text of the recording stays if the new one has clearly less in it, if you select **Skip** above it, or if something fails.
 - What was said in a part of the sound that is lost, for example after a power failure, stays in the text, because no model can hear it any more. Only a phrase that is cut off there is written up to the cut. This is the same when you [retranscribe](#retranscribe) a meeting. For meetings from versions up to 0.6.0 Tandem cannot tell what is lost, and a new text takes the place of all.
 - It needs **Settings > Recording > Save audio recordings**. Nothing is sent.
 - An automatic summary waits for the new text. A new recording interrupts the work, which begins again afterwards. What is not finished when you quit Tandem is not continued.
@@ -122,7 +154,7 @@ If it is still wrong, [Retranscribe...](#retranscribe) can use another model or 
 
 ## The page of a meeting
 
-A finished meeting opens with its transcript. **Summary** and **Notes** at the top open the rest beside it, or in its place if the window is narrow. The same button or the cross closes it again. You can move the line between the two, and the next meeting keeps the width.
+A finished meeting opens with its transcript. Only when it comes [out of the light](#after-the-stop) with a new summary, that is open too. **Summary** and **Notes** at the top open the rest beside it, or in its place if the window is narrow. The same button or the cross closes it again. You can move the line between the two, and the next meeting keeps the width.
 
 If a summary is written while it is not open, its button shows that, and a message says when it is ready. A dot on the button means that something needs you: changes that are not saved, a summary that could not be written, or one about the first part of a [continued meeting](#continue-a-meeting) only. Point at the button to read it.
 
@@ -196,7 +228,7 @@ This is done on your computer, unless you choose a model of Deepgram, ElevenLabs
 
 **Settings > Recording > After the recording, write it with** has **The model on this computer** at first, which sends nothing, see [The text of a recording](#the-text-of-a-recording). If you choose the model of a company there, the sound of every meeting is sent to it when the recording stops, with your key there, which costs you money. **This is the sound of everybody in every meeting, without another question.** What is said [above](#retranscribe-with-a-model-of-a-company) about companies is true here too.
 
-- The page of the meeting opens with the text of the recording and names the company. The sound is sent about ten seconds after the recording is saved, and until then nothing is sent if you select **Do not send**. **Cancel** also works later, but what the company has got by then is paid. In both cases the text of the recording stays.
+- The [light after the stop](#after-the-stop) names the company, and so does the page of the meeting. The sound is sent about ten seconds after the recording is saved, and until then nothing is sent if you select **Do not send**. **Cancel** also works later, but what the company has got by then is paid. In both cases the text of the recording stays.
 - Only recordings that begin after the choice are sent. If you change it during a recording, that one is not sent to anybody. If you go back to the model on this computer while a company is still writing, nothing more is sent.
 - Never sent are imported meetings, those that were recovered after a crash, and a meeting that you [continue](#continue-a-meeting): its first part can be older than the choice. **Retranscribe...** does that by hand. A meeting without words, or with less than five seconds of speech, is not sent either.
 - If the company fails or there is no key, the text of the recording stays, and a message says so. It is not tried again by itself.
@@ -207,7 +239,7 @@ This is done on your computer, unless you choose a model of Deepgram, ElevenLabs
 
 ## Your notes
 
-While something is recorded, there is a field for your own notes above the recorder. The meeting gets them when it is saved, also after a crash if the recording is recovered. Later they are behind the button **Notes** on the [page of the meeting](#the-page-of-a-meeting), where they are saved while you type.
+While something is recorded, there is room for your own notes [on the left](#while-something-is-recorded). The meeting gets them and the title above them when it is saved, also after a crash if the recording is recovered. Later they are behind the button **Notes** on the [page of the meeting](#the-page-of-a-meeting), where they are saved while you type.
 
 The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or with **Discuss in Claude**. But a summary can mention them. If nothing was said, a summary can be written from the notes alone.
 
@@ -266,6 +298,9 @@ For **Share...** the file is written to the temporary folder of the user and rep
 
 | Task | File |
 | --- | --- |
+| The page during a recording | [RecordingHeader.tsx](../frontend/src/app/_components/RecordingHeader.tsx), [RecordingNotes.tsx](../frontend/src/app/_components/RecordingNotes.tsx), [TranscriptPanel.tsx](../frontend/src/app/_components/TranscriptPanel.tsx), and the buttons in [RecordingControls.tsx](../frontend/src/components/RecordingControls.tsx) |
+| A title that is typed during a recording | [recordingTitle.ts](../frontend/src/lib/recordingTitle.ts) |
+| The light after the stop | [MeetingStageContext.tsx](../frontend/src/contexts/MeetingStageContext.tsx), [MeetingLight/](../frontend/src/components/MeetingLight/), see [architecture.md](architecture.md#the-light-over-a-meeting) |
 | Phrases of the live text and of a whole recording | [phrases.rs](../frontend/src-tauri/src/audio/phrases.rs), see [architecture.md](architecture.md#audio-pipeline) |
 | The text that is written once more after a recording | [useRecordingStop.ts](../frontend/src/hooks/useRecordingStop.ts), [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), `has_less` in [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs) |
 | Recovery of a recording | [useTranscriptRecovery.ts](../frontend/src/hooks/useTranscriptRecovery.ts), `markRecordingSaved` in [indexedDBService.ts](../frontend/src/services/indexedDBService.ts) |

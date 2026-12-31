@@ -75,6 +75,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 | Offers to record calls (macOS) | [call_detection/](frontend/src-tauri/src/call_detection/), [CALLS.md](docs/CALLS.md) |
 | Program in which the call of a meeting was held (macOS) | [meeting_program.rs](frontend/src-tauri/src/meeting_program.rs), [MEETINGS.md](docs/MEETINGS.md#program-of-a-call) |
 | Window that shows and controls a recording (macOS) | [recording_window/](frontend/src-tauri/src/recording_window/), [recording-window/](frontend/src-tauri/recording-window/) in Swift, [RECORDING_WINDOW.md](docs/RECORDING_WINDOW.md) |
+| What the main window shows while a meeting is recorded and processed: the light, the veil, and how loud both sides are | [MeetingStageContext.tsx](frontend/src/contexts/MeetingStageContext.tsx), [meetingStage.ts](frontend/src/lib/meetingStage.ts), [MeetingLight/](frontend/src/components/MeetingLight/), [levels.rs](frontend/src-tauri/src/recording_window/levels.rs), [architecture.md](docs/architecture.md#the-light-over-a-meeting), [DESIGN.md](docs/DESIGN.md#light) |
 | Dictation into other programs (macOS) | [dictation/](frontend/src-tauri/src/dictation/), [DICTATION.md](docs/DICTATION.md) |
 | Command, hooks and opening at login after the app was moved or renamed, or with a second app (macOS) | [moved.rs](frontend/src-tauri/src/moved.rs), [architecture.md](docs/architecture.md#two-apps-on-one-mac) |
 | Command line (macOS) | [cli.rs](frontend/src-tauri/src/cli.rs), [DICTATION.md](docs/DICTATION.md#command-line), commands for Raycast in [launchers/](scripts/launchers/) |
@@ -90,7 +91,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 | Logo and icons | [Mark.tsx](frontend/src/components/Mark.tsx), [make-icons.swift](scripts/logo/make-icons.swift), [DESIGN.md](docs/DESIGN.md#logo) |
 | Sections of the settings | [sections.ts](frontend/src/components/Settings/sections.ts), [SettingsDialog.tsx](frontend/src/components/Settings/SettingsDialog.tsx), [DESIGN.md](docs/DESIGN.md#settings) |
 | Help page: the documents of docs/ without their parts about the code, and the privacy policy. A heading of the second level that is only about the code needs one of the names there | [help.rs](frontend/src-tauri/src/help.rs), [help.ts](frontend/src/lib/help.ts) |
-| Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
+| Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [_components/](frontend/src/app/_components/), [RecordingControls.tsx](frontend/src/components/RecordingControls.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 
 ## Verification and Privacy
 
