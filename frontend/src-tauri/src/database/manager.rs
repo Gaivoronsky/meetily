@@ -1,6 +1,7 @@
-use sqlx::{migrate::MigrateDatabase, Result, Sqlite, SqlitePool, Transaction};
+use sqlx::{migrate::MigrateDatabase, sqlite::SqliteConnectOptions, Result, Sqlite, SqlitePool, Transaction};
 use std::fs;
 use std::path::Path;
+use std::str::FromStr;
 use tauri::Manager;
 
 pub static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -34,7 +35,11 @@ impl DatabaseManager {
             }
         }
 
-        let pool = SqlitePool::connect(tauri_db_path).await?;
+        // Of every connection, also of those that the pool opens later: what is deleted is overwritten, and what SQLite needs
+        // for a moment is in memory. The voice of somebody must not stay in a page that is not used any more, or in a file of
+        // the temporary folder: long changes in a transaction would write the old pages there.
+        let options = SqliteConnectOptions::from_str(tauri_db_path)?.pragma("secure_delete", "ON").pragma("temp_store", "MEMORY");
+        let pool = SqlitePool::connect_with(options).await?;
 
         MIGRATIONS.run(&pool).await?;
         if is_import {
@@ -124,6 +129,7 @@ impl DatabaseManager {
         }?;
         #[cfg(target_os = "macos")]
         crate::api_keys::start(app_handle, manager.pool());
+        crate::voices::start(app_handle, manager.pool());
         Ok(manager)
     }
 
@@ -214,5 +220,39 @@ impl DatabaseManager {
         log::info!("Database connection pool closed");
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// All connections that the pool can have at once overwrite what they delete, and write nothing into the temporary folder
+    async fn assert_careful(manager: &DatabaseManager) {
+        let mut connections = Vec::new();
+        while connections.len() < manager.pool().options().get_max_connections() as usize {
+            connections.push(manager.pool().acquire().await.unwrap());
+        }
+        assert!(connections.len() > 1);
+        for connection in &mut connections {
+            for (pragma, expected) in [("secure_delete", 1), ("temp_store", 2)] {
+                let value: i64 = sqlx::query_scalar(&format!("PRAGMA {pragma}")).fetch_one(&mut **connection).await.unwrap();
+                assert_eq!(value, expected, "{pragma}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn no_connection_leaves_deleted_things_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+        let (database, older) = (path("meeting_minutes.sqlite"), path("meeting_minutes.db"));
+        // A new one, one that is there already, and a copy of an old one
+        for file in [&database, &database, &path("copy.sqlite")] {
+            let manager = DatabaseManager::new(file, &older).await.unwrap();
+            assert_careful(&manager).await;
+            manager.cleanup().await.unwrap();
+            fs::copy(&database, &older).unwrap();
+        }
     }
 }

@@ -54,6 +54,7 @@ export default function PageContent({
   loadedCount,
   onLoadMore,
   shownId,
+  isFromPerson = false,
 }: {
   meeting: any;
   summaryData: MeetingSummary | null;
@@ -74,6 +75,8 @@ export default function PageContent({
   onLoadMore: () => void;
   /** The line of the transcript that the address leads to */
   shownId: string | null;
+  /** For the way back, see `BackButton` */
+  isFromPerson?: boolean;
 }) {
   // State
   const [customPrompt, setCustomPrompt] = useState<string>('');
@@ -117,7 +120,10 @@ export default function PageContent({
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
   // A summary that is written again for a continued meeting keeps its form
   const templates = useTemplates(initialSummary?.first_part_only?.template_id);
-  const { speakers, people, name: nameSpeaker, renamePerson, merge } = useMeetingSpeakers(meeting.id, segments, onRefetchTranscripts);
+  const hasSummary = hasVisibleSummaryContent(meetingData.aiSummary);
+  const {
+    speakers, people, answers, areAnswersLoading, isFull, name: nameSpeaker, renamePerson, merge, answerVoice, rememberVoice,
+  } = useMeetingSpeakers(meeting.id, segments, onRefetchTranscripts, hasSummary);
 
   // Callback to register the modal open function
   const handleRegisterModalOpen = useCallback((openFn: () => void) => {
@@ -230,7 +236,6 @@ export default function PageContent({
     onAutoGenerateComplete,
   ]);
 
-  const hasSummary = hasVisibleSummaryContent(meetingData.aiSummary);
   const hasNotes = notes.trim() !== '';
   const isShort = useMemo(() => !hasMore && isTooShort(segments.map(({ text }) => text)), [hasMore, segments]);
   const basis: SummaryBasis = meetingData.transcripts.length === 0
@@ -266,7 +271,7 @@ export default function PageContent({
         onRename={meetingData.renameMeeting}
         onDragOut={totalCount > 0 ? () => void copyOperations.handleExport('drag_meeting') : undefined}
         speakers={speakers}
-        isAtLine={shownId !== null}
+        isFromPerson={isFromPerson}
       >
         {SIDES.map(({ id, label, icon: Icon }) => {
           const news = id === 'summary' && side !== id ? summaryNews : null;
@@ -380,6 +385,8 @@ export default function PageContent({
             segments={segments}
             speakers={speakers}
             people={people}
+            answers={answers}
+            voices={{ hasSound: sound !== null, areAnswersLoading, isFull, answer: answerVoice, remember: rememberVoice }}
             onNameSpeaker={nameSpeaker}
             onRenamePerson={renamePerson}
             onMergeSpeakers={merge}

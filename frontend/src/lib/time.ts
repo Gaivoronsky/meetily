@@ -23,6 +23,13 @@ export function dayLabel(date: Date, now = new Date()): string {
 /** "14:05" or "2:05 PM", as the computer is set up. */
 export const timeOfDay = (date: Date) => date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
+/** When a meeting began: "Yesterday, 14:05" */
+export function startInWords(started: string | null): string {
+  if (!started) return 'Unknown date';
+  const date = new Date(started);
+  return `${dayLabel(date)}, ${timeOfDay(date)}`;
+}
+
 /** Length of a meeting: "42 s", "17 min", "1 h 30 min". */
 export function meetingLength(seconds: number): string {
   if (seconds < 60) return `${Math.round(seconds)} s`;

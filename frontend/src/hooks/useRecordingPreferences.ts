@@ -13,6 +13,8 @@ export interface RecordingPreferences {
   preferred_system_device: string | null;
   keep_screen_on: boolean;
   tell_others_apart: boolean;
+  /** On until the user switches it off */
+  recognize_people: boolean;
 }
 
 /** All of them are saved together, but several sections show them. So the next section waits for the last choice of the one before. */

@@ -3,14 +3,27 @@ import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } f
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import type { Person, PersonMeeting, Remark } from '../../src/lib/people';
 
-const paths = ['@tauri-apps/api/core', 'next/navigation', 'next/link', 'sonner', '../../src/components/ui/dialog', '../../src/components/ui/dropdown-menu'];
+const paths = [
+  '@tauri-apps/api/core', 'next/navigation', 'next/link', 'sonner', '../../src/components/ui/dialog', '../../src/components/ui/dropdown-menu',
+  '@tauri-apps/api/event', '../../src/contexts/RecordingStateContext',
+];
 const originals = await Promise.all(paths.map(async (path) => ({ ...await import(path) })));
 afterAll(() => { paths.forEach((path, index) => mock.module(path, () => originals[index])); });
 const replace = (index: number, parts: object) => mock.module(paths[index], () => ({ ...originals[index], ...parts }));
 
 let answer: (command: string, args: any) => unknown;
-const invoke = mock(async (command: string, args?: any) => answer(command, args));
+/** Whose voices are known. More about them is in voice-samples.test.tsx */
+let withVoice: string[];
+const voices: Record<string, () => unknown> = {
+  get_voices: () => withVoice.map((person_id) => ({ id: `voice-${person_id}`, person_id, meeting_id: null, seconds: 30 })),
+  get_person_voices: () => [],
+  get_live_dictation: () => null,
+};
+const invoke = mock(async (command: string, args?: any) => (command in voices ? voices[command]() : answer(command, args)));
 replace(0, { invoke });
+let tellVoices = () => {};
+replace(6, { listen: async (name: string, handler: () => void) => { if (name === 'voices-changed') tellVoices = handler; return () => {}; } });
+replace(7, { useRecordingState: () => ({ isRecording: false, status: 'idle' }) });
 
 /** The address of the page. Whoever reads it is drawn again when it changes */
 let address = '/people';
@@ -84,6 +97,7 @@ const choose = (item: string, { name }: Person) => act(async () => {
 beforeEach(() => {
   jest.useFakeTimers({ now: NOW });
   people = [anna, boris, maria];
+  withVoice = [];
   answer = (command) => (command === 'get_person_meetings' ? [weekly, older] : people);
   for (const spy of [invoke, showError, router.push, router.replace, router.back]) spy.mockClear();
 });
@@ -309,6 +323,58 @@ describe('the menu of a person', () => {
     expect(shown()).toContain('Both become one person, Anna, in all meetings. This cannot be undone.');
   });
 
+  test('says what happens to the samples of a voice, but only if there are some', async () => {
+    withVoice = [boris.id];
+    await open('/people');
+    const about = async (one: Person) => {
+      await choose('Delete', one);
+      const text = shown();
+      await press('Cancel');
+      return text;
+    };
+    expect(await about(boris)).toContain('Delete “Boris” from the people? The name stays in the meetings. The samples of the voice are deleted too. This cannot be undone.');
+    expect(await about(maria)).toContain('Delete “Maria” from the people? The name stays in the meetings. This cannot be undone.');
+
+    const joined = async (from: Person, index: number) => {
+      await choose('Same person as...', from);
+      await act(async () => { view!.root.findAllByProps({ type: 'radio' })[index].props.onChange(); });
+      const text = shown();
+      await press('Cancel');
+      return text;
+    };
+    // Whoever of the two has them
+    expect(await joined(boris, 0)).toContain('Boris becomes Anna in all meetings. The samples of the voice stay. This cannot be undone.');
+    expect(await joined(maria, 1)).toContain('Maria becomes Boris in all meetings. The samples of the voice stay. This cannot be undone.');
+    expect(await joined(maria, 0)).toContain('Maria becomes Anna in all meetings. This cannot be undone.');
+    withVoice = [anna.id, boris.id];
+    await act(async () => tellVoices());
+    expect(await joined(boris, 0)).toContain('Boris becomes Anna in all meetings. The samples of both voices stay, at most 10. This cannot be undone.');
+  });
+
+  test('a sample that is saved while the question is open is named too', async () => {
+    await open('/people');
+    await choose('Delete', boris);
+    expect(shown()).not.toContain('The samples of the voice');
+    withVoice = [boris.id];
+    await act(async () => tellVoices());
+    expect(shown()).toContain('The samples of the voice are deleted too.');
+  });
+
+  test('the text about the samples stays while the dialog fades out', async () => {
+    withVoice = [anna.id, boris.id];
+    await open('/people');
+    // As in Rust, the event comes before the answer
+    answer = (command) => { if (command === 'get_people') return people; withVoice = [anna.id]; tellVoices(); return [anna, maria]; };
+    await choose('Same person as...', boris);
+    await act(async () => { view!.root.findAllByProps({ type: 'radio' })[0].props.onChange(); });
+    await submit();
+    expect([isOpen(), shown().includes('The samples of both voices stay, at most 10.')]).toEqual([false, true]);
+    answer = (command) => { if (command === 'get_people') return people; withVoice = []; tellVoices(); return [maria]; };
+    await choose('Delete', anna);
+    await act(async () => { view!.root.findAllByType('button').filter((one) => textOf(one).trim() === 'Delete').at(-1)!.props.onClick(); });
+    expect([isOpen(), shown().includes('The samples of the voice are deleted too.')]).toEqual([false, true]);
+  });
+
   test('with only one person there is nobody to choose', async () => {
     people = [anna];
     await open('/people');
@@ -344,7 +410,8 @@ describe('the menu of a person', () => {
 });
 
 describe('the page of a person', () => {
-  const headings = () => view!.root.findAllByType('h2').map(textOf);
+  /** Of the meetings */
+  const headings = () => view!.root.findAllByType('h2').map(textOf).filter((heading) => heading !== 'Voice');
   const rows = () => view!.root.findAllByType('a').filter(({ props }) => props.href.startsWith('/meeting-details')).map((row) => [props(row).href, textOf(row)]);
   const props = (one: ReactTestInstance) => one.props;
   const marked = () => view!.root.findAllByType('mark').map(textOf);
@@ -615,10 +682,10 @@ describe('the way back from a meeting', () => {
   });
 });
 
-test('a meeting that was opened at a line goes back to where the line was chosen', async () => {
-  await act(async () => { view = create(<BackButton isAtLine />); });
+test('a meeting that was opened from the page of a person goes back to it', async () => {
+  await act(async () => { view = create(<BackButton isFromPerson />); });
   await press('Back');
   expect(router.back).toHaveBeenCalledTimes(1);
-  await act(async () => { view!.update(<BackButton isAtLine={false} />); });
+  await act(async () => { view!.update(<BackButton isFromPerson={false} />); });
   expect(find('a', 'Back to meetings').props.href).toBe('/meetings');
 });

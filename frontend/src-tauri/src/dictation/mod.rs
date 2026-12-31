@@ -140,29 +140,6 @@ pub enum Outcome {
     WrittenAgain,
 }
 
-/// 16-bit WAV, 16 kHz mono
-fn wav(samples: &[f32]) -> Vec<u8> {
-    let mut wav = wav_header(capture::SAMPLE_RATE, samples.len() as u32 * 2).to_vec();
-    wav.reserve(samples.len() * 2);
-    samples.iter().for_each(|sample| wav.extend_from_slice(&to_i16(*sample).to_le_bytes()));
-    wav
-}
-
-fn to_i16(sample: f32) -> i16 {
-    (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
-}
-
-/// `size` is the number of bytes after it
-fn wav_header(rate: u32, size: u32) -> [u8; 44] {
-    let mut header = [0; 44];
-    let fields: [&[u8]; 13] = [
-        b"RIFF", &(36 + size).to_le_bytes(), b"WAVE", b"fmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes(),
-        &rate.to_le_bytes(), &(rate * 2).to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &size.to_le_bytes(),
-    ];
-    header.copy_from_slice(&fields.concat());
-    header
-}
-
 /// Beginnings of the bundle identifiers of terminals, in small letters
 const TERMINALS: &[&str] = &[
     "com.apple.terminal", "com.googlecode.iterm2", "dev.warp", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",

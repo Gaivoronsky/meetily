@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { dayLabel, formatDuration, groupByDay, meetingLength, thisWeek } from '../../src/lib/time';
+import { dayLabel, formatDuration, groupByDay, meetingLength, startInWords, thisWeek, timeOfDay } from '../../src/lib/time';
 
 const now = new Date(2026, 11, 28, 0, 30);
 
@@ -14,6 +14,12 @@ test('days are counted by the calendar, not by 24 hours', () => {
   expect(dayLabel(new Date(2026, 11, 22), now)).toBe('Tuesday');
   expect(dayLabel(new Date(2026, 11, 21), now)).toBe('Dec 21');
   expect(dayLabel(new Date(2025, 10, 27), now)).toBe('Nov 27, 2025');
+});
+
+test('the start of a meeting has its day and its time, if they are known', () => {
+  const date = new Date(2025, 10, 27, 14, 5);
+  expect(startInWords(date.toISOString())).toBe(`Nov 27, 2025, ${timeOfDay(date)}`);
+  expect(startInWords(null)).toBe('Unknown date');
 });
 
 test('meetings of a day share a label, and meetings without a date come last', () => {

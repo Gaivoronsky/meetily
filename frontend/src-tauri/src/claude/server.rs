@@ -442,6 +442,7 @@ pub async fn serve(data_dir: &Path) -> Result<()> {
 mod tests {
     use super::super::meetings::tests::sample;
     use super::*;
+    use crate::voices::promise;
 
     async fn server() -> (tempfile::TempDir, MeetilyServer) {
         let dir = sample().await;
@@ -626,6 +627,46 @@ mod tests {
             let whole = serde_json::to_string(&answer).unwrap();
             assert!(whole.contains("Анна") && !whole.contains("person"), "{whole}");
         }
+    }
+
+    #[tokio::test]
+    async fn no_tool_tells_anything_about_voices() {
+        let (dir, server) = server().await;
+        let pool = sqlx::SqlitePool::connect(dir.path().join("meeting_minutes.sqlite").to_str().unwrap()).await.unwrap();
+        promise::add_meeting(&pool, dir.path(), None).await;
+        dictations::tests::add_samples(dir.path()).await;
+        Access { enabled: true, dictations: true, vocabulary: true, replacements: true }.save(dir.path()).unwrap();
+        let search = |speaker: Option<&str>| SearchMeetings {
+            query: "release".into(), from: None, to: None, speaker: speaker.map(str::to_string), meeting_id: Some("known".into()), limit: None,
+        };
+        let answers = [
+            ("add_word", server.add_word(Parameters(AddWord { word: "Priya".into() })).await),
+            ("get_dictation", server.get_dictation(Parameters(GetDictation { dictation_id: "changed".into(), offset: None })).await),
+            ("get_meeting", server.get_meeting(Parameters(GetMeeting { meeting_id: "known".into(), offset: None })).await),
+            ("list_meetings", server.list_meetings(Parameters(list(None, None, None))).await),
+            ("list_words", server.list_words().await),
+            ("set_replacement", server.set_replacement(Parameters(SetReplacement { word: "my address".into(), text: "Example Street 1".into() })).await),
+            ("remove_replacement", server.remove_replacement(Parameters(RemoveReplacement { word: "my address".into() })).await),
+            ("remove_word", server.remove_word(Parameters(RemoveWord { word: "Priya".into() })).await),
+            ("search_dictations", server.search_dictations(Parameters(SearchDictations::default())).await),
+            ("search_meetings", server.search_meetings(Parameters(search(None))).await),
+        ];
+        let tools: std::collections::BTreeSet<_> = MeetilyServer::tool_router().list_all().into_iter().map(|tool| tool.name.to_string()).collect();
+        assert_eq!(answers.iter().map(|(tool, _)| tool.to_string()).collect::<std::collections::BTreeSet<_>>(), tools, "a new tool belongs here too");
+        for (tool, answer) in &answers {
+            let whole = serde_json::to_string(answer).unwrap();
+            assert!(answer.is_error != Some(true) && promise::told_in(&whole).is_empty(), "{tool}: {:?} {whole}", promise::told_in(&whole));
+            // They have found this meeting with everybody in it
+            if ["get_meeting", "list_meetings", "search_meetings"].contains(tool) {
+                assert!(["Anna", "Boris", "Speaker 3", "Speaker 4"].iter().all(|name| whole.contains(name)), "{tool}: {whole}");
+            }
+        }
+        // Nor can it be asked for
+        for name in [promise::ASKED, promise::REFUSED] {
+            assert_eq!(server.list(list(Some(name), None, None)).await.unwrap(), "No meetings found.");
+            assert_eq!(server.search(search(Some(name))).await.unwrap(), "Nothing found in 1 meetings.");
+        }
+        assert_eq!(promise::told_in_log(&[]), [""; 0]);
     }
 
     #[tokio::test]

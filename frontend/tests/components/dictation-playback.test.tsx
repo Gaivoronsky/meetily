@@ -166,8 +166,12 @@ test('a speaker of a dictation gets a name, and two can be one person', async ()
     ['rename_dictation_speaker', { id: 'one', speaker: '1', name: 'Anna' }], ['rename_dictation_speaker', { id: 'one', speaker: '1', name: '' }],
     ['merge_dictation_speakers', { id: 'one', from: '2', into: '1' }],
   ]);
-  // Its speakers are no people
-  expect(bar().people).toBeUndefined();
+  // Its speakers are no people, and Tandem says nothing about their voices
+  expect([bar().people, bar().answers, bar().voices]).toEqual([undefined, undefined, undefined]);
+  const open = view.root.findAllByType(Popover)[1];
+  act(() => { open.props.onOpenChange(true); });
+  expect(texts(open)).toBe('Speaker 200:02SaveSame person as:Anna');
+  expect(open.findAllByType('input')).toHaveLength(1);
 });
 
 test('the window of a speaker keeps what was typed until the dictation has changed', async () => {

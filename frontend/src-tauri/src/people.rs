@@ -5,8 +5,10 @@ use crate::claude::search::Query;
 use crate::database::repositories::person::{is_person, PeopleRepository, Person, PersonMeeting};
 use crate::diarization::commands::update_transcripts_json;
 use crate::state::AppState;
+use crate::voices;
 use sqlx::SqlitePool;
-use tauri::{command, State};
+use std::path::Path;
+use tauri::{command, AppHandle, Runtime, State};
 use tokio::task::JoinHandle;
 
 #[command]
@@ -30,16 +32,16 @@ pub async fn rename_person(state: State<'_, AppState>, id: String, name: String)
 
 /// Both are `into_id` from now on.
 #[command]
-pub async fn merge_people(state: State<'_, AppState>, from_id: String, into_id: String) -> Result<Vec<Person>, String> {
-    let (people, _) = merge(state.db_manager.pool(), &from_id, &into_id).await?;
+pub async fn merge_people<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, from_id: String, into_id: String) -> Result<Vec<Person>, String> {
+    let (pool, data_dir) = (state.db_manager.pool(), voices::data_dir(&app)?);
+    let (people, _) = voices::watched(&app, pool, merge(pool, &data_dir, &from_id, &into_id)).await?;
     Ok(people)
 }
 
 #[command]
-pub async fn delete_person(state: State<'_, AppState>, id: String) -> Result<Vec<Person>, String> {
-    let pool = state.db_manager.pool();
-    PeopleRepository::delete(pool, &id).await.map_err(|e| explain(e, "The person could not be deleted."))?;
-    list(pool).await
+pub async fn delete_person<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String) -> Result<Vec<Person>, String> {
+    let (pool, data_dir) = (state.db_manager.pool(), voices::data_dir(&app)?);
+    voices::watched(&app, pool, delete(pool, &data_dir, &id)).await
 }
 
 async fn list(pool: &SqlitePool) -> Result<Vec<Person>, String> {
@@ -61,10 +63,17 @@ async fn rename(pool: &SqlitePool, id: &str, name: &str) -> Result<(Vec<Person>,
 }
 
 /// The people, and the task that writes the files
-async fn merge(pool: &SqlitePool, from: &str, into: &str) -> Result<(Vec<Person>, JoinHandle<()>), String> {
-    let meetings = PeopleRepository::merge(pool, from, into).await.map_err(|e| explain(e, "The two people could not be put together."))?;
+async fn merge(pool: &SqlitePool, data_dir: &Path, from: &str, into: &str) -> Result<(Vec<Person>, JoinHandle<()>), String> {
+    let (meetings, gone) = PeopleRepository::merge(pool, from, into).await.map_err(|e| explain(e, "The two people could not be put together."))?;
+    voices::erased(pool, data_dir, gone).await;
     let files = tokio::spawn(update_files(pool.clone(), meetings));
     Ok((list(pool).await?, files))
+}
+
+async fn delete(pool: &SqlitePool, data_dir: &Path, id: &str) -> Result<Vec<Person>, String> {
+    let gone = PeopleRepository::delete(pool, id).await.map_err(|e| explain(e, "The person could not be deleted."))?;
+    voices::erased(pool, data_dir, gone).await;
+    list(pool).await
 }
 
 /// For the user. The log gets the rest.
@@ -88,7 +97,8 @@ async fn update_files(pool: SqlitePool, meetings: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use crate::database::repositories::voice::made_up;
+    use crate::voices::files;
 
     /// Each meeting has one line, of the person with this ID
     async fn database(people: &[(&str, &str)], meetings: &[(&str, &Path, &str)]) -> SqlitePool {
@@ -136,7 +146,7 @@ mod tests {
     async fn the_files_get_the_name_of_whom_both_are_now() {
         let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let pool = database(&[("p", "Anna"), ("q", "Boris")], &[("a", first.path(), "p"), ("b", second.path(), "q")]).await;
-        let (people, files) = merge(&pool, "q", "p").await.unwrap();
+        let (people, files) = merge(&pool, Path::new(""), "q", "p").await.unwrap();
         assert_eq!(names(&people), ["Anna"]);
         files.await.unwrap();
         assert_eq!(speaker_in(second.path()), "Anna");
@@ -145,12 +155,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_clips_go_with_their_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = database(&[("p", "Anna"), ("q", "Boris")], &[]).await;
+        let mut clips = Vec::new();
+        for day in 1..=12 {
+            let id = files::new_id();
+            files::save(dir.path(), &id, &[0.1; 160]).unwrap();
+            let meeting = format!("m{day}");
+            made_up::add_meeting(&pool, &meeting).await;
+            made_up::add_sample(&pool, &id, if day % 2 == 0 { "p" } else { "q" }, &meeting, day).await;
+            clips.push(files::path(dir.path(), &id).unwrap());
+        }
+        let there = || clips.iter().map(|clip| clip.is_file()).collect::<Vec<_>>();
+        merge(&pool, dir.path(), "q", "p").await.unwrap();
+        // Ten are enough for one person
+        assert_eq!(there(), [&[false; 2][..], &[true; 10]].concat());
+        assert!(delete(&pool, dir.path(), "p").await.unwrap().is_empty());
+        assert_eq!(there(), [false; 12]);
+    }
+
+    #[tokio::test]
     async fn the_user_reads_why_nothing_has_changed() {
         let pool = database(&[("p", "Anna")], &[]).await;
         let gone = "This person is not in the catalogue any more.";
         assert_eq!(rename(&pool, "gone", "Maria").await.unwrap_err(), gone);
-        assert_eq!(merge(&pool, "gone", "p").await.unwrap_err(), gone);
-        assert_eq!(merge(&pool, "p", "gone").await.unwrap_err(), gone);
+        assert_eq!(merge(&pool, Path::new(""), "gone", "p").await.unwrap_err(), gone);
+        assert_eq!(merge(&pool, Path::new(""), "p", "gone").await.unwrap_err(), gone);
         assert_eq!(rename(&pool, "p", " ").await.unwrap_err(), "Please type a name.");
         assert_eq!(rename(&pool, "p", " You ").await.unwrap_err(), "\"You\" cannot be the name of a person. Tandem uses it for speakers without a name.");
         assert_eq!(names(&list(&pool).await.unwrap()), ["Anna"]);

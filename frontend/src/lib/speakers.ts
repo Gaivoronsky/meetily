@@ -102,17 +102,30 @@ export function textWithSpeaker(
     : transcript.text;
 }
 
+/** What the user sees while they say something about its speakers */
+export interface SeenMeeting {
+  meetingId: string;
+  /**
+   * Any line that is shown. Each new text has other ones, and after a search for speakers the same key means somebody else.
+   * So Rust does nothing if this line is gone.
+   */
+  lineId: string;
+}
+
+/** The answer of Rust then, `DOES_NOT_FIT` in src-tauri/src/diarization/commands.rs. The lines are out of date too. */
+export const CHANGED_MEANWHILE = 'This was changed meanwhile. Look at the speakers again.';
+
 export const SpeakersAPI = {
   list: (meetingId: string) => invoke<MeetingSpeaker[]>('get_meeting_speakers', { meetingId }),
   /**
    * If this person is another speaker of the meeting already, both become one, but not if the name or the person is the same
    * as before. A name that was only text makes somebody of the speaker, also if it is the same.
    */
-  name: (meetingId: string, speakerKey: string, who: Who) => (
-    invoke<MeetingSpeaker[]>('name_meeting_speaker', { meetingId, speakerKey, who })
+  name: (seen: SeenMeeting, speakerKey: string, who: Who) => (
+    invoke<MeetingSpeaker[]>('name_meeting_speaker', { ...seen, speakerKey, who })
   ),
-  merge: (meetingId: string, fromKey: string, intoKey: string) => (
-    invoke<MeetingSpeaker[]>('merge_meeting_speakers', { meetingId, fromKey, intoKey })
+  merge: (seen: SeenMeeting, fromKey: string, intoKey: string) => (
+    invoke<MeetingSpeaker[]>('merge_meeting_speakers', { ...seen, fromKey, intoKey })
   ),
 };
 

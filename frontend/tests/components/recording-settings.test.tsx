@@ -1,11 +1,11 @@
 import React from 'react';
-import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 const originals = await Promise.all([
   '@tauri-apps/api/core', '@tauri-apps/api/event', '@tauri-apps/plugin-store', '../../src/contexts/ConfigContext',
   '../../src/contexts/RecordingStateContext', '../../src/components/DeviceSelection',
-  '../../src/components/CallSettings', '../../src/components/CalendarSettings', 'sonner',
+  '../../src/components/CallSettings', '../../src/components/CalendarSettings', 'sonner', '../../src/components/ConfirmationModel/confirmation-modal',
 ].map(async (path) => [path, { ...await import(path) }] as const));
 // The lists clear their timers when another section opens
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -37,10 +37,23 @@ const invoke = mock(async (command: string, args?: { preferences: Record<string,
     if (failToSave) throw 'Disk is full';
     stored = args!.preferences;
   }
+  if (command === 'get_voices') return voices;
+  if (command === 'delete_all_voices') {
+    if (failToDelete) throw 'The voices could not be deleted.';
+    voices = [];
+    // As in Rust, before the answer
+    events.get('voices-changed')!();
+  }
   return null;
 });
+/** The samples of all people */
+let voices: object[] = [];
+let failToDelete = false;
 const setSelectedDevices = mock((_devices: unknown) => {});
 const showError = mock((_title: string, _options?: unknown) => {});
+const showSuccess = mock((_title: string) => {});
+/** What the page asks before it deletes */
+let question: { isOpen: boolean; title?: string; text: string; onConfirm: () => void; onCancel: () => void };
 const DeviceSelection = (_props: { onDeviceChange: (devices: unknown) => void }) => null;
 const events = new Map<string, () => void>();
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
@@ -58,7 +71,8 @@ mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingSta
 mock.module('../../src/components/DeviceSelection', () => ({ DeviceSelection }));
 mock.module('../../src/components/CallSettings', () => ({ CallSettings: () => null }));
 mock.module('../../src/components/CalendarSettings', () => ({ CalendarSettings: () => null }));
-mock.module('sonner', () => ({ toast: { error: showError } }));
+mock.module('sonner', () => ({ toast: { error: showError, success: showSuccess } }));
+mock.module('../../src/components/ConfirmationModel/confirmation-modal', () => ({ ConfirmationModal: (props: typeof question) => { question = props; return null; } }));
 const { RecordingSettings } = await import('../../src/components/RecordingSettings');
 const { RecordingDevices } = await import('../../src/components/Settings/RecordingDevices');
 
@@ -76,9 +90,10 @@ beforeEach(async () => {
     save_folder: '/rec', auto_save: true, file_format: 'mp4', device_selection_version: [0, 0],
     preferred_mic_device: 'USB Mic', preferred_system_device: null, system_audio_backend: 'coreaudio',
   };
-  failToSave = false;
+  [failToSave, failToDelete, voices] = [false, false, []];
   setSelectedDevices.mockClear();
   showError.mockClear();
+  showSuccess.mockClear();
   await act(async () => { view = create(<RecordingSettings />); });
 });
 
@@ -117,6 +132,88 @@ test('the others are told apart only if the user wants it, also with settings of
   await act(async () => { view.root.findByProps({ id: 'tell-others-apart' }).props.onCheckedChange(true); });
   expect(stored).toMatchObject({ tell_others_apart: true, preferred_mic_device: 'USB Mic' });
   expect(checked('tell-others-apart')).toBe(true);
+});
+
+test('people are recognized until the user switches it off, and no other setting brings it back', async () => {
+  // Settings of an older version
+  expect(stored).not.toHaveProperty('recognize_people');
+  expect(checked('recognize-people')).toBe(true);
+  expect(JSON.stringify(view.root.findByProps({ id: 'recognize-people-about' }).props.children)).toBe('"Whenever the speakers of a meeting are identified. Only people whose voice you have saved."');
+  await act(async () => { view.root.findByProps({ id: 'recognize-people' }).props.onCheckedChange(false); });
+  expect(checked('recognize-people')).toBe(false);
+  await saveAudio(false);
+  await open(<RecordingDevices />);
+  await chooseDevices('AirPods');
+  expect(stored).toMatchObject({ recognize_people: false, auto_save: false, preferred_mic_device: 'AirPods' });
+  await open(<RecordingSettings />);
+  expect(checked('recognize-people')).toBe(false);
+});
+
+describe('Delete all voices', () => {
+  const rows = () => view.root.findAll(({ type, props }) => type === 'button' && props['aria-label'] === 'Delete all voices');
+  const ask = () => act(async () => { rows()[0].props.onClick(); });
+  const samples = [{ id: 'a' }, { id: 'b' }];
+
+  test('is there only if there are some, also if that changes while the settings are open', async () => {
+    expect(rows()).toHaveLength(0);
+    voices = samples;
+    await act(async () => { events.get('voices-changed')!(); });
+    expect(rows()).toHaveLength(1);
+    voices = [];
+    await act(async () => { events.get('voices-changed')!(); });
+    expect(rows()).toHaveLength(0);
+  });
+
+  test('asks first, says that it is done, and goes', async () => {
+    voices = samples;
+    await open(<RecordingSettings />);
+    expect(question.isOpen).toBe(false);
+    await ask();
+    expect(question).toMatchObject({ isOpen: true, title: 'Delete all voices?', text: 'People and names stay. Copies of the data, for example of Time Machine, keep the voices.' });
+    await act(async () => { question.onCancel(); });
+    expect(question.isOpen).toBe(false);
+    expect(invoke.mock.calls.filter(([command]) => command === 'delete_all_voices')).toHaveLength(0);
+    await ask();
+    // Two clicks are one answer
+    await act(async () => { question.onConfirm(); question.onConfirm(); });
+    expect(invoke.mock.calls.filter(([command]) => command === 'delete_all_voices')).toHaveLength(1);
+    expect([question.isOpen, rows().length]).toEqual([false, 0]);
+    expect(showSuccess.mock.calls).toEqual([['All voices are deleted.']]);
+  });
+
+  test('is there also if the settings of the recording cannot be loaded', async () => {
+    [voices, failToLoad] = [samples, true];
+    await open(<RecordingSettings />);
+    failToLoad = false;
+    expect(view.root.findAllByProps({ id: 'recognize-people' })).toHaveLength(0);
+    await ask();
+    await act(async () => { question.onConfirm(); });
+    expect([rows().length, voices]).toEqual([0, []]);
+  });
+
+  test('does not ask again by itself with the next voice', async () => {
+    voices = samples;
+    await open(<RecordingSettings />);
+    await ask();
+    for (const next of [[], samples]) {
+      voices = next;
+      await act(async () => { events.get('voices-changed')!(); });
+      expect(question.isOpen).toBe(false);
+    }
+    expect(rows()).toHaveLength(1);
+  });
+
+  test('keeps the question if it did not work', async () => {
+    [voices, failToDelete] = [samples, true];
+    await open(<RecordingSettings />);
+    await ask();
+    await act(async () => { question.onConfirm(); });
+    expect(showError.mock.calls).toEqual([['The voices could not be deleted.']]);
+    expect([question.isOpen, rows().length]).toEqual([true, 1]);
+    failToDelete = false;
+    await act(async () => { question.onConfirm(); });
+    expect([question.isOpen, rows().length]).toEqual([false, 0]);
+  });
 });
 
 test('a new microphone is used by the next recording', async () => {

@@ -8,9 +8,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
 import { lastInWords, meetingsInWords, type Person, type PersonMeeting } from '@/lib/people';
-import { dayLabel, formatDuration, meetingLength, timeOfDay } from '@/lib/time';
+import { formatDuration, meetingLength, startInWords } from '@/lib/time';
 import { PersonMenu, type PersonMenuProps } from './usePersonActions';
 import { usePersonMeetings } from './usePersonMeetings';
+import { useSamples, VoiceSamples } from './VoiceSamples';
 
 // Somebody can have said something in hundreds of meetings, and hundreds of times in one of them
 const MEETINGS_AT_ONCE = 30;
@@ -32,7 +33,6 @@ interface RemarksProps {
 const MeetingRemarks = memo(function MeetingRemarks({ meeting, query, startId, onOpen }: RemarksProps & { meeting: PersonMeeting }) {
   const { title, started, seconds, remarks } = meeting;
   const [areAllShown, setAreAllShown] = useState(() => remarks.findIndex(({ id }) => id === startId) >= REMARKS_AT_ONCE);
-  const begun = started && new Date(started);
   const hasTimes = remarks.some(({ start }) => start !== null);
   const listRef = useRef<HTMLUListElement>(null);
   const wereAllShown = useRef(areAllShown);
@@ -47,7 +47,7 @@ const MeetingRemarks = memo(function MeetingRemarks({ meeting, query, startId, o
     <section className="mb-5 [contain-intrinsic-size:auto_300px] [content-visibility:auto]">
       <h2 className="mx-1 mb-2 flex items-baseline gap-2 text-xs text-ink-muted">
         {title.trim() && <span title={title} className="truncate text-sm font-medium text-ink">{title}</span>}
-        <span className="shrink-0 tabular-nums">{inOneLine([begun ? `${dayLabel(begun)}, ${timeOfDay(begun)}` : 'Unknown date', speechInWords(seconds)])}</span>
+        <span className="shrink-0 tabular-nums">{inOneLine([startInWords(started), speechInWords(seconds)])}</span>
       </h2>
       <ul ref={listRef} className="overflow-hidden rounded-card border border-line bg-card py-1.5">
         {(areAllShown ? remarks : remarks.slice(0, REMARKS_AT_ONCE)).map(({ id, text, start }) => (
@@ -98,20 +98,21 @@ interface PersonPageProps extends Pick<PersonMenuProps, 'onAsk'> {
   reload: () => void;
 }
 
-/** What a person said in all meetings. Needs the ID as its key. */
+/** The voice of a person, and what they said in all meetings. Needs the ID as its key. */
 export function PersonPage({ id, person, error, reload, onAsk }: PersonPageProps) {
   /** Until its place is shown again. The same search is a new one after that */
   const [visit, setVisit] = useState(() => (lastVisit?.personId === id ? lastVisit : null));
   useEffect(() => { lastVisit = null; }, []);
   const [search, setSearch] = useState(visit?.search ?? '');
   const { answer, isSearching, retry } = usePersonMeetings(id, search);
+  const samples = useSamples(id);
   const listRef = useRef<HTMLDivElement>(null);
   const query = answer?.query ?? '';
   const onOpen = useCallback((remarkId: string) => { lastVisit = { personId: id, search: query, remarkId }; }, [id, query]);
 
   useEffect(() => { listRef.current?.scrollTo({ top: 0 }); }, [query]);
-  // After the effect above, which would lose the place
-  const isLoaded = person !== undefined && answer?.error === null;
+  // After the effect above, which would lose the place, and with the samples, which would move it
+  const isLoaded = person !== undefined && answer?.error === null && (samples.found !== null || samples.error !== null);
   useEffect(() => {
     if (!isLoaded) return;
     if (visit?.search === query) document.getElementById(visit.remarkId)?.scrollIntoView({ block: 'center' });
@@ -165,7 +166,10 @@ export function PersonPage({ id, person, error, reload, onAsk }: PersonPageProps
           </PersonMenu>
         )}
       </PageHeader>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-scroll px-5 pb-6 pt-3">{content}</div>
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-scroll px-5 pb-6 pt-3">
+        {person && <VoiceSamples person={person} {...samples} />}
+        {content}
+      </div>
       <p role="status" className="sr-only">{found !== null && !isSearching ? `${found} ${found === 1 ? 'remark' : 'remarks'} found` : ''}</p>
     </>
   );

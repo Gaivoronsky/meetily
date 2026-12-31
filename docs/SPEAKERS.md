@@ -1,6 +1,6 @@
 # Speakers
 
-Tandem can find who said what in a recorded meeting. It runs on your device after the meeting. While recording, the live transcript only tells your side from the other one, and [roughly the others](#the-others-while-recording) if you want that. Whoever gets a name is in [People](#people), with everything that they have said in all meetings.
+Tandem can find who said what in a recorded meeting. It runs on your device after the meeting. While recording, the live transcript only tells your side from the other one, and [roughly the others](#the-others-while-recording) if you want that. Whoever gets a name is in [People](#people), with everything that they have said in all meetings. If you let Tandem remember a voice, it [recognizes](#voices) this person in later meetings.
 
 ## Use
 
@@ -16,11 +16,11 @@ For an imported recording, import it first and then open it.
 
 Select the label of a speaker and type a name. Whoever gets a name is a person from then on, with a page in [People](#people).
 
-- While you type, Tandem offers up to six people whose name has these letters, with the number of their meetings. After them come those who were invited, if [titles and names of the calendar](CALLS.md#calendar) are used for recordings. Before you type, you see who was invited, and who else has the name that is there. Somebody who is in this meeting already is not offered.
-- A name that Tandem knows means that person, also if you write it with other capitals. If several people have the name, it is the one who was in a meeting last. Choose another one from the list.
+- While you type, Tandem offers up to six people whose name has these letters, with the number of their meetings. After them come those who were invited, if [titles and names of the calendar](CALLS.md#calendar) are used for recordings. Before you type, you see who was invited, and who else has the name that is there. Somebody who is in this meeting already is not offered, unless only Tandem [says so](#who-is-recognized).
+- A name that Tandem knows means that person, also if you write it with other capitals. If several people have the name, it is the one about whom Tandem [asks](#who-is-recognized) at this speaker, otherwise one who is in this meeting, otherwise whoever was in a meeting last. Choose another one from the list.
 - **Another person called Anna** makes somebody new with the same name.
-- If the speaker is a person already, and you type a name that nobody has, Tandem asks what you mean. **Rename everywhere** corrects the name of this person in all meetings. **Somebody else** makes a new person, and only this meeting changes. The question also comes if you change only the capitals.
-- **The name of somebody who is in this meeting already makes one speaker out of two.** The window says so before you save it, and that this cannot be undone. If it is somebody else, select **Another person called Anna** instead.
+- If the speaker is a person already, and you type a name that nobody has, Tandem asks what you mean. **Rename everywhere** corrects the name of this person in all meetings. **Somebody else** makes a new person, and only this meeting changes. The question also comes if you change only the capitals. It does not come if Tandem has [recognized the voice](#who-is-recognized), and you type another name: then only this meeting changes.
+- **The name of somebody who is in this meeting already makes one speaker out of two.** The window says so before you save it, and that this cannot be undone. If it is somebody else, select **Another person called Anna** instead. Nobody is joined with a speaker whom [only Tandem](#if-a-name-is-wrong) has named so.
 - An empty name takes the name away: the label says “Speaker 2” again. The person stays in **People**.
 - **Same person as:** is for one person who was taken for two speakers. The speaker whom you select there gets everything and keeps the name, or gets the name of this one if there was none. If both are the same person already, the window offers **Put both together**.
 
@@ -30,15 +30,15 @@ Two speakers who have become one cannot be separated again by hand. Only a new s
 
 **People** in the sidebar has everybody who got a name in a meeting. You do not have to add anybody. Names that you gave before there was this page are there too: the update has made a person of every one, and a name that is written the same way in several meetings is one person. “Anna” and “anna” are two: if they are one, use [**Same person as...**](#rename-put-together-delete). If one name belongs to different people, select the speaker in a meeting of the second one and then **Another person called Anna**. In the other meetings of this second Anna choose the new entry from the list. Do not select **Another person called Anna** there again: that makes one more Anna. The names in an [imported transcript](MEETINGS.md#import-a-transcript) count as well.
 
-**You**, **Me**, **Them**, **Others** and names like **Speaker 2** are nobody, also with other capitals. If you want to be there too, give the speaker **You** your name.
+**You**, **Me**, **Them**, **Others** and names like **Speaker 2** are nobody, also with other capitals. If you want to be there too, give the speaker **You** your name. If you also [remember your voice](#your-own-voice), later calls have it by themselves.
 
 Two people can have the same name. The filter in the list of meetings and [Claude](CLAUDE_CONNECTION.md) know only the names, so these two are one for them.
 
-The list begins with whoever was in the newest meeting, and says in how many meetings everybody has spoken. **Search** looks for a name. If you delete the only meeting of a person, the person stays, at the end of the list and with “no meetings”, until you delete them too.
+The list begins with whoever was in the newest meeting, and says in how many meetings everybody has spoken. **Search** looks for a name. If you have saved [voices](#voices), ▶ plays the one of a person, and whoever has none has “no voice”. If you delete the only meeting of a person, the person stays, at the end of the list and with “no meetings”, until you delete them too.
 
 ### The page of a person
 
-Select a person to see in how many meetings they have spoken, for how long, and when the last one was. Below is all that they have said, the newest meeting first. A long meeting shows the first 20 remarks and **Show all**, and after 30 meetings there is **Show more**.
+Select a person to see in how many meetings they have spoken, for how long, and when the last one was. Below are the [samples of the voice](#samples), and then all that they have said, the newest meeting first. A long meeting shows the first 20 remarks and **Show all**, and after 30 meetings there is **Show more**.
 
 - **What was said** at the top looks for words. It finds the remarks that have all of them, in Russian and English also in other forms.
 - A click on a remark opens the meeting at this line, and marks it for a moment. The arrow at the top of the meeting leads back to the same place and the same search.
@@ -55,6 +55,7 @@ These are in the **...** menu of a person, in the list and on the page:
 
 - **Summaries that are written already keep the old name.** A new summary has the new one.
 - Putting two people together and deleting one cannot be undone. The window says so before.
+- The [samples of both voices](#samples) stay when two people are put together, at most 10, and the oldest ones go first. **Delete** deletes the samples of the person too.
 - Another person can have the new name already. Both stay two people then, and the window says so.
 - If two people whom you put together were in the same meeting, it still has two speakers, now with one name. Select one of them there and then **Put both together**.
 - After **Delete** you can select the speaker in one of the meetings where the name still is, and save it as it is. That makes a new person if nobody else has this name, otherwise the speaker is whoever has it. The other meetings do not come back to that person by themselves.
@@ -62,7 +63,102 @@ These are in the **...** menu of a person, in the list and on the page:
 
 ### Where this is kept
 
-The people are in the database on this computer, like the transcripts. Claude, copied text, saved and shared files, and summaries get the names in the transcript, and nothing else about the people.
+The people are in the database on this computer, like the transcripts. Claude, copied text, saved and shared files, and summaries get the names in the transcript, and nothing else about the people. The samples of their voices are on this computer too, see the [privacy policy](../PRIVACY_POLICY.md#voices-of-people).
+
+## Voices
+
+Tandem can remember how somebody sounds, and give this person the right name by itself in later meetings. It remembers nobody before you say so. **A voice is something very personal, so ask people first.** The [privacy policy](../PRIVACY_POLICY.md#voices-of-people) says what is stored and how you delete it. Tandem gives a voice that it remembers to nobody.
+
+### Remember a voice
+
+Every voice is saved by a click, and there are three:
+
+- **Remember this voice** in the window of a speaker, together with the name. It is off each time the window opens. If the right name is there already, tick it and select **Save**.
+- **Yes, it is Anna** or **Yes, both are Anna**, if Tandem has recognized somebody or [asks](#who-is-recognized)
+- **Add a sample** on the [page of a person](#samples), for a voice from another meeting
+
+Tandem then listens to what this person says alone in the recording. That can take half a minute, and longer the first time, if the 36 MB of models are not there yet. You can do something else meanwhile. A message says “Tandem knows the voice of Anna now.”, or why it could not be remembered. The name is saved in any case.
+
+If the search has taken two people for one speaker, Tandem mostly notices that and remembers nothing. But it can miss it, and then the voice of the other one is in the sample too. So [play a new sample](#samples) once on the page of the person, where you hear all of it, and delete it if you hear somebody else.
+
+With the first voice of all, Tandem offers to turn on **Identify speakers after recording** if it is off, because people are [recognized only then](#when-people-are-recognized).
+
+### Why a voice is not remembered
+
+| What Tandem says | What it means |
+| --- | --- |
+| “The voice cannot be remembered without a recording.”, “The recording of this meeting is not there any more.” | There never was a sound, as with an imported text, or its file is gone or its disk is not connected. |
+| “The voice cannot be remembered from less than 10 seconds of speech.”, “There is too little speech of Anna in this meeting: at least 10 seconds are needed.” | Only what somebody says alone counts. The seconds at the label also have what was said while others spoke, so they can be more. |
+| “There seems to be more than one voice here, so Tandem has not remembered it.” | The search has taken two people for one, or two people were at one microphone. |
+| “The times in this transcript are from an older version of Tandem.” | Before version 0.6 the lines of a new text could be some seconds behind the sound, and a sample could have the voice of somebody else. **Identify speakers...** writes the text again with the right times. |
+| “Not while something is recorded.” | The name is saved, the voice is not. Tick the box again after the recording. A recording that begins also ends the listening. |
+| “This meeting is being transcribed. Try again when it is done.” | The speakers can be other ones after that. |
+| “Something was changed meanwhile, so the voice was not remembered.” | While Tandem listened, the speaker got another name, or the text was written again, or something of that kind. |
+
+### When people are recognized
+
+Only when the speakers of a meeting are identified: after a recording, if **Identify speakers after recording** [is on](#automatically-after-a-recording), or when you select **Identify speakers...**. At the end Tandem compares the voices with all samples, and the line above the transcript says “Recognizing people...”. For an hour of a call this takes about half a minute more on an Apple silicon Mac.
+
+A name that you have given always stays, and that speaker is not compared. Only “You” does not count as such a name, also if you have typed it. Nobody is compared who says less than 10 seconds alone.
+
+**Settings > Recording > Recognize people by voice** switches this off. It is on at first, but does nothing as long as you have saved no voice.
+
+### Who is recognized
+
+| Label of the speaker | What it means | What you can answer |
+| --- | --- | --- |
+| **Anna**, with a small icon: “Recognized by voice” | Tandem is sure. The name is used like one of yours: in the transcript, in copied text and files, in summaries and in **People**. | **Yes, it is Anna**, **Not Anna** |
+| **Speaker 2 · Anna?** | It could be Anna. This is only a question. Everywhere else the speaker is “Speaker 2”. | **Yes, it is Anna**, **No** |
+| **Speaker 2 · Also Anna?** | The voice is like that of Anna, but another speaker here is Anna already. The search sometimes takes one person for two. | **Yes, both are Anna**, **No** |
+| **Speaker 2** | The voice is like none that Tandem knows, or it was [not compared](#when-people-are-recognized). | |
+
+Select the label to answer. You do not have to: a name without an answer stays.
+
+- **Yes, it is Anna** makes the name one of yours, and remembers the voice from this meeting too. The window says so: “Yes also remembers this voice, on this computer. Ask Anna first.” If the voice cannot be remembered, you read why, and only the name is confirmed.
+- **Yes, both are Anna** also makes one speaker out of the two. This cannot be undone.
+- **No** and **Not Anna** say that this speaker is not Anna. Tandem does not come back to her for this speaker, also after a new search that [finds the same speaker again](#what-a-new-transcript-keeps). After **Not Anna** the label says “Speaker 2” again, or “You” on your side of a call, and a sample of Anna from this meeting is deleted. It stays if you have given her name to another speaker there. Other meetings do not change.
+- **Save** with the name as it is only confirms it. The voice is not remembered then.
+
+Tandem adds no sample by itself. So a wrong name does not lead to more wrong names.
+
+### If a name is wrong
+
+If the name is from Tandem and you have not confirmed it:
+
+- **Type the right name**, or choose it. That is also a **Not Anna**, and renames nobody: Anna keeps her name in all other meetings.
+- **If Anna is another speaker of the meeting, give her name to that one.** The wrong one loses it, and the two do not become one speaker. Tandem asks “Also Anna?” there, in case both are her.
+- A summary that is written already keeps the wrong name, and Tandem tells you so. Generate it again if that matters.
+
+If you have given the name yourself, or have confirmed it, correct it as [any other name](#names). If the speaker is somebody else then, the sample of the person from before is deleted, as far as it is from this meeting: it can be the wrong voice. To remember the voice for the right person, tick **Remember this voice** again. After **Rename everywhere** it is still the same person, and the sample stays.
+
+### Samples
+
+The page of a person in [**People**](#people) has the samples under **Voice**, each with its meeting.
+
+- There are at most 10. An eleventh takes the place of the oldest one, and Tandem says so before you add it. A second one from the same meeting takes the place of the first.
+- ▶ plays the whole sample, up to 30 seconds. In the list of people it plays the first 8 seconds of the best sample, which is the one made from the most speech. While something is recorded or a dictation listens, nothing can be played: it would be recorded too.
+- **Add a sample** has the meetings with a recording in which you have given this name or confirmed it, and from which there is no sample yet.
+- The bin deletes a sample. If one sounds bad or has somebody else in it, delete it and add another. Without the last one Tandem does not recognize this person any more. The names in the meetings stay.
+- Select a sample to open its meeting. The arrow at the top of the meeting leads back. If the meeting is deleted, the sample stays, with its title and date.
+
+**Settings > Recording > Delete all voices** deletes the samples of everybody. The people and all names stay.
+
+More samples [help](#recognizing-people). Take them from meetings that sound different, for example from a call and from a talk in one room. A far microphone, the compressed sound of a call and little speech make it harder. With more samples Tandem also asks more often about people whom it does not know.
+
+### Your own voice
+
+In a call your side is called **You**. If you give this speaker your name and remember the voice, later calls have your name instead of “You” if Tandem is sure. It never asks about your side: if it is not sure, “You” stays.
+
+- **Summaries then speak of you by your name**, like of everybody else, and copied text has it too. You are in **People**, with what you have said.
+- Claude knows that “You” is the user, but not that this name is yours. Tell it when you ask about yourself.
+- To have “You” back in one meeting, type it as the name. If you had given or confirmed your name there, the next search for speakers can bring it back. For all later meetings delete your samples.
+
+### What it cannot do
+
+- **Two people at one microphone of a call** are one speaker. Tandem mostly notices that there is more than one voice, and then gives no name and saves no sample. But it can miss that, above all if one of them says little. Then all of it gets the name of one of them, and the sample can have the voices of both. For such a call turn off **I was alone at the microphone** in the window of **Identify speakers...**.
+- **Calls back to back that [a company](MEETINGS.md#let-a-company-write-every-meeting) writes.** If the next recording runs when the text is ready, nobody is recognized, and Tandem does not come back to it by itself. Known people stay “Speaker 2” there until you select **Identify speakers...**, which also writes the text again. Without a company the work begins again after the recording, with the names.
+- **Meetings from before.** A new voice changes nothing in them until you select **Identify speakers...** there.
+- Nobody is recognized during a recording or in a dictation.
 
 ## What a new transcript keeps
 
@@ -70,6 +166,8 @@ The people are in the database on this computer, like the transcripts. Claude, c
 
 - **Without a search for speakers**, if the switch **Identify speakers** in the window is off, the new text has the speakers of the old one. Tandem goes by the times at which they spoke, and cuts the new text where the speaker changed. Where nobody was known before, nobody is known now.
 - **With a search for speakers** the voices are compared again, and the search can find other speakers than before. A name is kept only where one new speaker clearly is the old one: that one has the largest part of what the old one said, at least 30 percent, and more of it than of what anybody else said. If two people come out as one speaker, only one name stays. If what one person said is spread over several speakers, one of them gets the name, or none. You can give a lost name again, and the person is still in **People**.
+
+What was said about [voices](#who-is-recognized) goes the same way as the names. Without a search nothing about it changes. With a search Tandem compares again whomever you have not named or confirmed, so a name that it has given can change or go, and a question can too. A **No** or **Not Anna** stays with its speaker. Samples stay in any case. If the window of a speaker is open when the new text comes, it closes.
 
 There are more limits:
 
@@ -81,7 +179,7 @@ There are more limits:
 
 ## You and the others in a call
 
-The recording of a call keeps what your microphone heard and what the computer played apart, next to the usual sound, see [MEETINGS.md](MEETINGS.md#sound-of-a-meeting). So your voice is not compared with the others: what the microphone heard is one speaker, called **You** until you give a name, and only the others are told apart. If you and somebody else speak at the same time, both are written down, because the text of each side comes from its own sound. Two remarks can then have the same time, and the one that began first stands first.
+The recording of a call keeps what your microphone heard and what the computer played apart, next to the usual sound, see [MEETINGS.md](MEETINGS.md#sound-of-a-meeting). So your voice is not compared with the others: what the microphone heard is one speaker, called **You** until you give a name or Tandem [knows your voice](#your-own-voice), and only the others are told apart. If you and somebody else speak at the same time, both are written down, because the text of each side comes from its own sound. Two remarks can then have the same time, and the one that began first stands first.
 
 If the others came from loudspeakers, the microphone heard them again. Tandem takes this echo out before it writes down what you said. If the loudspeakers are as loud as you, words that you say at the same time can still be missing. With headphones hardly anything is lost. If two of the others speak at once, they are in one sound, and only the louder one is understood.
 
@@ -96,7 +194,8 @@ Turn on **Settings > Recording > Identify speakers after recording**. It is off 
 - The meeting opens at once with the text from the recording. The text with speakers replaces it when it is ready; 17 minutes of audio took about 40 seconds on an Apple silicon Mac. **Skip** keeps the current text.
 - The number of people is always detected, so an extra speaker may need to be merged.
 - The model and languages are those of the recording. The sound goes to no company, unless you choose one for [a meeting](MEETINGS.md#retranscribe-with-a-model-of-a-company) or for [every meeting](MEETINGS.md#let-a-company-write-every-meeting). It writes only the words then.
-- An automatic summary waits for the speakers. If you leave the meeting page before that, the summary starts when you open the meeting again. If you accept the offer above the transcript, it does not wait: it has begun by then, with the text without speakers.
+- If you have saved [voices](#voices), the people whom Tandem knows have their names then.
+- An automatic summary waits for the speakers and these names. If you leave the meeting page before that, the summary starts when you open the meeting again. If you accept the offer above the transcript, it does not wait: it has begun by then, with the text without speakers.
 - A new recording interrupts the work. It starts again after the recording, the newest meeting first.
 - If it fails, the text does not change. Work that is not finished when you quit the app is not continued; use **Identify speakers...** in the menu.
 
@@ -118,7 +217,7 @@ This is rough. Every finished line of the others is taken for one voice and comp
 - A name that was shown keeps its person. Only if two of them turn out to be the same person, both get the older number.
 - At most seven people get a number.
 - Lines are left out if the computer is busy. The recording and its text come first.
-- You cannot give names during the recording, and the saved meeting does not have these numbers. **Identify speakers...** is more exact, because it hears the whole recording, and can number them in another way.
+- You cannot give names during the recording, nobody is recognized by the voice, and the saved meeting does not have these numbers. **Identify speakers...** is more exact, because it hears the whole recording, and can number them in another way.
 
 How often these names are right was not measured.
 
@@ -149,6 +248,30 @@ Of single words like "yes" that the user said between the remarks of the others,
 
 Real rooms and other microphones were not measured.
 
+### Recognizing people
+
+Measured with 70 recordings, from the search for speakers to the name: Russian meetings that were put together from recordings of single people (VoxTube), and English ones of AMI, in which the same people sit in two meetings. Each was used once as it is, and once compressed like the sound of a call (Opus, 16 kbit/s). Tandem knew 20 people, with one sample of each. Only those who speak for 10 seconds and more count.
+
+| Recordings | Wrong names | Known people who were named or asked about |
+| --- | --- | --- |
+| Russian | 0% | 94% |
+| Russian, compressed | 0% | 94% |
+| English | 0% | 89–94% |
+| English, compressed | 0% | 89% |
+| English, far microphone | 0% | 89% |
+| English, far microphone and compressed | 0% | 89% |
+
+- Tandem asked about 10 to 12% of the strangers in Russian, and about hardly anybody in English.
+- If two people who speak about equally long were one speaker, it noticed that in 84 to 96% of the cases. It took one person for several in up to 5%.
+
+More samples were measured before that, with 160 people for each language and 30 seconds of speech that was already cut out for each of them. With one sample 89 to 90% of the known people were named at once, and 70 to 73% if the sound was compressed. With eight samples it was 99% and more, and 94 to 96%. But then Tandem also asked about 19% of the strangers in Russian instead of 7%. Up to 0.4% of the names were wrong there.
+
+What these numbers do not show:
+
+- 0% does not mean that a name is never wrong. Only 34 people in Russian and 19 in English were counted, and the way in which Tandem cuts their speech into pieces was chosen with the same recordings. So real meetings can be a little worse.
+- Real calls with Zoom, Meet and other programs were not measured, and the compression was only imitated.
+- Other languages were not measured. The model has learned from English speech, and Russian voices are more alike for it. So the limits are those that Russian needs.
+
 ## How it works
 
 Speech is split into turns (pyannote segmentation 3.0), voices are compared (3D-Speaker CAM++), and similar ones are grouped into speakers. TinyASR reports when each word was said, so its text is split between speakers by word. For Whisper, Parakeet and Cohere the audio is cut where the speaker changes. Without a search for speakers the lines of the old text take the place of the turns, see [architecture.md](architecture.md#speakers-of-a-new-text).
@@ -157,7 +280,9 @@ In a call only the sound of the computer goes through these steps. In the sound 
 
 While a recording runs, only the last two steps are done, line after line, on a thread of its own, on macOS with a low priority. Of a line at most the first and the last five seconds are used. If its likeness to the mean of a voice is 0.5 or more, it belongs to that voice; under 0.35 for all of them it is somebody new. Two voices whose means have a likeness of 0.7 become one.
 
-Voice embeddings exist only while a recording runs or is processed. The database stores a number for the speaker of every line, the names you give and the people who have them, see [architecture.md](architecture.md#people).
+To recognize people, Tandem looks through at most three minutes of what each of them says alone, and takes up to 15 pieces of about four seconds. Each piece is turned into 512 numbers (CAM++ again). Pieces that are not like the others are left out, and the mean of the rest is the voice. If more than a quarter has to be left out, it is more than one voice. The likeness to the best sample of a person counts: from 0.72 on, and with 0.05 more than for the next person, Tandem is sure, and from 0.60 on it asks. The side of the user in a call gets a name only if it is sure.
+
+The numbers of everybody else exist only while a recording runs or is processed. The database stores a number for the speaker of every line, the names, the people who have them, and the samples that you have saved, see [architecture.md](architecture.md#voices).
 
 | Part | Location |
 | --- | --- |
@@ -169,10 +294,12 @@ Voice embeddings exist only while a recording runs or is processed. The database
 | Models and checksums | [models.rs](../frontend/src-tauri/src/diarization/models.rs) |
 | Names and merging in a meeting | [speaker.rs](../frontend/src-tauri/src/database/repositories/speaker.rs), [useMeetingSpeakers.ts](../frontend/src/hooks/useMeetingSpeakers.ts) |
 | People of all meetings | [person.rs](../frontend/src-tauri/src/database/repositories/person.rs), [people.rs](../frontend/src-tauri/src/people.rs), [people.ts](../frontend/src/lib/people.ts), [usePeople.ts](../frontend/src/hooks/usePeople.ts) |
+| Samples, and who is recognized | [voices/](../frontend/src-tauri/src/voices/), [voice.rs](../frontend/src-tauri/src/database/repositories/voice.rs), [voices.ts](../frontend/src/lib/voices.ts) |
+| Settings for voices | [PeopleByVoiceRow.tsx](../frontend/src/components/Settings/PeopleByVoiceRow.tsx) |
 | The page **People** and that of a person | [page.tsx](../frontend/src/app/people/page.tsx), [People/](../frontend/src/components/People/) |
 | Speakers of the old text for a new one | `parts_with_old_speakers` in [retranscription.rs](../frontend/src-tauri/src/audio/retranscription.rs), `by_side` in [assign.rs](../frontend/src-tauri/src/diarization/assign.rs) |
 | Automatic work after a recording | [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), [SpeakerQueueContext.tsx](../frontend/src/contexts/SpeakerQueueContext.tsx) |
-| Interface | [SpeakerBar.tsx](../frontend/src/components/MeetingDetails/SpeakerBar.tsx), [SpeakerOffer.tsx](../frontend/src/components/MeetingDetails/SpeakerOffer.tsx), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
+| Interface | [SpeakerBar.tsx](../frontend/src/components/MeetingDetails/SpeakerBar.tsx), [SpeakerVoice.tsx](../frontend/src/components/MeetingDetails/SpeakerVoice.tsx), [SpeakerOffer.tsx](../frontend/src/components/MeetingDetails/SpeakerOffer.tsx), [RetranscribeDialog.tsx](../frontend/src/components/MeetingDetails/RetranscribeDialog.tsx) |
 
 ## Credits
 

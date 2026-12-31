@@ -52,7 +52,8 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [ShortcutRow](../frontend/src/components/Settings/ShortcutRow.tsx) | A settings row with a field that takes a keyboard shortcut and shows it as keycaps |
 | [SearchSelect](../frontend/src/components/SearchSelect.tsx), [ApiKeyInput](../frontend/src/components/ApiKeyInput.tsx) | A select with search for long lists, a field for a secret |
 | [JobProgress, JobError](../frontend/src/components/shared/JobState.tsx) | A long job inside a dialog |
-| [SoundBar](../frontend/src/components/shared/SoundBar.tsx) with [usePlayer](../frontend/src/hooks/usePlayer.ts) | The one player of the app: play, a wave of thin upright lines, the time. `box` is as wide as its card, `pill` floats over a page. The hook makes sure that only one sound is heard |
+| [SoundBar](../frontend/src/components/shared/SoundBar.tsx) with [usePlayer](../frontend/src/hooks/usePlayer.ts) | The player for meetings and dictations: play, a wave of thin upright lines, the time. `box` is as wide as its card, `pill` floats over a page. The hook makes sure that only one sound is heard |
+| [PlayButton](../frontend/src/components/People/SamplePlayer.tsx) with `useSamplePlayer` | A short sound in a row of a list, without a wave: play and stop. Nothing is played while something is recorded or a dictation listens |
 | [IconTile](../frontend/src/components/ui/icon-tile.tsx) | A colored square with an icon in menus and lists |
 | [ProgramIcon](../frontend/src/components/Dictation/ProgramIcon.tsx), [MeetingProgram](../frontend/src/components/Meetings/MeetingProgram.tsx) | The icon of an installed program, or a plain window in the same size, also while it loads. Of a dictation or a meeting it stands with the name before the time, or below the text where the time has a column of its own, and a long name gives way |
 | [SpeakerAvatars](../frontend/src/components/SpeakerAvatars.tsx) | Circles with first letters |

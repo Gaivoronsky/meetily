@@ -78,9 +78,9 @@ pub fn run(args: &[String]) -> Result<()> {
         ["words", "add", word] => drop(dictation::add_word(&app.data_dir, word, None)?),
         ["words", "add", word, text @ ..] => drop(dictation::add_word(&app.data_dir, word, Some(text.join(" ")))?),
         ["words", "remove", word] => dictation::remove_word(&app.data_dir, word)?,
-        ["meetings"] => runtime.block_on(meetings(&app.data_dir, 20))?,
+        ["meetings"] => print!("{}", runtime.block_on(meetings(&app.data_dir, 20))?),
         ["meetings", "search", words @ ..] if !words.is_empty() => println!("{}", runtime.block_on(search_meetings(&app.data_dir, &words.join(" ")))?),
-        ["meetings", count] => runtime.block_on(meetings(&app.data_dir, count.parse().context("The count is not a number")?))?,
+        ["meetings", count] => print!("{}", runtime.block_on(meetings(&app.data_dir, count.parse().context("The count is not a number")?))?),
         ["meeting"] => println!("{}", runtime.block_on(meeting(&app.data_dir, "1"))?),
         ["meeting", which] => println!("{}", runtime.block_on(meeting(&app.data_dir, which))?),
         ["export", "dictations"] if is_json => runtime.block_on(export_dictations(&app.data_dir, &mut std::io::stdout().lock()))?,
@@ -143,12 +143,11 @@ fn print(found: Vec<dictation::Line>, is_json: bool) -> Result<()> {
     Ok(())
 }
 
-async fn meetings(data_dir: &Path, count: usize) -> Result<()> {
+/// A line for each
+async fn meetings(data_dir: &Path, count: usize) -> Result<String> {
     let found = meetings::list(&mut meetings::open(data_dir).await?, Period::default()).await?;
-    for (index, meeting) in found.iter().take(count).enumerate() {
-        println!("{:>3}  {}", index + 1, one_line(&printable(&meeting.describe())));
-    }
-    Ok(())
+    let line = |(index, meeting): (usize, &Meeting)| format!("{:>3}  {}\n", index + 1, one_line(&printable(&meeting.describe())));
+    Ok(found.iter().take(count).enumerate().map(line).collect())
 }
 
 /// In Markdown
@@ -488,6 +487,7 @@ pub fn repair(place: &crate::moved::Place, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::voices::promise;
 
     const OLD_SCRIPT: &str = "#!/bin/sh\n# Made by Meetily\nexec '/Applications/It'\\''s old.app/Contents/MacOS/meetily' --cli \"$@\"\n";
 
@@ -687,6 +687,49 @@ mod tests {
         let found = search_meetings(dir.path(), "сроки релиза").await.unwrap();
         assert!(found.starts_with("## ") && found.contains("Анна: Давайте обсудим сроки релиза."), "{found}");
         assert!(search_meetings(dir.path(), "holiday").await.is_err() && search_meetings(dir.path(), "?!").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn no_command_tells_anything_about_voices() {
+        let dir = meetings::tests::sample().await;
+        let pool = sqlx::SqlitePool::connect(dir.path().join("meeting_minutes.sqlite").to_str().unwrap()).await.unwrap();
+        promise::add_meeting(&pool, dir.path(), None).await;
+        let folder = dir.path().join("out");
+        write_meetings(dir.path(), &folder).await.unwrap();
+        let files: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect();
+        let mut json = Vec::new();
+        export_meetings(dir.path(), &mut json).await.unwrap();
+        // The first ones have everybody of this meeting
+        let told = [
+            ("meetings", meetings(dir.path(), 20).await.unwrap()),
+            ("meeting", meeting(dir.path(), "known").await.unwrap()),
+            ("export meetings", files.concat()),
+            ("export meetings --json", String::from_utf8(json).unwrap()),
+            ("meetings search", search_meetings(dir.path(), "release").await.unwrap()),
+            ("doctor", doctor(dir.path(), Vec::new()).await),
+        ];
+        for (command, text) in &told {
+            assert_eq!(promise::told_in(text), [""; 0], "{command}: {text}");
+        }
+        // The rest of the help reads no meetings, or is tested elsewhere like `mcp`. What is new belongs to one of the two
+        let others = [
+            "history", "search", "read", "last", "stats", "modes", "words", "words add", "words remove", "transcribe", "export dictations",
+            // "The same with meetings" is above
+            "export dictations --json", "settings", "mcp", "record", "start, stop", "mode", "again",
+        ];
+        let name = |line: &'static str| line.split(['<', '[']).next()?.split("  ").next().map(str::trim);
+        let mut commands: Vec<&str> = HELP.lines().filter_map(|line| line.strip_prefix("  ")).filter(|line| !line.starts_with(' ')).filter_map(name).collect();
+        let mut known: Vec<&str> = told.iter().map(|(command, _)| *command).filter(|command| *command != "export meetings --json").chain(others).collect();
+        known.sort_unstable();
+        commands.sort_unstable();
+        assert_eq!(commands, known);
+        for (command, text) in &told[..4] {
+            assert!(["Anna", "Boris", "Speaker 3", "Speaker 4"].iter().all(|name| text.contains(name)), "{command}: {text}");
+        }
+        for name in [promise::ASKED, promise::REFUSED] {
+            assert!(search_meetings(dir.path(), name).await.is_err());
+        }
+        assert_eq!(promise::told_in_log(&[]), [""; 0]);
     }
 
     #[tokio::test]

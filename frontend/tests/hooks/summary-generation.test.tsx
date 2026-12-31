@@ -35,6 +35,8 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   }
   if (command === 'get_meeting_notes') return notes;
   if (command === 'get_meeting_speakers') return [{ key: 'spk_0', name: 'Anna', seconds: 5 }];
+  // A question is no name, and no model gets it
+  if (command === 'get_voice_answers') return [{ speaker_key: 'spk_1', person_id: 'martha', name: 'Martha', state: 'ask' }];
   if (command === 'get_ollama_models') return [{ name: 'test' }];
   if (command === 'api_process_transcript') return startProcess();
   if (command === 'api_cancel_summary') return { cancelled: true };

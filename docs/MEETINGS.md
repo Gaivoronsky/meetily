@@ -16,11 +16,11 @@ If the folder is not there when a recording starts, for example on a disk that i
 
 ## Folder with all data
 
-Everything else is in one folder: the meetings and transcripts, the dictations with their sound, the modes, the vocabulary, the settings, the models and the logs. At first it is `~/Library/Application Support/io.github.gaivoronsky.tandem`. On macOS **Settings > Application > Meetings and transcripts > Change...** moves it, for example to a disk with more room.
+Everything else is in one folder: the meetings and transcripts, the [samples of voices](SPEAKERS.md#samples), the dictations with their sound, the modes, the vocabulary, the settings, the models and the logs. At first it is `~/Library/Application Support/io.github.gaivoronsky.tandem`. On macOS **Settings > Application > Meetings and transcripts > Change...** moves it, for example to a disk with more room.
 
 - You choose a folder, and the data gets a folder `Tandem` in it. Data in a folder `Meetily`, as it was called before, is found too and stays there. Tandem says what will happen and how large the data is. Nothing changes before you confirm.
 - Tandem restarts, copies everything and checks the copy: every file with its size, and the whole database. Only then it uses the new folder. With much data this takes some minutes, and a message shows how far it is.
-- **The old folder is not deleted.** It stays where it was, with “old data” and the day in its name. Tandem tells you where it is, in a message and in the settings. When you have seen that everything is there, put it into the Trash. What you delete in Tandem after the move is still in the old folder until then.
+- **The old folder is not deleted.** It stays where it was, with “old data” and the day in its name. Tandem tells you where it is, in a message and in the settings. When you have seen that everything is there, put it into the Trash. What you delete in Tandem after the move is still in the old folder until then, also the voices of people.
 - If something fails, or if the Mac has no power in the middle of it, everything stays as it was, and Tandem says why.
 - Claude and commands in a terminal can use the data too. If one of them does it at that moment, Tandem waits a little, and then leaves the data where it is and says so. Close the other program and try again.
 - **Move back...** brings the data to the usual folder in the same way.
@@ -207,6 +207,14 @@ Every generated summary is kept. When there is more than one, a button with a cl
 ## Find a meeting
 
 The filter in the list of meetings chooses by date, length, speakers with a name, people who were invited in the [calendar](CALLS.md#calendar) and the template of the summary, also together with the search. The search looks in the titles, in what was said, and in the names of the [programs](#program-of-a-call). What one person has said in all meetings is in [**People**](SPEAKERS.md#people), with a search of its own. In a terminal, `tandem meetings` and `tandem meeting 1` show the list and the last meeting, see [DICTATION.md](DICTATION.md#command-line).
+
+## Delete a meeting
+
+**Delete** in the **...** menu, on the page of the meeting or in the list, takes the meeting out of Tandem: its transcript, its summaries with the earlier ones, and your notes. This cannot be undone. What stays:
+
+- **The folder of the recording**, with the sound and `transcripts.json`, a copy of the text with the names. If you do not want to keep it, delete it yourself. **Open recording folder** in the menu on the page of the meeting shows it, so do that first.
+- **The people** who spoke in it. Whoever was in no other meeting has “no meetings” in [**People**](SPEAKERS.md#people).
+- **The samples of voices** that you have saved from it. They belong to the people, and keep the title and the date of the meeting. The question before the meeting is deleted says so. You can [delete them](SPEAKERS.md#samples) on the page of each person.
 
 ## Import a transcript
 

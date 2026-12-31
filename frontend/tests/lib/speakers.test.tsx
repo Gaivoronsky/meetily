@@ -1,22 +1,26 @@
-import React from 'react';
+import React, { createRef } from 'react';
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { Person, Who } from '../../src/lib/people';
 import type { MeetingSpeaker } from '../../src/lib/speakers';
+import { named, person, textOf, windowIn } from './speaker-window';
 
 const originalCore = { ...await import('@tauri-apps/api/core') };
+const originalEvent = { ...await import('@tauri-apps/api/event') };
 const originalSonner = { ...await import('sonner') };
 /** Parts of the page around the speakers, which need more of the app, and the window, which needs a document */
 const parts = ['../../src/components/MeetingDetails/SpeakerOffer', '../../src/components/MeetingDetails/SpeakerProgress', '../../src/components/ui/popover'];
 const originalParts = await Promise.all(parts.map(async (path) => ({ ...await import(path) })));
 afterAll(() => {
   mock.module('@tauri-apps/api/core', () => originalCore);
+  mock.module('@tauri-apps/api/event', () => originalEvent);
   mock.module('sonner', () => originalSonner);
   parts.forEach((path, index) => mock.module(path, () => originalParts[index]));
 });
 
 const invoke = mock(async (_command: string, _args?: unknown): Promise<unknown> => []);
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
+mock.module('@tauri-apps/api/event', () => ({ ...originalEvent, listen: async () => () => {} }));
 const showError = mock((_text: string, _more?: unknown) => {});
 mock.module('sonner', () => ({ ...originalSonner, toast: { ...originalSonner.toast, error: showError } }));
 const Popover = ({ children }: { open: boolean; onOpenChange: (open: boolean) => void; children: React.ReactNode }) => children;
@@ -104,28 +108,6 @@ describe('sides of a running recording', () => {
   });
 });
 
-const textOf = (node: ReactTestInstance | string): string => (typeof node === 'string' ? node : node.children.map(textOf).join(''));
-const person = (id: string, name: string, meetings: number): Person => ({ id, name, meetings, seconds: 60, last: null });
-const named = (key: string, name: string, person_id: string | null): MeetingSpeaker => ({ key, name, seconds: 30, person_id });
-
-/** What the user does in the window of a speaker */
-const windowIn = (root: () => ReactTestInstance) => {
-  const field = () => root().findByType('input').props;
-  /** Without the one that saves */
-  const buttons = () => root().findAllByType('button').filter(({ props }) => props.type === 'button');
-  const options = () => root().findAll(({ type, props }) => typeof type === 'string' && props.role === 'option');
-  return {
-    field, buttons, options,
-    type: (value: string) => { act(() => field().onChange({ target: { value } })); },
-    save: () => act(async () => root().findByType('form').props.onSubmit({ preventDefault() {} })),
-    press: (label: string) => act(async () => buttons().find((button) => textOf(button) === label)!.props.onClick()),
-    /** Name and what is said about it */
-    offered: () => options().map(({ children }) => children.map(textOf)),
-    choose: (index: number) => act(async () => options()[index].props.onClick()),
-    shown: () => textOf(root()),
-  };
-};
-
 describe('editing speakers', () => {
   const people = [person('person-h', 'Hanna', 12), person('person-a', 'Anna', 3), person('person-i', 'Ivan', 1), person('person-b', 'Boris', 2)];
 
@@ -141,7 +123,8 @@ describe('editing speakers', () => {
   type Editor = React.ComponentProps<typeof SpeakerEditor>;
   const editor = (props: Partial<Editor>) => (
     <SpeakerEditor
-      isBusy={false} speaker={second} speakers={[anna, second]} attendees={[]}
+      field={createRef()} isBusy={false} speaker={second} speakers={[anna, second]} attendees={[]} answers={[]}
+      onAnswer={() => {}} onRemember={() => {}}
       onName={(who) => { answers.push(who); }} onRenamePerson={(id, name) => { renamed.push([id, name]); }}
       onMerge={(key) => { merged.push(key); }} onClose={() => { closed += 1; }} {...props}
     />
@@ -467,7 +450,7 @@ describe('the window of a speaker', () => {
   const turn = (index: number, open: boolean) => act(() => popover(index).props.onOpenChange(open));
   const { field, buttons, type, save, press, shown } = windowIn(() => popover(1));
   const bar = (speakers: MeetingSpeaker[], known: Person[]) => (
-    <SpeakerBar speakers={speakers} people={known} onName={ask('name')} onRenamePerson={ask('rename')} onMerge={ask('merge')} />
+    <SpeakerBar speakers={speakers} people={known} answers={[]} onName={ask('name')} onRenamePerson={ask('rename')} onMerge={ask('merge')} />
   );
   const draw = (speakers: MeetingSpeaker[], known: Person[]) => act(() => view.update(bar(speakers, known)));
 
@@ -587,13 +570,17 @@ describe('the window of a speaker', () => {
 describe('speakers and people', () => {
   const boris: Person = { id: 'person-b', name: 'Boris', meetings: 1, seconds: 30, last: null };
 
+  /** What the page shows. Always the same list, or it would be read again */
+  const LINES = [{ id: 'a' }];
+  const noVoices = { answers: [], voices: { hasSound: true, areAnswersLoading: false, isFull: () => false, answer: async () => true, remember: () => {} } };
+
   test('the page gives its people to the window of a speaker, which closes after an answer', async () => {
     const asked: unknown[] = [];
     const ask = (name: string) => async (...args: unknown[]) => { asked.push([name, ...args]); return true; };
     const speaker = { ...second, name: 'Ana', person_id: 'person-c' };
     const page = (people: Person[] | null) => (
       <TranscriptPanel
-        meetingId="m" title="Weekly" isShort={false} segments={[]} speakers={[anna, speaker]} people={people}
+        meetingId="m" title="Weekly" isShort={false} segments={[]} speakers={[anna, speaker]} people={people} {...noVoices}
         onNameSpeaker={ask('name')} onRenamePerson={ask('rename')} onMergeSpeakers={ask('merge')}
         isLoading={false} error={null} onRetry={async () => {}} hasMore={false} isLoadingMore={false} loadMoreFailed={false}
         totalCount={0} loadedCount={0} onLoadMore={() => {}} heardId={null} shownId={null}
@@ -604,6 +591,7 @@ describe('speakers and people', () => {
     await act(async () => { view = create(page(null)); });
     const popover = () => view.root.findAllByType(Popover)[1].props;
     const editor = () => view.root.findAllByType(SpeakerEditor)[1].props;
+    act(() => popover().onOpenChange(true));
     expect(editor().people).toBeUndefined();
     await act(async () => { view.update(page(people)); });
     expect(editor().people).toEqual(people);
@@ -626,7 +614,7 @@ describe('speakers and people', () => {
     act(() => {
       view = create(
         <TranscriptPanel
-          meetingId="m" title="Weekly" isShort={false} segments={[]} speakers={[]} people={null}
+          meetingId="m" title="Weekly" isShort={false} segments={[]} speakers={[]} people={null} {...noVoices}
           onNameSpeaker={async () => true} onRenamePerson={async () => true} onMergeSpeakers={async () => true}
           isLoading={false} error={null} onRetry={async () => {}} hasMore={false} isLoadingMore={false} loadMoreFailed={false}
           totalCount={0} loadedCount={0} onLoadMore={() => {}} heardId="heard" shownId="shown"
@@ -639,11 +627,10 @@ describe('speakers and people', () => {
 
   test('reloads the transcript after a merge, and after a name only if it joins two speakers', async () => {
     const onTranscriptsChanged = mock(async () => {});
-    const transcripts: unknown[] = [];
     let named: MeetingSpeaker[] = [anna, { ...second, name: 'Boris', person_id: 'person-b' }];
     let hook!: ReturnType<typeof useMeetingSpeakers>;
     const Probe = () => {
-      hook = useMeetingSpeakers('m', transcripts, onTranscriptsChanged);
+      hook = useMeetingSpeakers('m', LINES, onTranscriptsChanged);
       return null;
     };
     invoke.mockImplementation(async (command: string) => (
@@ -656,7 +643,7 @@ describe('speakers and people', () => {
 
     await act(async () => { await hook.name('spk_1', { kind: 'person', id: 'person-b' }); });
     expect(invoke).toHaveBeenCalledWith('name_meeting_speaker', {
-      meetingId: 'm', speakerKey: 'spk_1', who: { kind: 'person', id: 'person-b' },
+      meetingId: 'm', lineId: 'a', speakerKey: 'spk_1', who: { kind: 'person', id: 'person-b' },
     });
     expect(hook.speakers[1].name).toBe('Boris');
     named = [anna, second];
@@ -671,7 +658,7 @@ describe('speakers and people', () => {
 
     await act(async () => { await hook.merge('spk_1', 'spk_0'); });
     expect(invoke).toHaveBeenCalledWith('merge_meeting_speakers', {
-      meetingId: 'm', fromKey: 'spk_1', intoKey: 'spk_0',
+      meetingId: 'm', lineId: 'a', fromKey: 'spk_1', intoKey: 'spk_0',
     });
     expect(hook.speakers).toEqual([anna]);
     expect(onTranscriptsChanged).toHaveBeenCalledTimes(2);
@@ -681,7 +668,7 @@ describe('speakers and people', () => {
     let known: Person[] = [];
     let isGone = false;
     let hook!: ReturnType<typeof useMeetingSpeakers>;
-    const Probe = () => { hook = useMeetingSpeakers('m', null); return null; };
+    const Probe = () => { hook = useMeetingSpeakers('m', LINES); return null; };
     invoke.mockImplementation(async (command: string) => {
       if (command === 'get_people') return known;
       if (command === 'name_meeting_speaker' && isGone) throw 'This person is not in the catalogue any more.';
@@ -710,7 +697,7 @@ describe('speakers and people', () => {
   test('a new name of a person is on all speakers of the meeting', async () => {
     let name = 'Ana';
     let hook!: ReturnType<typeof useMeetingSpeakers>;
-    const Probe = () => { hook = useMeetingSpeakers('m', null); return null; };
+    const Probe = () => { hook = useMeetingSpeakers('m', LINES); return null; };
     invoke.mockImplementation(async (command: string, args?: any) => {
       if (command === 'rename_person') name = args.name;
       if (command === 'get_meeting_speakers') return ['spk_0', 'spk_1'].map((key) => ({ ...anna, key, name }));
@@ -727,7 +714,7 @@ describe('speakers and people', () => {
   test('says whether a change has worked', async () => {
     let isBroken = false;
     let hook!: ReturnType<typeof useMeetingSpeakers>;
-    const Probe = () => { hook = useMeetingSpeakers('m', null); return null; };
+    const Probe = () => { hook = useMeetingSpeakers('m', LINES); return null; };
     invoke.mockImplementation(async (command: string) => {
       if (isBroken) throw `${command} does not work`;
       return command === 'get_meeting_speakers' ? [anna, second] : [];

@@ -9,8 +9,10 @@ const originals = await Promise.all([
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
 let answer: (command: string, args: any) => Promise<unknown> = async () => null;
+/** The samples of voices, see lib/voices.ts */
+let voices: () => unknown = () => [];
 const invoke = mock((command: string, args: any) => answer(command, args));
-mock.module('@tauri-apps/api/core', () => ({ invoke }));
+mock.module('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: any) => (command === 'get_voices' ? voices() : invoke(command, args)) }));
 let pathname = '/meetings';
 const push = mock((_path: string) => {});
 mock.module('next/navigation', () => ({ usePathname: () => pathname, useRouter: () => ({ push }) }));
@@ -96,6 +98,45 @@ test('a deleted meeting leaves the list and the queue of speakers', async () => 
   expect(skip).toHaveBeenCalledWith('b');
   expect(sidebar.setMeetings).toHaveBeenCalledWith([meetings[0]]);
   expect(sidebar.setCurrentMeeting).not.toHaveBeenCalled();
+});
+
+test('the question before a meeting is deleted tells that a sample of a voice from it stays', async () => {
+  const text = () => JSON.stringify(renderer!.toJSON());
+  const stays = 'A sample of a voice that was taken from it stays with the person.';
+  // That of the other one is from a meeting that is gone
+  const samples = [{ id: '1', person_id: 'p', meeting_id: null, seconds: 20 }, { id: '2', person_id: 'p', meeting_id: 'b', seconds: 20 }];
+  let answerList!: (list: unknown) => void;
+  voices = () => new Promise((done) => { answerList = done; });
+  await showActions();
+  await act(async () => { void actions.startDelete(meetings[1]); });
+  // Nobody can agree before it is known what stays
+  expect(text()).toBe('null');
+  await act(async () => answerList(samples));
+  expect(text()).toContain(`Delete “Second”`);
+  expect(text()).toContain(`${stays} This action cannot be undone.`);
+  await press('Cancel');
+
+  // Of two clicks the last one counts, also if its answer comes first
+  await act(async () => { void actions.startDelete(meetings[1]); });
+  const answerFirst = answerList;
+  await act(async () => { void actions.startDelete(meetings[0]); });
+  await act(async () => answerList(samples));
+  await act(async () => answerFirst(samples));
+  expect(text()).toContain(`Delete “First”`);
+  expect(text()).not.toContain(stays);
+  await press('Cancel');
+
+  // The list cannot be loaded: what was known before says nothing about now
+  const complain = console.error;
+  console.error = () => {};
+  voices = () => { throw 'The voices could not be loaded.'; };
+  await act(async () => actions.startDelete(meetings[1]));
+  console.error = complain;
+  expect(text()).toContain(`Delete “Second”`);
+  expect(text()).not.toContain(stays);
+  await press('Delete');
+  expect(invoke).toHaveBeenCalledWith('api_delete_meeting', { meetingId: 'b' });
+  voices = () => [];
 });
 
 for (const [page, opened] of [['/meetings', []], ['/meeting-details', ['/meetings']]] as const) {

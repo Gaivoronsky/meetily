@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { findPeople, isPerson, isSameName, personInWords, personNamed, type Person } from '@/lib/people';
+import { MOST_SAMPLES } from '@/lib/voices';
 
 interface PersonDialogProps {
   /** Not while it fades out */
@@ -61,13 +62,22 @@ export function RenamePersonDialog({ isOpen, isBusy, person, others, onSave, onC
   );
 }
 
+interface SamePersonDialogProps extends PersonDialogProps {
+  /** Whether there is a sample of the voice of this person */
+  hasVoice: (person: Person) => boolean;
+  onMerge: (into: Person) => void;
+}
+
 /** Finds the other entry of a person. What happens is said before it happens. */
-export function SamePersonDialog({ isOpen, isBusy, person, others, onMerge, onClose }: PersonDialogProps & { onMerge: (into: Person) => void }) {
+export function SamePersonDialog({ isOpen, isBusy, person, others, hasVoice, onMerge, onClose }: SamePersonDialogProps) {
   const [filter, setFilter] = useState('');
-  const [chosenId, setChosenId] = useState<string | null>(null);
+  /** `voices`: how many of the two had samples then. After it is done they are all at one of them */
+  const [chosen, setChosen] = useState<{ id: string; voices: number } | null>(null);
   const shown = findPeople(others, filter);
   // Only somebody who can be seen
-  const into = shown.find(({ id }) => id === chosenId);
+  const into = shown.find(({ id }) => id === chosen?.id);
+  const voicesWith = (other: Person) => [person, other].filter(hasVoice).length;
+  const voices = chosen && into ? Math.max(chosen.voices, voicesWith(into)) : 0;
 
   const merge = (event: React.FormEvent) => {
     event.preventDefault();
@@ -87,7 +97,7 @@ export function SamePersonDialog({ isOpen, isBusy, person, others, onMerge, onCl
             <div role="radiogroup" aria-label="People" className="max-h-56 overflow-y-auto rounded-lg border border-line p-1">
               {shown.map((other) => (
                 <label key={other.id} className="relative flex items-center gap-3 rounded-sm px-2 py-1 hover:bg-hover has-[:checked]:bg-raised has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring">
-                  <input type="radio" name="same-person" checked={other.id === chosenId} onChange={() => setChosenId(other.id)} className="sr-only" />
+                  <input type="radio" name="same-person" checked={other.id === chosen?.id} onChange={() => setChosen({ id: other.id, voices: voicesWith(other) })} className="sr-only" />
                   <span title={other.name} className="min-w-0 flex-1 truncate">{other.name}</span>
                   <span className="shrink-0 text-xs tabular-nums text-ink-muted">{personInWords(other)}</span>
                 </label>
@@ -96,7 +106,8 @@ export function SamePersonDialog({ isOpen, isBusy, person, others, onMerge, onCl
           )}
           {into && (
             <p role="status" className="text-ctl text-warn-ink [overflow-wrap:anywhere]">
-              {isSameName(person.name, into.name) ? `Both become one person, ${into.name}, in all meetings.` : `${person.name} becomes ${into.name} in all meetings.`} This cannot be undone.
+              {isSameName(person.name, into.name) ? `Both become one person, ${into.name}, in all meetings.` : `${person.name} becomes ${into.name} in all meetings.`}
+              {voices > 0 && (voices === 2 ? ` The samples of both voices stay, at most ${MOST_SAMPLES}.` : ' The samples of the voice stay.')} This cannot be undone.
             </p>
           )}
           <DialogFooter>

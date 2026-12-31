@@ -43,6 +43,24 @@ describe('speaker queue', () => {
     expect(finished).toEqual([['a', null]]);
   });
 
+  test('tells when known people are recognized', async () => {
+    queue.setPaused(false);
+    queue.add(job('a'));
+    await settle();
+    const seen = ['transcribing', 'recognizing', 'saving'].map((stage) => {
+      queue.handleProgress('a', 80, stage);
+      return queue.status('a')?.isRecognizing;
+    });
+    expect(seen).toEqual([undefined, true, undefined]);
+
+    // The next one begins with something else
+    queue.handleProgress('a', 80, 'recognizing');
+    queue.handleFinished('a', null);
+    queue.add(job('b'));
+    await settle();
+    expect(queue.status('b')).toEqual({ running: true, percent: 0 });
+  });
+
   test('makes way for a new recording and starts again afterwards', async () => {
     queue.setPaused(false);
     queue.add(job('a'));
@@ -229,6 +247,13 @@ describe('a company that writes the text', () => {
     expect(queue.status('a')).toMatchObject({ running: true, isSent: false });
     queue.handleProgress('a', 45, 'transcribing');
     expect(queue.status('a')).toEqual({ running: true, percent: 45, company: 'Deepgram', isSent: true });
+    // Its text is there, and a recording does not stop what is left
+    queue.handleProgress('a', 80, 'recognizing');
+    expect(queue.status('a')).toEqual({ running: true, percent: 80, company: 'Deepgram', isSent: true, isRecognizing: true });
+    queue.setPaused(true);
+    await settle();
+    expect(cancels).toBe(0);
+    queue.setPaused(false);
     queue.handleFinished('a', null);
     await settle();
     expect(sent).toEqual([model]);
@@ -299,6 +324,30 @@ describe('a company that writes the text', () => {
     queue.add(company('a', true));
     await notice();
     expect(sent).toEqual(expected);
+  });
+
+  test('has done its work when people are recognized, so the choice in the settings drops nothing', async () => {
+    queue.add(company('a', true));
+    await notice();
+    queue.handleProgress('a', 50, 'transcribing');
+    queue.handleProgress('a', 80, 'recognizing');
+    queue.setCompany(null);
+    await settle();
+    expect(cancels).toBe(0);
+    queue.handleFinished('a', null);
+    await settle();
+    expect(sent).toEqual([model]);
+    expect(finished).toEqual([['a', null]]);
+
+    // The user can still drop it
+    queue.add(company('b', true));
+    await notice();
+    queue.handleProgress('b', 50, 'transcribing');
+    queue.handleProgress('b', 80, 'recognizing');
+    queue.refuseCompany('b');
+    await settle();
+    expect(cancels).toBeGreaterThan(0);
+    queue.handleFinished('b', 'Retranscription cancelled');
   });
 
   test('gets nothing any more when the choice in the settings changes', async () => {

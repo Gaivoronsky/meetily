@@ -45,6 +45,7 @@ const answers: Record<string, () => unknown> = {
   get_audio_backend_info: () => (isMac ? ['a', 'b'].map((id) => ({ id, name: id, description: id })) : []),
   get_command_line_tool: () => [true, '/bin/tandem'],
   get_dictation_script: () => ({ path: null, problem: null }),
+  get_voices: () => [{ id: 'a', person_id: 'anna', meeting_id: null, seconds: 30 }],
   list_microphones: () => ['Mac'],
   get_audio_devices: () => [],
   get_voice_models: () => ({ models: [], with_key: [], keys: { place: 'keychain', error: null } }),
@@ -125,7 +126,8 @@ const ROWS: Partial<Record<SettingsSection, string[]>> = {
   ],
   application: ['Open Tandem at login', 'Show in the Dock', 'Notifications', 'Keep the screen on', 'Keep dictations', 'Recordings', 'Meetings and transcripts', 'Models'],
   recording: [
-    'Save audio recordings', 'Recordings folder', 'File format', 'Identify speakers after recording', 'After the recording, write it with', 'Tell the others apart while recording',
+    'Save audio recordings', 'Recordings folder', 'File format', 'Identify speakers after recording', 'Recognize people by voice', 'Delete all voices',
+    'After the recording, write it with', 'Tell the others apart while recording',
     'Remind me to inform participants', 'When a call starts', 'Remind me of meetings', 'Next meeting in the menu bar', 'Use titles and names for recordings',
   ],
   'text-input': ['Insert where the cursor is', 'Type instead of pasting', 'Keep what I have copied', 'Show dictations to clipboard managers', 'Hold Shift to send'],

@@ -18,6 +18,11 @@ function forget(address: string | null) {
   if (address?.startsWith('blob:')) URL.revokeObjectURL(address);
 }
 
+/** For `load`, of a WAV from Rust. Where Tauri cannot send bytes, it sends them as a list of numbers */
+export const wavAddress = (sent: ArrayBuffer | number[]) => (
+  URL.createObjectURL(new Blob([sent instanceof ArrayBuffer ? sent : new Uint8Array(sent)], { type: 'audio/wav' }))
+);
+
 interface PlayerOptions {
   /** Gives the address of the sound. Asked only when it is played for the first time. */
   load: () => Promise<string>;
@@ -52,6 +57,7 @@ export function usePlayer({ load, seconds, from = null, isOpen = true, speed = 1
     // Its sound would be recorded with the sound of the Mac
     const listening = [
       listen('recording-starting', beQuiet),
+      listen('dictation-starting', beQuiet),
       listen<{ listening: unknown }>('live-dictation', ({ payload }) => { if (payload.listening) beQuiet(); }),
     ];
     const element = ref.current;

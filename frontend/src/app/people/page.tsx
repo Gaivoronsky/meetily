@@ -7,13 +7,15 @@ import { PersonPage } from '@/components/People/PersonPage';
 import { usePersonActions } from '@/components/People/usePersonActions';
 import { PageHeader } from '@/components/ui/page-header';
 import { usePeople } from '@/hooks/usePeople';
+import { useVoices } from '@/hooks/useVoices';
 
 /** Everybody, or one person with an ID in the address */
 function People() {
   const id = useSearchParams().get('id');
   const router = useRouter();
   const { people, error, reload, change } = usePeople();
-  const { ask, successorOf, dialogs } = usePersonActions({ people, change });
+  const voices = useVoices();
+  const { ask, successorOf, dialogs } = usePersonActions({ people, voices, change });
   /** Stays while a person is open */
   const [search, setSearch] = useState('');
 
@@ -28,7 +30,7 @@ function People() {
   return (
     <div className="flex h-full flex-col">
       {id === null
-        ? <PeopleList people={people} error={error} reload={reload} search={search} onSearch={setSearch} onAsk={ask} />
+        ? <PeopleList people={people} voices={voices} error={error} reload={reload} search={search} onSearch={setSearch} onAsk={ask} />
         : <PersonPage key={id} id={id} person={person} error={error} reload={reload} onAsk={ask} />}
       {dialogs}
     </div>

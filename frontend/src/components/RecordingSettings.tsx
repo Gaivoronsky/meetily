@@ -5,6 +5,7 @@ import { CallSettings } from '@/components/CallSettings';
 import { changeRecordingsFolder, FolderRow } from '@/components/Settings/FolderRow';
 import { LiveSpeakersRow } from '@/components/Settings/LiveSpeakersRow';
 import { MeetingWriterRow } from '@/components/Settings/MeetingWriterRow';
+import { DeleteVoicesRow, PeopleByVoiceRow } from '@/components/Settings/PeopleByVoiceRow';
 import { SettingsError, SettingsGroup, SettingsLoading, SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
@@ -112,6 +113,13 @@ export function RecordingSettings() {
             />
           </SettingsRow>
         )}
+        {preferences && (
+          <PeopleByVoiceRow
+            isOn={preferences.recognize_people ?? true}
+            onChange={(recognize_people) => savePreferences({ ...preferences, recognize_people })}
+          />
+        )}
+        <DeleteVoicesRow />
         {preferences && <MeetingWriterRow savesSound={preferences.auto_save} />}
         {preferences && (
           <LiveSpeakersRow

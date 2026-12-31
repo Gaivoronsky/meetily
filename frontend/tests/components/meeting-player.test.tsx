@@ -5,14 +5,18 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 // The page, the player and the hook are real, and what is around them is not
 const Nothing = () => null;
 let transcript: any;
+/** Whether the page says that there is a summary, to the hook of the speakers */
+let hasSummary: unknown;
 /** What the page tells the header about its address */
-let isAtLine: boolean;
+let isFromPerson: boolean;
 /** What the page gives the view with its parts */
 let parts: any;
 let generation: object = {};
 let isDirty = false;
 /** What Rust knows of the recording. A list is given one by one */
 let seconds: number | null;
+/** Rust has not answered yet whether there is one */
+let looksFor: Promise<void> | null = null;
 let peaks: () => Promise<number[]>;
 const asked: Array<[string, any]> = [];
 const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>();
@@ -24,7 +28,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
     convertFileSrc: (path: string, protocol: string) => `${protocol}://localhost/${encodeURIComponent(path)}`,
     invoke: async (command: string, args: unknown) => {
       asked.push([command, args]);
-      if (command === 'find_meeting_sound') return seconds;
+      if (command === 'find_meeting_sound') { await looksFor; return seconds; }
       if (command === 'get_meeting_peaks') return peaks();
       if (command === 'get_dictation_peaks') return [1];
       if (command === 'get_dictation_audio') return new ArrayBuffer(44);
@@ -38,7 +42,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
     },
   }),
   [`${details}/MeetingActions`]: () => ({ MeetingActions: Nothing }),
-  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: (props: any) => { isAtLine = props.isAtLine; return props.children; } }),
+  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: (props: any) => { isFromPerson = props.isFromPerson; return props.children; } }),
   [`${details}/DiscussInClaude`]: () => ({ DiscussInClaude: Nothing }),
   [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: (props: any) => { transcript = props; return null; } }),
   [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: Nothing }),
@@ -50,7 +54,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${hooks}/useTemplates`]: () => ({ useTemplates: () => ({ isLoading: false }) }),
   [`${hooks}/useCopyOperations`]: () => ({ useCopyOperations: () => ({}) }),
   [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),
-  '../../src/hooks/useMeetingSpeakers': () => ({ useMeetingSpeakers: () => ({ speakers: [] }) }),
+  '../../src/hooks/useMeetingSpeakers': () => ({ useMeetingSpeakers: (...args: unknown[]) => { hasSummary = args[3]; return { speakers: [] }; } }),
   '../../src/contexts/ConfigContext': () => ({ useConfig: () => ({ modelConfig: { provider: 'ollama', model: 'test' }, isModelConfigLoading: false }) }),
   '../../src/contexts/RecordingStateContext': () => ({ useRecordingState: () => recording }),
 };
@@ -158,15 +162,16 @@ afterEach(async () => {
   Object.assign(URL, { createObjectURL, revokeObjectURL });
 });
 
-test('the header knows whether the address leads to a line, for the way back', async () => {
+test('the header knows whether the page of a person has opened the meeting, for the way back', async () => {
   await show();
-  expect(isAtLine).toBe(false);
-  await show(page({ shownId: 'b' }));
-  expect(isAtLine).toBe(true);
+  expect(isFromPerson).toBe(false);
+  await show(page({ isFromPerson: true }));
+  expect(isFromPerson).toBe(true);
 });
 
 test('a meeting opens with its transcript alone, also with a summary, and the buttons open and close the rest', async () => {
   await show(page({ summaryData: { markdown: 'Done' } }));
+  expect(hasSummary).toBe(true);
   expect(parts.side).toBeNull();
   const pressed = () => ['Summary', 'Notes'].map((name) => view!.root.findByProps({ type: undefined, 'aria-label': name, variant: 'glass' }).props['aria-pressed']);
   expect(pressed()).toEqual([false, false]);
@@ -206,10 +211,34 @@ test('the button says what the closed summary would say', async () => {
 test('a meeting without a recording has no player, and its times are no buttons', async () => {
   seconds = null;
   await show();
+  expect(hasSummary).toBe(false);
   expect(sounds).toHaveLength(0);
   expect(transcript.onPlayFrom).toBeUndefined();
   expect(view!.root.findAll(({ props }) => props.style?.['--player'])).toHaveLength(0);
   expect(asked.map(([command]) => command)).not.toContain('get_meeting_peaks');
+});
+
+test('the window of a speaker says that there is no recording only when that is known', async () => {
+  for (const [length, hasSound] of [[null, false], [600, true]] as const) {
+    let found!: () => void;
+    looksFor = new Promise((done) => { found = done; });
+    seconds = length;
+    await show();
+    expect(transcript.voices.hasSound).toBe(true);
+    await act(async () => { found(); });
+    expect(transcript.voices.hasSound).toBe(hasSound);
+    await leave();
+  }
+  looksFor = null;
+  // It is there again as soon as the new part is joined
+  await show();
+  wantToContinue({ id: 'meeting-1', title: 'Planning' });
+  recordingHasStarted();
+  recording = { isRecording: true, status: 'recording' };
+  await show();
+  expect(view!.root.findAllByType('audio')).toHaveLength(0);
+  expect(transcript.voices.hasSound).toBe(true);
+  takeContinued();
 });
 
 test('it can be played before its wave is there, and is asked for by the ID of the meeting only', async () => {
@@ -298,6 +327,17 @@ test('a recording and a dictation stop it, but not the end of a dictation', asyn
   expect(button('Play').props.disabled).toBe(false);
 });
 
+test('a dictation stops it before its microphone is open, and it can be played again if that does not work', async () => {
+  await show();
+  await press('Play');
+  await tell('dictation-starting');
+  expect(sounds[0].isPlaying).toBe(false);
+  await tell('dictation-cancelled');
+  expect([sounds[0].isPlaying, button('Play').props.disabled]).toEqual([false, false]);
+  await press('Play');
+  expect(sounds[0].isPlaying).toBe(true);
+});
+
 test('the button works again at once after a pause from outside, and a second press while it is loaded takes the first one back', async () => {
   await show();
   await press('Play');
@@ -359,7 +399,7 @@ test('it stops when the meeting is left, and nothing of it stays loaded', async 
   await press('Play');
   await leave();
   expect(sounds[0]).toMatchObject({ isPlaying: false, address: null });
-  expect([...handlers.values()].map(({ size }) => size)).toEqual([0, 0]);
+  expect([...handlers.values()].map(({ size }) => size)).toEqual([0, 0, 0]);
 });
 
 test('a jump before and while it is loaded counts', async () => {

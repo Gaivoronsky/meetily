@@ -17,6 +17,7 @@ use super::capture::{Copies, Recorded, Unfinished};
 use super::categories::{self, Category};
 use super::{around, capture, modes, script, speech, text, Outcome, IN_BACKGROUND};
 use crate::audio::decoder::decode_audio_file;
+use crate::audio::encode::wav;
 use crate::recording_window;
 use crate::state::AppState;
 use crate::summary::{claude_code, saved_model};
@@ -186,7 +187,7 @@ async fn remember(
     let (dir, name) = (data_dir.clone(), id.clone());
     let samples = tokio::task::spawn_blocking(move || {
         let samples = samples()?;
-        let folder = history::save_audio(&dir, &name, &super::wav(&samples)).ok();
+        let folder = history::save_audio(&dir, &name, &wav(&samples)).ok();
         anyhow::Ok((samples, folder))
     });
     let samples = samples.await.map_err(|e| e.to_string()).and_then(|samples| samples.map_err(|e| e.to_string()));
@@ -1163,7 +1164,7 @@ mod tests {
     fn saved_sound_can_be_read_again() {
         let dir = tempfile::tempdir().unwrap();
         let samples: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
-        history::save_audio(dir.path(), "id", &super::super::wav(&samples)).unwrap();
+        history::save_audio(dir.path(), "id", &wav(&samples)).unwrap();
         let read = decode_audio_file(&audio_path(dir.path(), "id")).unwrap().to_whisper_format();
         assert_eq!(read.len(), samples.len());
         assert!(read.iter().zip(&samples).all(|(a, b)| (a - b).abs() < 0.001));

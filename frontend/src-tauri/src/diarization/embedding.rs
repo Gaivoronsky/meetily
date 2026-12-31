@@ -3,6 +3,7 @@
 //! Ported from Meetily pull request 833 by Noah Passalacqua (MIT):
 //! <https://github.com/Zackriya-Solutions/meetily/pull/833>
 use super::fbank::{Fbank, NUM_MEL_BINS};
+use super::models::UNUSABLE;
 use super::{model_metadata, session_builder};
 use anyhow::{anyhow, Context, Result};
 use ndarray::Array3;
@@ -66,14 +67,10 @@ impl EmbeddingModel {
     pub fn load(path: &Path, threads: usize) -> Result<Self> {
         crate::ensure_onnx_runtime_available()?;
         // The downloaded file stays byte-for-byte as pinned; the pooling fix is applied in memory.
-        let original =
-            std::fs::read(path).with_context(|| format!("Failed to read speaker model {}", path.display()))?;
+        let original = std::fs::read(path).context(UNUSABLE)?;
         let (model, patched) = fix_average_pool_divisor(&original);
         if sha256_hex(&model) != PATCHED_SHA256 {
-            return Err(anyhow!(
-                "The speaker model file {} is damaged. Delete the speaker models and download them again.",
-                path.display()
-            ));
+            return Err(anyhow!(UNUSABLE));
         }
         log::debug!("Corrected {} speaker-model pooling layers for onnxruntime before 1.29", patched);
         let session = session_builder(threads)?.commit_from_memory(&model)?;
@@ -165,6 +162,17 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(patched.len(), model.len());
         assert_eq!(patched, expected);
+    }
+
+    #[test]
+    fn a_model_that_cannot_be_used_does_not_tell_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Anna");
+        let missing = EmbeddingModel::load(&file, 1).err().unwrap();
+        std::fs::write(&file, "No model at all").unwrap();
+        for error in [missing, EmbeddingModel::load(&file, 1).err().unwrap()] {
+            assert!(error.to_string().starts_with("The speaker models cannot be used.") && !format!("{error:?}").contains("Anna"), "{error:?}");
+        }
     }
 
     #[test]

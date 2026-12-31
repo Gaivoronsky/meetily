@@ -1,11 +1,13 @@
 "use client";
 
+import { useRef } from 'react';
 import { AlertCircle, AudioLines, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptView';
 import { useMeetingAttendees } from '@/hooks/useMeetingAttendees';
 import type { Person, Who } from '@/lib/people';
 import type { MeetingSpeaker } from '@/lib/speakers';
+import type { VoiceActions, VoiceAnswer } from '@/lib/voices';
 import type { TranscriptSegmentData } from '@/types';
 import { SpeakerBar } from './SpeakerBar';
 import { SpeakerOffer } from './SpeakerOffer';
@@ -22,6 +24,9 @@ interface TranscriptPanelProps {
   speakers: MeetingSpeaker[];
   /** Null until they are loaded */
   people: Person[] | null;
+  /** What Tandem says about the voices of the speakers. Null as long as that is not known */
+  answers: VoiceAnswer[] | null;
+  voices: VoiceActions;
   onNameSpeaker: (key: string, who: Who) => Promise<boolean>;
   onRenamePerson: (id: string, name: string) => Promise<boolean>;
   onMergeSpeakers: (fromKey: string, intoKey: string) => Promise<boolean>;
@@ -52,6 +57,8 @@ export function TranscriptPanel({
   segments,
   speakers,
   people,
+  answers,
+  voices,
   onNameSpeaker,
   onRenamePerson,
   onMergeSpeakers,
@@ -69,12 +76,17 @@ export function TranscriptPanel({
   onPlayFrom,
 }: TranscriptPanelProps) {
   const attendees = useMeetingAttendees(meetingId);
+  // A new search for speakers writes all lines anew. The same key is somebody else then, so an open window must not go on
+  // with it. While the lines are read again there are none for a moment.
+  const firstLine = useRef<string>();
+  firstLine.current = segments[0]?.id ?? firstLine.current;
   return (
     <div className="flex h-full min-w-0 flex-col">
       <SpeakerProgress meetingId={meetingId} />
       <SpeakerOffer meetingId={meetingId} title={title} folderPath={folderPath} isUseful={!isShort && !segments.some(({ speaker }) => speaker)} />
       <SpeakerBar
-        speakers={speakers} attendees={attendees} people={people ?? undefined}
+        key={firstLine.current}
+        speakers={speakers} attendees={attendees} people={people ?? undefined} answers={answers ?? undefined} voices={voices}
         onName={onNameSpeaker} onRenamePerson={onRenamePerson} onMerge={onMergeSpeakers}
       />
       <div className="min-h-0 flex-1">

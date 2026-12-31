@@ -151,9 +151,13 @@ async fn cleaned(pool: &SqlitePool) {
 
 /// An older version has left a key in a page that is free now
 async fn leave_old_key(pool: &SqlitePool) {
-    sqlx::query("CREATE TABLE settings_old (key TEXT)").execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO settings_old VALUES ($1)").bind("made-up-old".repeat(1000)).execute(pool).await.unwrap();
-    sqlx::query("DROP TABLE settings_old").execute(pool).await.unwrap();
+    let mut db = pool.acquire().await.unwrap();
+    // That one did not overwrite what it deleted
+    sqlx::query("PRAGMA secure_delete = OFF").execute(&mut *db).await.unwrap();
+    sqlx::query("CREATE TABLE settings_old (key TEXT)").execute(&mut *db).await.unwrap();
+    sqlx::query("INSERT INTO settings_old VALUES ($1)").bind("made-up-old".repeat(1000)).execute(&mut *db).await.unwrap();
+    sqlx::query("DROP TABLE settings_old").execute(&mut *db).await.unwrap();
+    sqlx::query("PRAGMA secure_delete = ON").execute(&mut *db).await.unwrap();
 }
 
 const SERVER: &str = r#"{"endpoint":"http://a/v1","apiKey":"made-up-custom","model":"m","maxTokens":5,"temperature":0.7,"topP":null}"#;

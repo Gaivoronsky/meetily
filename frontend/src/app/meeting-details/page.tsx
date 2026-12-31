@@ -27,18 +27,18 @@ interface MeetingDetailsResponse {
 }
 
 /** The page before a meeting is shown. */
-function EmptyPage({ isAtLine = false, children }: { isAtLine?: boolean; children: React.ReactNode }) {
+function EmptyPage({ isFromPerson = false, children }: { isFromPerson?: boolean; children: React.ReactNode }) {
   return (
     <div className="flex h-full flex-col">
-      <PageHeader className="border-b pl-3" leading={<BackButton isAtLine={isAtLine} />} />
+      <PageHeader className="border-b pl-3" leading={<BackButton isFromPerson={isFromPerson} />} />
       <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">{children}</div>
     </div>
   );
 }
 
-function LoadingPage({ isAtLine }: { isAtLine?: boolean }) {
+function LoadingPage({ isFromPerson }: { isFromPerson?: boolean }) {
   return (
-    <EmptyPage isAtLine={isAtLine}>
+    <EmptyPage isFromPerson={isFromPerson}>
       <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
         <Loader2 className="size-4 animate-spin" /> Loading the meeting...
       </p>
@@ -52,6 +52,8 @@ function MeetingDetailsContent() {
   const source = searchParams.get('source'); // Check if navigated from recording
   /** Where to open the transcript */
   const lineId = searchParams.get('line');
+  // Only the page of a person opens a meeting at a line
+  const isFromPerson = lineId !== null || searchParams.get('from') === 'person';
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
   const { isAutoSummary, rewritesContinued } = useConfig(); // Get auto-summary toggle state
   const speakerQueue = useSpeakerQueue();
@@ -311,7 +313,7 @@ function MeetingDetailsContent() {
   // An open meeting stays, because it can hold unsaved edits: the transcript shows the error itself
   if (error && !meetingDetails) {
     return (
-      <EmptyPage isAtLine={lineId !== null}>
+      <EmptyPage isFromPerson={isFromPerson}>
         <AlertCircle aria-hidden="true" strokeWidth={1.5} className="mb-3 size-8 text-ink-faint" />
         <p role="alert" className="text-sm font-medium text-ink">{error}</p>
         <div className="mt-4 flex gap-2">
@@ -333,7 +335,7 @@ function MeetingDetailsContent() {
 
   // Show loading spinner while initial data loads
   if (isLoading || !meetingDetails || meetingDetails.id !== meetingId) {
-    return <LoadingPage isAtLine={lineId !== null} />;
+    return <LoadingPage isFromPerson={isFromPerson} />;
   }
 
   return <PageContent
@@ -361,6 +363,7 @@ function MeetingDetailsContent() {
     loadedCount={loadedCount}
     onLoadMore={loadMore}
     shownId={lineId}
+    isFromPerson={isFromPerson}
   />;
 }
 

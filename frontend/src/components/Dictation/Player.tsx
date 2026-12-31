@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { SoundBar } from '@/components/shared/SoundBar';
-import { usePlayer } from '@/hooks/usePlayer';
+import { usePlayer, wavAddress } from '@/hooks/usePlayer';
 
 /** More than the wave has lines in the widest card */
 const PEAKS = 400;
@@ -29,11 +29,7 @@ export function Player({ id, seconds, from, isOpen, onPosition }: PlayerProps) {
     return () => { isCurrent = false; };
   }, [id]);
 
-  const load = async () => {
-    // Where Tauri cannot send bytes, it sends them as a list of numbers
-    const sent = await invoke<ArrayBuffer | number[]>('get_dictation_audio', { id });
-    return URL.createObjectURL(new Blob([sent instanceof ArrayBuffer ? sent : new Uint8Array(sent)], { type: 'audio/wav' }));
-  };
+  const load = async () => wavAddress(await invoke<ArrayBuffer | number[]>('get_dictation_audio', { id }));
   const player = usePlayer({ load, seconds, from, isOpen, onPosition });
 
   const problem = error ?? player.error;

@@ -15,19 +15,23 @@ export interface MeetingSound {
   peaks: number[] | null;
 }
 
-/** The recording of a meeting. Null without one, if its file is gone, and while the meeting is being continued. */
-export function useMeetingSound(meetingId: string): MeetingSound | null {
-  const [sound, setSound] = useState<MeetingSound | null>(null);
+/**
+ * The recording of a meeting. Null without one, and if its file is gone. Undefined as long as that is not known, and while
+ * the meeting is being continued.
+ */
+export function useMeetingSound(meetingId: string): MeetingSound | null | undefined {
+  const [sound, setSound] = useState<MeetingSound | null>();
   useEffect(() => {
     let isCurrent = true;
     const find = async () => {
       const seconds = await invoke<number | null>('find_meeting_sound', { meetingId });
-      if (!isCurrent || seconds === null) return;
-      setSound({ seconds, peaks: null });
+      if (!isCurrent) return;
+      setSound(seconds === null ? null : { seconds, peaks: null });
+      if (seconds === null) return;
       const peaks = await invoke<number[]>('get_meeting_peaks', { meetingId, bars: PEAKS });
       if (isCurrent) setSound({ seconds, peaks });
     };
-    setSound(null);
+    setSound(undefined);
     find().catch((error) => console.error('The wave of the recording is not known:', error));
     return () => { isCurrent = false; };
   }, [meetingId]);
@@ -37,7 +41,7 @@ export function useMeetingSound(meetingId: string): MeetingSound | null {
   const isContinued = useRef(false);
   if (!isRecording && AT_REST.includes(status)) isContinued.current = false;
   else if (continuedMeeting()?.id === meetingId) isContinued.current = true;
-  return isContinued.current ? null : sound;
+  return isContinued.current ? undefined : sound;
 }
 
 /** The ID of the line that is heard. Null if it is not loaded yet. */

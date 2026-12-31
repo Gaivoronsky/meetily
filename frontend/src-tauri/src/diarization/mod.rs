@@ -3,14 +3,15 @@
 //! - `diarizer` (with `segmentation`, `embedding`, `fbank`, `cluster`, `reconstruct`): audio to
 //!   speaker turns, ported from Meetily pull request 833 by Noah Passalacqua (MIT):
 //!   <https://github.com/Zackriya-Solutions/meetily/pull/833>
-//! - `user`: both sides of a call, each in its own sound. The user needs no comparison of voices.
+//! - `user`: both sides of a call, each in its own sound. Nobody has to look for the user among the speakers.
 //! - `echo`: the sound of the microphone without the others from loudspeakers
 //! - `live`: the others of a running recording, roughly and only if the user wants it
 //! - `assign`: speaker turns to words and speech segments
 //! - `models`: verified download of the two models
 //! - `commands`: names of the speakers in a meeting, and the models for the settings
 //!
-//! Voice embeddings only live while a recording runs or is processed, and are never stored.
+//! Voice embeddings only live while a recording runs or is processed. One is stored only if the user wants Tandem to remember
+//! this voice, see `voices`.
 
 pub mod assign;
 pub mod cluster;
@@ -76,7 +77,7 @@ pub async fn find_speakers(
 }
 
 /// Half of the cores, so that identification leaves room for the rest of the system.
-fn intra_op_threads() -> usize {
+pub(crate) fn intra_op_threads() -> usize {
     std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).max(1))
 }
 

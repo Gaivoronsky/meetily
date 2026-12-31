@@ -13,15 +13,15 @@ import type { MeetingSpeaker } from '@/lib/speakers';
 import { dayLabel, meetingLength, timeOfDay } from '@/lib/time';
 import type { Program } from '@/types';
 
-/** Only the page of a person opens a meeting at a line, and this goes back there. */
+/** To the place and the search from before, if the meeting was opened at a remark */
 function BackToPerson() {
   const router = useRouter();
   return <Button variant="glass" size="icon" title="Back" aria-label="Back" onClick={() => router.back()}><ChevronLeft /></Button>;
 }
 
-/** `isAtLine`: the address of the page has a line of the transcript */
-export function BackButton({ isAtLine }: { isAtLine: boolean }) {
-  if (isAtLine) return <BackToPerson />;
+/** `isFromPerson`: the page of a person has opened the meeting, at a remark or from a sample of the voice */
+export function BackButton({ isFromPerson }: { isFromPerson: boolean }) {
+  if (isFromPerson) return <BackToPerson />;
   return (
     <Button asChild variant="glass" size="icon">
       <Link href="/meetings" title="Back to meetings" aria-label="Back to meetings"><ChevronLeft /></Link>
@@ -53,12 +53,12 @@ interface MeetingHeaderProps {
   onDragOut?: () => void;
   speakers: MeetingSpeaker[];
   /** For the way back, see `BackButton` */
-  isAtLine?: boolean;
+  isFromPerson?: boolean;
   /** Buttons on the right */
   children: React.ReactNode;
 }
 
-export function MeetingHeader({ meeting, title, onRename, onDragOut, speakers, isAtLine = false, children }: MeetingHeaderProps) {
+export function MeetingHeader({ meeting, title, onRename, onDragOut, speakers, isFromPerson = false, children }: MeetingHeaderProps) {
   const { cards } = useMeetingCards();
   const isMac = usePlatform() === 'macos';
   const seconds = cards?.find(({ id }) => id === meeting.id)?.seconds;
@@ -71,7 +71,7 @@ export function MeetingHeader({ meeting, title, onRename, onDragOut, speakers, i
   return (
     <PageHeader
       className="border-b pl-3"
-      leading={<BackButton isAtLine={isAtLine} />}
+      leading={<BackButton isFromPerson={isFromPerson} />}
       title={(
         <span className="flex items-center gap-0.5">
           <EditableTitle title={title} onSave={onRename} label="Meeting title" className="h-5 min-w-0" />

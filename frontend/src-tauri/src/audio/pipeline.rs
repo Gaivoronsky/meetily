@@ -1419,6 +1419,7 @@ mod source_tests {
     use super::*;
     use super::super::device_detection::InputDeviceKind;
     use super::super::sources::Source;
+    use super::super::vad::ContinuousVadProcessor;
 
     const RATE: usize = 48_000;
 
@@ -1539,6 +1540,27 @@ mod source_tests {
         assert!(saved.len() == length);
         let last = phrases.last().unwrap();
         assert!((last.timestamp + last.data.len() as f64 / 16_000.0 - 15.3).abs() < 0.05);
+    }
+
+    #[tokio::test]
+    async fn a_phrase_has_the_time_of_its_sound_in_the_recording() {
+        let voices = voice(1, 14);
+        let mut sound = vec![0.0; voices.len()];
+        for second in [2, 6, 10] {
+            sound[second * RATE..(second + 1) * RATE].copy_from_slice(&voices[second * RATE..(second + 1) * RATE]);
+        }
+        // Paused for a second, after the first word and in the middle of a window
+        let chunks = sound.chunks(4800).enumerate().filter(|(index, _)| !(40..50).contains(index));
+        let chunks = chunks.map(|(index, data)| (DeviceType::Microphone, index as f64 / 10.0, data.to_vec())).collect();
+        let (phrases, recorded) = run(chunks, true).await;
+        let recorded: Vec<f32> = recorded.iter().flat_map(|chunk| ContinuousVadProcessor::resample_to_16k(&chunk.data, RATE as u32).unwrap()).collect();
+        assert_eq!(phrases.len(), 3);
+        for phrase in &phrases {
+            let start = (phrase.timestamp * 16_000.0).round() as usize;
+            assert!(recorded[start..start + phrase.data.len()] == phrase.data, "{}", phrase.timestamp);
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert!((phrases[2].timestamp - 9.0).abs() < 0.8, "{}", phrases[2].timestamp);
     }
 
     #[tokio::test]

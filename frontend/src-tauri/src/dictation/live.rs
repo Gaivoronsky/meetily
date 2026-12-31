@@ -10,6 +10,11 @@ use tauri::command;
 /// Its payload is `Live`
 pub const CHANGED: &str = "live-dictation";
 
+/// The devices of a dictation are about to open. That can take a second, and what Tandem plays until then would be in the first
+/// moments of it. After that comes `CHANGED` with this dictation, or `NOT_STARTED`.
+pub const STARTING: &str = "dictation-starting";
+pub const NOT_STARTED: &str = "dictation-cancelled";
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Listening {
     #[serde(skip)]

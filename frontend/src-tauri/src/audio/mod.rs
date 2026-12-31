@@ -50,6 +50,7 @@ pub mod constants;
 pub mod retranscription;
 pub mod join;
 pub mod player;
+pub mod speaker_sound;
 
 // Import module (import external audio files as new meetings)
 pub mod import;

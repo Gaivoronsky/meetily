@@ -781,6 +781,7 @@ impl Controller {
         }
         // From the first word on, nothing of it belongs to a meeting that is being recorded
         LISTENING.store(true, Ordering::Relaxed);
+        let _ = self.app.emit(live::STARTING, ());
         self.show(Some(Phase::Starting));
         let started = Instant::now();
         let opened = async {
@@ -860,6 +861,7 @@ impl Controller {
     /// Nothing is recorded, and the user is told why. An agent can still be answered.
     fn refuse(&mut self, reply_to: Option<u64>, title: &str, message: &str) {
         LISTENING.store(false, Ordering::Relaxed);
+        let _ = self.app.emit(live::NOT_STARTED, ());
         end_answer(reply_to);
         macos::play_effect(&self.settings, Effect::Empty);
         self.notify(title, message.into());

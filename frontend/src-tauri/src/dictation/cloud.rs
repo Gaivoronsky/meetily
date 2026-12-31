@@ -4,6 +4,7 @@
 use super::capture::SAMPLE_RATE;
 use super::modes::{BRITISH, TRADITIONAL};
 use super::speech::spoken;
+use crate::audio::encode::wav;
 use crate::database::repositories::setting::SettingsRepository;
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, RequestBuilder, StatusCode};
@@ -118,14 +119,14 @@ pub async fn key(pool: &SqlitePool, model: Model) -> Result<String, String> {
 /// `samples` at `SAMPLE_RATE`. `words` are spellings that may occur.
 pub async fn transcribe(pool: &SqlitePool, model: Model, samples: &[f32], language: Option<&str>, words: &[String]) -> Result<String, String> {
     let key = key(pool, model).await?;
-    let answer = send(model, model.address, key.trim(), super::wav(samples), Wanted { language, words, is_meeting: false }).await?;
+    let answer = send(model, model.address, key.trim(), wav(samples), Wanted { language, words, is_meeting: false }).await?;
     text_of(&answer).map(str::to_string).ok_or_else(|| format!("{} sent no text.", model.company))
 }
 
 /// A part of a meeting. Its words have the seconds from the start of `samples`; without times it is one long word.
 pub async fn transcribe_meeting(pool: &SqlitePool, model: Model, samples: &[f32], language: Option<&str>) -> Result<Vec<Word>, String> {
     let key = key(pool, model).await?;
-    let answer = send(model, model.address, key.trim(), super::wav(samples), Wanted { language, is_meeting: true, ..Default::default() }).await?;
+    let answer = send(model, model.address, key.trim(), wav(samples), Wanted { language, is_meeting: true, ..Default::default() }).await?;
     words_of(model, &answer, samples.len() as f32 / SAMPLE_RATE as f32)
 }
 

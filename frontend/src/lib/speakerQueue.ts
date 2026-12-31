@@ -32,6 +32,8 @@ export interface SpeakerJobStatus {
   company?: string;
   /** It has got the first part of it */
   isSent?: boolean;
+  /** The text is written, and the voices are compared with those of known people */
+  isRecognizing?: boolean;
   onlyText?: boolean;
 }
 
@@ -103,6 +105,7 @@ export class SpeakerQueue {
   private refused = false;
   /** The company of the current job has got the first part of the sound. */
   private isSent = false;
+  private isRecognizing = false;
   /** Since then the page of the newest meeting can show who gets the sound. */
   private shownSince = 0;
   private paused = true;
@@ -162,11 +165,11 @@ export class SpeakerQueue {
     this.publish();
   }
 
-  /** The choice in the settings. Without one nothing more is sent. If it is another company, the one before ends what it has begun: that is paid. */
+  /** The choice in the settings. Without one nothing more is sent. If it is another company, or if all of the text is there already, the one before ends what it has begun: that is paid. */
   setCompany(model: string | null): void {
     for (const job of [...this.jobs]) {
       const isPaid = job === this.current && this.isSent;
-      if (job.company && job.company.model !== model && !(isPaid && model)) this.refuseCompany(job.meetingId);
+      if (job.company && job.company.model !== model && !(isPaid && (model || this.isRecognizing))) this.refuseCompany(job.meetingId);
     }
   }
 
@@ -196,6 +199,7 @@ export class SpeakerQueue {
     if (this.current?.meetingId !== meetingId) return;
     this.percent = percent;
     if (this.current.company && stage === 'transcribing') this.isSent = true;
+    this.isRecognizing = stage === 'recognizing';
     this.publish();
   }
 
@@ -237,6 +241,7 @@ export class SpeakerQueue {
         this.skipped = false;
         this.refused = false;
         this.isSent = false;
+        this.isRecognizing = false;
         this.publish();
         try {
           await this.backend.start(job);
@@ -282,7 +287,8 @@ export class SpeakerQueue {
       const running = job === this.current;
       const company = companyOf(job);
       return [job.meetingId, {
-        running, percent: running ? this.percent : 0, ...(company && { company, isSent: running && this.isSent }), ...(job.onlyText && { onlyText: true }),
+        running, percent: running ? this.percent : 0, ...(company && { company, isSent: running && this.isSent }),
+        ...(running && this.isRecognizing && { isRecognizing: true }), ...(job.onlyText && { onlyText: true }),
       }];
     }));
     this.listeners.forEach((listener) => listener());

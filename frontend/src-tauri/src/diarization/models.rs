@@ -32,6 +32,10 @@ pub const EMBEDDING: ModelFile = ModelFile {
     size_bytes: 29_596_978,
 };
 
+/// If one of them cannot be read or is damaged. For the user, and without the path. Only missing files are downloaded, so the
+/// folder has to go first.
+pub const UNUSABLE: &str = "The speaker models cannot be used. Open the folder of the models in Settings > Application > Files, delete the folder \"diarization\" in it and try again: then Tandem downloads them anew.";
+
 const FILES: [&ModelFile; 2] = [&SEGMENTATION, &EMBEDDING];
 
 static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();

@@ -1,7 +1,11 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test as testOfBun } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+/** These tests start programs. On a busy computer that takes seconds, and only something that never happens is an error. */
+const LONGEST = 120_000;
+const test = (name: string, work: () => void | Promise<void>) => testOfBun(name, work, LONGEST);
 
 /** What Tandem writes into the folders of OpenCode, Pi and DeepSeek Harness, see src-tauri/src/agents/install.rs */
 const plugins = join(import.meta.dir, '../../src-tauri/src/agents/plugins');
@@ -35,9 +39,9 @@ const load = async (name: 'opencode' | 'pi' | 'deepseek') => {
   return (await import(file)).default;
 };
 const until = async (isTrue: () => boolean) => {
-  for (let tries = 0; !isTrue(); tries++) {
-    if (tries > 250) throw new Error('Nothing has happened');
-    await Bun.sleep(20);
+  // Before the limit of the test, so that this is what one reads
+  for (const end = performance.now() + LONGEST / 2; !isTrue(); await Bun.sleep(20)) {
+    if (performance.now() > end) throw new Error('Nothing has happened');
   }
 };
 const asked = async () => {

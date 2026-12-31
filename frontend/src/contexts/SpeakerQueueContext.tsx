@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import { companyOf, type SpeakerJob, type SpeakerJobStatus, SpeakerQueue } from '@/lib/speakerQueue';
+import { rememberedText, onFirstVoice } from '@/lib/voices';
 
 export const SpeakerQueueContext = createContext<SpeakerQueue | null>(null);
 
@@ -68,10 +69,29 @@ export function notifyFinished(job: SpeakerJob, error: string | null) {
   }
 }
 
+/**
+ * Nobody is recognized in new meetings without their speakers. So with the first voice of all the user is offered to have
+ * them identified after every recording, and the message waits for an answer.
+ */
+async function tellFirstVoice(name: string, isIdentifying: boolean, turnOn: () => void) {
+  // Null if that is not known
+  const savesSound = await invoke<{ auto_save: boolean }>('get_recording_preferences').then(({ auto_save }) => auto_save, () => null);
+  // Without the recordings the setting is shown as off, and cannot be switched on
+  if (isIdentifying && savesSound !== false) {
+    toast.success(rememberedText(name));
+    return;
+  }
+  toast.success(rememberedText(name), {
+    description: 'To recognize people in new meetings, Tandem has to identify the speakers after every recording.',
+    duration: Infinity,
+    action: savesSound ? { label: 'Turn on', onClick: turnOn } : undefined,
+  });
+}
+
 /** What is done with new recordings in the background, on whichever page the user is, see lib/speakerQueue.ts. */
 export function SpeakerQueueProvider({ children }: { children: React.ReactNode }) {
   const { isRecording, status } = useRecordingState();
-  const { companyAfterRecording } = useConfig();
+  const { companyAfterRecording, identifySpeakersAfterRecording, setIdentifySpeakersAfterRecording } = useConfig();
   const [queue] = useState(() => new SpeakerQueue(backend, notifyFinished));
   const [listening, setListening] = useState(false);
 
@@ -101,6 +121,9 @@ export function SpeakerQueueProvider({ children }: { children: React.ReactNode }
   const paused = !listening || isRecording || RECORDING_STATUSES.includes(status);
   useEffect(() => { queue.setPaused(paused); }, [queue, paused]);
   useEffect(() => { queue.setCompany(companyAfterRecording); }, [queue, companyAfterRecording]);
+  useEffect(() => onFirstVoice((name) => {
+    void tellFirstVoice(name, identifySpeakersAfterRecording, () => setIdentifySpeakersAfterRecording(true));
+  }), [identifySpeakersAfterRecording, setIdentifySpeakersAfterRecording]);
 
   return <SpeakerQueueContext.Provider value={queue}>{children}</SpeakerQueueContext.Provider>;
 }

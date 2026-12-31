@@ -36,13 +36,13 @@ If there are two Tandems with their own meetings on a Mac, Claude Desktop has on
 | `add_word`, `remove_word` | Add or remove a word without a replacement | vocabulary |
 | `set_replacement`, `remove_replacement` | Add, change or remove what is written instead of a word | vocabulary and replacements |
 
-Claude cannot change or delete meetings and dictations, and it cannot record anything. If a tool of this list is missing in Claude Desktop, select **Add to Claude** again. Name the [speakers](SPEAKERS.md) in Tandem to ask about people by name.
+Claude cannot change or delete meetings and dictations, and it cannot record anything. If a tool of this list is missing in Claude Desktop, select **Add to Claude** again. Name the [speakers](SPEAKERS.md) in Tandem to ask about people by name. The speaker “You” is you for Claude. If a meeting has [your name](SPEAKERS.md#your-own-voice) instead, tell Claude that this is you.
 
 Search ignores case and finds other forms of a word in Russian and English. In other languages it finds words with the same beginning. It compares words, not meaning, so Claude usually tries several searches.
 
 ## Privacy
 
-Meetings and dictations stay in the Tandem database; no copy is made. The parts that Claude reads for an answer are sent to Anthropic as part of the conversation, like any other text in it. Of the [people](SPEAKERS.md#people) in Tandem Claude gets only the names in the meetings. When you turn a switch off, the next request is refused at once.
+Meetings and dictations stay in the Tandem database; no copy is made. The parts that Claude reads for an answer are sent to Anthropic as part of the conversation, like any other text in it. Of the [people](SPEAKERS.md#people) in Tandem Claude gets only the names in the meetings. Over this connection it gets nothing of their [voices](SPEAKERS.md#voices): no samples, no question such as “Anna?”, and not whom you have refused. A speaker about whom Tandem only asks is “Speaker 2” for it. It cannot see whether you or Tandem has given a name. But Claude Code can open files of your account if you let it, and the samples [are such files](../PRIVACY_POLICY.md#who-gets-it). When you turn a switch off, the next request is refused at once.
 
 What a language model was asked for a dictation, with the text that you had copied or selected, is never given to Claude. If a mode has rewritten a selected text, the result is the text of the dictation, and Claude can read that.
 

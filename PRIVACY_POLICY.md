@@ -15,12 +15,60 @@ Tandem is built on the principle that your meeting data should remain private an
 - **AI summaries**: Generated locally or through your chosen LLM provider
 - **Program of a call**: On macOS a meeting keeps the name and the identifier of the program in which its call was held, for example Zoom. It keeps no title of a window and no address. This stays on your device, and neither shared files nor Claude get it
 - **People**: Tandem keeps a list of those to whom you have given a name in a meeting, and shows what each of them has said. It is made from your transcripts and stays on your device. Shared files, Claude and a provider that you choose for summaries get the names in a transcript, and nothing else of this list
+- **Voices**: Tandem remembers the voice of somebody only if you want it, and keeps it on your device, see [Voices of People](#voices-of-people)
 
 ### Your Data Ownership
 - You own all meeting data, transcripts, and recordings
 - Data is stored locally on your device
-- No vendor lock-in - export your data anytime
+- No vendor lock-in - export your meetings and dictations anytime. Samples of voices are in no export
 - Complete control over data retention and deletion
+
+## Voices of People
+
+Tandem can remember how somebody sounds, to give this person the right name in later meetings. **A voice is biometric data: it can tell who somebody is. So ask people before you remember their voice. In some countries the law demands that.** Tandem reminds you each time, but it cannot know whether you have asked, and it does not tell the person.
+
+### What Is Stored, and When
+A voice is stored only by a click of yours: with **Remember this voice**, with **Yes, it is Anna** or **Yes, both are Anna**, or with **Add a sample**. Tandem takes it from what this speaker says alone. If two people were taken for one speaker, Tandem mostly notices that and stores nothing. But it can miss it, and then the voice of the other one is in the sample too. If you hear somebody else in a sample, delete it.
+
+Each time this makes one sample, and a person has at most 10. A sample is:
+- 512 numbers that describe the voice, with the person, the meeting, its title and date, how long the speech was, and when you saved it. They are in the database of Tandem
+- A sound with up to 30 seconds of what was said in the meeting, and the words can be understood. It is in the folder `voices` in the data folder. You can play all of it on the page of the person in **People**, and any other player can play the file too. Tandem makes the numbers from it again if a later version needs other ones
+
+A sample has no date on which it ends. It stays until you delete it, or until a newer one takes its place.
+
+The database also has which names Tandem has given by a voice, about whom it asks, and about whom you have said no. The questions go with the samples of the person. The rest goes with the meeting or the person.
+
+### What It Is Used For
+Only to recognize these people when the speakers of a meeting are identified. For that Tandem computes the voices of the speakers in this meeting who have no name from you, also of strangers, and compares them with the samples. This is done in the memory of your device. When the text is saved, these numbers are gone, also those of strangers. Only the result stays: a name, or a question such as “Anna?”. The recording of the meeting still has the voices of everybody. If you have saved no voice, or if you switch off **Settings > Recording > Recognize people by voice**, this is not done at all.
+
+To tell the speakers of a meeting apart, Tandem compares their voices with each other, also without any sample. These numbers are not kept either.
+
+### Who Gets It
+Tandem sends the samples to nobody, neither the numbers nor the sounds. They are not in copied, saved or shared text, not in the files in the folder of a recording, not in summaries or in what a language model gets for them, not in what Tandem gives to Claude, not in what its command line prints, and not in the logs. If a sample is damaged, a log can have its ID, a random number. Questions such as “Anna?” and your answers to them are in none of these places either.
+
+But the samples are ordinary files of your account. A program that may read your files, for example Claude Code or another coding agent, can open them. On Windows they are in the part of your account (`%APPDATA%`) that a company can synchronise with its server. Then they are there too.
+
+When you play a sample, others can hear it like any other sound, for example in a call in another program. While Tandem records or a dictation listens, it plays no sample.
+
+What does go on is the name. When Tandem has recognized somebody, the name is used like one that you have typed: in the transcript and everywhere where [names](#data-processing-philosophy) go, for example to the provider that writes your summaries. Tandem can be wrong. Then the name of this person stands at words of somebody else. If you correct it, the transcript is right again. A summary that is written already, and what others have got before, keep the wrong name.
+
+If you let a company write the text of a meeting, it gets the sound of that meeting, as [described below](#voice-models-of-companies-optional). It gets no samples.
+
+### How to Delete It
+- **One sample**: with the bin beside it on the page of the person in **People**
+- **All samples of a person**: delete each of them, or delete the person. The names stay in the meetings as text
+- **All voices**: with **Settings > Recording > Delete all voices**. The people stay, and so do the names in the meetings, also those that Tandem has given, and your answers with No
+- If you say that somebody was not the person whom you had named, the sample of that person from this meeting is deleted too
+
+A sample stays when its meeting is deleted, because it belongs to the person. The title and the date of the meeting stay with it.
+
+If somebody asks you to forget their voice, delete all samples of this person, and the copies that are named below. Their voice is still in the recordings of the meetings. If two people were taken for one speaker, their voice can also be in a sample of somebody else.
+
+What is deleted is not in the files of Tandem any more: the numbers are overwritten in the database and cut off from its log, and the sound is deleted at once, not put into the Trash. If another program reads the database at that moment, Tandem can need until its next start for the log. But:
+- **Copies keep the voices.** That is true for Time Machine and other backups, for a folder with “old data” or “other data” in its name after you have moved the data, and for a copy that you have made yourself. If Tandem has once taken over a database of another installation, its copy `meeting_minutes.db` in the data folder stays as it was. If that database had voices, their numbers are still in it
+- **The place on the disk is not overwritten.** That is true for the sound, and for what is cut off from the log of the database, which had the numbers too. Until the disk uses this place for something else, special programs can perhaps restore it
+
+Like all data of Tandem, the samples are not encrypted by Tandem itself, see [Local Security](#local-security).
 
 ## Usage Data
 
@@ -31,7 +79,7 @@ Earlier versions could send usage analytics to the makers of Meetily. Since vers
 ## Third-Party Services
 
 ### Downloads
-Tandem downloads models from Hugging Face: the one for the transcription in the first setup, and others when you choose them or use something that needs them, such as the identification of speakers. If FFmpeg is missing, which is normally a part of the app, Tandem downloads it from osxexperts.net or evermeet.cx (macOS), gyan.dev (Windows) or johnvansickle.com (Linux). These sites see your IP address and, for some models, the name and version of Tandem. They get nothing of your meetings.
+Tandem downloads models from Hugging Face: the one for the transcription in the first setup, and others when you choose them or use something that needs them, such as the identification of speakers or a voice that Tandem should remember. If FFmpeg is missing, which is normally a part of the app, Tandem downloads it from osxexperts.net or evermeet.cx (macOS), gyan.dev (Windows) or johnvansickle.com (Linux). These sites see your IP address and, for some models, the name and version of Tandem. They get nothing of your meetings.
 
 Tandem does not look for updates. Only a build that was made with the address of a seasonal picture for the sidebar asks for this picture once a day.
 
@@ -62,7 +110,7 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 
 ### Data Control
 - **Access**: View all data stored locally on your device
-- **Export**: Export your data in standard formats
+- **Export**: Export your data in standard formats. Samples of voices are in no export
 - **Delete**: Remove all data from your device
 
 ## Data Security
@@ -71,7 +119,7 @@ If you choose one for a finished meeting, the sound of everybody in it is sent t
 - Tandem does not encrypt its data itself. FileVault on a Mac or BitLocker on Windows does that for the whole disk, if you have turned it on
 - No transmission of meeting data, except to the services that you choose
 - Standard file system permissions protect your data
-- On macOS you can move the data to a folder of your choice. Tandem refuses folders that it knows to be synchronised with a cloud service. The old folder stays until you delete it, also with meetings that you delete in Tandem later
+- On macOS you can move the data to a folder of your choice. Tandem refuses folders that it knows to be synchronised with a cloud service. The old folder stays until you delete it, also with meetings and voices that you delete in Tandem later
 
 ### Open Source Transparency
 - Full source code available for security review

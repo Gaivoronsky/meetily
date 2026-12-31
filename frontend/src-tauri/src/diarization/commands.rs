@@ -3,15 +3,19 @@
 use crate::api::TranscriptSegment;
 use crate::audio::common::write_transcripts_json;
 use crate::database::repositories::meeting::MeetingsRepository;
-use crate::database::repositories::speaker::{MeetingSpeaker, SpeakersRepository, Who};
+use crate::database::repositories::speaker::{MeetingSpeaker, Seen, SpeakersRepository, Who};
 use crate::people::explain;
 use crate::state::AppState;
+use crate::voices;
 use super::models;
 use sqlx::SqlitePool;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{command, AppHandle, Emitter, Runtime, State};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
+
+/// The page then loads the lines anew too, see `CHANGED_MEANWHILE` in lib/speakers.ts.
+pub(crate) const DOES_NOT_FIT: &str = "This was changed meanwhile. Look at the speakers again.";
 
 #[command]
 pub async fn get_meeting_speakers(
@@ -23,28 +27,34 @@ pub async fn get_meeting_speakers(
         .map_err(|e| format!("Failed to load speakers: {}", e))
 }
 
+/// `line_id`: some line that the user sees, see `Seen`
 #[command]
-pub async fn name_meeting_speaker(
+pub async fn name_meeting_speaker<R: Runtime>(
+    app: AppHandle<R>,
     meeting_id: String,
+    line_id: String,
     speaker_key: String,
     who: Who,
     state: State<'_, AppState>,
 ) -> Result<Vec<MeetingSpeaker>, String> {
-    name_speaker(state.db_manager.pool(), &meeting_id, &speaker_key, &who).await
+    let (pool, data_dir) = (state.db_manager.pool(), voices::data_dir(&app)?);
+    let seen = Seen { meeting_id: &meeting_id, line_id: &line_id };
+    voices::watched(&app, pool, name_speaker(pool, &data_dir, seen, &speaker_key, &who)).await
 }
 
+/// `line_id`: some line that the user sees, see `Seen`
 #[command]
-pub async fn merge_meeting_speakers(
+pub async fn merge_meeting_speakers<R: Runtime>(
+    app: AppHandle<R>,
     meeting_id: String,
+    line_id: String,
     from_key: String,
     into_key: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<MeetingSpeaker>, String> {
-    let pool = state.db_manager.pool();
-    SpeakersRepository::merge(pool, &meeting_id, &from_key, &into_key)
-        .await
-        .map_err(|e| format!("Failed to merge the speakers: {}", e))?;
-    updated_speakers(pool, &meeting_id).await
+    let (pool, data_dir) = (state.db_manager.pool(), voices::data_dir(&app)?);
+    let seen = Seen { meeting_id: &meeting_id, line_id: &line_id };
+    voices::watched(&app, pool, merge_speakers(pool, &data_dir, seen, &from_key, &into_key)).await
 }
 
 #[command]
@@ -62,14 +72,24 @@ pub async fn download_speaker_models<R: Runtime>(app: AppHandle<R>) -> Result<()
     models::ensure_installed(&dir, &CancellationToken::new(), on_progress).await.map_err(|e| e.to_string())
 }
 
-async fn name_speaker(pool: &SqlitePool, meeting_id: &str, key: &str, who: &Who) -> Result<Vec<MeetingSpeaker>, String> {
-    SpeakersRepository::name(pool, meeting_id, key, who)
+async fn name_speaker(pool: &SqlitePool, data_dir: &Path, seen: Seen<'_>, key: &str, who: &Who) -> Result<Vec<MeetingSpeaker>, String> {
+    let gone = SpeakersRepository::name(pool, seen, key, who)
         .await
         .map_err(|e| explain(e, "The speaker could not be named."))?;
-    updated_speakers(pool, meeting_id).await
+    voices::erased(pool, data_dir, gone.ok_or(DOES_NOT_FIT)?).await;
+    updated_speakers(pool, seen.meeting_id).await
 }
 
-async fn updated_speakers(pool: &SqlitePool, meeting_id: &str) -> Result<Vec<MeetingSpeaker>, String> {
+async fn merge_speakers(pool: &SqlitePool, data_dir: &Path, seen: Seen<'_>, from: &str, into: &str) -> Result<Vec<MeetingSpeaker>, String> {
+    let gone = SpeakersRepository::merge(pool, seen, from, into)
+        .await
+        .map_err(|e| format!("Failed to merge the speakers: {}", e))?;
+    voices::erased(pool, data_dir, gone.ok_or(DOES_NOT_FIT)?).await;
+    updated_speakers(pool, seen.meeting_id).await
+}
+
+/// After names have changed: the speakers, and the file in the folder of the meeting has the names too.
+pub(crate) async fn updated_speakers(pool: &SqlitePool, meeting_id: &str) -> Result<Vec<MeetingSpeaker>, String> {
     let speakers = SpeakersRepository::list(pool, meeting_id)
         .await
         .map_err(|e| format!("Failed to load speakers: {}", e))?;
@@ -121,6 +141,11 @@ async fn folder_of(pool: &SqlitePool, meeting_id: &str) -> Result<Option<PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::repositories::voice::made_up;
+    use crate::voices::{files, promise};
+
+    /// As the user sees the meeting of `meeting`
+    const SEEN: Seen = Seen { meeting_id: "m", line_id: "a" };
 
     /// A meeting in which Anna says a line, and its folder
     async fn meeting() -> (SqlitePool, tempfile::TempDir) {
@@ -136,7 +161,7 @@ mod tests {
     }
 
     async fn name(pool: &SqlitePool, name: &str) {
-        SpeakersRepository::name(pool, "m", "spk_0", &Who::Name { name: name.into() }).await.unwrap();
+        let _ = made_up::say_who(pool, "m", "spk_0", &Who::Name { name: name.into() }).await.unwrap();
     }
 
     /// Starts to write the file, and comes back when that has done everything that it does before its turn: there is only one
@@ -154,12 +179,61 @@ mod tests {
     async fn the_user_reads_why_a_speaker_has_no_other_name() {
         let (pool, folder) = meeting().await;
         let gone = Who::Person { id: "gone".into() };
-        assert_eq!(name_speaker(&pool, "m", "spk_0", &gone).await.unwrap_err(), "This person is not in the catalogue any more.");
+        assert_eq!(name_speaker(&pool, folder.path(), SEEN, "spk_0", &gone).await.unwrap_err(), "This person is not in the catalogue any more.");
         assert_eq!(SpeakersRepository::list(&pool, "m").await.unwrap()[0].label(), "Anna");
         assert!(!folder.path().join("transcripts.json").exists());
         // Nothing about the database
         sqlx::query("DROP TABLE meeting_speakers").execute(&pool).await.unwrap();
-        assert_eq!(name_speaker(&pool, "m", "spk_0", &gone).await.unwrap_err(), "The speaker could not be named.");
+        assert_eq!(name_speaker(&pool, folder.path(), SEEN, "spk_0", &gone).await.unwrap_err(), "The speaker could not be named.");
+    }
+
+    #[tokio::test]
+    async fn the_user_reads_why_nothing_was_done_to_a_speaker_of_the_old_text() {
+        let (pool, folder) = meeting().await;
+        let old = Seen { line_id: "gone", ..SEEN };
+        let expected = Err("This was changed meanwhile. Look at the speakers again.".to_string());
+        assert_eq!(name_speaker(&pool, folder.path(), old, "spk_0", &Who::Nobody).await, expected);
+        assert_eq!(merge_speakers(&pool, folder.path(), old, "spk_0", "spk_1").await, expected);
+        assert_eq!(SpeakersRepository::list(&pool, "m").await.unwrap()[0].label(), "Anna");
+        assert!(!folder.path().join("transcripts.json").exists());
+    }
+
+    #[tokio::test]
+    async fn the_clip_goes_with_the_sample() {
+        let (pool, dir) = meeting().await;
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, duration, speaker) VALUES ('b', 'm', 'Hello', '', 5, 1, 'spk_1')")
+            .execute(&pool).await.unwrap();
+        for is_merged in [false, true] {
+            name(&pool, "Anna").await;
+            let anna: String = sqlx::query_scalar("SELECT person_id FROM meeting_speakers WHERE speaker_key = 'spk_0'").fetch_one(&pool).await.unwrap();
+            let id = files::new_id();
+            files::save(dir.path(), &id, &[0.1; 160]).unwrap();
+            made_up::add_sample(&pool, &id, &anna, "m", 1).await;
+            let clip = files::path(dir.path(), &id).unwrap();
+            assert!(clip.is_file());
+            let speakers = if is_merged {
+                let _ = made_up::say_who(&pool, "m", "spk_1", &Who::Name { name: "Boris".into() }).await.unwrap();
+                merge_speakers(&pool, dir.path(), SEEN, "spk_0", "spk_1").await.unwrap()
+            } else {
+                name_speaker(&pool, dir.path(), SEEN, "spk_0", &Who::Nobody).await.unwrap()
+            };
+            assert_eq!(speakers.len(), if is_merged { 1 } else { 2 });
+            assert!(!clip.exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_file_tells_nothing_about_voices() {
+        let (pool, folder) = meeting().await;
+        let data_dir = tempfile::tempdir().unwrap();
+        promise::add_meeting(&pool, data_dir.path(), Some(folder.path())).await;
+        update_transcripts_json(&pool, "known").await.unwrap();
+        let file = std::fs::read_to_string(folder.path().join("transcripts.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&file).unwrap();
+        let names: Vec<_> = json["segments"].as_array().unwrap().iter().map(|line| line["speaker"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Anna", "Boris", "Speaker 3", "Speaker 4"]);
+        assert_eq!(promise::told_in(&file), [""; 0], "{file}");
+        assert_eq!(promise::told_in_log(&[]), [""; 0]);
     }
 
     #[tokio::test]

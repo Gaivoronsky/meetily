@@ -23,11 +23,13 @@ afterAll(() => {
 let selectedMeeting = 'meeting-a';
 let source: string | null = null;
 let shownLine: string | null = null;
+/** Who has opened the meeting, if that is in the address */
+let from: string | null = null;
 let isAutoSummary = false;
 let rewritesContinued = false;
 mock.module('next/navigation', () => ({
   usePathname: () => '/meeting-details', useRouter: () => ({}),
-  useSearchParams: () => new URLSearchParams({ id: selectedMeeting, ...(source && { source }), ...(shownLine && { line: shownLine }) }),
+  useSearchParams: () => new URLSearchParams({ id: selectedMeeting, ...(source && { source }), ...(shownLine && { line: shownLine }), ...(from && { from }) }),
 }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({
   ...originalRecordingState, useRecordingState: () => ({ isRecording: false }),
@@ -76,6 +78,7 @@ let refresh: () => Promise<void>;
 let mounts = 0;
 let page: { transcript: string; autoSummary: boolean };
 let shownId: string | null;
+let isFromPerson: boolean;
 let program: unknown;
 const showText = (text: string) => {
   readTranscripts = async () => ({ ...transcriptPage, transcripts: [{ ...transcriptPage.transcripts[0], text }] });
@@ -92,7 +95,7 @@ function SummaryView(props: any) {
   transcriptError = props.transcriptError;
   page = { transcript: props.segments[0]?.text, autoSummary: props.shouldAutoGenerate };
   program = props.meeting.program;
-  shownId = props.shownId;
+  [shownId, isFromPerson] = [props.shownId, props.isFromPerson];
   useEffect(() => { mounts += 1; }, []);
   return <output>{props.meeting.id}:{summaryState.summaryStatus}:{JSON.stringify(data.aiSummary)}</output>;
 }
@@ -116,7 +119,7 @@ beforeEach(() => {
     value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   });
   selectedMeeting = 'meeting-a';
-  [source, shownLine] = [null, null];
+  [source, shownLine, from] = [null, null, null];
   [isAutoSummary, rewritesContinued] = [false, false];
   notes = '';
   queue = new SpeakerQueue({ start: async () => {}, cancel: async () => {}, isBusy: async () => false }, () => {}, 1);
@@ -440,11 +443,21 @@ test('the way back is the same one while a meeting is loading, and if that faile
   const wayBack = () => renderer!.root.findAllByProps({ title: 'Back' }).length > 0;
   for (const read of [() => new Promise(() => {}), async () => { throw new Error('Database unavailable'); }]) {
     readMetadata = read;
-    for (shownLine of ['line-1', null]) {
+    // From a remark, from a sample of the voice, and from the list of meetings
+    for ([shownLine, from] of [['line-1', null], [null, 'person'], [null, null]]) {
       await show();
-      expect(wayBack()).toBe(shownLine !== null);
+      expect(wayBack()).toBe(shownLine !== null || from !== null);
       await act(async () => renderer!.unmount());
       renderer = undefined;
     }
   }
+});
+
+test('the open meeting knows whether the page of a person has opened it', async () => {
+  const found: boolean[] = [];
+  for ([shownLine, from] of [['line-1', null], [null, 'person'], [null, null]]) {
+    await show();
+    found.push(isFromPerson);
+  }
+  expect(found).toEqual([true, true, false]);
 });

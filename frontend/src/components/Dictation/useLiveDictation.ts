@@ -42,3 +42,21 @@ export function useLiveDictation(onEnd?: () => Promise<void>): LiveDictation {
 
   return live;
 }
+
+/** Whether a dictation listens, also while its microphone is still being opened */
+export function useIsDictating(): boolean {
+  const { listening } = useLiveDictation();
+  const [isStarting, setIsStarting] = useState(false);
+
+  useEffect(() => {
+    const events = [
+      listen('dictation-starting', () => setIsStarting(true)),
+      listen('dictation-cancelled', () => setIsStarting(false)),
+      // Without a dictation it is about the one before, whose sound is saved until now
+      listen<LiveDictation>('live-dictation', ({ payload }) => { if (payload.listening) setIsStarting(false); }),
+    ];
+    return () => events.forEach((event) => { void event.then((stop) => stop()); });
+  }, []);
+
+  return isStarting || listening !== null;
+}

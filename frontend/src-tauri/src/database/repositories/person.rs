@@ -1,7 +1,9 @@
 //! People: a speaker of a meeting who has a name leads to a person, who can be in many meetings.
 
+use super::voice::{AnswersRepository, State, VoicesRepository};
 use crate::claude::meetings::{parse_time, LINE_ORDER};
 use crate::claude::search::Query;
+use crate::voices::Gone;
 use futures_util::TryStreamExt;
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -75,6 +77,11 @@ impl PeopleRepository {
         Ok(people)
     }
 
+    /// `None` if there is nobody with this ID any more
+    pub async fn name_of(pool: &SqlitePool, id: &str) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT name FROM people WHERE id = ?").bind(id).fetch_optional(pool).await
+    }
+
     /// What a person said, the newest meeting first and those without a date last. Only remarks with all words of the
     /// query, and only meetings that have some. Empty if the person does not exist.
     pub async fn meetings(pool: &SqlitePool, id: &str, query: &Query) -> Result<Vec<PersonMeeting>, sqlx::Error> {
@@ -108,11 +115,14 @@ impl PeopleRepository {
     /// Whoever has this name, or somebody new. `None` for names like "You". Of several people with the same name it is
     /// the one who was in a meeting last.
     pub async fn find_or_add(connection: &mut SqliteConnection, name: &str) -> Result<Option<String>, sqlx::Error> {
-        Self::find_or_add_near(connection, name, &[]).await
+        Self::find_or_add_near(connection, name, &[], &[]).await
     }
 
-    /// Like `find_or_add`, but of several people with the same name those in `here` come first, in this order.
-    pub async fn find_or_add_near(connection: &mut SqliteConnection, name: &str, here: &[&str]) -> Result<Option<String>, sqlx::Error> {
+    /// Like `find_or_add`, but for a speaker of a meeting. `here` are the people of the meeting, and `said` is what is said
+    /// about the voice of the speaker. Of several people with this name whoever Tandem asks about comes first, and whoever
+    /// the user has refused comes last, both without regard to capitals. Of the others those with exactly this name come
+    /// first, then those in `here`, in this order.
+    pub async fn find_or_add_near(connection: &mut SqliteConnection, name: &str, here: &[&str], said: &[(String, State)]) -> Result<Option<String>, sqlx::Error> {
         let name = name.trim();
         if !is_person(name) {
             return Ok(None);
@@ -126,12 +136,18 @@ impl PeopleRepository {
         )
         .fetch_all(&mut *connection)
         .await?;
-        people.sort_by_key(|(id, _)| here.iter().position(|known| known == id).unwrap_or(here.len()));
         // Not in SQLite, which knows small and capital letters only in ASCII
         let small = name.to_lowercase();
-        let known = people.iter().find(|(_, known)| known == name).or_else(|| people.iter().find(|(_, known)| known.to_lowercase() == small));
-        match known {
-            Some((id, _)) => Ok(Some(id.clone())),
+        people.retain(|(_, known)| known.to_lowercase() == small);
+        let by_voice = |id: &String| match said.iter().find(|(person, _)| person == id) {
+            Some((_, State::Named | State::Ask)) => 0,
+            None => 1,
+            Some((_, State::Refused)) => 2,
+        };
+        let place = |id: &String| here.iter().position(|known| known == id).unwrap_or(here.len());
+        // Of equal ones the first
+        match people.into_iter().min_by_key(|(id, known)| (by_voice(id), known != name, place(id))) {
+            Some((id, _)) => Ok(Some(id)),
             None => Self::add(connection, name).await.map(Some),
         }
     }
@@ -175,10 +191,10 @@ impl PeopleRepository {
     }
 
     /// Both are `into` from now on. Their speakers are not joined: a meeting with both keeps two. Gives the meetings whose
-    /// text is another one now.
-    pub async fn merge(pool: &SqlitePool, from: &str, into: &str) -> Result<Vec<String>, sqlx::Error> {
+    /// text is another one now, and the samples of their voices that are too many for one person.
+    pub async fn merge(pool: &SqlitePool, from: &str, into: &str) -> Result<(Vec<String>, Gone), sqlx::Error> {
         if from == into {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Gone::default()));
         }
         let mut transaction = pool.begin().await?;
         // First, for the same reason as in `rename`
@@ -188,19 +204,24 @@ impl PeopleRepository {
             .fetch_one(&mut *transaction)
             .await?;
         let meetings = Self::write_name(&mut transaction, from, &name).await?;
+        AnswersRepository::join_people(&mut transaction, from, into).await?;
         sqlx::query("UPDATE meeting_speakers SET person_id = ? WHERE person_id = ?").bind(into).bind(from).execute(&mut *transaction).await?;
+        let samples = VoicesRepository::join_people(&mut transaction, from, into).await?;
         let gone = sqlx::query("DELETE FROM people WHERE id = ?").bind(from).execute(&mut *transaction).await?;
         if gone.rows_affected() == 0 {
             return Err(sqlx::Error::RowNotFound);
         }
         transaction.commit().await?;
-        Ok(meetings)
+        Ok((meetings, samples))
     }
 
-    /// The names in the meetings stay, as text. Whoever is gone already is no error.
-    pub async fn delete(pool: &SqlitePool, id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("DELETE FROM people WHERE id = ?").bind(id).execute(pool).await?;
-        Ok(())
+    /// The names in the meetings stay, as text. Whoever is gone already is no error. Gives the samples of the voice.
+    pub async fn delete(pool: &SqlitePool, id: &str) -> Result<Gone, sqlx::Error> {
+        let mut transaction = pool.begin().await?;
+        let samples = VoicesRepository::delete_of_person(&mut transaction, id).await?;
+        sqlx::query("DELETE FROM people WHERE id = ?").bind(id).execute(&mut *transaction).await?;
+        transaction.commit().await?;
+        Ok(samples)
     }
 
     /// Into all meetings of this person. Gives those that had another name.
@@ -223,6 +244,7 @@ impl PeopleRepository {
 mod tests {
     use super::*;
     use crate::database::manager::MIGRATIONS;
+    use crate::database::repositories::voice::made_up;
     use sqlx::migrate::Migrator;
 
     /// A database from before there were people
@@ -427,10 +449,10 @@ mod tests {
         for (from, into) in [(&*boris, "gone"), ("gone", &*anna)] {
             assert!(matches!(PeopleRepository::merge(&pool, from, into).await, Err(sqlx::Error::RowNotFound)));
         }
-        assert!(PeopleRepository::merge(&pool, &anna, &anna).await.unwrap().is_empty());
+        assert_eq!(PeopleRepository::merge(&pool, &anna, &anna).await.unwrap(), (Vec::new(), Gone::default()));
         assert_eq!((entries(&pool).await, speakers(&pool).await), before);
 
-        assert_eq!(PeopleRepository::merge(&pool, &boris, &anna).await.unwrap(), ["a", "b"]);
+        assert_eq!(PeopleRepository::merge(&pool, &boris, &anna).await.unwrap().0, ["a", "b"]);
         // The meeting with both still has two speakers
         let speaker = |meeting: &str, key: &str, name: &str, person: &str| (meeting.to_string(), key.to_string(), name.to_string(), Some(person.to_string()));
         let expected = [
@@ -451,7 +473,7 @@ mod tests {
         let pool = with_people(&[("a", &["Anna"]), ("b", &["Ana"])]).await;
         let (first, second) = (id_of(&pool, "Anna").await, id_of(&pool, "Ana").await);
         PeopleRepository::rename(&pool, &second, "Anna").await.unwrap();
-        assert!(PeopleRepository::merge(&pool, &second, &first).await.unwrap().is_empty());
+        assert!(PeopleRepository::merge(&pool, &second, &first).await.unwrap().0.is_empty());
         let people: Vec<_> = PeopleRepository::list(&pool).await.unwrap().into_iter().map(|person| (person.id, person.meetings)).collect();
         assert_eq!(people, [(first, 2)]);
     }
@@ -460,13 +482,101 @@ mod tests {
     async fn names_stay_when_a_person_is_deleted() {
         let pool = with_people(&[("a", &["Anna", "Boris"]), ("b", &["Anna"])]).await;
         let anna = id_of(&pool, "Anna").await;
-        PeopleRepository::delete(&pool, &anna).await.unwrap();
+        let _ = PeopleRepository::delete(&pool, &anna).await.unwrap();
         let left: Vec<_> = speakers(&pool).await.into_iter().map(|(_, _, name, person)| (name, person.is_some())).collect();
         assert_eq!(left, [("Anna", false), ("Boris", true), ("Anna", false)].map(|(name, is_known)| (name.to_string(), is_known)));
         assert_eq!(PeopleRepository::list(&pool).await.unwrap().iter().map(|person| person.name.as_str()).collect::<Vec<_>>(), ["Boris"]);
         // Whoever is gone already is no error
-        PeopleRepository::delete(&pool, &anna).await.unwrap();
+        let _ = PeopleRepository::delete(&pool, &anna).await.unwrap();
         assert_eq!(entries(&pool).await.len(), 1);
+    }
+
+    /// Anna and Boris with these IDs, who are speakers in the meetings `m`, `n` and so on
+    async fn with_voices(names: &[(&str, &[(&str, &str)])]) -> SqlitePool {
+        let pool = earlier().await;
+        MIGRATIONS.run(&pool).await.unwrap();
+        made_up::add_people(&pool, &["anna", "boris"]).await;
+        for (meeting, names) in names {
+            made_up::add_meeting(&pool, meeting).await;
+            made_up::add_names(&pool, meeting, names).await;
+        }
+        pool
+    }
+
+    #[tokio::test]
+    async fn two_people_who_become_one_keep_the_ten_newest_samples() {
+        let pool = with_voices(&[("m", &[])]).await;
+        // The oldest are one of each
+        for day in 1..=12 {
+            made_up::add_sample(&pool, &format!("s{day:02}"), if [1, 5, 9].contains(&day) { "boris" } else { "anna" }, "m", day).await;
+        }
+        let before = made_up::samples(&pool).await;
+        assert!(PeopleRepository::merge(&pool, "boris", "gone").await.is_err() && PeopleRepository::merge(&pool, "gone", "anna").await.is_err());
+        assert_eq!(made_up::samples(&pool).await, before);
+        let (_, mut gone) = PeopleRepository::merge(&pool, "boris", "anna").await.unwrap();
+        gone.0.sort();
+        assert_eq!(gone, Gone(vec!["s01".to_string(), "s02".to_string()]));
+        assert_eq!(made_up::samples(&pool).await, (3..=12).map(|day| format!("anna: s{day:02}")).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn two_people_who_become_one_keep_one_answer_for_each_speaker() {
+        // Who the speaker is, answers before, and what is left when Boris becomes Anna
+        let cases: [(&[(&str, &str)], &[&str], &[&str]); 11] = [
+            (&[], &["m spk_0 refused boris"], &["m spk_0 refused anna"]),
+            (&[], &["m spk_0 ask boris", "m spk_0 ask anna"], &["m spk_0 ask anna"]),
+            (&[], &["m spk_0 refused boris", "m spk_0 ask anna"], &["m spk_0 refused anna"]),
+            (&[], &["m spk_0 ask boris", "m spk_0 refused anna"], &["m spk_0 refused anna"]),
+            (&[("spk_0", "boris")], &["m spk_0 named boris user"], &["m spk_0 named anna user"]),
+            (&[("spk_0", "boris")], &["m spk_0 named boris user", "m spk_0 refused anna"], &["m spk_0 named anna user"]),
+            (&[("spk_0", "anna")], &["m spk_0 named anna user", "m spk_0 refused boris"], &["m spk_0 named anna user"]),
+            // The user has given one of the names
+            (&[("spk_0", "boris")], &["m spk_0 refused anna"], &[]),
+            (&[("spk_0", "anna")], &["m spk_0 refused boris"], &[]),
+            (&[("spk_0", "anna")], &["m spk_0 ask boris"], &[]),
+            // Nothing about others changes
+            (&[("spk_0", "vera"), ("spk_1", "boris")], &["m spk_0 refused boris", "m spk_1 refused vera"], &["m spk_0 refused anna", "m spk_1 refused vera"]),
+        ];
+        for (names, before, after) in cases {
+            let pool = with_voices(&[("m", &[]), ("n", &[])]).await;
+            made_up::add_people(&pool, &["vera"]).await;
+            made_up::add_names(&pool, "m", names).await;
+            made_up::add_answers(&pool, before).await;
+            made_up::add_answers(&pool, &["n spk_0 ask boris"]).await;
+            let _ = PeopleRepository::merge(&pool, "boris", "anna").await.unwrap();
+            assert_eq!(made_up::answers(&pool).await, [after, &["n spk_0 ask anna"]].concat(), "{names:?} {before:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_name_is_no_answer_about_a_voice() {
+        let all = ["m spk_1 named anna", "m spk_2 ask anna", "m spk_2 refused boris", "n spk_0 named boris user"];
+        // Also if somebody else has that name
+        for name in ["Maria", "ANNA", "Boris"] {
+            let pool = with_voices(&[("m", &[("spk_0", "anna"), ("spk_1", "anna"), ("spk_3", "boris")]), ("n", &[("spk_0", "boris")])]).await;
+            made_up::add_answers(&pool, &all).await;
+            assert_eq!(PeopleRepository::rename(&pool, "anna", name).await.unwrap(), ["m"]);
+            let speaker = |meeting: &str, key: &str, name: &str, person: &str| (meeting.to_string(), key.to_string(), name.to_string(), Some(person.to_string()));
+            let expected = [speaker("m", "spk_0", name, "anna"), speaker("m", "spk_1", name, "anna"), speaker("m", "spk_3", "Boris", "boris"), speaker("n", "spk_0", "Boris", "boris")];
+            assert_eq!(speakers(&pool).await, expected);
+            assert_eq!(made_up::answers(&pool).await, all, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_voice_of_a_deleted_person_goes_too() {
+        let pool = with_voices(&[("m", &[("spk_0", "anna"), ("spk_1", "boris")])]).await;
+        for (id, person) in [("a", "anna"), ("b", "anna"), ("c", "boris")] {
+            made_up::add_sample(&pool, id, person, "m", 1).await;
+        }
+        made_up::add_answers(&pool, &["m spk_0 named anna", "m spk_1 refused anna", "m spk_1 named boris"]).await;
+        let mut gone = PeopleRepository::delete(&pool, "anna").await.unwrap();
+        gone.0.sort();
+        assert_eq!(gone, Gone(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(made_up::samples(&pool).await, ["boris: c"]);
+        assert_eq!(made_up::answers(&pool).await, ["m spk_1 named boris"]);
+        assert_eq!(names(&pool).await, ["Anna", "Boris"]);
+        assert_eq!(PeopleRepository::delete(&pool, "anna").await.unwrap(), Gone::default());
     }
 
     /// A remark of 5 seconds, or one without a time
@@ -522,7 +632,7 @@ mod tests {
         assert_eq!(meeting.title, "Test");
         assert_eq!(meeting.remarks, [Remark { id: "c".to_string(), text: "We ship on Monday.".to_string(), start: Some(12.5) }]);
         // Whoever is gone has said nothing
-        PeopleRepository::delete(&pool, &anna).await.unwrap();
+        let _ = PeopleRepository::delete(&pool, &anna).await.unwrap();
         assert!(said(&pool, &anna, "").await.is_empty());
     }
 

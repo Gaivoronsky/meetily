@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
@@ -7,6 +7,7 @@ import { type CurrentMeeting, useSidebar } from '@/components/Sidebar/SidebarPro
 import { useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 import { forgetMeetingCard } from '@/hooks/useMeetingCards';
 import { errorText } from '@/lib/utils';
+import { VoicesAPI } from '@/lib/voices';
 import { RenameDialog } from './RenameDialog';
 
 /** Rename and delete a meeting, wherever it is shown. `dialogs` has to be rendered. */
@@ -16,9 +17,11 @@ export function useMeetingActions() {
   const speakerQueue = useSpeakerQueue();
   const { currentMeeting, setCurrentMeeting, meetings, setMeetings } = useSidebar();
   const [renamed, setRenamed] = useState<CurrentMeeting | null>(null);
-  const [deleted, setDeleted] = useState<CurrentMeeting | null>(null);
+  const [deleted, setDeleted] = useState<(CurrentMeeting & { hasSample: boolean }) | null>(null);
   // Apart from the meeting, whose title is still read while the question fades out
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  /** How often a question was asked for. The last one counts */
+  const asked = useRef(0);
 
   const rename = async ({ id }: CurrentMeeting, title: string) => {
     if (!title) {
@@ -52,8 +55,17 @@ export function useMeetingActions() {
     }
   };
 
-  const startDelete = (meeting: CurrentMeeting) => {
-    setDeleted(meeting);
+  const startDelete = async (meeting: CurrentMeeting) => {
+    const question = ++asked.current;
+    let hasSample = false;
+    try {
+      // First: the user agrees to what the question says
+      hasSample = (await VoicesAPI.list()).some(({ meeting_id }) => meeting_id === meeting.id);
+    } catch (error) {
+      console.error('Failed to load the voices:', error);
+    }
+    if (question !== asked.current) return;
+    setDeleted({ ...meeting, hasSample });
     setIsDeleteOpen(true);
   };
 
@@ -68,7 +80,7 @@ export function useMeetingActions() {
       )}
       <ConfirmationModal
         isOpen={isDeleteOpen}
-        text={`Delete “${deleted?.title}” with its transcript and summary from Tandem? Files in its recording folder, such as the audio and a copy of the transcript, stay on this computer. This action cannot be undone.`}
+        text={`Delete “${deleted?.title}” with its transcript and summary from Tandem? Files in its recording folder, such as the audio and a copy of the transcript, stay on this computer.${deleted?.hasSample ? ' A sample of a voice that was taken from it stays with the person.' : ''} This action cannot be undone.`}
         onConfirm={() => {
           if (deleted) void remove(deleted);
           setIsDeleteOpen(false);

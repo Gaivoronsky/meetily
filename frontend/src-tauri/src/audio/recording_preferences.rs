@@ -34,9 +34,17 @@ pub struct RecordingPreferences {
     /// The live transcript says "Speaker 1" and "Speaker 2" instead of "Others", see diarization/live.rs
     #[serde(default)]
     pub tell_others_apart: bool,
+    /// People whose voice the user has saved get their names in new meetings, see voices/recognition.rs
+    #[serde(default = "yes")]
+    pub recognize_people: bool,
     #[cfg(target_os = "macos")]
     #[serde(default)]
     pub system_audio_backend: Option<String>,
+}
+
+/// For settings of an older version, in which a switch is missing that is on
+fn yes() -> bool {
+    true
 }
 
 /// The file of the store as a whole, see settings_files.rs
@@ -60,6 +68,7 @@ impl Default for RecordingPreferences {
             preferred_system_device: None,
             keep_screen_on: false,
             tell_others_apart: false,
+            recognize_people: true,
             #[cfg(target_os = "macos")]
             system_audio_backend: Some("coreaudio".to_string()),
         }
@@ -696,6 +705,21 @@ mod device_preference_tests {
         }
         let read = serde_json::from_value::<RecordingPreferences>(stored).unwrap();
         assert!(!read.keep_screen_on && !read.tell_others_apart);
+    }
+
+    #[test]
+    fn known_people_are_recognized_until_the_user_switches_it_off() {
+        let mut stored = serde_json::to_value(RecordingPreferences::default()).unwrap();
+        assert_eq!(stored["recognize_people"], true);
+        for is_on in [false, true] {
+            stored["recognize_people"] = is_on.into();
+            let read = serde_json::from_value::<RecordingPreferences>(stored.clone()).unwrap();
+            assert_eq!(read.recognize_people, is_on);
+            assert_eq!(serde_json::to_value(read).unwrap(), stored);
+        }
+        // Settings of an older version
+        stored.as_object_mut().unwrap().remove("recognize_people").unwrap();
+        assert!(serde_json::from_value::<RecordingPreferences>(stored).unwrap().recognize_people);
     }
 
     #[test]

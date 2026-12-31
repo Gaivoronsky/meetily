@@ -37,7 +37,7 @@ graph TD
 *   **Tauri Core:** Manages the window, handles events, and gives the frontend its commands.
 *   **Audio Engine:** Captures audio from the microphone and system, processes it, and prepares it for transcription.
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper, Parakeet, TinyASR or Cohere Transcribe) to transcribe the captured audio. Whisper can use a [graphics card](GPU_ACCELERATION.md), the others run on the processor.
-*   **Database:** A local SQLite database that stores meeting metadata, transcripts, people, summaries and dictations. The sound is in files. On macOS the API keys are not in it but in the [login keychain](DICTATION.md#api-keys).
+*   **Database:** A local SQLite database that stores meeting metadata, transcripts, people, what their voices are like, summaries and dictations. The sound is in files. On macOS the API keys are not in it but in the [login keychain](DICTATION.md#api-keys).
 *   **Summary Engine:** Asks a language model for the summary: a built-in one, Ollama, the user's Claude Code, or a company or server with a key. See [summary/](../frontend/src-tauri/src/summary/).
 
 ## Frontend and Native Communication
@@ -104,7 +104,7 @@ A recording is put together from parts of half a minute, and the encoder adds so
 
 The wave shows how loud each part of the first track is. FFmpeg decodes it at 8 kHz and with a low priority, about two hours of sound in 4 seconds on an M-series Mac, and only the loudness of each tenth of a second stays in the memory. The result is in `.wave.json` next to the recording, with the name, the size and the time of the file that it belongs to.
 
-[usePlayer.ts](../frontend/src/hooks/usePlayer.ts) plays the sounds of meetings and dictations. It knows which element is heard, and stops it for another one, at the events `recording-starting` and `live-dictation`, and when its page goes.
+[usePlayer.ts](../frontend/src/hooks/usePlayer.ts) plays the sounds of meetings, dictations and samples of voices. It knows which element is heard, and stops it for another one, at the events `recording-starting`, `dictation-starting` and `live-dictation`, and when its page goes. `dictation-starting` comes before the microphone is opened. If the dictation does not begin after all, `dictation-cancelled` follows.
 
 ## Transcription and Model Management
 
@@ -139,6 +139,29 @@ If a meeting is transcribed again without a search for speakers, its old lines t
 - An old line without a speaker is a turn too, with the key `UNKNOWN`. Otherwise its words would go to a neighbour. In a call it is one of the side whose new parts cover more of it, or of both if they cover the same.
 
 The keys stay the same then, and a speaker without a line goes. After a search for speakers the keys mean other people, and `carry_names` gives name and person only to a new speaker who clearly is an old one: at the same times each of the two has more of the other than of anybody else, and it is at least 30 percent of what the old one said. The old names are read in the transaction that writes the new lines, after its first write: a name that is given while the meeting is transcribed again is not lost.
+
+For a moment after that the page of the meeting still shows the old lines with the old keys. So whatever the user says about a speaker comes with the ID of a line that the page shows, see `Seen` in [speaker.rs](../frontend/src-tauri/src/database/repositories/speaker.rs). Each new text has other IDs: if the line is gone, nothing changes, and the page reads speakers and lines again.
+
+### Voices
+
+Tandem [recognizes people](SPEAKERS.md#voices) by samples of their voices. The code is in [voices/](../frontend/src-tauri/src/voices/), and the two tables are in [voice.rs](../frontend/src-tauri/src/database/repositories/voice.rs):
+
+- `voices` has the samples: the person, the numbers of the voice, the model that has made them, and the meeting. If that is deleted, its title and date stay in the row. The sound is `voices/<ID>.wav` in the data folder.
+- `voice_answers` has what is said about the voice of a speaker: `named` marks a name that Tandem has given, `ask` is a question, and `refused` is a no of the user. This is not in `meeting_speakers`, because whatever reads names there would take a question for a name.
+
+The names come at the end of a job that looks for speakers:
+
+1. The speakers are looked for, the text is written, and the new lines get their keys.
+2. `heard` in [recognition.rs](../frontend/src-tauri/src/voices/recognition.rs) computes the voices of all whom the user has not named. That can take half a minute, and nothing is locked meanwhile. Without a sample, or with the switch off, nothing is read. Nor if the text of the recording stays and is older than version 0.6: its times can be behind the sound, and a voice would be made of what others say.
+3. One transaction writes the new lines, carries the old names over, lets `name_known` compare the voices with the samples, and gives a user without a name the "You". `name_known` has a savepoint: an error there costs neither the text nor the names from before. The rules are in [matching.rs](../frontend/src-tauri/src/voices/matching.rs), which reads and writes nothing.
+
+The search for speakers computes voices too, but they are not used for this. A sample is made later, when only the lines and the recording are there, and the user can have named or joined speakers since then. The user of a call is not in the search at all. And the limits hold only for voices that were made in the same way. So `voice_in` in [fingerprint.rs](../frontend/src-tauri/src/voices/fingerprint.rs) makes both from the lines and the sound. If the model or the way changes, the numbers of the samples are made again from their sounds.
+
+A sample knows its person and its meeting, but not the key of the speaker, which is another one after each search. The answers have the key. So whatever changes keys or names changes them in the same transaction: a new text, joining two speakers, putting two people together, continuing a meeting. If the user says that a speaker is not this person, the sample from this meeting goes.
+
+SQLite overwrites what it deletes (`secure_delete`), and what it needs for a moment is in memory and not in a file (`temp_store`), see [manager.rs](../frontend/src-tauri/src/database/manager.rs). Its log still has the old pages. So `voices::erased` deletes the sounds after the commit and then empties the log, and the next start finishes what did not work. All that takes samples away returns `Gone` with their IDs, and the compiler complains if nobody uses it.
+
+Nothing with the numbers of a voice has `Debug`, so that it cannot get into a log. [promise.rs](../frontend/src-tauri/src/voices/promise.rs) has a made-up meeting with a sample, a name of Tandem, a question and a refusal. The tests of the server for Claude, the command line, the files of a recording and the log look for all of that. Whatever is new and gives a text to somebody needs such a test too.
 
 ## Folder of the Data
 

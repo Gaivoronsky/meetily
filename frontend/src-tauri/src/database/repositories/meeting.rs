@@ -1,5 +1,6 @@
 use crate::api::{MeetingDetails, MeetingTranscript};
 use crate::database::models::{MeetingModel, Transcript};
+use crate::database::repositories::voice::VoicesRepository;
 use chrono::Utc;
 use sqlx::{Connection, Error as SqlxError, SqliteConnection, SqlitePool};
 use std::collections::HashMap;
@@ -260,6 +261,9 @@ async fn delete_meeting_with_transaction(
         return Ok(false);
     }
 
+    // The samples of voices stay with their people
+    VoicesRepository::keep_title(transaction, meeting_id).await?;
+
     // Delete from related tables in proper order
     // 1. Delete from transcript_chunks
     sqlx::query("DELETE FROM transcript_chunks WHERE meeting_id = ?")
@@ -303,6 +307,29 @@ mod tests {
         }
         let found = MeetingsRepository::of_folders(&pool, ["/a", "/b", "/c"].map(String::from).to_vec()).await.unwrap();
         assert_eq!(found, HashMap::from([("/a", "early"), ("/b", "b")].map(|(folder, id)| (folder.to_string(), id.to_string()))));
+    }
+
+    #[tokio::test]
+    async fn a_sample_of_a_voice_stays_when_its_meeting_is_deleted() {
+        use crate::database::repositories::voice::made_up;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        made_up::add_people(&pool, &["anna"]).await;
+        for id in ["m", "n"] {
+            made_up::add_meeting(&pool, id).await;
+            made_up::add_sample(&pool, &format!("of {id}"), "anna", id, 1).await;
+        }
+        made_up::add_answers(&pool, &["m spk_0 refused anna", "n spk_0 refused anna"]).await;
+        // It has got another title since the sample was made
+        assert!(MeetingsRepository::update_meeting_title(&pool, "m", "Plan").await.unwrap());
+        let before = VoicesRepository::of_person(&pool, "anna").await.unwrap();
+        assert!(MeetingsRepository::delete_meeting(&pool, "m").await.unwrap());
+
+        let mut expected = before.clone();
+        expected.iter_mut().filter(|sample| sample.id == "of m").for_each(|sample| sample.meeting_id = None);
+        assert!(expected != before && expected.iter().any(|sample| sample.title == "Plan" && sample.date.is_some()));
+        assert_eq!(VoicesRepository::of_person(&pool, "anna").await.unwrap(), expected);
+        assert_eq!(made_up::answers(&pool).await, ["n spk_0 refused anna"]);
     }
 
     #[tokio::test]

@@ -268,6 +268,16 @@ fn normalize_audio_samples<'a>(samples: impl Into<Cow<'a, [f32]>>) -> Cow<'a, [f
     Cow::Owned(samples)
 }
 
+/// For the log. The path has the title of the meeting.
+fn kind(path: &Path) -> &str {
+    path.extension().and_then(|extension| extension.to_str()).unwrap_or("unknown")
+}
+
+/// What FFmpeg says about these two files, for the log
+fn without_paths(told: &str, input: &str, output: &str) -> String {
+    told.replace(input, "input").replace(output, "output")
+}
+
 /// Check if a file extension requires ffmpeg pre-conversion
 fn needs_ffmpeg_conversion(path: &Path) -> bool {
     path.extension()
@@ -307,15 +317,7 @@ fn convert_to_wav_with_ffmpeg(
 
     let temp_path = temp_file.into_temp_path();
 
-    info!(
-        "Converting .{} to temporary WAV via ffmpeg: {} -> {}",
-        input_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("unknown"),
-        input_path.display(),
-        temp_path.display()
-    );
+    info!("Converting .{} to temporary WAV via ffmpeg", kind(input_path));
 
     if let Some(cb) = progress_callback {
         cb(0, "Converting audio format with FFmpeg...");
@@ -349,8 +351,6 @@ fn convert_to_wav_with_ffmpeg(
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    debug!("FFmpeg conversion command: {:?}", command);
-
     #[allow(clippy::zombie_processes)]
     let child = command
         .spawn()
@@ -360,7 +360,7 @@ fn convert_to_wav_with_ffmpeg(
         .wait_with_output()
         .map_err(|e| anyhow!("Failed to wait for ffmpeg process: {}", e))?;
 
-    let stderr_text = String::from_utf8_lossy(&output.stderr);
+    let stderr_text = without_paths(&String::from_utf8_lossy(&output.stderr), input_str, output_str);
     debug!("FFmpeg stderr: {}", stderr_text);
 
     if !output.status.success() {
@@ -407,7 +407,7 @@ pub fn decode_audio_file_with_progress(
     path: &Path,
     progress_callback: Option<ProgressCallback>,
 ) -> Result<DecodedAudio> {
-    info!("Decoding audio file: {}", path.display());
+    info!("Decoding audio file: .{}", kind(path));
     let progress = progress_callback.as_ref();
     if needs_ffmpeg_conversion(path) {
         return convert_and_decode(path, progress);
@@ -471,7 +471,7 @@ impl Borders {
 fn decode_with_symphonia(path: &Path, track: usize, channel: Option<usize>, progress_callback: Option<&ProgressCallback>) -> Result<DecodedAudio> {
     // Open the file
     let file = std::fs::File::open(path)
-        .map_err(|e| anyhow!("Failed to open audio file '{}': {}", path.display(), e))?;
+        .map_err(|e| anyhow!("Failed to open audio file: {}", e))?;
 
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
@@ -694,6 +694,27 @@ mod tests {
         std::fs::write(&path, "No sound at all").unwrap();
         let error = decode_audio_file(&path).unwrap_err().to_string();
         assert!(!error.contains("FFmpeg"), "{error}");
+    }
+
+    #[test]
+    fn only_the_kind_of_a_file_is_told() {
+        // The name of a folder is the title of a meeting
+        let folder = Path::new("/recordings/Talk with Anna");
+        assert_eq!([kind(&folder.join("audio.MP4")), kind(&folder.join("audio"))], ["MP4", "unknown"]);
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["audio.mp4", "audio.webm"] {
+            let path = dir.path().join("Talk with Anna").join(name);
+            let missing = decode_audio_file(&path).unwrap_err();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "No sound at all").unwrap();
+            for error in [missing, decode_audio_file(&path).unwrap_err()] {
+                assert!(!format!("{error:?}").contains("Anna"), "{error:?}");
+            }
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
+        let told = "Input #0, wav, from '/recordings/Talk with Anna/audio.webm':\nOutput #0 to '/recordings/Talk with Anna/.x.wav'";
+        let [input, output] = ["audio.webm", ".x.wav"].map(|name| folder.join(name).to_string_lossy().into_owned());
+        assert_eq!(without_paths(told, &input, &output), "Input #0, wav, from 'input':\nOutput #0 to 'output'");
     }
 
     #[test]

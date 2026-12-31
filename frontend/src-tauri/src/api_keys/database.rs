@@ -137,7 +137,8 @@ pub async fn clean_copy(pool: &SqlitePool, known: &Keys) {
 }
 
 async fn try_to_clean_copy(file: PathBuf, known: &Keys) -> Result<()> {
-    let mut db = SqliteConnectOptions::new().filename(file).connect().await?;
+    // What SQLite needs for a moment is in memory, so that no old page with a key gets into a file of the temporary folder
+    let mut db = SqliteConnectOptions::new().filename(file).pragma("temp_store", "MEMORY").connect().await?;
     sqlx::query("PRAGMA secure_delete = ON").execute(&mut db).await?;
     let mut removed = 0;
     for (table, column) in COLUMNS {

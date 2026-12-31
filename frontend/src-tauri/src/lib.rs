@@ -80,6 +80,7 @@ pub mod state;
 pub mod summary;
 pub mod tray;
 pub mod utils;
+pub mod voices;
 pub mod whisper_engine;
 
 use audio::{list_audio_devices, AudioDevice};
@@ -869,6 +870,15 @@ pub fn run() {
             people::rename_person,
             people::merge_people,
             people::delete_person,
+            voices::commands::remember_voice,
+            voices::commands::get_voices,
+            voices::commands::get_voice_answers,
+            voices::commands::answer_voice,
+            voices::commands::get_person_voices,
+            voices::commands::get_meetings_for_voice,
+            voices::commands::delete_voice,
+            voices::commands::delete_all_voices,
+            voices::commands::get_voice_sound,
             claude::commands::get_claude_access,
             summary::claude_code::get_claude_code_status,
             meeting_cards::get_meeting_cards,

@@ -1,6 +1,7 @@
 //! The microphone during a dictation.
 
 use crate::audio::devices::{get_device_and_config, AudioDevice};
+use crate::audio::encode::{to_i16, wav_header};
 use crate::audio::recording_state::DeviceType;
 use crate::recording_window::levels::TAP;
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -328,7 +329,7 @@ impl Unfinished {
 
 fn read_copy(path: &Path) -> Option<(Vec<f32>, u32)> {
     // It crashed before the first sound was written
-    if std::fs::metadata(path).is_ok_and(|about| about.len() <= super::wav_header(0, 0).len() as u64) {
+    if std::fs::metadata(path).is_ok_and(|about| about.len() <= wav_header(0, 0).len() as u64) {
         return None;
     }
     match crate::audio::decoder::decode_audio_file(path) {
@@ -371,16 +372,16 @@ impl Drop for SafeCopy {
 /// Adds to a WAV file what is new, until the dictation is over.
 fn write_copy(mut file: std::fs::File, rate: u32, mut fresh: impl FnMut() -> Option<Vec<f32>>) -> std::io::Result<()> {
     let mut written = 0;
-    file.write_all(&super::wav_header(rate, 0))?;
+    file.write_all(&wav_header(rate, 0))?;
     loop {
         std::thread::sleep(COPY_PAUSE);
         let Some(fresh) = fresh() else { return Ok(()) };
-        let bytes: Vec<u8> = fresh.iter().flat_map(|sample| super::to_i16(*sample).to_le_bytes()).collect();
+        let bytes: Vec<u8> = fresh.iter().flat_map(|sample| to_i16(*sample).to_le_bytes()).collect();
         file.write_all(&bytes)?;
         written += fresh.len();
         // The header says how much is there
         file.seek(SeekFrom::Start(0))?;
-        file.write_all(&super::wav_header(rate, written as u32 * 2))?;
+        file.write_all(&wav_header(rate, written as u32 * 2))?;
         file.seek(SeekFrom::End(0))?;
     }
 }
@@ -950,7 +951,7 @@ mod tests {
         // The process ends without any goodbye
         copies.leave();
         // An older version had only one file, and nothing was said in the last one
-        std::fs::write(dir.path().join("unfinished-0a-1b.wav"), super::super::wav_header(16_000, 0)).unwrap();
+        std::fs::write(dir.path().join("unfinished-0a-1b.wav"), wav_header(16_000, 0)).unwrap();
 
         let all = Unfinished::find(dir.path());
         assert_eq!(all.iter().map(|one| (one.microphones.len(), one.system.len())).collect::<BTreeSet<_>>(), [(1, 0), (2, 1)].into());

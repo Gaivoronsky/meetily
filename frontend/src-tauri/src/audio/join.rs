@@ -4,6 +4,8 @@
 use super::ffmpeg::find_ffmpeg_path;
 use super::retranscription::{find_audio_file, MeetingInUse};
 use super::tracks;
+use crate::database::repositories::speaker::SpeakersRepository;
+use crate::database::repositories::voice::{AnswersRepository, VoicesRepository};
 use crate::database::repositories::{meeting::MeetingsRepository, summary::SummaryProcessesRepository};
 use crate::diarization::commands::update_transcripts_json;
 use crate::state::AppState;
@@ -14,7 +16,7 @@ use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
-use tauri::State;
+use tauri::{AppHandle, Runtime, State};
 
 /// No other recording can start meanwhile
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
@@ -29,7 +31,7 @@ pub struct Joined {
 
 /// `added` becomes the end of `meeting` and does not exist after that.
 #[tauri::command]
-pub async fn join_meetings(state: State<'_, AppState>, meeting: String, added: String) -> Result<Joined, String> {
+pub async fn join_meetings<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, meeting: String, added: String) -> Result<Joined, String> {
     // A new transcription of the old recording would replace the text without the new part
     let mut in_use = MeetingInUse::take(&meeting);
     let end = Instant::now() + LONGEST_WAIT;
@@ -40,7 +42,8 @@ pub async fn join_meetings(state: State<'_, AppState>, meeting: String, added: S
     if in_use.is_none() {
         return Err("The first part is being transcribed again".into());
     }
-    join(state.db_manager.pool(), &meeting, &added).await.map_err(|e| {
+    let pool = state.db_manager.pool();
+    crate::voices::watched(&app, pool, join(pool, &meeting, &added)).await.map_err(|e| {
         log::error!("The recordings were not joined: {:#}", e);
         format!("{:#}", e)
     })
@@ -187,6 +190,10 @@ fn filter(has_tracks: [bool; 2]) -> String {
 
 /// Into the Trash. If that does not work, it stays where it is.
 fn put_away(path: &Path) {
+    // Tests must not fill the Trash of whoever runs them
+    if cfg!(test) {
+        return;
+    }
     #[cfg(target_os = "macos")]
     if let Err(e) = super::recording_saver::move_to_trash(path) {
         log::warn!("{} stays where it is: {}", path.display(), e);
@@ -228,6 +235,10 @@ async fn move_text(pool: &SqlitePool, meeting: &str, added: &str, offset: f64) -
     let mut transaction = pool.begin().await?;
     // First, because a transaction that begins with reading fails if someone else writes before it does
     sqlx::query("UPDATE meetings SET updated_at = ? WHERE id = ?").bind(chrono::Utc::now()).bind(meeting).execute(&mut *transaction).await?;
+    // Speakers of the added part can get the numbers of those who have no line any more, but not their names
+    for id in [meeting, added] {
+        SpeakersRepository::drop_unused(&mut transaction, id).await?;
+    }
     let keys = |id: String| sqlx::query_scalar::<_, String>("SELECT DISTINCT speaker FROM transcripts WHERE meeting_id = ? AND speaker LIKE 'spk_%'").bind(id);
     let number = |key: &String| key.strip_prefix("spk_").and_then(|number| number.parse::<usize>().ok());
     let known = keys(meeting.to_string()).fetch_all(&mut *transaction).await?;
@@ -241,7 +252,9 @@ async fn move_text(pool: &SqlitePool, meeting: &str, added: &str, offset: f64) -
         sqlx::query("UPDATE transcripts SET speaker = ? WHERE meeting_id = ? AND speaker = ?").bind(&new).bind(added).bind(key).execute(&mut *transaction).await?;
         sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name, person_id) SELECT ?, ?, display_name, person_id FROM meeting_speakers WHERE meeting_id = ? AND speaker_key = ?")
             .bind(meeting).bind(&new).bind(added).bind(key).execute(&mut *transaction).await?;
+        AnswersRepository::move_to_meeting(&mut transaction, added, key, meeting, &new).await?;
     }
+    VoicesRepository::move_to_meeting(&mut transaction, added, meeting).await?;
     let moved = sqlx::query("UPDATE transcripts SET meeting_id = ?, audio_start_time = audio_start_time + ?, audio_end_time = audio_end_time + ? WHERE meeting_id = ?")
         .bind(meeting).bind(offset).bind(offset).bind(added).execute(&mut *transaction).await?;
     if moved.rows_affected() > 0 {
@@ -277,6 +290,8 @@ fn join_notes(old: &Path, new: &Path, length: Option<f64>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::repositories::speaker::{Seen, Who};
+    use crate::database::repositories::voice::made_up;
 
     #[test]
     fn the_length_is_read_from_what_ffmpeg_tells() {
@@ -331,6 +346,55 @@ mod tests {
         let left: Vec<(String, Option<String>)> = sqlx::query_as("SELECT id, app_name FROM meetings").fetch_all(&pool).await.unwrap();
         assert_eq!(left, [("old".to_string(), Some("Zoom".to_string()))]);
         assert!(join(&pool, "old", "new").await.is_err() && join(&pool, "old", "old").await.is_err());
+        // Whoever still sees only the first part can name its speakers: nobody has another key
+        let seen = Seen { meeting_id: "old", line_id: "a" };
+        assert!(SpeakersRepository::name(&pool, seen, "spk_1", &Who::Name { name: "Carol".into() }).await.unwrap().is_some());
+        // Not those of the part that was a meeting of its own
+        let seen = Seen { meeting_id: "new", line_id: "c" };
+        assert_eq!(SpeakersRepository::name(&pool, seen, "spk_1", &Who::Nobody).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn samples_and_answers_go_on_with_the_meeting() {
+        let pool = database().await;
+        // Two of Boris from one meeting are no reason to stop, and the first part has one of him too
+        for (id, person, meeting) in [("a", "person-a", "old"), ("b", "person-b", "old"), ("c", "person-b", "new"), ("d", "person-b", "new")] {
+            made_up::add_sample(&pool, id, person, meeting, 1).await;
+        }
+        // Nobody has a line as spk_2, spk_3 or spk_9, but the added part gets these numbers
+        made_up::add_answers(&pool, &[
+            "old spk_0 named person-a", "old spk_1 refused person-b", "old spk_3 ask person-a", "old spk_2 refused person-b",
+            "new spk_0 refused person-b", "new spk_0 ask person-a", "new spk_1 named person-b user", "new spk_9 ask person-a",
+        ]).await;
+        join(&pool, "old", "new").await.unwrap();
+        let expected = ["old spk_0 named person-a", "old spk_1 refused person-b", "old spk_2 ask person-a", "old spk_2 refused person-b", "old spk_3 named person-b user"];
+        assert_eq!(made_up::answers(&pool).await, expected);
+        let samples = VoicesRepository::of_person(&pool, "person-b").await.unwrap();
+        assert_eq!(samples.len(), 3);
+        assert!(samples.iter().all(|sample| sample.meeting_id.as_deref() == Some("old") && sample.title == "Planning"));
+    }
+
+    /// A name of the first part whose speaker has no line any more, and the names in the whole meeting after it goes on
+    async fn names_after_joining(pool: &SqlitePool, leftover: &str) -> Vec<(String, String)> {
+        sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name) VALUES ('old', ?, 'Carol')").bind(leftover).execute(pool).await.unwrap();
+        join(pool, "old", "new").await.unwrap();
+        sqlx::query_as("SELECT speaker_key, display_name FROM meeting_speakers WHERE meeting_id = 'old' ORDER BY speaker_key").fetch_all(pool).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_name_without_a_line_does_not_stop_the_joining() {
+        // Boris gets this number
+        let names = names_after_joining(&database().await, "spk_3").await;
+        assert_eq!(names, [("spk_0", "Anna"), ("spk_3", "Boris")].map(|(key, name)| (key.to_string(), name.to_string())));
+    }
+
+    #[tokio::test]
+    async fn an_added_speaker_does_not_get_a_name_without_a_line() {
+        // Somebody without a name gets this number
+        let pool = database().await;
+        let names = names_after_joining(&pool, "spk_2").await;
+        assert_eq!(names, [("spk_0", "Anna"), ("spk_3", "Boris")].map(|(key, name)| (key.to_string(), name.to_string())));
+        assert_eq!(lines(&pool).await[2].3, None);
     }
 
     #[tokio::test]
@@ -425,6 +489,57 @@ mod tests {
                     assert!(loudness(&part(sides[0], from)) < 0.0001, "{has_tracks:?} {from}");
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_meeting_that_goes_on_is_as_old_as_its_first_part() {
+        use super::super::retranscription::has_exact_times;
+        // When the first part was saved, what is known about its text, and whether both parts have the times of the sound then
+        let cases = [
+            ("2026-12-20T09:00:00+00:00", r#"{"status": "completed"}"#, false),
+            ("2026-12-20T09:00:00+00:00", r#"{"retranscribed_at": "2026-12-20T09:05:00Z"}"#, false),
+            ("2026-12-20T09:00:00+00:00", r#"{"retranscribed_at": "2026-12-31T08:00:00Z"}"#, true),
+            ("2026-12-31T09:00:00+00:00", r#"{"status": "completed"}"#, true),
+        ];
+        for (created, about, expected) in cases {
+            let pool = database().await;
+            let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            std::fs::write(old.path().join("metadata.json"), about).unwrap();
+            // The new part has no folder in the database, because that would go to the Trash
+            sqlx::query("UPDATE meetings SET created_at = iif(id = 'old', ?, '2026-12-31T10:00:00+00:00')").bind(created).execute(&pool).await.unwrap();
+            join(&pool, "old", "new").await.unwrap();
+            join_notes(old.path(), new.path(), Some(60.0)).unwrap();
+            let whole = MeetingsRepository::get_meeting_metadata(&pool, "old").await.unwrap().unwrap();
+            assert_eq!(has_exact_times(old.path(), whole.created_at.0), expected, "{created} {about}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_sound_of_both_parts_stays_at_the_times_of_their_lines() {
+        use super::super::incremental_saver::IncrementalAudioSaver;
+        use super::super::recording_state::{AudioChunk, DeviceType};
+        use super::super::tracks::made_up::{decoded, delay, speech, RATE};
+        /// As the recorder saves it: in parts of half a minute, each with some silence of the format around it
+        async fn record(folder: &Path, sound: &[f32]) -> PathBuf {
+            std::fs::create_dir(folder.join(".checkpoints")).unwrap();
+            let mut saver = IncrementalAudioSaver::new(folder.to_path_buf(), RATE as u32).unwrap();
+            for part in sound.chunks(RATE * 6 / 10) {
+                let apart = Some(part.iter().flat_map(|sample| [*sample, *sample * 0.5]).collect());
+                saver.add_chunk(AudioChunk { data: part.to_vec(), sample_rate: RATE as u32, timestamp: 0.0, chunk_id: 0, device_type: DeviceType::Microphone, source: None, apart }).unwrap();
+            }
+            saver.finalize().await.unwrap()
+        }
+        let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (one, two) = (speech(64.0, 1), speech(4.0, 2));
+        let files = Files::prepare(record(old.path(), &one).await, record(new.path(), &two).await).unwrap();
+        let [whole, ..] = decoded(&files.joined);
+        // Encoded twice, all of it is about 0.04 s late. Each border would add 1792 samples, if its silence counted.
+        const LATE: usize = 2048;
+        for (sound, begin, second) in [(&one, 0.0, 5.0), (&one, 0.0, 61.0), (&two, files.length, 1.0)] {
+            let part = |samples: &[f32], second: f64| samples[(second * RATE as f64) as usize..][..2 * RATE].to_vec();
+            let (samples, likeness) = delay(&part(sound, second), &part(&whole[LATE..], begin + second));
+            assert!(samples.abs() < 1000 && likeness > 0.95, "{begin} {second}: {samples} {likeness}");
         }
     }
 

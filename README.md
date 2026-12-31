@@ -29,7 +29,7 @@ Tandem is a desktop app. It turns speech into text on your computer, unless you 
 
 There is more, some of it [only on a Mac](#what-works-where):
 
-- [Speakers](docs/SPEAKERS.md): who said what, with names that you give, and [people](docs/SPEAKERS.md#people): what each of them has said in all meetings.
+- [Speakers](docs/SPEAKERS.md): who said what, with names that you give, and [people](docs/SPEAKERS.md#people): what each of them has said in all meetings. If you let Tandem remember a [voice](docs/SPEAKERS.md#voices), it recognizes this person in later meetings.
 - [Calls and calendar](docs/CALLS.md): Tandem can offer to record when a call starts, and remind you of the next meeting.
 - [Recording window](docs/RECORDING_WINDOW.md): a small window over all programs that shows and controls a recording or a dictation.
 - [Meetings later](docs/MEETINGS.md): continue one, import sounds, videos and transcripts, write the text again with another model, share it as a Markdown file.

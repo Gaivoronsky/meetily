@@ -4,21 +4,27 @@ use crate::api::TranscriptSegment;
 use crate::audio::decoder::decode_audio_file;
 use crate::audio::phrases;
 use crate::audio::vad::SpeechSegment;
+use crate::database::repositories::meeting::MeetingsRepository;
 use crate::database::repositories::speaker::{SpeakersRepository, Spoken};
 use crate::diarization::commands::update_transcripts_json;
 use crate::diarization::user::{Call, USER};
-use crate::diarization::{assign, find_speakers, Progress, Turn};
+use crate::diarization::{assign, find_speakers, models, Progress, Turn};
 use crate::dictation::cloud;
 use crate::dictation::text::without_inventions;
 use crate::tinyasr_engine::engine::join_words;
 use crate::tinyasr_engine::TinyAsrSession;
 use super::common::{acquire_engine_lifecycle_lock, BatchEngine, EngineInUse, create_transcript_segments, split_segment_at_silence};
 use super::constants::AUDIO_EXTENSIONS;
-use super::tracks::{self, Tracks};
+use super::recording_commands::{recording, Recording};
+use super::recording_preferences::load_recording_preferences;
+use super::speaker_sound;
+use super::tracks;
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
 use crate::cohere_engine::Transcript;
 use crate::parakeet_engine::ParakeetEngine;
 use crate::state::AppState;
+use crate::voices::fingerprint::{Ears, Models};
+use crate::voices::recognition::{self, Voices};
 use crate::whisper_engine::WhisperEngine;
 use anyhow::{anyhow, Result};
 use log::{debug, error, info, warn};
@@ -78,11 +84,16 @@ impl Drop for MeetingInUse {
     }
 }
 
+/// Whether a task has this meeting at the moment. Only looks: in the next one it can be another answer.
+pub(crate) fn is_in_use(meeting_id: &str) -> bool {
+    IN_USE.lock().unwrap_or_else(|e| e.into_inner()).contains(meeting_id)
+}
+
 /// Progress update emitted during retranscription
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetranscriptionProgress {
     pub meeting_id: String,
-    pub stage: String, // "decoding", "transcribing", "saving"
+    pub stage: String, // "decoding", "vad", "speakers", "transcribing", "recognizing", "saving", "complete"
     pub progress_percentage: u32,
     pub message: String,
 }
@@ -92,7 +103,7 @@ pub struct RetranscriptionProgress {
 pub struct SpeakerRequest {
     /// The number of people, if the user knows it.
     pub count: Option<usize>,
-    /// In a call only the user was at the microphone, so that voice needs no comparison.
+    /// In a call only the user was at the microphone, so nobody has to look for the speakers there.
     pub is_user_alone: bool,
 }
 
@@ -222,7 +233,7 @@ pub async fn start_retranscription<R: Runtime>(
 
 /// Find audio file in meeting folder
 /// Tries common names first, then scans for any file with an audio extension
-pub(super) fn find_audio_file(folder: &Path) -> Result<PathBuf> {
+pub(crate) fn find_audio_file(folder: &Path) -> Result<PathBuf> {
     let candidates = [
         "audio.mp4", "audio.m4a", "audio.wav", "audio.mp3",
         "audio.flac", "audio.ogg", "recording.mp4",
@@ -445,6 +456,9 @@ async fn run_retranscription<R: Runtime>(
     if company.is_none() || note.is_some() {
         let written = transcribe_here(&app, &meeting_id, batch_engine, model, language.as_deref(), parts, transcribing_from).await;
         texts = written.map_err(|e| note.iter().fold(e, |e, note| anyhow!("{note} {e}")))?;
+    } else {
+        // An hour is up to 230 MB, and the recording can be read once more for the voices
+        drop(parts);
     }
     // If both sides of a call speak at once, a part can end after the next one has begun
     texts.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
@@ -460,24 +474,120 @@ async fn run_retranscription<R: Runtime>(
         return Err(anyhow!("No words were recognized"));
     }
     // What a company has written is paid, and was chosen
+    let mut is_new = true;
     if after_recording.is_some() && company.is_none() {
         let state = app.try_state::<AppState>().ok_or_else(|| anyhow!("App state not available"))?;
         let before = texts_before(state.db_manager.pool(), &meeting_id, from).await?;
-        if has_less(&texts, &before) {
-            info!("The text of the recording has more than the new one, so it stays");
-            texts = before;
-            texts.iter_mut().for_each(|text| {
-                text.speaker = assign::speaker_at(text.start_ms / 1000.0, text.end_ms / 1000.0, &who).map(str::to_string);
-            });
-            if speakers.is_none() {
-                return Ok(RetranscriptionResult { meeting_id, segments_count: texts.len(), duration_seconds, language, note });
-            }
-        }
+        (texts, is_new) = text_to_keep(texts, before, &who);
     }
 
     let result = RetranscriptionResult { meeting_id, segments_count: texts.len(), duration_seconds, language, note };
-    save_transcripts(&app, &folder_path, &audio_path, &result, speakers, texts, from).await?;
+    if is_new || speakers.is_some() {
+        let state = app.try_state::<AppState>().ok_or_else(|| anyhow!("App state not available"))?;
+        let pool = state.db_manager.pool();
+        let lines = NewLines::of(texts, speakers);
+        let job = Recognizing { app: app.clone(), meeting_id: result.meeting_id.clone(), engine: batch_engine };
+        let voices = voices_of(pool, job, &result.meeting_id, &folder_path, &lines, speakers, is_new).await;
+        if voices.is_none() && company.is_none() {
+            // Something is recorded, so the queue cancels this job in a moment, and does it again later with all names. Not if
+            // a company has got the sound, see speakerQueue.ts
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), until_cancelled()).await;
+        }
+        // The last moment: from here on the new text is saved
+        if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
+            return Err(anyhow!("Retranscription cancelled"));
+        }
+        let tell = |stage: &str, percent: u32, message: &str| emit_progress(&app, &result.meeting_id, stage, percent, message);
+        save_transcripts(pool, tell, &folder_path, &audio_path, &result, speakers, lines, voices.unwrap_or_default(), from, is_new).await?;
+    }
     Ok(result)
+}
+
+/// The text that a meeting gets, as it is saved
+struct NewLines {
+    segments: Vec<TranscriptSegment>,
+    /// The key of the user of a call
+    user: Option<String>,
+}
+
+impl NewLines {
+    /// If the speakers were looked for, they get their numbers here. Otherwise the keys are those of the old lines.
+    fn of(texts: Vec<TranscribedText>, speakers: Option<SpeakerRequest>) -> Self {
+        // Create transcript segments with proper timestamps from VAD
+        let timed_texts: Vec<(String, f64, f64)> = texts.iter().map(|text| (text.text.clone(), text.start_ms, text.end_ms)).collect();
+        let mut segments = create_transcript_segments(&timed_texts);
+        let user = texts.iter().position(|text| text.speaker.as_deref() == Some(USER));
+        let mut keys: Vec<Option<String>> = texts.into_iter().map(|text| text.speaker.filter(|key| key != assign::UNKNOWN)).collect();
+        if speakers.is_some() {
+            keys = assign::number_by_appearance(keys);
+        }
+        for (segment, key) in segments.iter_mut().zip(keys) {
+            segment.speaker = key;
+        }
+        let user = user.and_then(|index| segments.get(index)?.speaker.clone());
+        Self { segments, user }
+    }
+
+    fn turns(&self) -> Vec<Turn> {
+        let turn = |segment: &TranscriptSegment| Some(Turn {
+            start_s: segment.audio_start_time?,
+            end_s: segment.audio_end_time?,
+            key: segment.speaker.clone().unwrap_or_else(|| assign::UNKNOWN.to_string()),
+        });
+        self.segments.iter().filter_map(turn).collect()
+    }
+}
+
+/// The voices of the speakers, to compare them with the samples, or nothing if that was ended, see `recognition::heard`.
+/// Nobody is compared if nobody has looked for the speakers: then the names stay as they are. Nor if it is not the new text,
+/// and the lines of the old one can be behind the sound: a voice would be made of what others say.
+async fn voices_of(pool: &sqlx::SqlitePool, job: impl recognition::Job, meeting_id: &str, folder: &Path, lines: &NewLines, speakers: Option<SpeakerRequest>, is_new: bool) -> Option<Voices> {
+    let Some(SpeakerRequest { is_user_alone, .. }) = speakers else { return Some(Voices::new()) };
+    if !is_new && !fits_text(pool, meeting_id, folder).await {
+        info!("No voices were compared, because the times of the text can be behind the sound");
+        return Some(Voices::new());
+    }
+    let meeting = recognition::Meeting { id: meeting_id.to_string(), folder: folder.to_path_buf(), lines: lines.turns(), is_user_alone };
+    recognition::heard(pool, job, meeting).await
+}
+
+/// `has_exact_times` for the text that a meeting has now. No if that cannot be found out.
+async fn fits_text(pool: &sqlx::SqlitePool, meeting_id: &str, folder: &Path) -> bool {
+    let Ok(Some(meeting)) = MeetingsRepository::get_meeting_metadata(pool, meeting_id).await else { return false };
+    let folder = folder.to_path_buf();
+    tokio::task::spawn_blocking(move || has_exact_times(&folder, meeting.created_at.0)).await.unwrap_or(false)
+}
+
+/// What `voices::recognition` needs of this job
+struct Recognizing<R: Runtime> {
+    app: AppHandle<R>,
+    meeting_id: String,
+    /// Has written the text, and its model is not needed any more
+    engine: BatchEngine,
+}
+
+impl<R: Runtime> recognition::Job for Recognizing<R> {
+    async fn is_wanted(&self) -> bool {
+        load_recording_preferences(&self.app).await.is_ok_and(|preferences| preferences.recognize_people)
+    }
+
+    fn data_dir(&self) -> Result<PathBuf> {
+        crate::voices::data_dir(&self.app).map_err(|e| anyhow!(e))
+    }
+
+    fn is_over(&self) -> bool {
+        RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) || recording() != Recording::None
+    }
+
+    async fn begin(&self) {
+        // Another stage than "transcribing": that one tells the queue that a company gets the sound, see speakerQueue.ts
+        emit_progress(&self.app, &self.meeting_id, "recognizing", 80, "Recognizing people...");
+        super::common::unload_engine_after_batch(self.engine).await;
+    }
+
+    fn ears(&self) -> Result<impl Ears> {
+        Models::load(&models::directory()?)
+    }
 }
 
 /// Leaves so many seconds out
@@ -507,7 +617,7 @@ async fn texts_before(pool: &sqlx::SqlitePool, meeting_id: &str, from: f64) -> R
 }
 
 /// Who speaks when in the lines that the meeting has now, from this second on. They can overlap.
-async fn lines_before(pool: &sqlx::SqlitePool, meeting_id: &str, from: f64) -> Result<Vec<Turn>> {
+pub(crate) async fn lines_before(pool: &sqlx::SqlitePool, meeting_id: &str, from: f64) -> Result<Vec<Turn>> {
     let lines: Vec<(Option<String>, f64, f64)> = sqlx::query_as(
         "SELECT speaker, audio_start_time, audio_end_time FROM transcripts
          WHERE meeting_id = ? AND audio_start_time >= ? AND audio_end_time IS NOT NULL ORDER BY audio_start_time",
@@ -547,6 +657,26 @@ fn turns_in(part: &SpeechSegment, lines: &[Turn]) -> Arc<[Turn]> {
 
 fn seconds_of(part: &SpeechSegment) -> (f64, f64) {
     (part.start_timestamp_ms / 1000.0, part.end_timestamp_ms / 1000.0)
+}
+
+/// The text that the meeting gets, and whether it is the new one: if that has clearly less, the one of `before` stays. Its
+/// speakers are those of `who`.
+fn text_to_keep(new: Vec<TranscribedText>, before: Vec<TranscribedText>, who: &[Turn]) -> (Vec<TranscribedText>, bool) {
+    if !has_less(&new, &before) {
+        return (new, true);
+    }
+    info!("The text of the recording has more than the new one, so it stays");
+    let mut kept = before;
+    for text in &mut kept {
+        text.speaker = assign::speaker_at(text.start_ms / 1000.0, text.end_ms / 1000.0, who).map(str::to_string);
+    }
+    (kept, false)
+}
+
+/// Whether the lines have the times of the sound, and also their borders between speakers. Without a search those come from
+/// the old lines, which can be behind the sound.
+fn fits_sound(speakers: Option<SpeakerRequest>, is_new: bool) -> bool {
+    speakers.is_some() && is_new
 }
 
 /// Whether the new text has clearly less in it. Then words were lost. A few letters are only another spelling.
@@ -752,37 +882,34 @@ where
     Ok(texts)
 }
 
-/// Replace the transcript of the meeting, from this second on. Until here it is the old one.
-async fn save_transcripts<R: Runtime>(
-    app: &AppHandle<R>,
+/// Replace the transcript of the meeting, from this second on. Until here it is the old one. `tell` gets the stage, the
+/// percentage and a message. `is_new`: see `text_to_keep`
+async fn save_transcripts(
+    pool: &sqlx::SqlitePool,
+    tell: impl Fn(&str, u32, &str),
     folder_path: &Path,
     audio_path: &Path,
     result: &RetranscriptionResult,
     speakers: Option<SpeakerRequest>,
-    all_transcripts: Vec<TranscribedText>,
+    lines: NewLines,
+    voices: Voices,
     from: f64,
+    is_new: bool,
 ) -> Result<()> {
     let meeting_id = &result.meeting_id;
-    emit_progress(app, meeting_id, "saving", 80, "Saving transcripts...");
+    tell("saving", 80, "Saving transcripts...");
 
     // Save to database
-    let app_state = app
-        .try_state::<AppState>()
-        .ok_or_else(|| anyhow!("App state not available"))?;
-
-    let pool = app_state.db_manager.pool();
-    let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
-    let segments = save_lines(&mut conn, meeting_id, all_transcripts, speakers, from).await?;
-    drop(conn);
+    save_text(pool, meeting_id, &lines, voices, speakers, from).await?;
 
     info!(
         "Updated {} transcripts for meeting {} in transaction",
-        segments.len(),
+        lines.segments.len(),
         meeting_id
     );
 
     // Write updated transcripts.json and metadata.json to the meeting folder
-    emit_progress(app, meeting_id, "saving", 90, "Writing transcript files...");
+    tell("saving", 90, "Writing transcript files...");
 
     // All of the meeting, with the names of this moment
     if let Err(e) = update_transcripts_json(pool, meeting_id).await {
@@ -801,42 +928,69 @@ async fn save_transcripts<R: Runtime>(
         meeting_id,
         result.duration_seconds,
         &audio_filename,
+        fits_sound(speakers, is_new),
     ) {
         warn!("Failed to update metadata.json: {}", e);
     }
 
-    emit_progress(app, meeting_id, "complete", 100, "Retranscription complete");
+    tell("complete", 100, "Retranscription complete");
 
     Ok(())
 }
 
-/// These are the lines of the meeting from this second on, and their speakers. If `speakers` were looked for, they get new
-/// keys, and the names go on to whoever spoke at the same times. Otherwise both are those of the old lines.
-async fn save_lines(connection: &mut sqlx::SqliteConnection, meeting_id: &str, texts: Vec<TranscribedText>, speakers: Option<SpeakerRequest>, from: f64) -> Result<Vec<TranscriptSegment>> {
-    // Create transcript segments with proper timestamps from VAD
-    let timed_texts: Vec<(String, f64, f64)> = texts.iter().map(|text| (text.text.clone(), text.start_ms, text.end_ms)).collect();
-    let mut segments = create_transcript_segments(&timed_texts);
-    let user = texts.iter().position(|text| text.speaker.as_deref() == Some(USER));
-    let mut keys: Vec<Option<String>> = texts.into_iter().map(|text| text.speaker.filter(|key| key != assign::UNKNOWN)).collect();
-    if speakers.is_some() {
-        keys = assign::number_by_appearance(keys);
+/// An error while voices are read or written can end the whole transaction. The text is more important, and a company can have
+/// been paid for it: so it is saved without them then.
+async fn save_text(pool: &sqlx::SqlitePool, meeting_id: &str, lines: &NewLines, voices: Voices, speakers: Option<SpeakerRequest>, from: f64) -> Result<()> {
+    let save = |voices: Voices| async move {
+        let mut connection = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
+        let saved = save_lines(&mut connection, meeting_id, lines, voices, speakers, from).await;
+        if saved.is_err() {
+            // SQLite can have ended the transaction by itself. sqlx does not notice that, and a later transaction on this
+            // connection could stay open, so that nobody else can write any more
+            let _ = connection.close().await;
+        }
+        saved
+    };
+    let has_voices = !voices.is_empty();
+    match save(voices).await {
+        Err(e) if has_voices => {
+            warn!("The text was not saved with the names of known people, so it is saved without them: {}", e);
+            save(Voices::new()).await
+        }
+        saved => saved,
     }
-    for (segment, key) in segments.iter_mut().zip(keys) {
-        segment.speaker = key;
-    }
+}
 
+/// These are the lines of the meeting from this second on, and their speakers. If `speakers` were looked for, the names go on
+/// to whoever spoke at the same times, and `voices` can say who the others are. Otherwise the names stay with their keys.
+async fn save_lines(connection: &mut sqlx::SqliteConnection, meeting_id: &str, lines: &NewLines, voices: Voices, speakers: Option<SpeakerRequest>, from: f64) -> Result<()> {
     // Wrap delete+insert+update in a transaction to prevent data loss
     let mut tx = sqlx::Connection::begin(connection).await.map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
     let spoken_before = match speakers {
         Some(request) => Some(spoken_until_now(&mut tx, meeting_id, &request).await.map_err(|e| anyhow!("Failed to read the speakers: {}", e))?),
         None => None,
     };
-    replace_lines(&mut tx, meeting_id, &segments, spoken_before.as_deref(), from).await?;
-    if let Some(user) = user.and_then(|index| segments.get(index)?.speaker.as_deref()) {
+    replace_lines(&mut tx, meeting_id, &lines.segments, spoken_before.as_deref(), from).await?;
+    if !voices.is_empty() {
+        try_to_name(&mut tx, meeting_id, voices, lines.user.as_deref()).await.map_err(|e| anyhow!("Failed to go on after the names of known people: {}", e))?;
+    }
+    if let Some(user) = &lines.user {
         SpeakersRepository::name_user(&mut tx, meeting_id, user).await.map_err(|e| anyhow!("Failed to name the user: {}", e))?;
     }
     tx.commit().await.map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;
-    Ok(segments)
+    Ok(())
+}
+
+/// In a part of the transaction that can go back alone: an error in it must not cost the text, or the names of before.
+async fn try_to_name(transaction: &mut sqlx::SqliteConnection, meeting_id: &str, voices: Voices, user: Option<&str>) -> Result<(), sqlx::Error> {
+    let mut names = sqlx::Connection::begin(transaction).await?;
+    match recognition::name_known(&mut names, meeting_id, voices, user).await {
+        Ok(()) => names.commit().await,
+        Err(e) => {
+            warn!("Known people did not get their names: {}", e);
+            names.rollback().await
+        }
+    }
 }
 
 /// Who spoke when, with the newest names: from here to the end of the transaction nobody else can give one, or put two people
@@ -889,36 +1043,48 @@ async fn replace_lines(connection: &mut sqlx::SqliteConnection, meeting_id: &str
 const SPEAKERS_FOUND_PERCENT: u32 = 45;
 
 /// Then the microphone can be that of somebody else, who has sent the file.
-fn is_imported(folder: &Path) -> bool {
-    let about = std::fs::read(folder.join("metadata.json")).unwrap_or_default();
-    serde_json::from_slice::<serde_json::Value>(&about).is_ok_and(|about| about["source"] == "import")
+pub(super) fn is_imported(folder: &Path) -> bool {
+    about(folder)["source"] == "import"
 }
 
-/// The microphone of the user and the system apart, if the file has them. Without them all voices are compared.
-async fn read_tracks(folder: PathBuf, path: PathBuf) -> Option<Tracks> {
-    let read = move || if is_imported(&folder) { Ok(None) } else { Tracks::read(&path) };
-    let tracks = tokio::task::spawn_blocking(read).await;
-    tracks.map_err(anyhow::Error::from).and_then(|tracks| tracks).unwrap_or_else(|e| {
-        warn!("The second track of the recording cannot be read: {}", e);
-        None
-    })
+/// What the file next to a recording says about it. `Null` if there is none, or if it is damaged.
+fn about(folder: &Path) -> serde_json::Value {
+    let about = std::fs::read(folder.join("metadata.json")).unwrap_or_default();
+    serde_json::from_slice(&about).unwrap_or_default()
+}
+
+/// When Tandem 0.6.0 was finished. Until then the lines of a new transcription were up to 4.5 seconds behind the sound after
+/// an hour, see `Borders` in decoder.rs.
+const EXACT_TIMES_SINCE: &str = "2026-12-30T12:16:33Z";
+
+/// Whether the lines of this meeting and their speakers have the times of its sound: the last search for speakers was done
+/// with this version or a later one, see `fits_sound`. If there is no date of one, the meeting has to be `created` since then:
+/// the text of the recording can have stayed, and its times are exact. A pause is neither in it nor in the sound, and a
+/// meeting that goes on keeps the date of its first part.
+pub(crate) fn has_exact_times(folder: &Path, created: chrono::DateTime<chrono::Utc>) -> bool {
+    let time = |text: &str| chrono::DateTime::parse_from_rfc3339(text).ok();
+    let Some(since) = time(EXACT_TIMES_SINCE) else { return false };
+    match about(folder).get("retranscribed_at") {
+        Some(written) => written.as_str().and_then(time).is_some_and(|written| written >= since),
+        None => created >= since,
+    }
 }
 
 /// Both sides of a call in their own sounds, or nothing if the file or the meeting has only the mix
 async fn find_call<R: Runtime>(app: &AppHandle<R>, meeting_id: &str, folder: &Path, path: &Path, mix: Arc<Vec<f32>>, from: f64) -> Result<Option<Call>> {
-    let Some(mut tracks) = read_tracks(folder.to_path_buf(), path.to_path_buf()).await else { return Ok(None) };
+    let (folder, path) = (folder.to_path_buf(), path.to_path_buf());
+    let tracks = tokio::task::spawn_blocking(move || speaker_sound::read_tracks(&folder, &path)).await;
+    let tracks = tracks.unwrap_or_else(|e| {
+        warn!("The task for the second track panicked: {}", e);
+        None
+    });
+    let Some(mut tracks) = tracks else { return Ok(None) };
     without_start(&mut tracks.microphone, from);
     without_start(&mut tracks.system, from);
     emit_progress(app, meeting_id, "vad", 22, "Listening to both sides of the call...");
-    let find = move || Call::find(&mix, tracks, &|| RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst));
+    let find = move || speaker_sound::find_call(&mix, tracks, &|| RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst));
     let call = tokio::task::spawn_blocking(find).await.map_err(|e| anyhow!("The task for both sides of the call panicked: {}", e))?;
-    if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
-        return Err(anyhow!("Retranscription cancelled"));
-    }
-    Ok(call.unwrap_or_else(|e| {
-        warn!("The mixed sound is used, because the sides of the call were not found: {}", e);
-        None
-    }))
+    call.map_err(|_| anyhow!("Retranscription cancelled"))
 }
 
 pub(super) fn parts_of(speech: Vec<SpeechSegment>, turns: Arc<[Turn]>) -> Vec<Part> {
@@ -1370,23 +1536,27 @@ async fn get_configured_parakeet_model<R: Runtime>(app: &AppHandle<R>) -> Result
 }
 
 /// Write or update metadata.json for retranscription (preserves existing fields, adds retranscribed_at)
+/// `is_exact`: see `fits_sound`. Otherwise the date stays that of before, for `has_exact_times`.
 fn write_retranscription_metadata(
     folder: &Path,
     meeting_id: &str,
     duration_seconds: f64,
     audio_filename: &str,
+    is_exact: bool,
 ) -> Result<()> {
     let metadata_path = folder.join("metadata.json");
     let temp_path = folder.join(".metadata.json.tmp");
     let now = chrono::Utc::now().to_rfc3339();
 
-    // Try to read existing metadata and update it
-    let json = if metadata_path.exists() {
-        let existing = std::fs::read_to_string(&metadata_path)?;
-        let mut value: serde_json::Value = serde_json::from_str(&existing)?;
+    // Try to read existing metadata and update it. A damaged file is like none
+    let existing = match std::fs::read(&metadata_path) {
+        Ok(existing) => serde_json::from_slice(&existing).ok().filter(serde_json::Value::is_object),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let mut json = if let Some(mut value) = existing {
         if let Some(obj) = value.as_object_mut() {
             obj.insert("duration_seconds".to_string(), serde_json::json!(duration_seconds));
-            obj.insert("retranscribed_at".to_string(), serde_json::json!(now));
             obj.insert("status".to_string(), serde_json::json!("completed"));
             obj.insert("transcript_file".to_string(), serde_json::json!("transcripts.json"));
             obj.remove("detected_summary_language");
@@ -1398,7 +1568,6 @@ fn write_retranscription_metadata(
             "meeting_id": meeting_id,
             "created_at": now,
             "completed_at": now,
-            "retranscribed_at": now,
             "duration_seconds": duration_seconds,
             "audio_file": audio_filename,
             "transcript_file": "transcripts.json",
@@ -1406,6 +1575,9 @@ fn write_retranscription_metadata(
             "source": "retranscription"
         })
     };
+    if let (true, Some(about)) = (is_exact, json.as_object_mut()) {
+        about.insert("retranscribed_at".to_string(), serde_json::json!(now));
+    }
 
     let json_string = serde_json::to_string_pretty(&json)?;
     std::fs::write(&temp_path, &json_string)?;
@@ -1511,7 +1683,12 @@ pub async fn is_retranscription_in_progress_command() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::repositories::speaker::Who;
+    use crate::database::repositories::person::PeopleRepository;
+    use crate::database::repositories::speaker::{Reply, Seen, Who};
+    use crate::database::repositories::voice::made_up::{add_answers, add_names, add_people, add_voice, answers, like, one, say_who};
+    use crate::database::repositories::voice::VoicesRepository;
+    use crate::voices::promise;
+    use crate::voices::recognition::made_up::{record, MadeUp};
 
     #[test]
     fn test_create_transcript_segments_empty() {
@@ -1838,10 +2015,10 @@ mod tests {
                 .bind(text).bind(text).bind(start).bind(end).bind(speaker).execute(&pool).await.unwrap();
         }
         for (key, name) in [("spk_0", "Anna"), ("spk_1", "Boris")] {
-            SpeakersRepository::name(&pool, "m", key, &Who::Name { name: name.into() }).await.unwrap();
+            let _ = say_who(&pool, "m", key, &Who::Name { name: name.into() }).await.unwrap();
         }
         let mut connection = pool.acquire().await.unwrap();
-        save_lines(&mut connection, "m", vec![line("The whole recording.", 90.5)], None, 90.0).await.unwrap();
+        save(&mut connection, vec![line("The whole recording.", 90.5)], None, 90.0).await.unwrap();
         drop(connection);
         assert_eq!(all_segments(&pool, "m").await.unwrap().iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), ["We have a plan.", "Yes.", "The whole recording."]);
         let names: Vec<_> = SpeakersRepository::list(&pool, "m").await.unwrap().into_iter().map(|speaker| speaker.name).collect();
@@ -1864,7 +2041,7 @@ mod tests {
                 .bind(index.to_string()).bind(start).bind(end).bind(speaker).execute(pool).await.unwrap();
         }
         for (key, name) in names {
-            SpeakersRepository::name(pool, "m", key, &Who::Name { name: name.to_string() }).await.unwrap();
+            let _ = say_who(pool, "m", key, &Who::Name { name: name.to_string() }).await.unwrap();
         }
     }
 
@@ -1881,13 +2058,18 @@ mod tests {
         parts.iter().flat_map(texts).collect()
     }
 
+    /// The meeting `m` gets this text, and no voice is compared
+    async fn save(connection: &mut sqlx::SqliteConnection, texts: Vec<TranscribedText>, speakers: Option<SpeakerRequest>, from: f64) -> Result<()> {
+        save_lines(connection, "m", &NewLines::of(texts, speakers), Voices::new(), speakers, from).await
+    }
+
     /// The meeting is transcribed again and saved, and nobody looks for speakers. The times are those of the whole recording.
     async fn write_again(pool: &sqlx::SqlitePool, times: &[(f64, f64)], from: f64) {
         let old_lines = lines_before(pool, "m", from).await.unwrap();
         let times: Vec<_> = times.iter().map(|(start, end)| (start - from, end - from)).collect();
         let mut texts = words_in(&parts_with_old_speakers(Vec::new(), sound(&times), old_lines));
         texts.iter_mut().for_each(|text| text.shift(from));
-        save_lines(&mut *pool.acquire().await.unwrap(), "m", texts, None, from).await.unwrap();
+        save(&mut *pool.acquire().await.unwrap(), texts, None, from).await.unwrap();
     }
 
     async fn all_segments(pool: &sqlx::SqlitePool, meeting_id: &str) -> Result<Vec<TranscriptSegment>> {
@@ -1949,7 +2131,7 @@ mod tests {
             // The voices have other numbers now, and the keys are in the order of the lines
             let texts = if is_user_alone { vec![said(USER, 1.0), said("spk_4", 5.0)] } else { vec![said("spk_1", 1.0), said("spk_0", 5.0)] };
             let speakers = Some(SpeakerRequest { count: None, is_user_alone });
-            save_lines(&mut *pool.acquire().await.unwrap(), "m", texts, speakers, 0.0).await.unwrap();
+            save(&mut *pool.acquire().await.unwrap(), texts, speakers, 0.0).await.unwrap();
             assert_eq!(speakers_of_lines(&pool).await, lines(&[(1.0, "spk_0"), (5.0, "spk_1")]));
             let rows = rows(&pool).await;
             // Several people were at the microphone, so nobody is "You"
@@ -1982,7 +2164,7 @@ mod tests {
             let texts = [("spk_4", 1.0), ("spk_1", 5.0), ("spk_0", 9.0)];
             let texts = texts.map(|(speaker, start_s)| TranscribedText { speaker: Some(speaker.into()), end_ms: start_s * 1000.0 + 3000.0, ..line("New", start_s) });
             let speakers = Some(SpeakerRequest { count: None, is_user_alone: true });
-            save_lines(&mut *waiting.acquire().await.unwrap(), "m", texts.into(), speakers, 0.0).await
+            save(&mut *waiting.acquire().await.unwrap(), texts.into(), speakers, 0.0).await
         });
         // Long enough to read something too early. If it is not, the test sees less, but never fails without a reason
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -1992,6 +2174,309 @@ mod tests {
         let expected = [("spk_0", "Anna", Some("a")), ("spk_1", "Boris", None), ("spk_2", "Carol", None)];
         assert_eq!(rows(&pool).await, expected.map(|(key, name, person)| (key.to_string(), name.to_string(), person.map(str::to_string))));
         assert_eq!(speakers_of_lines(&pool).await, lines(&[(1.0, "spk_0"), (5.0, "spk_1"), (9.0, "spk_2")]));
+    }
+
+    const ALONE: Option<SpeakerRequest> = Some(SpeakerRequest { count: None, is_user_alone: true });
+
+    /// The meeting `m`, in which three people speak. Tandem knows the voices of Anna and Boris, but not that of Vera. The names
+    /// are those of the user, and `said` are the answers about voices.
+    async fn known(names: &[(&str, &str)], said: &[&str]) -> sqlx::SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        add_known(&pool, names, said).await;
+        pool
+    }
+
+    /// To a new database
+    async fn add_known(pool: &sqlx::SqlitePool, names: &[(&str, &str)], said: &[&str]) {
+        add_meeting(pool, &[(Some("spk_0"), 0.0, 10.0), (Some("spk_1"), 10.0, 20.0), (Some("spk_2"), 20.0, 30.0)], &[]).await;
+        sqlx::query("UPDATE meetings SET created_at = ?1, updated_at = ?1").bind(chrono::Utc::now()).execute(pool).await.unwrap();
+        add_people(pool, &["anna", "boris", "vera"]).await;
+        add_voice(pool, "a", "anna", "m", &one(0)).await;
+        add_voice(pool, "b", "boris", "m", &one(1)).await;
+        add_names(pool, "m", names).await;
+        add_answers(pool, said).await;
+    }
+
+    /// A new search has found the same three, with other numbers. The first one can be the user of a call.
+    fn found(has_user: bool) -> Vec<TranscribedText> {
+        let speakers = [(if has_user { USER } else { "spk_2" }, 0.0), ("spk_0", 10.0), ("spk_1", 20.0)];
+        speakers.map(|(speaker, start_s)| TranscribedText { speaker: Some(speaker.into()), end_ms: start_s * 1000.0 + 10_000.0, ..line("New", start_s) }).into()
+    }
+
+    /// Of the speakers 0, 1 and 2: how much their voices are like those of Anna and Boris. Nothing if there is no voice.
+    fn voices(likeness: &[&[f32]]) -> Voices {
+        let heard = likeness.iter().enumerate().filter(|(_, likeness)| !likeness.is_empty());
+        heard.map(|(index, likeness)| (format!("spk_{index}"), like(likeness))).collect()
+    }
+
+    async fn save_with(pool: &sqlx::SqlitePool, has_user: bool, voices: Voices) -> Result<()> {
+        save_text(pool, "m", &NewLines::of(found(has_user), ALONE), voices, ALONE, 0.0).await
+    }
+
+    /// What the speakers are called, and what is said about their voices
+    async fn told_about(pool: &sqlx::SqlitePool) -> (Vec<String>, Vec<String>) {
+        let labels = SpeakersRepository::list(pool, "m").await.unwrap().iter().map(|speaker| speaker.label()).collect();
+        (labels, answers(pool).await)
+    }
+
+    fn texts(names: &[&str], said: &[&str]) -> (Vec<String>, Vec<String>) {
+        let texts = |texts: &[&str]| texts.iter().map(|text| text.to_string()).collect();
+        (texts(names), texts(said))
+    }
+
+    #[tokio::test]
+    async fn known_people_have_their_names_as_soon_as_the_text_is_saved() {
+        let pool = known(&[("spk_0", "vera")], &[]).await;
+        let dir = tempfile::tempdir().unwrap();
+        sqlx::query("UPDATE meetings SET folder_path = ?").bind(dir.path().to_str()).execute(&pool).await.unwrap();
+        let result = RetranscriptionResult { meeting_id: "m".into(), segments_count: 3, duration_seconds: 30.0, language: None, note: None };
+        let stages = Mutex::new(Vec::new());
+        let tell = |stage: &str, _: u32, _: &str| stages.lock().unwrap().push(stage.to_string());
+        // The first one sounds like Anna, but the user has said who that is
+        let voices = voices(&[&[0.9], &[0.8], &[0.0, 0.65]]);
+        save_transcripts(&pool, tell, dir.path(), &dir.path().join("audio.mp4"), &result, ALONE, NewLines::of(found(false), ALONE), voices, 0.0, true).await.unwrap();
+        assert_eq!(told_about(&pool).await, texts(&["Vera", "Anna", "Speaker 3"], &["m spk_1 named anna", "m spk_2 ask boris"]));
+        assert_eq!(*stages.lock().unwrap(), ["saving", "saving", "complete"]);
+        let file = std::fs::read_to_string(dir.path().join("transcripts.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&file).unwrap();
+        let names: Vec<_> = json["segments"].as_array().unwrap().iter().map(|line| line["speaker"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Vera", "Anna", "Speaker 3"]);
+        assert!(!file.contains("Boris"));
+    }
+
+    #[tokio::test]
+    async fn the_files_of_a_new_text_tell_nothing_about_voices() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let (dir, data_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        promise::add_meeting(&pool, data_dir.path(), Some(dir.path())).await;
+        let text = |i: usize| TranscribedText { speaker: Some(format!("spk_{i}")), end_ms: (i + 1) as f64 * 10_000.0, ..line("New", i as f64 * 10.0) };
+        let lines = NewLines::of((0..4).map(text).collect(), ALONE);
+        // The third one sounds like Boris too, and the fourth one like the one whom the user has refused
+        let voices = [(1, 1), (2, 1), (3, 3)].map(|(speaker, voice)| (format!("spk_{speaker}"), promise::voice(voice)));
+        let result = RetranscriptionResult { meeting_id: "known".into(), segments_count: 4, duration_seconds: 40.0, language: None, note: None };
+        save_transcripts(&pool, |_, _, _| {}, dir.path(), &dir.path().join("audio.mp4"), &result, ALONE, lines, voices.into(), 0.0, true).await.unwrap();
+        assert_eq!(answers(&pool).await, ["known spk_1 named boris", "known spk_2 ask boris", "known spk_3 refused rufus"]);
+        for name in ["transcripts.json", "metadata.json"] {
+            let file = std::fs::read_to_string(dir.path().join(name)).unwrap();
+            assert_eq!(promise::told_in(&file), [""; 0], "{name}: {file}");
+            // The question is about Boris, who is in the text once by his own name
+            assert_eq!(file.matches("Boris").count(), if name == "transcripts.json" { 1 } else { 0 }, "{name}: {file}");
+        }
+        assert_eq!(promise::told_in_log(&[]), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn the_user_of_a_call_is_named_only_if_it_is_sure() {
+        let cases: [(&[&[f32]], &[&str], &[&str]); 5] = [
+            (&[&[0.9]], &["Anna", "Speaker 2", "Speaker 3"], &["m spk_0 named anna user"]),
+            (&[&[0.65]], &["You", "Speaker 2", "Speaker 3"], &[]),
+            (&[&[0.1]], &["You", "Speaker 2", "Speaker 3"], &[]),
+            // Somebody else is more like her
+            (&[&[0.8], &[0.9]], &["You", "Anna", "Speaker 3"], &["m spk_1 named anna"]),
+            (&[&[0.9], &[0.8]], &["Anna", "Speaker 2", "Speaker 3"], &["m spk_0 named anna user", "m spk_1 ask anna"]),
+        ];
+        for (likeness, names, said) in cases {
+            // At the first search, and in a meeting whose user has a name of Tandem already
+            for (names_before, before) in [(&[][..], &[][..]), (&[("spk_0", "anna")], &["m spk_0 named anna user"]), (&[("spk_0", "boris")], &["m spk_0 named boris user"])] {
+                let pool = known(names_before, before).await;
+                save_with(&pool, true, voices(likeness)).await.unwrap();
+                assert_eq!(told_about(&pool).await, texts(names, said), "{likeness:?} {before:?}");
+            }
+            // Or is "You". Also if the sides of the call were not found this time
+            for has_user in [true, false] {
+                let pool = known(&[], &[]).await;
+                SpeakersRepository::name_user(&mut *pool.acquire().await.unwrap(), "m", "spk_0").await.unwrap();
+                save_with(&pool, has_user, voices(likeness)).await.unwrap();
+                assert_eq!(told_about(&pool).await, texts(names, said), "{likeness:?} {has_user}");
+            }
+        }
+        // A name of the user stays there too
+        let pool = known(&[("spk_0", "vera")], &[]).await;
+        save_with(&pool, true, voices(&[&[0.9]])).await.unwrap();
+        assert_eq!(told_about(&pool).await, texts(&["Vera", "Speaker 2", "Speaker 3"], &[]));
+    }
+
+    #[tokio::test]
+    async fn a_name_of_tandem_is_compared_anew() {
+        let anna = [("spk_0", "anna")];
+        let mark = ["m spk_0 named anna"];
+        // The names and answers before, the voices now, and the names and answers after it
+        let cases: [(&[(&str, &str)], &[&str], &[&[f32]], &[&str], &[&str]); 9] = [
+            (&anna, &mark, &[&[0.9]], &["Anna", "Speaker 2", "Speaker 3"], &mark),
+            (&anna, &mark, &[&[0.1, 0.9]], &["Boris", "Speaker 2", "Speaker 3"], &["m spk_0 named boris"]),
+            (&anna, &mark, &[&[0.65]], &["Speaker 1", "Speaker 2", "Speaker 3"], &["m spk_0 ask anna"]),
+            (&anna, &mark, &[&[0.1]], &["Speaker 1", "Speaker 2", "Speaker 3"], &[]),
+            // Somebody else is more like her now
+            (&anna, &mark, &[&[0.1], &[0.9]], &["Speaker 1", "Anna", "Speaker 3"], &["m spk_1 named anna"]),
+            // There is no voice of this speaker, so Anna is still there
+            (&anna, &mark, &[&[], &[0.9], &[0.7]], &["Anna", "Speaker 2", "Speaker 3"], &["m spk_0 named anna", "m spk_1 ask anna"]),
+            // Nobody has a sample of Vera any more
+            (&[("spk_0", "vera")], &["m spk_0 named vera"], &[&[0.9]], &["Vera", "Speaker 2", "Speaker 3"], &["m spk_0 named vera"]),
+            // The user has confirmed it while the text was written
+            (&anna, &[], &[&[0.1, 0.9], &[0.9]], &["Anna", "Speaker 2", "Speaker 3"], &["m spk_1 ask anna"]),
+            // Nothing was compared
+            (&anna, &["m spk_0 named anna user", "m spk_1 ask boris"], &[], &["Anna", "Speaker 2", "Speaker 3"], &["m spk_0 named anna user"]),
+        ];
+        for (names, said, likeness, names_after, said_after) in cases {
+            let pool = known(names, said).await;
+            save_with(&pool, false, voices(likeness)).await.unwrap();
+            assert_eq!(told_about(&pool).await, texts(names_after, said_after), "{names:?} {said:?} {likeness:?}");
+        }
+    }
+
+    /// Whether the user, who sees this line, can answer Tandem, name a speaker and put two together
+    async fn can_say(pool: &sqlx::SqlitePool, line_id: &str) -> [bool; 3] {
+        let seen = Seen { meeting_id: "m", line_id };
+        [
+            SpeakersRepository::answer(pool, seen, "spk_0", "anna", Reply::Yes).await.unwrap().is_some(),
+            SpeakersRepository::name(pool, seen, "spk_1", &Who::Name { name: "Vera".into() }).await.unwrap().is_some(),
+            SpeakersRepository::merge(pool, seen, "spk_2", "spk_1").await.unwrap().is_some(),
+        ]
+    }
+
+    #[tokio::test]
+    async fn whoever_still_sees_the_text_of_before_a_search_changes_nothing() {
+        let pool = known(&[], &["m spk_0 ask anna"]).await;
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('other', '', '', '')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO transcripts (id, meeting_id, transcript, timestamp) VALUES ('elsewhere', 'other', '', '')").execute(&pool).await.unwrap();
+        let old = all_segments(&pool, "m").await.unwrap()[0].id.clone();
+        // A search has given the key to somebody else, and Tandem asks the same about this voice
+        let found = [("spk_1", 2.0), ("spk_0", 12.0), ("spk_2", 22.0)].map(|(speaker, start_s)| TranscribedText { speaker: Some(speaker.into()), ..line("New", start_s) });
+        save_text(&pool, "m", &NewLines::of(found.into(), ALONE), voices(&[&[0.65]]), ALONE, 0.0).await.unwrap();
+        let after = texts(&["Speaker 1", "Speaker 2", "Speaker 3"], &["m spk_0 ask anna"]);
+        for gone in [old.as_str(), "", "elsewhere"] {
+            assert_eq!(can_say(&pool, gone).await, [false; 3], "{gone}");
+            assert_eq!(told_about(&pool).await, after, "{gone}");
+        }
+        // The page has read the lines again
+        let new = all_segments(&pool, "m").await.unwrap()[0].id.clone();
+        assert_eq!(can_say(&pool, &new).await, [true; 3]);
+        assert_eq!(told_about(&pool).await, texts(&["Anna", "Vera"], &[]));
+        // None of that has changed the lines, so it still counts
+        assert!(SpeakersRepository::name(&pool, Seen { meeting_id: "m", line_id: &new }, "spk_1", &Who::Nobody).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn nobody_is_asked_about_twice() {
+        let refused = ["m spk_1 refused boris"];
+        for (likeness, names, said) in [
+            (&[0.1, 0.9][..], ["Speaker 1", "Speaker 2", "Speaker 3"], vec!["m spk_1 refused boris"]),
+            (&[0.75, 0.6], ["Speaker 1", "Anna", "Speaker 3"], vec!["m spk_1 named anna", "m spk_1 refused boris"]),
+        ] {
+            let pool = known(&[], &refused).await;
+            save_with(&pool, false, voices(&[&[], likeness])).await.unwrap();
+            assert_eq!(told_about(&pool).await, texts(&names, &said), "{likeness:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn if_several_people_were_at_the_microphone_no_name_means_all_of_them() {
+        let several = Some(SpeakerRequest { count: None, is_user_alone: false });
+        for (likeness, names, said) in [(&[][..], ["Speaker 1", "Boris"], vec![]), (&[0.9], ["Anna", "Boris"], vec!["m spk_0 named anna"])] {
+            let pool = known(&[("spk_0", "anna"), ("spk_1", "boris")], &["m spk_0 named anna user"]).await;
+            save_lines(&mut *pool.acquire().await.unwrap(), "m", &NewLines::of(found(false), several), voices(&[likeness]), several, 0.0).await.unwrap();
+            assert_eq!(told_about(&pool).await, texts(&[&names[..], &["Speaker 3"]].concat(), &said), "{likeness:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn whatever_goes_wrong_with_the_names_the_text_is_saved() {
+        // Anna was deleted while the text was written
+        let pool = known(&[], &[]).await;
+        let _ = PeopleRepository::delete(&pool, "anna").await.unwrap();
+        save_with(&pool, true, voices(&[&[0.1], &[0.9], &[0.0, 0.9]])).await.unwrap();
+        assert_eq!(told_about(&pool).await, texts(&["You", "Speaker 2", "Boris"], &["m spk_2 named boris"]));
+        let _ = VoicesRepository::delete_all(&pool).await.unwrap();
+        save_with(&pool, true, voices(&[&[0.1], &[0.9], &[0.0, 0.9]])).await.unwrap();
+        assert_eq!(told_about(&pool).await, texts(&["You", "Speaker 2", "Boris"], &["m spk_2 named boris"]));
+
+        // The question cannot be written, after a name of before was taken away and a new one was given
+        let before = ["m spk_1 named anna"];
+        let pool = known(&[("spk_1", "anna")], &before).await;
+        sqlx::query("CREATE TRIGGER broken BEFORE INSERT ON voice_answers WHEN new.state = 'ask' BEGIN SELECT RAISE(ABORT, 'broken'); END").execute(&pool).await.unwrap();
+        save_with(&pool, true, voices(&[&[], &[0.1, 0.9], &[0.65]])).await.unwrap();
+        assert_eq!(told_about(&pool).await, texts(&["You", "Anna", "Speaker 3"], &before));
+        assert!(all_segments(&pool, "m").await.unwrap().iter().all(|line| line.text == "New"));
+    }
+
+    #[tokio::test]
+    async fn if_the_names_end_the_whole_transaction_the_text_is_saved_without_them() {
+        let dir = tempfile::tempdir().unwrap();
+        // Whoever finds the database locked fails at once
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("test.sqlite")).create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal).busy_timeout(std::time::Duration::ZERO);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options.clone()).await.unwrap();
+        add_known(&pool, &[("spk_1", "vera")], &[]).await;
+        // As after an error of the disk
+        let trigger = |table: &str| format!("CREATE TRIGGER broken BEFORE INSERT ON {table} BEGIN SELECT RAISE(ROLLBACK, 'broken'); END");
+        sqlx::query(&trigger("voice_answers")).execute(&pool).await.unwrap();
+        save_with(&pool, true, voices(&[&[0.9]])).await.unwrap();
+
+        // Somebody else sees it too
+        let other = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
+        assert_eq!(told_about(&other).await, texts(&["You", "Vera", "Speaker 3"], &[]));
+        assert!(all_segments(&other, "m").await.unwrap().iter().all(|line| line.text == "New"));
+        // And can write, also after the next transaction here was given up
+        let mut given_up = pool.begin().await.unwrap();
+        sqlx::query("UPDATE meetings SET title = 'Other'").execute(&mut *given_up).await.unwrap();
+        given_up.rollback().await.unwrap();
+        sqlx::query("DROP TRIGGER broken").execute(&other).await.unwrap();
+        save_with(&pool, true, voices(&[&[0.9]])).await.unwrap();
+        let named = texts(&["Anna", "Vera", "Speaker 3"], &["m spk_0 named anna user"]);
+        assert_eq!(told_about(&other).await, named);
+
+        // If the text itself cannot be saved, the one of before is whole
+        sqlx::query("UPDATE transcripts SET transcript = 'Before'").execute(&other).await.unwrap();
+        sqlx::query(&trigger("transcripts")).execute(&other).await.unwrap();
+        assert!(save_with(&pool, true, voices(&[&[0.0, 0.9]])).await.is_err());
+        assert_eq!(told_about(&other).await, named);
+        assert!(all_segments(&other, "m").await.unwrap().iter().all(|line| line.text == "Before"));
+    }
+
+    #[tokio::test]
+    async fn voices_are_compared_only_after_a_search_for_speakers() {
+        let pool = known(&[("spk_1", "vera")], &[]).await;
+        let dir = tempfile::tempdir().unwrap();
+        // The second voice is that of Boris
+        record(dir.path(), &[(1, 10.0), (2, 10.0), (1, 12.0)]);
+        let new = || {
+            let mut lines = found(true);
+            lines[2].end_ms = 32_000.0;
+            lines
+        };
+        let was_begun = |job: &MadeUp| job.is_begun.load(Ordering::SeqCst);
+        let job = MadeUp::default();
+        assert!(voices_of(&pool, job.clone(), "m", dir.path(), &NewLines::of(new(), None), None, true).await.is_some_and(|voices| voices.is_empty()) && !was_begun(&job));
+
+        // With an error, and then without one
+        for (job, name) in [(MadeUp { has_no_models: true, ..MadeUp::default() }, "Speaker 3"), (MadeUp::default(), "Boris")] {
+            let lines = NewLines::of(new(), ALONE);
+            let voices = voices_of(&pool, job.clone(), "m", dir.path(), &lines, ALONE, true).await.unwrap();
+            assert!(was_begun(&job));
+            save_lines(&mut *pool.acquire().await.unwrap(), "m", &lines, voices, ALONE, 0.0).await.unwrap();
+            // The first one has a little less than ten seconds alone
+            assert_eq!(told_about(&pool).await.0, ["You", "Vera", name]);
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_is_recognized_by_old_times() {
+        let pool = known(&[], &[]).await;
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), &[(1, 12.0), (2, 12.0), (1, 12.0)]);
+        let (old, new) = ("2026-12-20T09:00:00+00:00", "2026-12-31T09:00:00+00:00");
+        // The text of the recording stays, for example that of the first part of a meeting that was continued. When the meeting
+        // was begun, and when speakers were looked for the last time
+        for (is_new, begun, searched, is_heard) in [(false, old, None, false), (false, old, Some(old), false), (false, old, Some(new), true), (false, new, None, true), (true, old, None, true)] {
+            sqlx::query("UPDATE meetings SET created_at = ?").bind(begun).execute(&pool).await.unwrap();
+            let about = searched.map_or(serde_json::json!({}), |date| serde_json::json!({ "retranscribed_at": date }));
+            std::fs::write(dir.path().join("metadata.json"), about.to_string()).unwrap();
+            let said = [("spk_0", 0.0), ("spk_1", 12.0), ("spk_2", 24.0)].map(|(speaker, start_s)| TranscribedText { speaker: Some(speaker.into()), end_ms: (start_s + 12.0) * 1000.0, ..line("Kept", start_s) });
+            let job = MadeUp::default();
+            let voices = voices_of(&pool, job.clone(), "m", dir.path(), &NewLines::of(said.into(), ALONE), ALONE, is_new).await.unwrap();
+            assert_eq!((voices.len(), job.is_begun.load(Ordering::SeqCst)), (if is_heard { 3 } else { 0 }, is_heard), "{is_new} {begun} {searched:?}");
+        }
     }
 
     /// Who speaks from when to when in the text of these parts: by the times of the words, and by those of the sound
@@ -2199,7 +2684,7 @@ mod tests {
             let heard = |i: usize| if i >= 1600 { others[i - 1600] * echo } else { 0.0 };
             let microphone: Vec<f32> = (0..others.len()).map(|i| heard(i) + i.checked_sub(begin).and_then(|i| user.get(i)).unwrap_or(&0.0)).collect();
             let mix: Vec<f32> = microphone.iter().zip(&others).map(|(a, b)| (a + b).clamp(-1.0, 1.0)).collect();
-            let call = Call::find(&mix, Tracks { microphone, system: others.clone() }, &|| false).unwrap().expect("a call");
+            let call = Call::find(&mix, tracks::Tracks { microphone, system: others.clone() }, &|| false).unwrap().expect("a call");
             for (speech, wanted, count) in [(call.user, "next quarter", 1), (call.others, "следующий квартал", 2)] {
                 let mut text = String::new();
                 for part in speech {
@@ -2216,16 +2701,117 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (folder, audio) = (dir.path().to_path_buf(), dir.path().join("audio.mp4"));
         let has_tracks = || has_separate_tracks(folder.to_string_lossy().into_owned());
-        let read = || read_tracks(folder.clone(), audio.clone());
-        assert!(!has_tracks().await && read().await.is_none());
+        let read = || speaker_sound::read_tracks(&folder, &audio);
+        assert!(!has_tracks().await && read().is_none());
         let samples: Vec<f32> = (0..48_000 * 3).map(|i| (i as f32 * 0.02).sin() * 0.2).collect();
         crate::audio::encode::encode_with_tracks(bytemuck::cast_slice(&samples), 48_000, &audio).unwrap();
-        assert!(has_tracks().await && read().await.is_some());
+        assert!(has_tracks().await && read().is_some());
         std::fs::write(folder.join("metadata.json"), r#"{"source": "retranscription"}"#).unwrap();
         assert!(has_tracks().await);
         // Somebody has sent the file of a meeting
         std::fs::write(folder.join("metadata.json"), r#"{"source": "import"}"#).unwrap();
-        assert!(!has_tracks().await && read().await.is_none());
+        assert!(!has_tracks().await && read().is_none());
+    }
+
+    #[test]
+    fn a_look_at_a_meeting_in_use_does_not_take_it() {
+        assert!(!is_in_use("looked-at"));
+        let meeting = MeetingInUse::take("looked-at").unwrap();
+        assert!(is_in_use("looked-at") && !is_in_use("another"));
+        drop(meeting);
+        assert!(!is_in_use("looked-at") && MeetingInUse::take("looked-at").is_some());
+    }
+
+    #[test]
+    fn only_lines_of_newer_versions_have_the_times_of_the_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = [
+            (r#"{"retranscribed_at": "yesterday"}"#, false),
+            (r#"{"retranscribed_at": "2026-12-30T12:16:32.999+00:00"}"#, false),
+            (r#"{"retranscribed_at": "2026-12-30T12:16:33Z"}"#, true),
+            (r#"{"retranscribed_at": "2027-01-05T08:00:00.123456+00:00"}"#, true),
+            // Before and after, by the clocks of other places
+            (r#"{"retranscribed_at": "2026-12-30T19:16:32+07:00"}"#, false),
+            (r#"{"retranscribed_at": "2026-12-30T10:16:33-02:00"}"#, true),
+        ];
+        // The date of the search counts, if there is one
+        let [old, new] = ["2026-12-30T12:16:32Z", "2026-12-30T12:16:33Z"].map(|time| time.parse().unwrap());
+        for (about, expected) in cases {
+            std::fs::write(dir.path().join("metadata.json"), about).unwrap();
+            for created in [old, new] {
+                assert_eq!(has_exact_times(dir.path(), created), expected, "{about} {created}");
+            }
+        }
+        // Without one these are the lines of the recording itself
+        for about in ["{}", "No JSON", r#"{"source": "import"}"#] {
+            std::fs::write(dir.path().join("metadata.json"), about).unwrap();
+            assert!(!has_exact_times(dir.path(), old) && has_exact_times(dir.path(), new), "{about}");
+        }
+        std::fs::remove_file(dir.path().join("metadata.json")).unwrap();
+        assert!(!has_exact_times(dir.path(), old) && has_exact_times(dir.path(), new));
+    }
+
+    #[test]
+    fn only_a_search_for_speakers_makes_the_times_of_a_meeting_exact() {
+        let search = Some(SpeakerRequest { count: None, is_user_alone: true });
+        let (short, long) = ("Hello", "Hello, this is all of it");
+        let (never, old, good) = (r#"{"source": "x"}"#, r#"{"retranscribed_at": "2026-12-01T09:00:00Z"}"#, r#"{"retranscribed_at": "2026-12-31T09:00:00Z"}"#);
+        let [before, since] = ["2026-12-20T09:00:00Z", "2026-12-31T09:00:00Z"].map(|time| time.parse().unwrap());
+        // The search, the new text, when the meeting was saved, what the file says before, and whether the times are exact then
+        let cases = [
+            (search, long, before, never, true),
+            (search, long, before, old, true),
+            (search, long, before, good, true),
+            // The borders between the speakers are those of the old lines
+            (None, long, before, never, false),
+            (None, long, before, old, false),
+            (None, long, before, good, true),
+            // The old lines stay, and only their speakers are new
+            (search, short, before, never, false),
+            (search, short, before, old, false),
+            (search, short, before, good, true),
+            // The old lines of a new meeting are not behind its sound
+            (search, long, since, never, true),
+            (None, long, since, never, true),
+            (search, short, since, never, true),
+        ];
+        for (speakers, new, created, about, expected) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("metadata.json"), about).unwrap();
+            let (texts, is_new) = text_to_keep(vec![line(new, 1.0)], vec![line("Hello, this is all", 5.0)], &[]);
+            assert_eq!((texts.len(), is_new), (1, new == long));
+            write_retranscription_metadata(dir.path(), "m", 60.0, "audio.mp4", fits_sound(speakers, is_new)).unwrap();
+            assert_eq!(has_exact_times(dir.path(), created), expected, "{} {new} {created} {about}", speakers.is_some());
+        }
+    }
+
+    #[test]
+    fn a_text_that_stays_gets_the_speakers() {
+        let turns = [("spk_0", 0.0, 3.0), ("spk_1", 4.0, 9.0)].map(|(key, start_s, end_s)| Turn { start_s, end_s, key: key.into() });
+        let before = || vec![line("Hello, this is all", 1.0), line("of it", 5.0)];
+        let (kept, is_new) = text_to_keep(vec![line("Hello", 1.0)], before(), &turns);
+        assert!(!is_new);
+        assert_eq!(kept.iter().map(|text| (text.text.as_str(), text.speaker.as_deref())).collect::<Vec<_>>(), [("Hello, this is all", Some("spk_0")), ("of it", Some("spk_1"))]);
+        let (taken, is_new) = text_to_keep(vec![line("Hello, this is all of it", 1.0)], before(), &turns);
+        assert!(is_new && taken.len() == 1 && taken[0].speaker.is_none());
+    }
+
+    #[test]
+    fn a_damaged_file_about_a_recording_is_written_anew() {
+        let old = "2026-12-20T09:00:00Z".parse().unwrap();
+        for damaged in [&b"No JSON"[..], b"", b"[]", b"null", b"\"text\"", b"{\"meeting_name\": \"\xff\"}"] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("metadata.json"), damaged).unwrap();
+            write_retranscription_metadata(dir.path(), "m", 60.0, "audio.mp4", false).unwrap();
+            assert!(about(dir.path())["duration_seconds"] == 60.0 && !has_exact_times(dir.path(), old), "{damaged:?}");
+            std::fs::write(dir.path().join("metadata.json"), damaged).unwrap();
+            write_retranscription_metadata(dir.path(), "m", 60.0, "audio.mp4", true).unwrap();
+            assert!(has_exact_times(dir.path(), old), "{damaged:?}");
+        }
+        // What is there, but cannot be read, is not thrown away
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("metadata.json")).unwrap();
+        assert!(write_retranscription_metadata(dir.path(), "m", 60.0, "audio.mp4", true).is_err());
     }
 
     #[test]
@@ -2251,6 +2837,7 @@ mod tests {
             "ignored-for-existing-metadata",
             5046.4,
             "recording.m4a",
+            true,
         )
         .unwrap();
 
