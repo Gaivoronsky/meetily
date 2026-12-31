@@ -941,15 +941,10 @@ async fn save_transcripts(
 /// An error while voices are read or written can end the whole transaction. The text is more important, and a company can have
 /// been paid for it: so it is saved without them then.
 async fn save_text(pool: &sqlx::SqlitePool, meeting_id: &str, lines: &NewLines, voices: Voices, speakers: Option<SpeakerRequest>, from: f64) -> Result<()> {
+    // Each time with a connection of its own: the one before can be of no use any more, see `pool_options`
     let save = |voices: Voices| async move {
         let mut connection = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
-        let saved = save_lines(&mut connection, meeting_id, lines, voices, speakers, from).await;
-        if saved.is_err() {
-            // SQLite can have ended the transaction by itself. sqlx does not notice that, and a later transaction on this
-            // connection could stay open, so that nobody else can write any more
-            let _ = connection.close().await;
-        }
-        saved
+        save_lines(&mut connection, meeting_id, lines, voices, speakers, from).await
     };
     let has_voices = !voices.is_empty();
     match save(voices).await {
@@ -2406,7 +2401,7 @@ mod tests {
         // Whoever finds the database locked fails at once
         let options = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("test.sqlite")).create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal).busy_timeout(std::time::Duration::ZERO);
-        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options.clone()).await.unwrap();
+        let pool = crate::database::manager::pool_options().max_connections(1).connect_with(options.clone()).await.unwrap();
         add_known(&pool, &[("spk_1", "vera")], &[]).await;
         // As after an error of the disk
         let trigger = |table: &str| format!("CREATE TRIGGER broken BEFORE INSERT ON {table} BEGIN SELECT RAISE(ROLLBACK, 'broken'); END");

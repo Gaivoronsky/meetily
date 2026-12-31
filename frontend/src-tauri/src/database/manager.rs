@@ -1,10 +1,22 @@
-use sqlx::{migrate::MigrateDatabase, sqlite::SqliteConnectOptions, Result, Sqlite, SqlitePool, Transaction};
+use sqlx::{migrate::MigrateDatabase, sqlite::{SqliteConnectOptions, SqlitePoolOptions}, Connection, Result, Sqlite, SqlitePool};
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 use tauri::Manager;
 
 pub static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// SQLite ends a transaction by itself after some errors, for example if the disk is full, and sqlx goes on as if it were still
+/// there. Later transactions of this connection are only parts of one that nobody ends. If one of them is given up, the
+/// database stays locked for everybody, and what is saved over this connection is lost, until the pool closes it because of its
+/// age. So a connection that comes back with a transaction is closed at once, and the pool opens a new one.
+pub(crate) fn pool_options() -> SqlitePoolOptions {
+    SqlitePoolOptions::new().after_release(|connection, _| Box::pin(async move {
+        // The end of a transaction that was dropped is still on its way, and is done before this answers
+        connection.ping().await?;
+        Ok(!connection.is_in_transaction())
+    }))
+}
 
 #[derive(Clone)]
 pub struct DatabaseManager {
@@ -39,7 +51,7 @@ impl DatabaseManager {
         // for a moment is in memory. The voice of somebody must not stay in a page that is not used any more, or in a file of
         // the temporary folder: long changes in a transaction would write the old pages there.
         let options = SqliteConnectOptions::from_str(tauri_db_path)?.pragma("secure_delete", "ON").pragma("temp_store", "MEMORY");
-        let pool = SqlitePool::connect_with(options).await?;
+        let pool = pool_options().connect_with(options).await?;
 
         MIGRATIONS.run(&pool).await?;
         if is_import {
@@ -177,26 +189,6 @@ impl DatabaseManager {
         &self.pool
     }
 
-    pub async fn with_transaction<T, F, Fut>(&self, f: F) -> Result<T>
-    where
-        F: FnOnce(&mut Transaction<'_, Sqlite>) -> Fut,
-        Fut: std::future::Future<Output = Result<T>>,
-    {
-        let mut tx = self.pool.begin().await?;
-        let result = f(&mut tx).await;
-
-        match result {
-            Ok(val) => {
-                tx.commit().await?;
-                Ok(val)
-            }
-            Err(err) => {
-                tx.rollback().await?;
-                Err(err)
-            }
-        }
-    }
-
     /// Cleanup database connection and checkpoint WAL
     /// This should be called on application shutdown to ensure:
     /// - All WAL changes are written to the main database file
@@ -226,6 +218,7 @@ impl DatabaseManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::{pool::PoolConnection, ConnectOptions, SqliteConnection};
 
     /// All connections that the pool can have at once overwrite what they delete, and write nothing into the temporary folder
     async fn assert_careful(manager: &DatabaseManager) {
@@ -253,6 +246,58 @@ mod tests {
             assert_careful(&manager).await;
             manager.cleanup().await.unwrap();
             fs::copy(&database, &older).unwrap();
+        }
+    }
+
+    /// The pool of the app, and another program, which does not wait. All connections but one are taken, so that each
+    /// transaction gets the one of the transaction before.
+    async fn with_one_connection(dir: &tempfile::TempDir) -> (SqlitePool, Vec<PoolConnection<Sqlite>>, SqliteConnection) {
+        let file = dir.path().join("meeting_minutes.sqlite");
+        let pool = DatabaseManager::new(file.to_str().unwrap(), "").await.unwrap().pool().clone();
+        let mut taken = Vec::new();
+        while taken.len() + 1 < pool.options().get_max_connections() as usize {
+            taken.push(pool.acquire().await.unwrap());
+        }
+        let other = SqliteConnectOptions::new().filename(&file).busy_timeout(std::time::Duration::ZERO).connect().await.unwrap();
+        (pool, taken, other)
+    }
+
+    async fn add_meeting(connection: impl sqlx::Executor<'_, Database = Sqlite>, id: &str) -> Result<()> {
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES (?, '', '', '')").bind(id).execute(connection).await.map(|_| ())
+    }
+
+    async fn give_up(pool: &SqlitePool, id: &str) -> Result<()> {
+        let mut transaction = pool.begin().await.unwrap();
+        add_meeting(&mut *transaction, id).await
+    }
+
+    #[tokio::test]
+    async fn a_transaction_that_sqlite_has_ended_blocks_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pool, _taken, mut other) = with_one_connection(&dir).await;
+        // SQLite ends a transaction by itself if the disk is full
+        let trigger = "CREATE TRIGGER full BEFORE INSERT ON meetings WHEN NEW.id = 'full' BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END";
+        sqlx::query(trigger).execute(&pool).await.unwrap();
+
+        give_up(&pool, "full").await.unwrap_err();
+        give_up(&pool, "given up").await.unwrap();
+        // The connection is back after this
+        drop(pool.acquire().await.unwrap());
+
+        add_meeting(&mut other, "other").await.unwrap();
+        add_meeting(&pool, "later").await.unwrap();
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM meetings ORDER BY id").fetch_all(&mut other).await.unwrap();
+        assert_eq!(ids, ["later", "other"]);
+    }
+
+    #[tokio::test]
+    async fn a_transaction_that_is_given_up_costs_no_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pool, _taken, _) = with_one_connection(&dir).await;
+        sqlx::query("CREATE TEMP TABLE the_same_one (id)").execute(&pool).await.unwrap();
+        for id in ["1", "2", "3"] {
+            give_up(&pool, id).await.unwrap();
+            sqlx::query("SELECT id FROM the_same_one").fetch_all(&pool).await.unwrap();
         }
     }
 }

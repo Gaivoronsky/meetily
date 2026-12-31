@@ -39,8 +39,7 @@ impl TranscriptsRepository {
         .await;
 
         if let Err(e) = result {
-            error!("Failed to create meeting with id: {}", meeting_id);
-            transaction.rollback().await?;
+            error!("Failed to create meeting with id {}: {}", meeting_id, e);
             return Err(e);
         }
 
@@ -64,8 +63,7 @@ impl TranscriptsRepository {
             .await;
 
             if let Err(e) = result {
-                error!("Failed to save transcript segment for meeting {}", meeting_id);
-                transaction.rollback().await?;
+                error!("Failed to save transcript segment for meeting {}: {}", meeting_id, e);
                 return Err(e);
             }
         }
@@ -147,6 +145,20 @@ impl TranscriptsRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_reason_is_told_if_a_meeting_cannot_be_saved() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let line: TranscriptSegment = serde_json::from_value(serde_json::json!({ "id": "", "text": "Hello.", "timestamp": "" })).unwrap();
+        // SQLite ends the transaction by itself then
+        for table in ["transcripts", "meetings"] {
+            let trigger = format!("CREATE TRIGGER full_{table} BEFORE INSERT ON {table} BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END");
+            sqlx::query(&trigger).execute(&pool).await.unwrap();
+            let error = TranscriptsRepository::save_transcript(&pool, "", std::slice::from_ref(&line), None).await.unwrap_err();
+            assert!(error.to_string().contains("disk is full"), "{table}: {error}");
+        }
+    }
 
     #[tokio::test]
     async fn a_long_meeting_does_not_hide_an_older_one() {
