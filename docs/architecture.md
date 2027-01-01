@@ -191,6 +191,7 @@ Measured on an M4 Max with 151 seconds of speech, in version 0.7.0 and since the
 
 | Work | 0.7.0 | Fast | Calm |
 | --- | --- | --- | --- |
+| Parakeet version 3, in pieces of 8 s | 105 J in 2.7 s | 51 J in 3.0 s | 7 J in 22 s |
 | TinyASR | 37 J in 2.5 s | 32 J in 2.8 s | 4 J in 17 s |
 | Cohere Transcribe 2 Nano | 168 J in 5.3 s | 145 J in 5.9 s | 19 J in 49 s |
 | Speakers | 106 J in 6.3 s | 82 J in 6.9 s | 10 J in 44 s |
