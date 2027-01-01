@@ -155,6 +155,33 @@ The files of Whisper and of the built-in language models come from pinned Huggin
 
 The built-in language model runs in the helper process `llama-helper`. The app ends it when nobody has used it for the time of **Settings > Models > Keep the model ready** (macOS, 1 minute at first), on other systems after 5 minutes, see [sidecar.rs](../frontend/src-tauri/src/summary/summary_engine/sidecar.rs).
 
+### Effort of the models
+
+The efficiency cores of a Mac need about an eighth of the energy for the same work, and take six to eight times as long. So work for which nobody waits is calm, which means that it runs there, and all other work is fast. Every call of a model says which it is, see `Effort` in [effort/](../frontend/src-tauri/src/effort/mod.rs). On other systems all work is done as it comes.
+
+| Work | Effort |
+| --- | --- |
+| Dictations, also from files, and their live text | Fast |
+| The live text of a recording | Calm. It gets fast if another phrase waits, if half a second was not enough, or if the recording is over, and stays so until the phrase is written |
+| The others who are [told apart](SPEAKERS.md#the-others-while-recording) while recording | Calm. It gets fast if another line waits, if three seconds were not enough, or if the recording is over, and stays so until the line is done |
+| Text and speakers after a recording, [voices](#voices), imports, **Retranscribe...** | Fast, but calm in Low Power Mode. macOS is asked for each piece of the work, so a change counts at once |
+| Whisper | None. It works on the graphics card |
+
+- **Calm** threads have the QoS class `background`. While anybody waits for a model, all of them are lifted to the fast cores with an override, also in the middle of their work: a dictation can need the model that a phrase of the meeting has. So whatever waits for calm work holds an `Effort::need` meanwhile, or it waits for the efficiency cores. The needs are counted, see [threads.rs](../frontend/src-tauri/src/effort/threads.rs).
+- **ONNX Runtime** lets its threads spin for some milliseconds after each piece of work. Here they sleep, see [onnx.rs](../frontend/src-tauri/src/effort/onnx.rs). The session of a large model has workers of its own, half as many threads as there are cores, through `effort::with_workers`. All others run on the thread that asks: the voice detector, the decoder and the preprocessor of Parakeet, and the voices while recording. `ensure_onnx_runtime_available` has to be called before a session is made, because the first one decides about this. All of this is only for macOS: elsewhere ONNX Runtime has its own threads, and they spin.
+- **TinyASR** gets its threads from Grand Central Dispatch, four at most. Its own ones cannot be calm.
+
+Measured on an M4 Max with 151 seconds of speech, in version 0.7.0 and since then. The texts and the speakers are the same.
+
+| Work | 0.7.0 | Fast | Calm |
+| --- | --- | --- | --- |
+| TinyASR | 37 J in 2.5 s | 32 J in 2.8 s | 4 J in 17 s |
+| Cohere Transcribe 2 Nano | 168 J in 5.3 s | 145 J in 5.9 s | 19 J in 49 s |
+| Speakers | 106 J in 6.3 s | 82 J in 6.9 s | 10 J in 44 s |
+| Voice detector | 8.5 J in 0.41 s | 2.5 J in 0.44 s | 0.4 J in 2 s |
+
+### Files of the models
+
 Model directories and acceleration behavior depend on application configuration and the compiled backend. Read the current initialization and loading code instead of hardcoding storage paths or assuming a fallback without a graphics card. See the [build instructions](BUILDING.md) and [Graphics cards](GPU_ACCELERATION.md).
 
 ## People

@@ -10,7 +10,8 @@ use super::reconstruct::{
     NUM_LOCAL,
 };
 use super::segmentation::SegmentationModel;
-use super::{intra_op_threads, Cancelled, Turn};
+use super::{Cancelled, Turn};
+use crate::effort::{thread_count, Effort};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -33,11 +34,12 @@ const BATCH: usize = 8;
 pub struct DiarizeOptions {
     pub num_speakers: Option<usize>,
     pub threshold: f32,
+    pub effort: Effort,
 }
 
 impl Default for DiarizeOptions {
     fn default() -> Self {
-        Self { num_speakers: None, threshold: DEFAULT_THRESHOLD }
+        Self { num_speakers: None, threshold: DEFAULT_THRESHOLD, effort: Effort::Fast }
     }
 }
 
@@ -148,7 +150,7 @@ impl Diarizer {
     pub fn load(models_dir: &Path) -> Result<Self> {
         Ok(Self {
             segmentation: SegmentationModel::load(&models_dir.join(SEGMENTATION.file_name))?,
-            embedding: EmbeddingModel::load(&models_dir.join(EMBEDDING.file_name), intra_op_threads())?,
+            embedding: EmbeddingModel::load(&models_dir.join(EMBEDDING.file_name), thread_count())?,
         })
     }
 
@@ -183,7 +185,7 @@ impl Diarizer {
                 return Err(Cancelled.into());
             }
             let windows: Vec<&[f32]> = chunk.iter().map(|&s| window_slice(samples, s, window)).collect();
-            for scores in self.segmentation.run_batch(&windows)? {
+            for scores in opts.effort.run(|| self.segmentation.run_batch(&windows))? {
                 activities.push(powerset_to_multilabel(&scores));
             }
             progress((((b + 1) * BATCH).min(starts.len()) * 40 / starts.len()) as u32);
@@ -211,7 +213,7 @@ impl Diarizer {
             if audio.len() < (MIN_EMBED_S * geo.sample_rate as f64) as usize {
                 return Ok(None);
             }
-            let emb = self.embedding.embed(&audio)?;
+            let emb = opts.effort.run(|| self.embedding.embed(&audio))?;
             // The embedding model can emit NaN on odd input; such vectors would poison clustering.
             if emb.is_empty() || !emb.iter().all(|x| x.is_finite()) || emb.iter().all(|&x| x == 0.0) {
                 log::debug!("Skipping non-finite or empty speaker embedding (window {w})");
@@ -266,7 +268,7 @@ impl Diarizer {
         }
         let embeddings: Vec<Vec<f32>> = members_raw.iter().map(|m| m.2.clone()).collect();
         let weights: Vec<f64> = members_raw.iter().map(|m| m.3).collect();
-        let labels = cluster_speakers(&embeddings, &weights, opts.num_speakers, opts.threshold);
+        let labels = opts.effort.run(|| cluster_speakers(&embeddings, &weights, opts.num_speakers, opts.threshold));
         let centroids = cluster_centroids(&embeddings, &weights, &labels, labels.iter().max().map_or(0, |m| m + 1));
 
         let mut local_to_global: Vec<[Vec<(usize, usize)>; NUM_LOCAL]> = vec![Default::default(); activities.len()];

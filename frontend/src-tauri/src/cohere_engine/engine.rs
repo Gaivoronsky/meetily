@@ -4,6 +4,7 @@ use super::catalog::{find_model, ModelFile, ModelSpec, MODELS};
 use super::language::{prompt_language, LANGUAGES};
 use super::model::{CohereModel, Transcript};
 use crate::audio::transcription::TranscriptionError;
+use crate::effort::Effort;
 use crate::tinyasr_engine::download::{fetch_verified, http_client, DownloadError, RemoteFile};
 use crate::tinyasr_engine::ModelStatus;
 use anyhow::{anyhow, Result};
@@ -42,10 +43,10 @@ impl CohereSession {
     }
 
     /// Transcribe 16 kHz mono audio. `language` is Tandem's language preference.
-    pub async fn transcribe(&self, audio: Vec<f32>, language: Option<&str>) -> Result<String, TranscriptionError> {
+    pub async fn transcribe(&self, audio: Vec<f32>, language: Option<&str>, effort: Effort) -> Result<String, TranscriptionError> {
         let language = prompt_language(language).map_err(|unsupported| TranscriptionError::UnsupportedLanguage(unsupported.0))?;
         let (loaded, transcript) = (self.loaded.clone(), self.transcript);
-        tokio::task::spawn_blocking(move || lock(&loaded.model).transcribe(audio, language, transcript))
+        tokio::task::spawn_blocking(move || effort.run(|| lock(&loaded.model).transcribe(audio, language, transcript)))
             .await
             .map_err(|_| TranscriptionError::EngineFailed("Cohere Transcribe stopped unexpectedly".into()))?
             .map_err(|e| TranscriptionError::EngineFailed(e.to_string()))
@@ -401,7 +402,7 @@ mod tests {
                 for language in language.into_iter().chain(["auto"]) {
                     for session in [&verbatim, &clean] {
                         let begun = std::time::Instant::now();
-                        let text = session.transcribe(samples.clone(), Some(language)).await.unwrap();
+                        let text = session.transcribe(samples.clone(), Some(language), Effort::Fast).await.unwrap();
                         let (length, took) = (samples.len() as f32 / 16_000.0, begun.elapsed().as_secs_f32());
                         println!("{name}, {length:.1} s, {language}, {:?}: {took:.2} s: {text}", session.transcript);
                         assert!(name != "en" || text.contains("send the report to the client before Friday"), "{text}");
@@ -415,13 +416,13 @@ mod tests {
             println!("{} MB more memory", memory() - before);
 
             for length in [0, 100, 1_600, 8_000] {
-                clean.transcribe(vec![0.01; length], Some("en")).await.unwrap();
+                clean.transcribe(vec![0.01; length], Some("en"), Effort::Fast).await.unwrap();
             }
-            let unknown = verbatim.transcribe(vec![0.01; 8_000], Some("ru")).await;
+            let unknown = verbatim.transcribe(vec![0.01; 8_000], Some("ru"), Effort::Fast).await;
             assert!(matches!(unknown, Err(TranscriptionError::UnsupportedLanguage(language)) if language == "ru"));
             // Unloading the engine (as a finished import does) must not stop a running recording.
             assert!(engine.unload_model().await && engine.loaded_model().await.is_none());
-            verbatim.transcribe(vec![0.01; 8_000], None).await.unwrap();
+            verbatim.transcribe(vec![0.01; 8_000], None, Effort::Fast).await.unwrap();
         }
     }
 }

@@ -10,6 +10,7 @@ use super::features::{Features, SAMPLE_RATE};
 use super::language::has_no_spaces;
 use crate::audio::common::split_segment_at_silence;
 use crate::audio::vad::SpeechSegment;
+use crate::effort;
 use anyhow::{anyhow, Context, Result};
 use ort::execution_providers::CPUExecutionProvider;
 use ort::memory::Allocator;
@@ -177,10 +178,10 @@ fn most_likely(logits: &DynValue) -> Result<usize> {
 /// [provider](https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html).
 fn session(path: &Path) -> Result<Session> {
     let build = || {
-        Session::builder()?
+        let builder = Session::builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)?
-            .with_execution_providers([CPUExecutionProvider::default().build()])?
-            .commit_from_file(path)
+            .with_execution_providers([CPUExecutionProvider::default().build()])?;
+        effort::with_workers(builder)?.commit_from_file(path)
     };
     build().map_err(|e: ort::Error| anyhow!("{}: {}", path.file_name().unwrap_or_default().to_string_lossy(), e))
 }

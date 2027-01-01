@@ -192,7 +192,7 @@ If the others came from loudspeakers, the microphone heard them again. Tandem ta
 
 Turn on **Settings > Recording > Identify speakers after recording**. It is off by default and needs **Save audio recordings**. As long as it is off, the page of a meeting that was just recorded offers it above the transcript: for this meeting, or after every recording. The cross closes this offer for good. There is no offer if [a company](MEETINGS.md#let-a-company-write-every-meeting) writes every meeting, because the text would be replaced.
 
-- The [light after the stop](MEETINGS.md#after-the-stop) stays until the text with speakers is ready; 17 minutes of audio took about 40 seconds on an Apple silicon Mac. Until then **Show the text** shows the text from the recording, and **Skip** above it keeps that one.
+- The [light after the stop](MEETINGS.md#after-the-stop) stays until the text with speakers is ready; 17 minutes of audio took about 40 seconds on an Apple silicon Mac, and it is several times as long [in Low Power Mode](MEETINGS.md#after-the-stop). Until then **Show the text** shows the text from the recording, and **Skip** above it keeps that one.
 - The number of people is always detected, so an extra speaker may need to be merged.
 - The model and languages are those of the recording. The sound goes to no company, unless you choose one for [a meeting](MEETINGS.md#retranscribe-with-a-model-of-a-company) or for [every meeting](MEETINGS.md#let-a-company-write-every-meeting). It writes only the words then.
 - If you have saved [voices](#voices), the people whom Tandem knows have their names then.
@@ -279,7 +279,7 @@ Speech is split into turns (pyannote segmentation 3.0), voices are compared (3D-
 
 In a call only the sound of the computer goes through these steps. In the sound of the microphone every tone is compared with the computer, ten seconds after ten seconds: how late the echo is, and how loud it usually is. What is not much louder than that is taken out. Where a voice is left (Silero VAD), and not only a faint rest of the others, the user speaks. Then both sounds are transcribed apart, and the remarks are put in the order in which they began.
 
-While a recording runs, only the last two steps are done, line after line, on a thread of its own, on macOS with a low priority. Of a line at most the first and the last five seconds are used. If its likeness to the mean of a voice is 0.5 or more, it belongs to that voice; under 0.35 for all of them it is somebody new. Two voices whose means have a likeness of 0.7 become one.
+While a recording runs, only the last two steps are done, line after line, on a thread of its own, which is [calm](architecture.md#effort-of-the-models) on macOS until it is behind. Of a line at most the first and the last five seconds are used. If its likeness to the mean of a voice is 0.5 or more, it belongs to that voice; under 0.35 for all of them it is somebody new. Two voices whose means have a likeness of 0.7 become one.
 
 To recognize people, Tandem looks through at most three minutes of what each of them says alone, and takes up to 15 pieces of about four seconds. Each piece is turned into 512 numbers (CAM++ again). Pieces that are not like the others are left out, and the mean of the rest is the voice. If more than a quarter has to be left out, it is more than one voice. The likeness to the best sample of a person counts: from 0.72 on, and with 0.05 more than for the next person, Tandem is sure, and from 0.60 on it asks. The side of the user in a call gets a name only if it is sure.
 

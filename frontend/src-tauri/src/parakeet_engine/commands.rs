@@ -1,3 +1,4 @@
+use crate::effort::Effort;
 use crate::parakeet_engine::parakeet_engine::{is_download_cancelled, CancelDownloadOutcome};
 use crate::parakeet_engine::{DownloadProgress, ModelInfo, ParakeetEngine};
 use std::path::PathBuf;
@@ -352,7 +353,7 @@ pub async fn parakeet_transcribe_audio(audio_data: Vec<f32>) -> Result<String, S
 
     if let Some(engine) = engine {
         engine
-            .transcribe_audio(audio_data)
+            .transcribe_audio(audio_data, Effort::Fast)
             .await
             .map_err(|e| format!("Parakeet transcription failed: {}", e))
     } else {

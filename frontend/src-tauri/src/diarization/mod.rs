@@ -26,6 +26,7 @@ pub mod reconstruct;
 pub mod segmentation;
 pub mod user;
 
+use crate::effort::{self, Effort};
 use anyhow::{anyhow, Result};
 use diarizer::{DiarizeOptions, Diarizer};
 use std::sync::Arc;
@@ -53,10 +54,11 @@ pub enum Progress {
 }
 
 /// Find who speaks when in 16 kHz mono audio, downloading the models on first use.
-/// `speaker_count`: the number of people if the user knows it.
+/// `speaker_count`: the number of people if the user knows it. `effort`: of each piece of the work
 pub async fn find_speakers(
     samples: Arc<Vec<f32>>,
     speaker_count: Option<usize>,
+    effort: Effort,
     cancellation: CancellationToken,
     on_progress: impl Fn(Progress) + Send + Sync + 'static,
 ) -> Result<Vec<Turn>> {
@@ -68,7 +70,7 @@ pub async fn find_speakers(
 
     tokio::task::spawn_blocking(move || {
         let mut report = |percent: u32| on_progress(Progress::Analyzing(percent.min(100) as u8));
-        let options = DiarizeOptions { num_speakers: speaker_count, ..Default::default() };
+        let options = DiarizeOptions { num_speakers: speaker_count, effort, ..Default::default() };
         let mut diarizer = Diarizer::load(&models_dir)?;
         Ok(diarizer.diarize(&samples, &options, &mut report, &|| cancellation.is_cancelled())?.turns)
     })
@@ -76,17 +78,13 @@ pub async fn find_speakers(
     .map_err(|_| anyhow!("Speaker identification stopped unexpectedly"))?
 }
 
-/// Half of the cores, so that identification leaves room for the rest of the system.
-pub(crate) fn intra_op_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).max(1))
-}
-
 /// Session builder shared by the diarization models: CPU and full graph optimisation.
 fn session_builder(threads: usize) -> Result<ort::session::builder::SessionBuilder> {
-    Ok(ort::session::Session::builder()?
+    let builder = ort::session::Session::builder()?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)?
         .with_execution_providers(vec![ort::execution_providers::CPUExecutionProvider::default().build()])?
-        .with_intra_threads(threads)?)
+        .with_intra_threads(threads)?;
+    Ok(if threads == 1 { builder } else { effort::with_workers(builder)? })
 }
 
 /// A custom metadata value of a loaded model, if present.

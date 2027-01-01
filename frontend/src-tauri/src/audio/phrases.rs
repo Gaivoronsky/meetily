@@ -5,6 +5,7 @@ use super::sources::Source;
 use super::vad::{ContinuousVadProcessor, SpeechSegment};
 use crate::dictation::ahead::Speech;
 use crate::dictation::speech::{self, LONG_PAUSE_MS};
+use crate::effort::Effort;
 use anyhow::{anyhow, Result};
 use std::borrow::Cow;
 
@@ -118,7 +119,7 @@ pub fn find(samples: &[f32], mut go_on: impl FnMut(u32, usize) -> bool) -> Resul
     let mut speech = Speech::new(LONG_PAUSE_MS);
     let mut done = 0;
     for part in sound.chunks(10 * RATE) {
-        speech.follow(part)?;
+        Effort::Long.run(|| speech.follow(part))?;
         done += part.len();
         if !go_on((done * 100 / sound.len()) as u32, speech.after(0).len()) {
             return Err(anyhow!("VAD processing cancelled"));

@@ -12,6 +12,7 @@ use crate::audio::common::split_segment_at_silence;
 use crate::audio::transcription::engine::{configured_model, get_engine_for_dictation, missing_model, LocalModel, Missing, TranscriptionEngine};
 use crate::audio::vad::{get_speech_chunks, SpeechSegment};
 use crate::config::DEFAULT_PARAKEET_MODEL;
+use crate::effort::Effort;
 use std::future::Future;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -109,6 +110,8 @@ impl Wanted {
             return Err("Finish the setup of Tandem first.".to_string());
         }
         note_use();
+        // A phrase of a meeting can have the model that is asked here
+        let _need = Effort::Fast.need();
         let language = self.language.as_deref().map(of_tinyasr);
         let ((engine, loaded), note) = match &self.own {
             None => (get_engine_for_dictation(app, None, language).await?, None),
@@ -153,9 +156,9 @@ impl Voice {
                 let text = engine.transcribe_audio_after(samples, language.map(|language| spoken(language).to_string()), self.told.before.as_deref()).await;
                 text.map(|text| text::without_inventions(&text)).map_err(|e| e.to_string())
             }
-            TranscriptionEngine::Parakeet(engine) => engine.transcribe_audio(samples).await.map_err(|e| e.to_string()),
+            TranscriptionEngine::Parakeet(engine) => engine.transcribe_audio(samples, Effort::Fast).await.map_err(|e| e.to_string()),
             TranscriptionEngine::Provider(provider) => {
-                provider.transcribe(samples, language.map(|language| of_tinyasr(language).to_string())).await.map(|heard| heard.text).map_err(|e| e.to_string())
+                provider.transcribe(samples, language.map(|language| of_tinyasr(language).to_string()), Effort::Fast).await.map(|heard| heard.text).map_err(|e| e.to_string())
             }
         }
     }
@@ -613,7 +616,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl TranscriptionProvider for Shared {
-        async fn transcribe(&self, audio: Vec<f32>, _: Option<String>) -> Result<TranscriptResult, TranscriptionError> {
+        async fn transcribe(&self, audio: Vec<f32>, _: Option<String>, _: Effort) -> Result<TranscriptResult, TranscriptionError> {
             let mut loaded = self.0.lock().unwrap();
             let text = loaded.ok_or(TranscriptionError::ModelNotLoaded)?.to_string();
             // What the next dictation does after this piece

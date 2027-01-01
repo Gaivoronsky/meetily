@@ -4,6 +4,7 @@
 
 use super::provider::{TranscriptResult, TranscriptionError, TranscriptionProvider};
 use crate::cohere_engine::CohereSession;
+use crate::effort::Effort;
 use async_trait::async_trait;
 
 /// Cohere transcription provider (wraps the CohereSession of one recording or dictation)
@@ -25,8 +26,9 @@ impl TranscriptionProvider for CohereProvider {
         &self,
         audio: Vec<f32>,
         language: Option<String>,
+        effort: Effort,
     ) -> std::result::Result<TranscriptResult, TranscriptionError> {
-        let text = self.session.transcribe(audio, language.as_deref()).await?;
+        let text = self.session.transcribe(audio, language.as_deref(), effort).await?;
         Ok(TranscriptResult {
             text,
             confidence: None, // Cohere Transcribe doesn't provide confidence scores

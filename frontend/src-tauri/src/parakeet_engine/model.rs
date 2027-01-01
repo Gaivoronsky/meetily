@@ -1,3 +1,4 @@
+use crate::effort;
 use ndarray::{Array, Array1, Array2, Array3, ArrayD, ArrayViewD, IxDyn};
 use once_cell::sync::Lazy;
 use ort::execution_providers::CPUExecutionProvider;
@@ -62,9 +63,10 @@ impl Drop for ParakeetModel {
 
 impl ParakeetModel {
     pub fn new<P: AsRef<Path>>(model_dir: P, quantized: bool) -> Result<Self, ParakeetError> {
-        let encoder = Self::init_session(&model_dir, "encoder-model", None, quantized)?;
-        let decoder_joint = Self::init_session(&model_dir, "decoder_joint-model", None, quantized)?;
-        let preprocessor = Self::init_session(&model_dir, "nemo128", None, false)?;
+        // The decoder runs once for each token, and one run is too short to be divided
+        let encoder = Self::init_session(&model_dir, "encoder-model", true, quantized)?;
+        let decoder_joint = Self::init_session(&model_dir, "decoder_joint-model", false, quantized)?;
+        let preprocessor = Self::init_session(&model_dir, "nemo128", false, false)?;
 
         let (vocab, blank_idx) = Self::load_vocab(&model_dir)?;
         let vocab_size = vocab.len();
@@ -88,7 +90,7 @@ impl ParakeetModel {
     fn init_session<P: AsRef<Path>>(
         model_dir: P,
         model_name: &str,
-        intra_threads: Option<usize>,
+        is_large: bool,
         try_quantized: bool,
     ) -> Result<Session, ParakeetError> {
         crate::ensure_onnx_runtime_available()
@@ -117,16 +119,18 @@ impl ParakeetModel {
             regular_name
         };
 
-        let mut builder = Session::builder()?
+        let builder = Session::builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)?
-            .with_execution_providers(providers)?
-            .with_parallel_execution(true)?;
-
-        if let Some(threads) = intra_threads {
-            builder = builder
-                .with_intra_threads(threads)?
-                .with_inter_threads(threads)?;
-        }
+            .with_execution_providers(providers)?;
+        // With parallel execution the thread that asks spins, and the model has nothing to do at the same time. Nobody has
+        // measured other systems without it.
+        let builder = if !cfg!(target_os = "macos") {
+            builder.with_parallel_execution(true)?
+        } else if is_large {
+            effort::with_workers(builder)?
+        } else {
+            builder.with_intra_threads(1)?
+        };
 
         let session = builder.commit_from_file(model_dir.as_ref().join(&model_filename))?;
 

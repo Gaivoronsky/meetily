@@ -3,6 +3,7 @@
 // Whisper transcription provider implementation.
 
 use super::provider::{TranscriptionError, TranscriptionProvider, TranscriptResult};
+use crate::effort::Effort;
 use async_trait::async_trait;
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ impl TranscriptionProvider for WhisperProvider {
         &self,
         audio: Vec<f32>,
         language: Option<String>,
+        _effort: Effort, // It works on the graphics card
     ) -> std::result::Result<TranscriptResult, TranscriptionError> {
         match self
             .engine

@@ -1,3 +1,4 @@
+use crate::effort::Effort;
 use crate::parakeet_engine::model::ParakeetModel;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -597,11 +598,14 @@ impl ParakeetEngine {
     }
 
     async fn unload_model_locked(&self) -> bool {
+        // First, so that nobody begins with a model that is about to go
+        self.current_model_name.write().await.take();
+        // Calm work can have the model, and a recording that begins can wait for another one
+        let _need = Effort::Fast.need();
         let unloaded = self.current_model.write().await.take().is_some();
         if unloaded {
             log::info!("Parakeet model unloaded");
         }
-        self.current_model_name.write().await.take();
         unloaded
     }
 
@@ -610,25 +614,27 @@ impl ParakeetEngine {
         self.current_model_name.read().await.clone()
     }
 
-    /// Check if a model is loaded
+    /// Whether a model is loaded. Does not ask the model itself, which can be at work for seconds.
     pub async fn is_model_loaded(&self) -> bool {
-        self.current_model.read().await.is_some()
+        self.current_model_name.read().await.is_some()
     }
 
     /// Transcribe audio samples using the loaded Parakeet model
-    pub async fn transcribe_audio(&self, audio_data: Vec<f32>) -> Result<String> {
-        let mut model_guard = self.current_model.write().await;
-        let model = model_guard
-            .as_mut()
-            .ok_or_else(|| anyhow!("No Parakeet model loaded. Please load a model first."))?;
-
-
-        let result = model
-            .transcribe_samples(audio_data)
-            .map_err(|e| anyhow!("Parakeet transcription failed: {}", e))?;
-
-
-        Ok(result.text)
+    pub async fn transcribe_audio(&self, audio_data: Vec<f32>, effort: Effort) -> Result<String> {
+        // Calm work can have the model
+        let _need = effort.need();
+        let mut model_guard = self.current_model.clone().write_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let model = model_guard
+                .as_mut()
+                .ok_or_else(|| anyhow!("No Parakeet model loaded. Please load a model first."))?;
+            let result = effort
+                .run(|| model.transcribe_samples(audio_data))
+                .map_err(|e| anyhow!("Parakeet transcription failed: {}", e))?;
+            Ok(result.text)
+        })
+        .await
+        .map_err(|_| anyhow!("Parakeet stopped unexpectedly"))?
     }
 
     /// Get the models directory path
@@ -1513,6 +1519,57 @@ mod tests {
             .await
             .expect("seed one-byte-oversized artifact");
         assert!(ParakeetEngine::validate_model_directory(temp_dir.path(), SMALL_ARTIFACTS).is_err());
+    }
+
+    #[tokio::test]
+    async fn without_a_model_a_text_ends_with_an_error() {
+        let dir = tempdir().unwrap();
+        let engine = ParakeetEngine::new_with_models_dir(Some(dir.path().to_path_buf())).unwrap();
+        for effort in [Effort::Calm, Effort::Fast] {
+            let error = engine.transcribe_audio(vec![0.0; 16_000], effort).await.unwrap_err().to_string();
+            assert!(error.starts_with("No Parakeet model loaded"), "{error}");
+        }
+        // The next one can have the model
+        assert!(!engine.is_model_loaded().await);
+    }
+
+    #[tokio::test]
+    async fn nobody_waits_for_a_text_to_learn_whether_there_is_a_model() {
+        let (_temp_dir, engine, _model_dir) = test_engine().await;
+        // As during a piece of an import
+        let _piece = engine.current_model.write().await;
+        for is_there in [false, true] {
+            *engine.current_model_name.write().await = is_there.then(|| TEST_MODEL_NAME.to_string());
+            assert_eq!(timeout(Duration::from_secs(5), engine.is_model_loaded()).await, Ok(is_there));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_calm_text_is_fast_if_its_model_has_to_go() {
+        let _alone = crate::effort::alone().await;
+        let (_temp_dir, engine, _model_dir) = test_engine().await;
+        *engine.current_model_name.write().await = Some(TEST_MODEL_NAME.to_string());
+        let model = engine.current_model.clone().write_owned().await;
+        let piece = tokio::task::spawn_blocking(move || {
+            let is_lifted = Effort::Calm.run(crate::effort::is_lifted);
+            drop(model);
+            is_lifted
+        });
+        let unload = tokio::spawn({
+            let engine = engine.clone();
+            async move { engine.unload_model().await }
+        });
+        // Nobody begins with a model that is about to go
+        timeout(Duration::from_secs(5), async {
+            while engine.is_model_loaded().await {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the model must count as gone at once");
+        assert!(piece.await.unwrap(), "the piece stays calm");
+        unload.await.unwrap();
     }
 
     #[tokio::test]

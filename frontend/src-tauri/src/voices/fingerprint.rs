@@ -10,7 +10,8 @@ use crate::diarization::embedding::{EmbeddingModel, PATCHED_SHA256};
 use crate::diarization::models::{ModelFile, EMBEDDING, SEGMENTATION, UNUSABLE};
 use crate::diarization::reconstruct::{powerset_to_multilabel, FrameGeometry, NUM_LOCAL};
 use crate::diarization::segmentation::SegmentationModel;
-use crate::diarization::{intra_op_threads, Cancelled, Turn};
+use crate::diarization::{Cancelled, Turn};
+use crate::effort::{thread_count, Effort};
 use crate::ensure_onnx_runtime_available;
 use anyhow::{anyhow, ensure, Result};
 use std::cmp::Reverse;
@@ -311,7 +312,7 @@ impl Models {
             .map_err(|_| anyhow!("The speaker models cannot be used, because a part of Tandem did not start. Restart Tandem. If that does not help, install it again."))?;
         Ok(Self {
             segmentation: usable(&SEGMENTATION, SegmentationModel::load(&models_dir.join(SEGMENTATION.file_name)))?,
-            embedding: usable(&EMBEDDING, EmbeddingModel::load(&models_dir.join(EMBEDDING.file_name), intra_op_threads()))?,
+            embedding: usable(&EMBEDDING, EmbeddingModel::load(&models_dir.join(EMBEDDING.file_name), thread_count()))?,
         })
     }
 }
@@ -330,14 +331,14 @@ impl Ears for Models {
         let window = self.segmentation.window_samples;
         let mut windows = Vec::new();
         for (start, _) in windows_of(sound.len(), window) {
-            let scores = self.segmentation.run_batch(&[window_slice(sound, start, window)])?;
+            let scores = Effort::Long.run(|| self.segmentation.run_batch(&[window_slice(sound, start, window)]))?;
             windows.extend(scores.iter().map(|scores| powerset_to_multilabel(scores)));
         }
         Ok(stretches(&windows, sound.len(), window, self.segmentation.geometry))
     }
 
     fn embed(&mut self, sound: &[f32]) -> Result<Vec<f32>> {
-        self.embedding.embed(sound)
+        Effort::Long.run(|| self.embedding.embed(sound))
     }
 }
 

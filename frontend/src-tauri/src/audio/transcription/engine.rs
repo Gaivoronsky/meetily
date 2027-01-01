@@ -664,7 +664,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl TranscriptionProvider for Named {
-        async fn transcribe(&self, _: Vec<f32>, _: Option<String>) -> Result<crate::audio::transcription::TranscriptResult, crate::audio::transcription::TranscriptionError> {
+        async fn transcribe(&self, _: Vec<f32>, _: Option<String>, _: crate::effort::Effort) -> Result<crate::audio::transcription::TranscriptResult, crate::audio::transcription::TranscriptionError> {
             unreachable!()
         }
         async fn is_model_loaded(&self) -> bool {

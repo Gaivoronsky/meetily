@@ -6,6 +6,7 @@ use super::language::{
     detection_code, pack_language, resolve_language, LanguageChoice, LanguageTracker,
 };
 use crate::audio::transcription::TranscriptionError;
+use crate::effort::Effort;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -60,6 +61,9 @@ impl LoadedPack {
             vad: &vad,
         })
         .map_err(|reason| damaged(spec.artifact.file, reason))?;
+        #[cfg(target_os = "macos")]
+        recognizer.set_parallel_for(thread_count(), |count, step| crate::effort::in_parallel(thread_count(), count, step));
+        #[cfg(not(target_os = "macos"))]
         recognizer.set_threads(thread_count());
 
         let detector = match resolve_language(spec.languages, None) {
@@ -157,8 +161,9 @@ impl TinyAsrSession {
         &self,
         audio: Vec<f32>,
         language: Option<&str>,
+        effort: Effort,
     ) -> Result<String, TranscriptionError> {
-        Ok(join_words(self.transcribe_words(audio, language).await?.iter()))
+        Ok(join_words(self.transcribe_words(audio, language, effort).await?.iter()))
     }
 
     /// Like `transcribe`, with the time of every word in seconds from the start of `audio`.
@@ -166,6 +171,7 @@ impl TinyAsrSession {
         &self,
         audio: Vec<f32>,
         language: Option<&str>,
+        effort: Effort,
     ) -> Result<Vec<tinyasr::Word>, TranscriptionError> {
         let choice = resolve_language(self.pack.spec.languages, language)
             .map_err(|unsupported| TranscriptionError::UnsupportedLanguage(unsupported.0))?;
@@ -174,7 +180,8 @@ impl TinyAsrSession {
         tokio::task::spawn_blocking(move || {
             let silence = vec![0.0; (SILENCE * SAMPLE_RATE) as usize];
             let end = audio.len() as f32 / SAMPLE_RATE;
-            let mut words = pack.transcribe(&[&silence[..], &audio, &silence].concat(), &choice, &tracker);
+            let sound = [&silence[..], &audio, &silence].concat();
+            let mut words = effort.run(|| pack.transcribe(&sound, &choice, &tracker));
             for word in &mut words {
                 word.start = (word.start - SILENCE).clamp(0.0, end);
                 word.end = (word.end - SILENCE).clamp(0.0, end);
@@ -558,24 +565,24 @@ mod tests {
         assert_eq!(session.model_name(), "en-ru-uk");
 
         for (file, expected) in [("ru.f32", "следующий квартал"), ("en.f32", "next quarter"), ("uk.f32", "наступний квартал")] {
-            let text = session.transcribe(audio(file), Some("auto")).await.unwrap();
+            let text = session.transcribe(audio(file), Some("auto"), Effort::Fast).await.unwrap();
             assert!(text.contains(expected), "{}: {}", file, text);
         }
-        let text = session.transcribe(audio("ru.f32"), Some("ru")).await.unwrap();
+        let text = session.transcribe(audio("ru.f32"), Some("ru"), Effort::Fast).await.unwrap();
         assert!(text.contains("следующий квартал"), "{}", text);
 
         // With Russian and English selected, neither may come out in Ukrainian.
         for (file, expected) in [("ru.f32", "следующий квартал"), ("en.f32", "next quarter")] {
-            let text = session.transcribe(audio(file), Some("ru,en")).await.unwrap();
+            let text = session.transcribe(audio(file), Some("ru,en"), Effort::Fast).await.unwrap();
             assert!(text.contains(expected), "{}: {}", file, text);
         }
 
         for silence in [0, 100, 1_600, 80_000] {
             for language in [None, Some("ru")] {
-                assert_eq!(session.transcribe(vec![0.0; silence], language).await.unwrap(), "");
+                assert_eq!(session.transcribe(vec![0.0; silence], language, Effort::Fast).await.unwrap(), "");
             }
         }
-        let unsupported = session.transcribe(audio("en.f32"), Some("de")).await;
+        let unsupported = session.transcribe(audio("en.f32"), Some("de"), Effort::Fast).await;
         assert!(matches!(unsupported, Err(TranscriptionError::UnsupportedLanguage(_))));
 
         // Automatic detection only works if the detector knows the languages it is asked about.
@@ -592,7 +599,7 @@ mod tests {
         // Unloading the engine (as a finished import does) must not stop a running recording.
         assert!(engine.unload_model().await);
         assert!(!engine.unload_model().await);
-        let text = session.transcribe(audio("ru.f32"), None).await.unwrap();
+        let text = session.transcribe(audio("ru.f32"), None, Effort::Fast).await.unwrap();
         assert!(text.contains("следующий квартал"), "{}", text);
     }
 }

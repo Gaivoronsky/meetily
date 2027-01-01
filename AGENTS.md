@@ -60,6 +60,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 | Mixing, resampling, VAD, and what a model gets of a meeting | [pipeline.rs](frontend/src-tauri/src/audio/pipeline.rs), [vad.rs](frontend/src-tauri/src/audio/vad.rs), [phrases.rs](frontend/src-tauri/src/audio/phrases.rs), [architecture.md](docs/architecture.md#phrases) |
 | Recording output, and its parts, which are the only sound until `audio.mp4` is whole | [recording_saver.rs](frontend/src-tauri/src/audio/recording_saver.rs), [checkpoints.rs](frontend/src-tauri/src/audio/checkpoints.rs), [architecture.md](docs/architecture.md#parts-of-a-recording) |
 | Transcription providers and workers | [transcription/](frontend/src-tauri/src/audio/transcription/) |
+| How hard the Mac works for a model: calm if nobody waits (macOS), and the threads of ONNX Runtime and TinyASR | [effort/](frontend/src-tauri/src/effort/), [architecture.md](docs/architecture.md#effort-of-the-models) |
 | Whisper model loading and acceleration | [whisper_engine/](frontend/src-tauri/src/whisper_engine/) |
 | Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |
 | TinyASR models, languages, and inference (GPL dependency) | [tinyasr_engine/](frontend/src-tauri/src/tinyasr_engine/), [TINYASR.md](docs/TINYASR.md) |

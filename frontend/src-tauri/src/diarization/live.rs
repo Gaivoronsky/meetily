@@ -1,8 +1,8 @@
 //! Tells the others in a running call apart, roughly. `find_speakers` is the exact way, and needs the whole recording.
 //!
 //! A finished line of the others is one voice in most cases. It is compared once with the voices so far, and joins the
-//! nearest or opens a new one. The recording and its text come first: this has a thread of its own with a low priority,
-//! and leaves lines out if it is behind.
+//! nearest or opens a new one. The recording and its text come first: this has a thread of its own, which is calm until
+//! it is behind (see `effort`), and leaves lines out if that does not help.
 
 use super::cluster::{cosine, weighted_centroid};
 use super::diarizer::{DEFAULT_THRESHOLD, MIN_STRETCH_S};
@@ -11,10 +11,11 @@ use super::models::{self, EMBEDDING};
 use crate::audio::recording_preferences::load_recording_preferences;
 use crate::audio::sources::Source;
 use crate::audio::AudioChunk;
+use crate::effort::{in_time, Backlog, Effort};
 use anyhow::Result;
 use serde::Serialize;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -36,6 +37,8 @@ const ONE_PERSON: f32 = 0.7;
 const MOST_VOICES: usize = 7;
 /// Lines that wait. A line takes a part of a second, so more of them means that the computer is busy.
 const QUEUE: usize = 3;
+/// On the efficiency cores of an M4 Max a line takes a second at most. One that takes so long gets hardly any time there.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 /// What the interface gets about a line, by its `sequence_id`
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -152,12 +155,12 @@ impl Voices {
 }
 
 /// Until the recording ends, or the model fails. Returns how many lines there were and how long they took.
-fn tell_apart(lines: Receiver<Line>, mut embed: impl FnMut(&[f32]) -> Result<Vec<f32>>, tell: impl Fn(LiveSpeaker)) -> (u32, Duration) {
+fn tell_apart(lines: impl IntoIterator<Item = Line>, mut voice_of: impl FnMut(&Sound) -> Result<Option<Vec<f32>>>, tell: impl Fn(LiveSpeaker)) -> (u32, Duration) {
     let mut voices = Voices::default();
     let (mut count, mut took) = (0, Duration::ZERO);
     for Line { sequence_id, sound } in lines {
         let started = Instant::now();
-        let voice = match sound.voice(&mut embed) {
+        let voice = match voice_of(&sound) {
             Ok(voice) => voice.and_then(|voice| voices.hear(&voice, sound.seconds(), sound.can_be_new())),
             Err(e) => {
                 log::warn!("The others are not told apart any more: {}", e);
@@ -176,19 +179,31 @@ fn tell_apart(lines: Receiver<Line>, mut embed: impl FnMut(&[f32]) -> Result<Vec
     (count, took)
 }
 
-/// So that the recording, its text and the call itself go before
-fn lower_priority() {
-    // https://developer.apple.com/documentation/dispatch/dispatchqos/qosclass-swift.enum/utility
-    #[cfg(target_os = "macos")]
-    unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
-    }
-}
-
 /// Takes the lines of one recording. The voices are forgotten when it is dropped.
 pub struct LiveSpeakers {
     lines: SyncSender<Line>,
-    left_out: Arc<AtomicUsize>,
+    queue: Arc<Queue>,
+}
+
+/// What both sides of the queue know of it
+#[derive(Default)]
+struct Queue {
+    waiting: AtomicUsize,
+    /// Nothing more comes
+    is_over: AtomicBool,
+    left_out: AtomicUsize,
+}
+
+impl Queue {
+    fn backlog(&self) -> Backlog {
+        Backlog { waiting: self.waiting.load(Ordering::Relaxed), is_over: self.is_over.load(Ordering::Relaxed) }
+    }
+}
+
+impl Drop for LiveSpeakers {
+    fn drop(&mut self) {
+        self.queue.is_over.store(true, Ordering::Relaxed);
+    }
 }
 
 /// A line that waits for its text. A noise without words is nobody.
@@ -209,31 +224,41 @@ impl LiveSpeakers {
         // Not loaded before the others say something: many meetings are in one room
         let embed = move |samples: &[f32]| {
             if model.is_none() {
-                // With one thread the model runs on this one, which has the low priority:
+                // A line is short enough for one thread, which is this one:
                 // https://github.com/microsoft/onnxruntime/blob/main/docs/FAQ.md
                 model = Some(EmbeddingModel::load(&file, 1)?);
             }
             model.as_mut().expect("just loaded").embed(samples)
         };
         let app = app.clone();
-        Self::spawn(embed, move |speaker| {
+        Self::spawn(embed, PATIENCE, move |speaker| {
             let _ = app.emit("live-speaker", speaker);
         })
     }
 
-    fn spawn(embed: impl FnMut(&[f32]) -> Result<Vec<f32>> + Send + 'static, tell: impl Fn(LiveSpeaker) + Send + 'static) -> Option<Self> {
+    /// Needs a runtime, which looks after the line in work while the thread is busy with it
+    fn spawn(mut embed: impl FnMut(&[f32]) -> Result<Vec<f32>> + Send + 'static, patience: Duration, tell: impl Fn(LiveSpeaker) + Send + 'static) -> Option<Self> {
+        let runtime = tokio::runtime::Handle::current();
         let (sender, lines) = sync_channel(QUEUE);
-        let left_out = Arc::new(AtomicUsize::new(0));
-        let left_out_there = left_out.clone();
+        let queue = Arc::new(Queue::default());
+        let there = queue.clone();
         let work = move || {
-            lower_priority();
-            let (count, took) = tell_apart(lines, embed, tell);
+            let lines = lines.into_iter().inspect(|_| {
+                there.waiting.fetch_sub(1, Ordering::Relaxed);
+            });
+            let voice_of = |sound: &Sound| {
+                let (_in_work, is_done) = tokio::sync::oneshot::channel::<()>();
+                let queue = there.clone();
+                runtime.spawn(in_time(is_done, patience, move || queue.backlog()));
+                Effort::Calm.run(|| sound.voice(&mut embed))
+            };
+            let (count, took) = tell_apart(lines, voice_of, tell);
             let average = took.checked_div(count).unwrap_or_default();
-            log::info!("Told the others apart: {} lines, {:?} each, {} left out", count, average, left_out_there.load(Ordering::Relaxed));
+            log::info!("Told the others apart: {} lines, {:?} each, {} left out", count, average, there.left_out.load(Ordering::Relaxed));
         };
         let thread = std::thread::Builder::new().name("live-speakers".into()).spawn(work);
         thread.map_err(|e| log::warn!("The others are not told apart: {}", e)).ok()?;
-        Some(Self { lines: sender, left_out })
+        Some(Self { lines: sender, queue })
     }
 
     /// Copies what is needed of a line, before the transcription takes it
@@ -243,8 +268,10 @@ impl LiveSpeakers {
 
     /// The text of the line is there. Never waits.
     pub fn hear(&self, sequence_id: u64, Waiting(sound): Waiting) {
+        self.queue.waiting.fetch_add(1, Ordering::Relaxed);
         if self.lines.try_send(Line { sequence_id, sound }).is_err() {
-            self.left_out.fetch_add(1, Ordering::Relaxed);
+            self.queue.waiting.fetch_sub(1, Ordering::Relaxed);
+            self.queue.left_out.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -277,7 +304,7 @@ mod tests {
         lines.into_iter().for_each(|line| sender.send(line).unwrap());
         drop(sender);
         let told = Mutex::new(Vec::new());
-        tell_apart(receiver, direction, |speaker| told.lock().unwrap().push((speaker.sequence_id, speaker.voice, speaker.joined)));
+        tell_apart(receiver, |sound| sound.voice(&mut direction), |speaker| told.lock().unwrap().push((speaker.sequence_id, speaker.voice, speaker.joined)));
         told.into_inner().unwrap()
     }
 
@@ -344,24 +371,60 @@ mod tests {
         assert_eq!(sound.0.iter().map(|piece| (piece.len(), piece[0])).collect::<Vec<_>>(), [(LONGEST_PIECE, 0.1), (LONGEST_PIECE, 0.2)]);
     }
 
-    #[test]
-    fn lines_are_left_out_if_it_is_behind() {
+    #[tokio::test]
+    async fn lines_are_left_out_if_it_is_behind() {
         let (go_on, wait) = std::sync::mpsc::channel::<()>();
         let (tell, told) = std::sync::mpsc::channel();
         let slow = move |samples: &[f32]| {
             let _ = wait.recv();
             direction(samples)
         };
-        let speakers = LiveSpeakers::spawn(slow, move |speaker| tell.send(speaker.sequence_id).unwrap()).unwrap();
+        let speakers = LiveSpeakers::spawn(slow, PATIENCE, move |speaker| tell.send(speaker.sequence_id).unwrap()).unwrap();
+        let queue = speakers.queue.clone();
+        assert_eq!(queue.backlog(), Backlog::default());
         // If it waited for the voices, this would never end
         for id in 0..20 {
             speakers.hear(id, speakers.keep(&line(Some(Source::System), vec![0.0; 4 * RATE])).unwrap());
         }
-        let left_out = speakers.left_out.load(Ordering::Relaxed);
+        assert!(queue.backlog().waiting > 0);
+        let left_out = speakers.queue.left_out.load(Ordering::Relaxed);
         drop((speakers, go_on));
         // One is being compared, unless the thread has not begun yet
         let told: Vec<u64> = told.iter().collect();
         assert!((QUEUE..=QUEUE + 1).contains(&told.len()) && told.len() + left_out == 20, "{told:?} {left_out}");
+        assert_eq!(queue.backlog(), Backlog { waiting: 0, is_over: true });
+    }
+
+    /// Otherwise a computer with a lot to do would leave out all lines behind the first one
+    #[cfg(target_os = "macos")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_line_in_work_becomes_fast() {
+        let _alone = crate::effort::alone().await;
+        for reason in ["it takes too long", "another one waits", "the recording is over"] {
+            let (begin, begun) = std::sync::mpsc::channel();
+            let (tell, told) = std::sync::mpsc::channel();
+            let slow = move |samples: &[f32]| {
+                let _ = begin.send(());
+                anyhow::ensure!(crate::effort::is_lifted(), "It stays calm");
+                direction(samples)
+            };
+            let patience = if reason == "it takes too long" { Duration::ZERO } else { Duration::MAX };
+            let tell = move |speaker: LiveSpeaker| {
+                let _ = tell.send(speaker.sequence_id);
+            };
+            let speakers = LiveSpeakers::spawn(slow, patience, tell).unwrap();
+            let hear = |id| speakers.hear(id, speakers.keep(&line(Some(Source::System), vec![90.0; 4 * RATE])).unwrap());
+            hear(1);
+            begun.recv().unwrap();
+            if reason == "another one waits" {
+                hear(2);
+            }
+            let goes_on = (reason != "the recording is over").then_some(speakers);
+            assert_eq!(told.recv(), Ok(1), "{reason}");
+            // The thread ends, and needs nothing any more
+            drop(goes_on);
+            told.iter().for_each(drop);
+        }
     }
 
     /// Prints how long a line takes on a thread as in the app:
@@ -371,7 +434,6 @@ mod tests {
     fn the_time_for_a_line() {
         let dir = std::path::PathBuf::from(std::env::var("DIARIZATION_REF_DIR").expect("DIARIZATION_REF_DIR"));
         let measure = move || {
-            lower_priority();
             let started = Instant::now();
             let mut model = EmbeddingModel::load(&dir.join(EMBEDDING.file_name), 1).unwrap();
             println!("Loading: {:?}", started.elapsed());
@@ -382,6 +444,9 @@ mod tests {
                 println!("{seconds} s: {:?}, one voice: {}", started.elapsed(), found.is_some());
             }
         };
-        std::thread::spawn(measure).join().unwrap();
+        for effort in [Effort::Fast, Effort::Calm] {
+            println!("{effort:?}");
+            effort.run(&measure);
+        }
     }
 }

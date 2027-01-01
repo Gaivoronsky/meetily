@@ -8,6 +8,7 @@ use crate::audio::common::EngineInUse;
 use crate::audio::sources::Source;
 use crate::audio::AudioChunk;
 use crate::diarization::live::LiveSpeakers;
+use crate::effort::{in_time, Backlog, Effort, PATIENCE};
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -271,7 +272,8 @@ pub fn start_transcription_task<R: Runtime>(
                     if !engine_clone.is_model_loaded().await {
                         stats.record_failure(WorkerFailureCategory::ModelNotLoaded);
                     } else {
-                        match transcribe_chunk_with_provider(&engine_clone, chunk, &app_clone).await {
+                        let text = transcribe_chunk_with_provider(&engine_clone, chunk, &app_clone);
+                        match in_time(text, PATIENCE, || backlog(&work_receiver_clone)).await {
                             Ok((transcript, confidence_opt, is_partial)) => {
                                 if let Some(confidence) = confidence_opt {
                                     stats.confidence_total += confidence as f64;
@@ -439,7 +441,14 @@ pub fn start_transcription_task<R: Runtime>(
     })
 }
 
-/// Transcribe audio chunk using the appropriate provider (Whisper, Parakeet, or trait-based)
+/// The phrases that wait while one is transcribed. If the queue is closed, the stop of the recording waits for the rest.
+fn backlog(queue: &tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<AudioChunk>>) -> Backlog {
+    // Only a worker that waits for the next phrase has it
+    let Ok(queue) = queue.try_lock() else { return Backlog::default() };
+    Backlog { waiting: queue.len(), is_over: queue.is_closed() }
+}
+
+/// Transcribe audio chunk using the appropriate provider (Whisper, Parakeet, or trait-based). Calm, see `effort::in_time`
 /// Returns: (text, confidence Option, is_partial)
 async fn transcribe_chunk_with_provider<R: Runtime>(
     engine: &TranscriptionEngine,
@@ -485,7 +494,7 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
             }
         }
         TranscriptionEngine::Parakeet(parakeet_engine) => {
-            match parakeet_engine.transcribe_audio(speech_samples).await {
+            match parakeet_engine.transcribe_audio(speech_samples, Effort::Calm).await {
                 Ok(text) => Ok((text.trim().to_string(), None, false)),
                 Err(error) => {
                     let transcription_error = TranscriptionError::EngineFailed(error.to_string());
@@ -504,7 +513,7 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
         }
         TranscriptionEngine::Provider(provider) => {
             let language = crate::get_language_preference_internal();
-            match provider.transcribe(speech_samples, language).await {
+            match provider.transcribe(speech_samples, language, Effort::Calm).await {
                 Ok(result) => Ok((
                     result.text.trim().to_string(),
                     result.confidence,
@@ -553,6 +562,22 @@ fn format_recording_time(seconds: f64) -> String {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[tokio::test]
+        async fn the_backlog_is_what_waits_and_whether_the_recording_is_over() {
+            let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+            let queue = tokio::sync::Mutex::new(receiver);
+            assert_eq!(backlog(&queue), Backlog { waiting: 0, is_over: false });
+            for chunk_id in 0..2 {
+                let device_type = crate::audio::recording_state::DeviceType::Microphone;
+                let chunk = AudioChunk { data: vec![], sample_rate: 16_000, timestamp: 0.0, chunk_id, device_type, source: None, apart: None };
+                assert!(sender.send(chunk).is_ok());
+            }
+            assert_eq!(backlog(&queue), Backlog { waiting: 2, is_over: false });
+            drop(sender);
+            queue.lock().await.recv().await.unwrap();
+            assert_eq!(backlog(&queue), Backlog { waiting: 1, is_over: true });
+        }
 
         #[test]
         fn keeps_short_acknowledgements() {

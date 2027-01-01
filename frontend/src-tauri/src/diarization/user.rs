@@ -9,6 +9,7 @@ use super::Cancelled;
 use crate::audio::sources::level;
 use crate::audio::tracks::Tracks;
 use crate::audio::vad::{ContinuousVadProcessor, SpeechSegment};
+use crate::effort::Effort;
 use anyhow::Result;
 
 /// `Turn::key` of the user
@@ -89,7 +90,7 @@ fn phrases(samples: &[f32], cancelled: &dyn Fn() -> bool) -> Result<Vec<(f64, f6
         if cancelled() {
             return Err(Cancelled.into());
         }
-        phrases.extend(vad.process_audio(part)?);
+        phrases.extend(Effort::Long.run(|| vad.process_audio(part))?);
     }
     phrases.extend(vad.flush()?);
     Ok(phrases.iter().map(|phrase| (phrase.start_timestamp_ms / 1000.0, phrase.end_timestamp_ms / 1000.0)).collect())

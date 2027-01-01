@@ -57,6 +57,7 @@ pub mod console_utils;
 pub mod data_place;
 pub mod database;
 pub mod doodle;
+mod effort;
 pub mod notifications;
 pub mod ollama;
 pub mod onboarding;
@@ -223,6 +224,9 @@ pub(crate) fn ensure_onnx_runtime_available() -> anyhow::Result<()> {
     if let Some(error) = ONNX_RUNTIME_INIT_ERROR.get() {
         anyhow::bail!("{error}");
     }
+
+    #[cfg(target_os = "macos")]
+    effort::onnx::prepare()?;
 
     Ok(())
 }

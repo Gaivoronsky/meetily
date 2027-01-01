@@ -3,7 +3,8 @@
 //! Ported from Meetily pull request 833 by Noah Passalacqua (MIT):
 //! <https://github.com/Zackriya-Solutions/meetily/pull/833>
 use super::reconstruct::FrameGeometry;
-use super::{intra_op_threads, model_metadata, session_builder};
+use super::{model_metadata, session_builder};
+use crate::effort::thread_count;
 use anyhow::{anyhow, Result};
 use ndarray::{Array3, Ix3};
 use ort::inputs;
@@ -27,7 +28,7 @@ fn meta_usize(session: &Session, key: &str, default: usize) -> usize {
 impl SegmentationModel {
     pub fn load(path: &Path) -> Result<Self> {
         crate::ensure_onnx_runtime_available()?;
-        let session = session_builder(intra_op_threads())?.commit_from_file(path)?;
+        let session = session_builder(thread_count())?.commit_from_file(path)?;
         let window_samples = meta_usize(&session, "window_size", 160_000);
         let geometry = FrameGeometry {
             frame_shift: meta_usize(&session, "receptive_field_shift", 270),

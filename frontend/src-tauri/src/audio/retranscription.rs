@@ -9,6 +9,7 @@ use crate::database::repositories::speaker::{SpeakersRepository, Spoken};
 use crate::diarization::commands::update_transcripts_json;
 use crate::diarization::user::{Call, USER};
 use crate::diarization::{assign, find_speakers, models, Progress, Turn};
+use crate::effort::Effort;
 use crate::dictation::cloud;
 use crate::dictation::text::without_inventions;
 use crate::tinyasr_engine::engine::join_words;
@@ -847,13 +848,13 @@ async fn transcribe_here<R: Runtime>(
         // Transcribe this segment
         let (text, conf) = if let Some(session) = &cohere_session {
             let text = session
-                .transcribe(segment.samples.clone(), language)
+                .transcribe(segment.samples.clone(), language, Effort::Long)
                 .await
                 .map_err(|e| anyhow!("Cohere transcription failed on segment {}: {}", i, e))?;
             (text, 0.9f32)
         } else if let Some(engine) = &parakeet_engine {
             let text = engine
-                .transcribe_audio(segment.samples.clone())
+                .transcribe_audio(segment.samples.clone(), Effort::Long)
                 .await
                 .map_err(|e| anyhow!("Parakeet transcription failed on segment {}: {}", i, e))?;
             (text, 0.9f32)
@@ -917,7 +918,7 @@ pub(super) async fn by_tinyasr(
     let mut texts = Vec::new();
     for (i, piece) in pieces.iter().enumerate() {
         begin(i, pieces.len(), piece.samples.len() as f64 / 16_000.0)?;
-        let heard = hear_piece(piece, |samples| session.transcribe_words(samples, language)).await;
+        let heard = hear_piece(piece, |samples| session.transcribe_words(samples, language, Effort::Long)).await;
         texts.extend(heard.map_err(|e| anyhow!("TinyASR transcription failed on segment {}: {}", i, e))?);
     }
     texts.retain(|text| !text.text.trim().is_empty());
@@ -1315,7 +1316,7 @@ async fn identify_speakers<R: Runtime>(
     });
 
     let (progress_app, progress_meeting) = (app.clone(), meeting_id.to_string());
-    let result = find_speakers(samples, count, cancellation, move |progress| {
+    let result = find_speakers(samples, count, Effort::Long, cancellation, move |progress| {
         let (percent, message) = match progress {
             Progress::Downloading(percent) => (25, format!("Downloading speaker models... {}%", percent)),
             Progress::Analyzing(percent) => (
@@ -2800,7 +2801,7 @@ mod tests {
             for (speech, wanted, count) in [(call.user, "next quarter", 1), (call.others, "следующий квартал", 2)] {
                 let mut text = String::new();
                 for part in speech {
-                    text += &session.transcribe(part.samples, Some("ru,en")).await.unwrap();
+                    text += &session.transcribe(part.samples, Some("ru,en"), Effort::Fast).await.unwrap();
                 }
                 assert_eq!(text.matches(wanted).count(), count, "{echo}: {text}");
                 assert!(!text.contains(if count == 1 { "квартал" } else { "quarter" }), "{echo}: {text}");

@@ -3,6 +3,7 @@
 // TinyASR transcription provider implementation.
 
 use super::provider::{TranscriptResult, TranscriptionError, TranscriptionProvider};
+use crate::effort::Effort;
 use crate::tinyasr_engine::TinyAsrSession;
 use async_trait::async_trait;
 
@@ -23,8 +24,9 @@ impl TranscriptionProvider for TinyAsrProvider {
         &self,
         audio: Vec<f32>,
         language: Option<String>,
+        effort: Effort,
     ) -> std::result::Result<TranscriptResult, TranscriptionError> {
-        let text = self.session.transcribe(audio, language.as_deref()).await?;
+        let text = self.session.transcribe(audio, language.as_deref(), effort).await?;
         Ok(TranscriptResult {
             text,
             confidence: None, // TinyASR doesn't provide confidence scores

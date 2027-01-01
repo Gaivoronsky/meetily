@@ -5,6 +5,7 @@ use crate::audio::decoder::{decode_audio_file, decode_audio_file_with_progress};
 use crate::audio::phrases;
 use crate::config::{DEFAULT_WHISPER_MODEL, DEFAULT_PARAKEET_MODEL};
 use crate::cohere_engine::Transcript;
+use crate::effort::Effort;
 use crate::parakeet_engine::ParakeetEngine;
 use crate::state::AppState;
 use crate::whisper_engine::WhisperEngine;
@@ -652,13 +653,13 @@ async fn run_import<R: Runtime>(
         // Transcribe
         let (text, conf) = if let Some(session) = &cohere_session {
             let text = session
-                .transcribe(segment.samples.clone(), language.as_deref())
+                .transcribe(segment.samples.clone(), language.as_deref(), Effort::Long)
                 .await
                 .map_err(|e| anyhow!("Cohere transcription failed on segment {}: {}", i, e))?;
             (text, 0.9f32)
         } else if let Some(engine) = &parakeet_engine {
             let text = engine
-                .transcribe_audio(segment.samples.clone())
+                .transcribe_audio(segment.samples.clone(), Effort::Long)
                 .await
                 .map_err(|e| anyhow!("Parakeet transcription failed on segment {}: {}", i, e))?;
             (text, 0.9f32)

@@ -134,12 +134,13 @@ When everything is ready, the light fills the window for a moment, and the meeti
 - **Show the text** ends the waiting: you see the text of the recording, and the meeting as soon as it is saved. The work goes on, and a thin strip of light at the lower edge stays until it is done. Every open meeting has this strip while its summary is written, or while the text or the speakers of a new recording are worked on.
 - If a recording stops while another page is open or Tandem is hidden, the meeting opens with the text of the recording as soon as it is saved.
 - The light never hides that something has failed: the page or a message says why.
+- In Low Power Mode of the Mac the text and the speakers take several times as long, and need a small part of the energy. The same goes for imports and for [Retranscribe...](#retranscribe), but not for the text of a Whisper model. The work is fast again as soon as you switch the mode off.
 
 If the system is set to reduce motion, the light stands still, and the meeting is there at once when it is ready.
 
 ## The text of a recording
 
-While something is recorded, its text comes phrase by phrase. A long phrase is written as soon as it is over. After a short one Tandem waits about two seconds for the next words, because models often do not understand a single “yes” alone. In a call it does not wait when the other side answers.
+While something is recorded, its text comes phrase by phrase. A long phrase is written as soon as it is over. After a short one Tandem waits about two seconds for the next words, because models often do not understand a single “yes” alone. In a call it does not wait when the other side answers. To save battery, a Mac takes up to half a second longer for a phrase than it could, unless the next one waits already or the recording has stopped.
 
 After the stop the text is written once more, from the whole recording and on your computer: the model finds words there that it has missed in the phrases. Until it is ready, **Show the text** [shows](#after-the-stop) the text of the recording, which the new one replaces.
 
