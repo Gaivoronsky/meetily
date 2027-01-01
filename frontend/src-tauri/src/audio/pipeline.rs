@@ -163,6 +163,9 @@ struct AudioMixerRingBuffer {
     #[cfg(target_os = "linux")]
     system_buffer: VecDeque<PositionedAudio>,
     window_size_samples: usize,
+    /// So much longer a window waits for the side that is behind
+    #[cfg(not(target_os = "linux"))]
+    most_late: usize,
     max_buffer_size: usize,
     mic_dropped_samples: u64,
     system_dropped_samples: u64,
@@ -209,6 +212,8 @@ impl AudioMixerRingBuffer {
             #[cfg(target_os = "linux")]
             system_buffer: VecDeque::new(),
             window_size_samples,
+            #[cfg(not(target_os = "linux"))]
+            most_late: sample_rate as usize / 5,
             max_buffer_size,
             mic_dropped_samples: 0,
             system_dropped_samples: 0,
@@ -327,8 +332,15 @@ impl AudioMixerRingBuffer {
 
     #[cfg(not(target_os = "linux"))]
     fn extract_window(&mut self, flush: bool) -> Option<(Vec<f32>, Vec<f32>)> {
-        let available = self.mic_buffer.len().max(self.system_buffer.len());
+        let lengths = [self.mic_buffer.len(), self.system_buffer.len()];
+        let (behind, available) = (lengths[0].min(lengths[1]), lengths[0].max(lengths[1]));
         if available == 0 || (!flush && available < self.window_size_samples) {
+            return None;
+        }
+        // The devices never send at the same moment, and what is missing mostly comes some milliseconds later. Silence in
+        // its place would be a hole, and move everything that this side sends after it. A side that has sent nothing for
+        // the whole window is not late, so nobody waits for it.
+        if !flush && (1..self.window_size_samples).contains(&behind) && available < self.window_size_samples + self.most_late {
             return None;
         }
         let window_size_samples = available.min(self.window_size_samples);
@@ -1583,7 +1595,7 @@ mod source_tests {
         let sound = voice(1, 14);
         let said = |first: usize| {
             let mut own = vec![0.0; sound.len()];
-            for start in (first..13).step_by(4) {
+            for start in (first..11).step_by(4) {
                 own[start * RATE..(start + 1) * RATE].copy_from_slice(&sound[start * RATE..(start + 1) * RATE]);
             }
             own
@@ -1592,7 +1604,11 @@ mod source_tests {
         let chunks = (0..160).flat_map(|index| sounds.iter().map(move |(device, sound)| (device.clone(), index as f64 / 10.0, sound[index * 4800..][..4800].to_vec())));
         let (phrases, _) = run(chunks.collect(), false).await;
         let sources: Vec<_> = phrases.iter().map(|phrase| phrase.source).collect();
-        assert_eq!(sources, [Source::Microphone, Source::System].repeat(3).into_iter().map(Some).collect::<Vec<_>>());
+        assert_eq!(sources, [Source::Microphone, Source::System, Source::Microphone, Source::System, Source::Microphone].map(Some));
+        // Each at its time, however often the two sides have taken turns. A phrase begins 0.1 s before its voice.
+        for (phrase, start) in phrases.iter().zip([2.0, 4.0, 6.0, 8.0, 10.0]) {
+            assert!((phrase.timestamp - start).abs() < 0.2, "{} for {start}", phrase.timestamp);
+        }
     }
 
     #[tokio::test]
@@ -1661,6 +1677,70 @@ mod source_tests {
                 assert!(own.iter().all(|sample| *sample == 0.1), "{second:?} at {begin}");
             }
         }
+    }
+
+    /// What each side has sent, and when, comes out of the windows
+    #[cfg(not(target_os = "linux"))]
+    fn through_windows(chunks: Vec<(DeviceType, Vec<f32>)>) -> (Vec<f32>, Vec<f32>) {
+        let mut ring = AudioMixerRingBuffer::new(RATE as u32);
+        let (mut microphone, mut system) = (Vec::new(), Vec::new());
+        for (device_type, data) in chunks {
+            ring.add_samples(device_type, data);
+            while let Some(window) = ring.extract_window(false) {
+                microphone.extend(window.0);
+                system.extend(window.1);
+            }
+        }
+        (microphone, system)
+    }
+
+    /// Both devices send without a pause, but never at the same moment
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_window_does_not_get_silence_for_sound_that_is_on_its_way() {
+        for (microphone_size, system_size, latest) in [(512, 1024, 0), (480, 480, 0), (1024, 512, 4_800), (4_096, 512, 9_000)] {
+            // When each chunk comes: after its last sample, and some of them late, each side in its order
+            let sends = |device_type: DeviceType, size: usize, seed: usize| {
+                let mut before = 0;
+                (0..RATE * 60 / size).map(move |index| {
+                    let late = if latest == 0 { 0 } else { (index * 7_919 + seed) % latest };
+                    before = before.max((index + 1) * size + late);
+                    (before, device_type.clone(), (index * size..(index + 1) * size).map(|sample| (sample + 1) as f32).collect::<Vec<_>>())
+                })
+            };
+            let mut chunks: Vec<_> = sends(DeviceType::Microphone, microphone_size, 0).chain(sends(DeviceType::System, system_size, 1_000)).collect();
+            chunks.sort_by_key(|(comes, ..)| *comes);
+            let (microphone, system) = through_windows(chunks.into_iter().map(|(_, device_type, data)| (device_type, data)).collect());
+            assert!(microphone.len() > RATE * 59);
+            for side in [microphone, system] {
+                let wrong = side.iter().enumerate().filter(|(index, sample)| **sample != (index + 1) as f32).count();
+                assert_eq!(wrong, 0, "{microphone_size} and {system_size}, up to {latest} late");
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_window_does_not_wait_long_for_a_side_that_has_ended() {
+        let mut ring = AudioMixerRingBuffer::new(RATE as u32);
+        let mut waits = Vec::new();
+        let (mut sent, mut heard) = (0, 0);
+        for index in 0..400 {
+            ring.add_samples(DeviceType::Microphone, vec![0.1; 480]);
+            sent += 480;
+            // It stops in the middle of the third window
+            if index < 150 {
+                ring.add_samples(DeviceType::System, vec![0.5; 480]);
+            }
+            while let Some((microphone, system)) = ring.extract_window(false) {
+                assert!(microphone.iter().all(|sample| *sample == 0.1));
+                heard += system.iter().filter(|sample| **sample != 0.0).count();
+                waits.push(sent - (waits.len() + 1) * microphone.len());
+            }
+        }
+        // 200 ms once, and after that nobody waits for it any more
+        assert_eq!(waits, [0, 0, 9_600, 0, 0, 0]);
+        assert_eq!(heard, 150 * 480);
     }
 
     #[cfg(target_os = "macos")]
