@@ -76,6 +76,8 @@ module.exports = {
       animation: {
         'accordion-down': 'accordion-down 0.2s ease-out',
         'accordion-up': 'accordion-up 0.2s ease-out',
+        // In steps: macOS draws the whole window anew for each picture, and a smooth dot asks for 120 of them in a second
+        pulse: 'pulse 2s steps(8) infinite',
       },
       typography: {
         DEFAULT: {
