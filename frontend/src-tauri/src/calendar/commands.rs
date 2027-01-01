@@ -29,9 +29,13 @@ pub async fn get_calendar_settings<R: Runtime>(app: AppHandle<R>) -> Result<Cale
 pub async fn set_calendar_settings<R: Runtime>(app: AppHandle<R>, settings: Settings) -> Result<(), String> {
     settings.save(&app.path().app_data_dir().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
-    if settings.is_on() && super::macos::access(true).await == super::macos::Access::Denied {
-        let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars";
-        std::process::Command::new("open").arg(page).spawn().map_err(|e| e.to_string())?;
+    {
+        let is_denied = settings.is_on() && super::macos::access(true).await == super::macos::Access::Denied;
+        super::macos::look_now();
+        if is_denied {
+            let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars";
+            std::process::Command::new("open").arg(page).spawn().map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }

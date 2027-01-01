@@ -109,7 +109,7 @@ let sounds: Sound[];
 const focused: string[] = [];
 const body = {};
 /** `activeElement` is what has the focus */
-const page = { body, activeElement: body as unknown, getElementById: (id: string) => ({ scrollIntoView: () => { scrolledTo.push(id); } }) };
+const page = Object.assign(new EventTarget(), { body, activeElement: body as unknown, visibilityState: 'visible', getElementById: (id: string) => ({ scrollIntoView: () => { scrolledTo.push(id); } }) });
 const scrolledTo: string[] = [];
 const globals: Record<string, unknown> = { requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}, window: new EventTarget(), document: page };
 const originalGlobals = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);

@@ -6,20 +6,22 @@
 use super::apps::{identify, known_as, CallApp};
 use super::card::{self, Answer, Card};
 use super::commands::{data_dir, mute};
-use super::detector::{Activity, Detector, Event, OwnRecording, RecordedCalls};
+use super::detector::{Activity, Detector, Event, Next, OwnRecording, RecordedCalls, LOOK, LOOK_ANYWAY};
 use super::settings::Settings;
+use crate::audio::awake::Awake;
 use crate::audio::recording_commands::{is_taking_sound, last_recording, set_program};
 use crate::meeting_program::Program;
+use crate::settings_files::LastRead;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
-use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+use objc2_foundation::NSString;
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+use tokio::sync::Notify;
 
-const INTERVAL: Duration = Duration::from_secs(2);
 /// An offer without an answer disappears.
 const REMINDER_SHOWN: Duration = Duration::from_secs(3 * 60);
 const OFFER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -31,6 +33,10 @@ const PROCESS_ID: &[u8; 4] = b"ppid";
 const BUNDLE_ID: &[u8; 4] = b"pbid";
 const IS_RUNNING_INPUT: &[u8; 4] = b"piri";
 const IS_RUNNING_OUTPUT: &[u8; 4] = b"piro";
+const DEVICE_LIST: &[u8; 4] = b"dev#";
+const STREAMS: &[u8; 4] = b"stm#";
+/// By any program, also by Tandem itself. It is told without a permission.
+const IS_RUNNING_SOMEWHERE: &[u8; 4] = b"gone";
 
 #[repr(C)]
 struct Address {
@@ -42,6 +48,8 @@ struct Address {
 fn address(selector: &[u8; 4]) -> Address {
     Address { selector: u32::from_be_bytes(*selector), scope: u32::from_be_bytes(*b"glob"), element: 0 }
 }
+
+type Listener = extern "C" fn(object: u32, count: u32, addresses: *const Address, data: *mut c_void) -> i32;
 
 #[link(name = "CoreAudio", kind = "framework")]
 extern "C" {
@@ -61,6 +69,8 @@ extern "C" {
         size: *mut u32,
         data: *mut c_void,
     ) -> i32;
+    fn AudioObjectAddPropertyListener(object: u32, address: *const Address, listener: Listener, data: *mut c_void) -> i32;
+    fn AudioObjectRemovePropertyListener(object: u32, address: *const Address, listener: Listener, data: *mut c_void) -> i32;
 }
 
 /// macOS 14.2 and later list the processes that use audio.
@@ -97,9 +107,10 @@ fn bundle_id(object: u32) -> Option<String> {
     unsafe { objc2::rc::Retained::from_raw(value) }.map(|id| id.to_string())
 }
 
-fn processes() -> Vec<u32> {
+/// All processes that use audio, or all devices
+fn objects(list: &[u8; 4]) -> Vec<u32> {
     let mut size = 0;
-    let list = address(PROCESS_LIST);
+    let list = address(list);
     if unsafe { AudioObjectGetPropertyDataSize(SYSTEM_OBJECT, &list, 0, std::ptr::null(), &mut size) } != 0 {
         return Vec::new();
     }
@@ -112,6 +123,70 @@ fn processes() -> Vec<u32> {
     }
     objects.truncate(size as usize / 4);
     objects
+}
+
+/// There is something new: a setting, a recording, or a device that starts, stops, comes or goes.
+static NEWS: Notify = Notify::const_new();
+
+/// Look for calls at once, if nothing is looked at just now.
+pub fn look_now() {
+    NEWS.notify_one();
+}
+
+/// macOS calls it on a thread of its own, maybe once more after it was removed. So it has no data that could be gone.
+extern "C" fn device_changed(_object: u32, _count: u32, _addresses: *const Address, _data: *mut c_void) -> i32 {
+    look_now();
+    0
+}
+
+fn listen(object: u32, selector: &[u8; 4]) -> bool {
+    unsafe { AudioObjectAddPropertyListener(object, &address(selector), device_changed, std::ptr::null_mut()) == 0 }
+}
+
+/// Fails for a device that is gone, but its listener is gone with it.
+fn stop_listening(object: u32, selector: &[u8; 4]) {
+    unsafe { AudioObjectRemovePropertyListener(object, &address(selector), device_changed, std::ptr::null_mut()) };
+}
+
+fn is_microphone(device: u32) -> bool {
+    let streams = Address { scope: u32::from_be_bytes(*b"inpt"), ..address(STREAMS) };
+    let mut size = 0;
+    unsafe { AudioObjectGetPropertyDataSize(device, &streams, 0, std::ptr::null(), &mut size) == 0 && size > 0 }
+}
+
+/// Listens to every microphone, so that nothing has to be looked at while nobody uses one.
+#[derive(Default)]
+struct Microphones {
+    is_list_heard: bool,
+    heard: Vec<u32>,
+}
+
+impl Microphones {
+    /// Follows those that come and go, and returns whether somebody uses one. First it listens and then it looks, so that
+    /// nothing is missed in between.
+    fn are_used(&mut self) -> bool {
+        self.is_list_heard = self.is_list_heard || listen(SYSTEM_OBJECT, DEVICE_LIST);
+        let mut there = objects(DEVICE_LIST);
+        there.retain(|device| is_microphone(*device));
+        for gone in self.heard.extract_if(.., |device| !there.contains(device)) {
+            stop_listening(gone, IS_RUNNING_SOMEWHERE);
+        }
+        for device in &there {
+            if !self.heard.contains(device) && listen(*device, IS_RUNNING_SOMEWHERE) {
+                self.heard.push(*device);
+            }
+        }
+        there.iter().any(|device| number(*device, IS_RUNNING_SOMEWHERE) == Some(1))
+    }
+}
+
+impl Drop for Microphones {
+    fn drop(&mut self) {
+        self.heard.iter().for_each(|device| stop_listening(*device, IS_RUNNING_SOMEWHERE));
+        if self.is_list_heard {
+            stop_listening(SYSTEM_OBJECT, DEVICE_LIST);
+        }
+    }
 }
 
 /// Name of a running app with a Dock icon.
@@ -156,7 +231,7 @@ fn responsible(process: i32) -> Option<i32> {
 fn activity() -> Vec<Activity> {
     let own_process = std::process::id();
     let mut active: Vec<Activity> = Vec::new();
-    for object in processes() {
+    for object in objects(PROCESS_LIST) {
         if number(object, IS_RUNNING_INPUT) != Some(1) || number(object, PROCESS_ID) == Some(own_process) {
             continue;
         }
@@ -184,6 +259,17 @@ fn with_own<T>(action: impl FnOnce(&mut OwnRecording) -> T) -> T {
     action(&mut OWN.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// Returns false if there was no news for a long time.
+async fn wait(next: Next) -> bool {
+    match next {
+        // News waits too, so that the rhythm stays the same
+        Next::Soon => tokio::time::sleep(LOOK).await,
+        Next::AfterNews => return tokio::time::timeout(LOOK_ANYWAY, NEWS.notified()).await.is_ok(),
+        Next::OnlyAfterNews => NEWS.notified().await,
+    }
+    true
+}
+
 /// Watch for calls until the app quits. While the setting is off, a recording from a reminder still has to end with its
 /// call, and every recording is told the program of its call. Otherwise nothing is done then.
 pub fn start(app: &AppHandle) {
@@ -194,22 +280,36 @@ pub fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut awake = None;
+        let mut microphones = None;
+        let mut was_watching = false;
         let mut recorded = RecordedCalls::default();
+        let mut read = LastRead::default();
+        let mut next = Next::Soon;
         loop {
-            tokio::time::sleep(INTERVAL).await;
+            let is_told = wait(next).await;
             let Ok(data_dir) = data_dir(&app) else { continue };
-            let settings = Settings::load(&data_dir).unwrap_or_default();
+            read.update(Settings::load(&data_dir));
+            let settings = &read.settings;
             // First, so that a recording that starts just now is not taken for the last one
             let is_heard = is_taking_sound();
             let running = last_recording();
             let is_own = with_own(|own| own.is(running));
             let is_watching = settings.enabled || is_own;
-            if !is_watching && awake.take().is_some() {
+            if std::mem::replace(&mut was_watching, is_watching) && !is_watching {
                 with_detector(|detector| *detector = Detector::default());
                 card::hide(&app);
             }
-            if !is_watching && !is_heard {
-                continue;
+            let is_used = settings.enabled && microphones.get_or_insert_with(Microphones::default).are_used();
+            if !settings.enabled || is_used && !is_told {
+                // macOS should have told it. Its sound service may be a new one, so the next look listens anew.
+                microphones = None;
+            }
+            next = Next::after(is_watching, running.1, is_used, read.is_old);
+            if !is_watching {
+                awake = None;
+                if !is_heard {
+                    continue;
+                }
             }
             let mut active = autoreleasepool(|_| activity());
             if is_heard {
@@ -221,8 +321,6 @@ pub fn start(app: &AppHandle) {
             if !is_watching {
                 continue;
             }
-            // Without this macOS slows down apps without a visible window, for minutes.
-            awake.get_or_insert_with(StayAwake::new);
             active.retain(|activity| !settings.is_muted(&activity.app.id));
             match with_detector(|detector| detector.update(Instant::now(), &active, running.1)) {
                 Some(Event::Offer(call)) if settings.automatic => {
@@ -245,27 +343,16 @@ pub fn start(app: &AppHandle) {
                 Some(Event::Withdraw) => card::hide(&app),
                 None => {}
             }
+            if !with_detector(|detector| detector.is_idle()) {
+                next = Next::Soon;
+            }
+            if next == Next::Soon {
+                awake.get_or_insert_with(|| Awake::without_nap("Waiting for calls"));
+            } else {
+                awake = None;
+            }
         }
     });
-}
-
-struct StayAwake(objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>);
-unsafe impl Send for StayAwake {}
-
-impl StayAwake {
-    fn new() -> Self {
-        // The computer may still go to sleep.
-        Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(
-            NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
-            &NSString::from_str("Waiting for calls"),
-        ))
-    }
-}
-
-impl Drop for StayAwake {
-    fn drop(&mut self) {
-        unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
-    }
 }
 
 fn ask(app: &AppHandle, question: Card) {
@@ -396,10 +483,29 @@ mod tests {
         if !is_supported() {
             return;
         }
-        let programs: Vec<String> = processes().into_iter().filter_map(bundle_id).collect();
+        let programs: Vec<String> = objects(PROCESS_LIST).into_iter().filter_map(bundle_id).collect();
         // No sound system in some test environments
-        assert!(processes().is_empty() || programs.iter().any(|id| id.starts_with("com.apple.")));
+        assert!(objects(PROCESS_LIST).is_empty() || programs.iter().any(|id| id.starts_with("com.apple.")));
         assert_eq!(app_name("com.example.not-installed"), None);
+    }
+
+    #[test]
+    fn every_microphone_is_listened_to_once() {
+        let mut microphones = Microphones::default();
+        microphones.are_used();
+        let there: Vec<u32> = objects(DEVICE_LIST).into_iter().filter(|device| is_microphone(*device)).collect();
+        assert_eq!(microphones.heard, there);
+        // One has come, and another one is gone
+        if let Some(new) = microphones.heard.pop() {
+            stop_listening(new, IS_RUNNING_SOMEWHERE);
+        }
+        microphones.heard.push(u32::MAX);
+        microphones.are_used();
+        assert_eq!(microphones.heard, there);
+        // Nothing is left behind, or macOS would refuse a second listener
+        drop(microphones);
+        assert!(there.iter().all(|device| listen(*device, IS_RUNNING_SOMEWHERE)));
+        there.iter().for_each(|device| stop_listening(*device, IS_RUNNING_SOMEWHERE));
     }
 
     #[test]

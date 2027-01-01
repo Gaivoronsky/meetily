@@ -1,4 +1,5 @@
 // The next meetings in the calendars of the Mac. Read only, and only after the user has allowed it.
+import AppKit
 import EventKit
 
 private let store = EKEventStore()
@@ -44,6 +45,19 @@ public func calendarAccess(_ ask: Bool) -> Int32 {
   case .notDetermined: return 0
   default: return 2
   }
+}
+
+/// Tells every time that the Mac has woken up. The clock of a waiting task stands still while it sleeps.
+@_cdecl("calendar_on_wake")
+public func calendarOnWake(_ woke: @escaping @convention(c) () -> Void) {
+  NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { _ in woke() }
+}
+
+/// Tells every change in the calendars, also one that comes from another device, and often many in a row. macOS tells it as
+/// soon as `store` was used. It is not named here, because it would be made then also while the calendar is off.
+@_cdecl("calendar_on_change")
+public func calendarOnChange(_ changed: @escaping @convention(c) () -> Void) {
+  NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: nil) { _ in changed() }
 }
 
 /// Meetings that go on now or begin in the next `hours`, as JSON. Not on the main thread.

@@ -7,7 +7,8 @@ import SwiftUI
 final class Stage: ObservableObject {
   @Published var isClassicShown = false
   @Published var isMiniShown = false
-  /// What a window showed when its recording ended. It fades with that, and not with an empty state.
+  /// What a window showed when its recording ended. It fades with that, and not with an empty state. It keeps it while it is
+  /// away: otherwise the next recording would begin with the buttons of the empty state. Its wave stands still then.
   @Published var classicFarewell: WindowState?
   /// The question to discard was open then
   var wasAsking = false
@@ -46,6 +47,12 @@ class FloatingPanel: NSPanel {
     animationBehavior = .none
     // Dark in every theme, as the rest of the app
     appearance = NSAppearance(named: .darkAqua)
+  }
+
+  /// After it has faded. What moves in it stops then, see WaveView.
+  override func orderOut(_ sender: Any?) {
+    super.orderOut(sender)
+    NotificationCenter.default.post(name: Self.didShowOrHide, object: self)
   }
 
   override var canBecomeKey: Bool { false }

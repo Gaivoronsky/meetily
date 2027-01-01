@@ -133,6 +133,7 @@ pub async fn builtin_ai_download_model<R: Runtime>(
     state: State<'_, ModelManagerState>,
     model_name: String,
 ) -> Result<(), String> {
+    let _awake = crate::audio::awake::Awake::without_nap("Downloading a model");
     let manager = {
         // Ensure manager is initialized
         {

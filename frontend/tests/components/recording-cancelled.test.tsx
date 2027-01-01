@@ -7,6 +7,8 @@ const originals = await Promise.all(modules.map(async (name) => ({ ...await impo
 const { indexedDBService, recordingsIn } = await import('../../src/services/indexedDBService');
 const service = { ...indexedDBService };
 const originalStorage = globalThis.sessionStorage;
+const originalDocument = globalThis.document;
+globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' }) as Document;
 afterAll(() => {
   modules.forEach((name, index) => mock.module(name, () => originals[index]));
   for (const name of ['init', 'saveMeetingMetadata', 'setFolder', 'markRecordingSaved', 'saveTranscript', 'deleteMeeting']) {
@@ -14,6 +16,7 @@ afterAll(() => {
     else Reflect.deleteProperty(indexedDBService, name);
   }
   globalThis.sessionStorage = originalStorage;
+  globalThis.document = originalDocument;
 });
 
 const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>();
@@ -112,7 +115,7 @@ test('nothing of a discarded recording stays', async () => {
 
   isRecording = false;
   await emit('recording-cancelled');
-  expect(state).toMatchObject({ status: RecordingStatus.IDLE, isRecording: false, isActive: false, recordingDuration: null });
+  expect(state).toMatchObject({ status: RecordingStatus.IDLE, isRecording: false, isActive: false, activeDuration: null });
   expect(transcripts.transcripts).toEqual([]);
   expect(transcripts.currentMeetingId).toBeNull();
   expect(saved.size).toBe(0);

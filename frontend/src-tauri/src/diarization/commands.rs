@@ -65,6 +65,7 @@ pub async fn has_speaker_models() -> bool {
 /// Only when the user asks for it in the settings. Identifying the speakers of a meeting downloads them too.
 #[command]
 pub async fn download_speaker_models<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    let _awake = crate::audio::awake::Awake::without_nap("Downloading a model");
     let dir = models::directory().map_err(|e| e.to_string())?;
     let on_progress = |percent| {
         let _ = app.emit("speaker-models-progress", percent);

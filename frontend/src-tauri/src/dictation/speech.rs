@@ -18,6 +18,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Runtime};
+use tokio::sync::Notify;
 
 /// The models lose words in longer pieces
 pub const LONGEST_PIECE: usize = 25 * SAMPLE_RATE as usize;
@@ -54,16 +55,43 @@ impl Default for Care {
     }
 }
 
-static LAST_USE: Mutex<Option<Instant>> = Mutex::new(None);
+/// When dictation has used the model last, for the task that gives its memory back
+pub static LAST_USE: LastUse = LastUse { at: Mutex::new(None), news: Notify::const_new() };
 
-pub fn note_use() {
-    *LAST_USE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+pub struct LastUse {
+    at: Mutex<Option<Instant>>,
+    /// The first use after a while, or another time to keep the model
+    news: Notify,
 }
 
-/// Whether dictation has used the model, but not for this time. True only once.
-pub fn is_unused_for(time: Duration) -> bool {
-    let mut last = LAST_USE.lock().unwrap_or_else(|e| e.into_inner());
-    last.take_if(|last| last.elapsed() >= time).is_some()
+impl LastUse {
+    pub fn note(&self) {
+        let last = self.at.lock().unwrap_or_else(|e| e.into_inner()).replace(Instant::now());
+        if last.is_none() {
+            self.news.notify_one();
+        }
+    }
+
+    pub fn keep_time_changed(&self) {
+        self.news.notify_one();
+    }
+
+    /// Whether dictation has used the model, but not for this time. True only once.
+    pub fn is_over(&self, time: Duration) -> bool {
+        self.at.lock().unwrap_or_else(|e| e.into_inner()).take_if(|last| last.elapsed() >= time).is_some()
+    }
+
+    /// Waits until the model was used and then not any more for the time `keep`, which can change meanwhile.
+    pub async fn wait_until_over(&self, keep: impl Fn() -> Duration) {
+        loop {
+            let last = *self.at.lock().unwrap_or_else(|e| e.into_inner());
+            match last.map(|last| keep().saturating_sub(last.elapsed())) {
+                Some(Duration::ZERO) => return,
+                Some(rest) => _ = tokio::time::timeout(rest, self.news.notified()).await,
+                None => self.news.notified().await,
+            }
+        }
+    }
 }
 
 /// A text and where it was said, in seconds from the start of the sound
@@ -109,7 +137,7 @@ impl Wanted {
         if app.try_state::<crate::state::AppState>().is_none() {
             return Err("Finish the setup of Tandem first.".to_string());
         }
-        note_use();
+        LAST_USE.note();
         // A phrase of a meeting can have the model that is asked here
         let _need = Effort::Fast.need();
         let language = self.language.as_deref().map(of_tinyasr);
@@ -188,7 +216,7 @@ impl Voice {
             texts.push((text, piece.speech));
         }
         // A long file takes a while
-        note_use();
+        LAST_USE.note();
         Ok(texts)
     }
 }
@@ -691,6 +719,40 @@ mod tests {
     /// As it is if the user has changed nothing
     fn cut_all(sound: &[f32], speech: &[(f64, f64)]) -> Vec<Piece> {
         cut(sound, sound, speech, LONGEST_PIECE, Care::default())
+    }
+
+    #[tokio::test]
+    async fn the_model_goes_some_time_after_its_last_use() {
+        const LONG: Duration = Duration::from_secs(20);
+        let last = LastUse { at: Mutex::new(None), news: Notify::const_new() };
+        let keep = Mutex::new(Duration::ZERO);
+        let over = || last.wait_until_over(|| *keep.lock().unwrap());
+        let is_waiting = |time| async move { tokio::time::timeout(time, over()).await.is_err() };
+        // It was not used, so there is nothing to give back
+        assert!(is_waiting(Duration::from_millis(50)).await);
+        // A use ends the wait for the first one, and its time counts from the last one
+        *keep.lock().unwrap() = Duration::from_millis(300);
+        let start = Instant::now();
+        let uses = async {
+            for _ in 0..4 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                last.note();
+            }
+        };
+        assert!(tokio::time::timeout(LONG, async { tokio::join!(over(), uses) }).await.is_ok());
+        assert!(start.elapsed() >= Duration::from_millis(500));
+        // Another time to keep it counts at once
+        last.note();
+        *keep.lock().unwrap() = Duration::from_secs(3600);
+        let shorter = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            *keep.lock().unwrap() = Duration::from_millis(60);
+            last.keep_time_changed();
+        };
+        assert!(tokio::time::timeout(LONG, async { tokio::join!(over(), shorter) }).await.is_ok());
+        // Given back once
+        assert!(last.is_over(Duration::ZERO) && !last.is_over(Duration::ZERO));
+        assert!(is_waiting(Duration::from_millis(50)).await);
     }
 
     #[test]

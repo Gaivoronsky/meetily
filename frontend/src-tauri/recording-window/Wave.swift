@@ -20,15 +20,23 @@ struct WaveLook: Equatable {
 
 enum WaveMode: Equatable { case sound, processing }
 
-/// Bars that take the shape of the last moment of sound. Every bar is a layer: Core Animation moves
-/// them, so that an hour of recording costs almost nothing.
+/// Bars that take the shape of the last moment of sound. Every bar is a layer that Core Animation moves. Each step of them
+/// is a new picture of the window over its glass, for hours, so there are only as many as the eye needs.
 final class WaveView: NSView {
+  /// Pictures a second. A display takes a rate that divides its own, and that is not always 30.
+  private static let rate = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+  /// The peaks come about every 100 ms, and the bars need the same time to the new shape.
+  private static let interval = 0.1
+
   private let look: WaveLook
   private let bars: [CALayer]
   private var listening: UUID?
   private weak var sound: Sound?
   private var mode = WaveMode.sound
   private var isFlat = false
+  /// Its window is on the screen, or it does nothing
+  private var isSeen = false
+  private var observer: NSObjectProtocol?
 
   init(look: WaveLook, sound: Sound) {
     self.look = look
@@ -47,35 +55,59 @@ final class WaveView: NSView {
       layer?.addSublayer(bar)
     }
     CATransaction.commit()
-    listening = sound.listen { [weak self] in self?.show($0) }
   }
 
   required init?(coder: NSCoder) { fatalError("not used") }
 
-  deinit { sound?.forget(listening) }
+  deinit {
+    sound?.forget(listening)
+    observer.map(NotificationCenter.default.removeObserver)
+  }
 
   override var intrinsicContentSize: NSSize { look.size }
 
   func setMode(_ next: WaveMode) {
     guard next != mode else { return }
     mode = next
+    guard isSeen else { return }
     if next == .processing { startProcessing() } else {
       bars.forEach { $0.removeAllAnimations() }
       show([])
     }
   }
 
-  /// The peaks come about every 100 ms, and the bars need the same time to the new shape.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    observer.map(NotificationCenter.default.removeObserver)
+    observer = window.map {
+      NotificationCenter.default.addObserver(forName: FloatingPanel.didShowOrHide, object: $0, queue: nil) { [weak self] _ in self?.lookAtWindow() }
+    }
+    lookAtWindow()
+  }
+
+  /// The view stays in its window when that goes, for the next recording.
+  private func lookAtWindow() {
+    let isSeenNow = window?.isVisible == true
+    guard isSeenNow != isSeen else { return }
+    isSeen = isSeenNow
+    if isSeen {
+      listening = sound?.listen { [weak self] in self?.show($0) }
+      if mode == .processing { startProcessing() }
+    } else {
+      sound?.forget(listening)
+      bars.forEach { $0.removeAllAnimations() }
+    }
+  }
+
   private func show(_ peaks: [Float]) {
     guard mode == .sound else { return }
     let isSilent = !peaks.contains { $0 > 0.01 }
     if isSilent && isFlat { return }
     isFlat = isSilent
     CATransaction.begin()
-    CATransaction.setAnimationDuration(0.1)
-    CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
+    CATransaction.setDisableActions(true)
     for (index, bar) in bars.enumerated() {
-      set(bar, isSilent ? 0 : level(peaks, index) * Self.taper(index, look.count))
+      move(bar, to: isSilent ? 0 : level(peaks, index) * Self.taper(index, look.count), .linear)
     }
     CATransaction.commit()
   }
@@ -83,9 +115,22 @@ final class WaveView: NSView {
   private func height(_ level: CGFloat) -> CGFloat { max(look.width, level * look.tallest) }
   private func opacity(_ level: CGFloat) -> Float { look.dim + (look.bright - look.dim) * Float(level) }
 
-  private func set(_ bar: CALayer, _ level: CGFloat) {
-    bar.bounds.size.height = height(level)
-    bar.opacity = opacity(level)
+  /// As Core Animation does it by itself with a new value, but at the rate above
+  private func move(_ bar: CALayer, to level: CGFloat, _ curve: CAMediaTimingFunctionName) {
+    let shown = bar.presentation() ?? bar
+    let steps: [(String, Double, Double)] = [
+      ("bounds.size.height", shown.bounds.height, height(level)), ("opacity", Double(shown.opacity), Double(opacity(level))),
+    ]
+    for (path, from, to) in steps {
+      bar.setValue(to, forKeyPath: path)
+      guard from != to else { continue }
+      let animation = CABasicAnimation(keyPath: path)
+      animation.fromValue = from
+      animation.duration = Self.interval
+      animation.timingFunction = CAMediaTimingFunction(name: curve)
+      animation.preferredFrameRateRange = Self.rate
+      bar.add(animation, forKey: path)
+    }
   }
 
   /// The loudest of the peaks that belong to a bar
@@ -105,8 +150,8 @@ final class WaveView: NSView {
   /// Two crests that travel to the left while the last words are transcribed
   private func startProcessing() {
     isFlat = false
-    let period = 0.71, morph = 0.1, steps = 24
-    let start = CACurrentMediaTime() + morph
+    let period = 0.71, steps = 24
+    let start = CACurrentMediaTime() + Self.interval
     for (index, bar) in bars.enumerated() {
       let x = Double(index) / Double(max(1, look.count - 1))
       let crests = look.count > 50 ? Double(look.count) / 39 : 1
@@ -116,8 +161,8 @@ final class WaveView: NSView {
         return CGFloat(envelope * (0.25 + 0.75 * pow(0.5 + 0.5 * cos(phase), 1.3)))
       }
       CATransaction.begin()
-      CATransaction.setAnimationDuration(morph)
-      set(bar, levels[0])
+      CATransaction.setDisableActions(true)
+      move(bar, to: levels[0], .default)
       CATransaction.commit()
       let heights = CAKeyframeAnimation(keyPath: "bounds.size.height")
       heights.values = levels.map { height($0) }
@@ -125,6 +170,7 @@ final class WaveView: NSView {
       brightness.values = levels.map { opacity($0) }
       for (key, animation) in [("height", heights), ("brightness", brightness)] {
         animation.duration = period
+        animation.preferredFrameRateRange = Self.rate
         animation.repeatCount = .infinity
         animation.beginTime = bar.convertTime(start, from: nil)
         bar.add(animation, forKey: key)

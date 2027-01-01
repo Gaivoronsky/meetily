@@ -156,18 +156,23 @@ async fn process_files(app: AppHandle, mut files: UnboundedReceiver<(PathBuf, Mo
 
 /// The setting, for the task below
 static KEEP_MODEL_SECONDS: AtomicU64 = AtomicU64::new(60);
+/// How long the task below waits if something still needs the model
+const UNLOAD_AGAIN: Duration = Duration::from_secs(5);
 
 /// Gives the memory of the model back some time after its last use.
 async fn unload_unused_model(app: AppHandle) {
+    let keep = || Duration::from_secs(KEEP_MODEL_SECONDS.load(Ordering::Relaxed));
     loop {
-        tokio::time::sleep(Duration::from_secs(5)).await;
         // The next dictation is faster with a loaded model
-        if !super::is_busy() && speech::is_unused_for(Duration::from_secs(KEEP_MODEL_SECONDS.load(Ordering::Relaxed))) {
-            if !crate::audio::recording_commands::unload_model_after_dictation(&app).await {
-                // Later
-                speech::note_use();
+        speech::LAST_USE.wait_until_over(keep).await;
+        if !super::is_busy() && speech::LAST_USE.is_over(keep()) {
+            if crate::audio::recording_commands::unload_model_after_dictation(&app).await {
+                continue;
             }
+            // Later
+            speech::LAST_USE.note();
         }
+        tokio::time::sleep(UNLOAD_AGAIN).await;
     }
 }
 
@@ -404,6 +409,7 @@ impl Controller {
         }
         crate::agents::set_shortcut(self.settings.answer.clone());
         KEEP_MODEL_SECONDS.store(self.settings.keep_model_seconds, Ordering::Relaxed);
+        speech::LAST_USE.keep_time_changed();
         crate::summary::summary_engine::set_idle_timeout(self.settings.keep_model_seconds);
         macos::watch_copies(self.modes.modes.iter().any(|mode| mode.context.copied_text && prompt::needs_model(mode)));
         crate::tray::let_click_dictate(&self.app, self.settings.menu_bar_dictates);

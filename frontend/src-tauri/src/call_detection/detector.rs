@@ -9,6 +9,35 @@ const TWO_WAY: Duration = Duration::from_secs(4);
 const ONE_WAY: Duration = Duration::from_secs(20);
 /// A call without the microphone for this long has ended. Changing the device takes a few seconds.
 const ENDED: Duration = Duration::from_secs(15);
+/// How often the programs are looked at while somebody uses a microphone. The times above are counted from look to look.
+pub const LOOK: Duration = Duration::from_secs(2);
+/// Otherwise macOS tells when somebody begins. If it does not, a call is offered so much later.
+pub const LOOK_ANYWAY: Duration = Duration::from_secs(60);
+
+/// When the programs are looked at again
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// After `LOOK`
+    Soon,
+    /// When there is news about a microphone, a recording or a setting, or after `LOOK_ANYWAY`
+    AfterNews,
+    /// There is nothing to look for
+    OnlyAfterNews,
+}
+
+impl Next {
+    /// `is_used`: somebody uses a microphone. With a detector that is not idle it is always `Soon`.
+    /// `is_old`: the settings could not be read now. Nobody tells when they can be, and then there may be something to look for.
+    pub fn after(is_watching: bool, is_recording: bool, is_used: bool, is_old: bool) -> Self {
+        if is_recording || is_watching && is_used {
+            Self::Soon
+        } else if is_watching || is_old {
+            Self::AfterNews
+        } else {
+            Self::OnlyAfterNews
+        }
+    }
+}
 
 /// An app that uses the microphone right now.
 #[derive(Debug, Clone)]
@@ -109,6 +138,11 @@ impl Detector {
         });
         self.calls.retain(|call| now - call.last_seen < ENDED);
         event
+    }
+
+    /// No call goes on or has just ended, and the user is not being asked. Then the time makes no difference.
+    pub fn is_idle(&self) -> bool {
+        self.calls.is_empty() && self.offer.is_none()
     }
 
     /// The user answered, or the offer disappeared.
@@ -246,6 +280,74 @@ mod tests {
                     self.detector.update(self.now, active, recording).map(|event| (step * 2, event))
                 })
                 .collect()
+        }
+    }
+
+    /// Runs the detector as macos.rs does. `uses` are seconds in which the app has the microphone.
+    /// Returns the seconds of all looks, and the events with theirs.
+    fn looks(app: &CallApp, uses_of_app: &[std::ops::Range<u64>], is_told: bool, seconds: u64) -> (Vec<u64>, Vec<(u64, Event)>) {
+        let (mut detector, start) = (Detector::default(), Instant::now());
+        let (mut next, mut last) = (Next::Soon, 0);
+        let (mut looks, mut events) = (Vec::new(), Vec::new());
+        for second in 1..seconds {
+            let has_news = is_told && uses_of_app.iter().any(|used| [used.start, used.end].contains(&second));
+            let is_due = match next {
+                Next::Soon => second - last >= LOOK.as_secs(),
+                Next::AfterNews => has_news || second - last >= LOOK_ANYWAY.as_secs(),
+                Next::OnlyAfterNews => has_news,
+            };
+            if !is_due {
+                continue;
+            }
+            last = second;
+            looks.push(second);
+            let is_used = uses_of_app.iter().any(|used| used.contains(&second));
+            let active = if is_used { uses(app, true) } else { Vec::new() };
+            if let Some(event) = detector.update(start + Duration::from_secs(second), &active, false) {
+                events.push((second, event));
+            }
+            next = if detector.is_idle() { Next::after(true, false, is_used, false) } else { Next::Soon };
+        }
+        (looks, events)
+    }
+
+    #[test]
+    fn nothing_is_looked_at_while_nobody_uses_a_microphone() {
+        let zoom = app("Zoom", false);
+        let offered = |second: u64| [(second, Event::Offer(zoom.clone())), (second + 26, Event::Withdraw)];
+        // The rhythm begins with the call. After it there is one until the call is forgotten, and then none.
+        let (seen, events) = looks(&zoom, &[101..117], true, 400);
+        let expected: Vec<u64> = [2, 62].into_iter().chain((101..=131).step_by(2)).chain((191..400).step_by(60)).collect();
+        assert_eq!(seen, expected);
+        assert_eq!(events, offered(105));
+        // A short break is not the end, and what comes later is another call
+        let (_, events) = looks(&zoom, &[101..107, 113..117, 1000..1016], true, 1500);
+        assert_eq!(events, [offered(105), offered(1004)].concat());
+        // Also if the last look at a microphone that is free was just before
+        assert_eq!(looks(&zoom, &[63..79], true, 200).1, offered(67));
+    }
+
+    #[test]
+    fn a_call_that_macos_does_not_tell_is_found_too() {
+        let zoom = app("Zoom", false);
+        let (_, events) = looks(&zoom, &[63..600], false, 900);
+        assert_eq!(events[0], (126, Event::Offer(zoom)));
+    }
+
+    #[test]
+    fn without_offers_only_a_recording_is_watched() {
+        assert_eq!(Next::after(false, false, false, false), Next::OnlyAfterNews);
+        for is_watching in [false, true] {
+            assert_eq!(Next::after(is_watching, true, false, false), Next::Soon);
+        }
+    }
+
+    #[test]
+    fn settings_that_are_not_readable_are_looked_at_again() {
+        for state in 0..8 {
+            let [is_watching, is_recording, is_used] = [1, 2, 4].map(|bit| state & bit != 0);
+            let [known, old] = [false, true].map(|is_old| Next::after(is_watching, is_recording, is_used, is_old));
+            assert_eq!(old, if known == Next::OnlyAfterNews { Next::AfterNews } else { known });
         }
     }
 

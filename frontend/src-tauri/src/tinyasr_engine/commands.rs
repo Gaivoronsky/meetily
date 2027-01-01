@@ -56,6 +56,7 @@ pub async fn tinyasr_download_model<R: Runtime>(
     app_handle: AppHandle<R>,
     model_name: String,
 ) -> Result<(), String> {
+    let _awake = crate::audio::awake::Awake::without_nap("Downloading a model");
     let emit = |event: &str, payload: serde_json::Value| {
         if let Err(e) = app_handle.emit(event, payload) {
             log::error!("Failed to emit {}: {}", event, e);

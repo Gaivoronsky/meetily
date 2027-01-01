@@ -2,7 +2,10 @@ import { afterAll, expect, mock, test } from 'bun:test';
 import { act, create } from 'react-test-renderer';
 const originalCore = { ...await import('@tauri-apps/api/core') };
 const originalEvents = { ...await import('@tauri-apps/api/event') };
+const originalDocument = globalThis.document;
+globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' }) as Document;
 afterAll(() => {
+  globalThis.document = originalDocument;
   mock.module('@tauri-apps/api/core', () => originalCore);
   mock.module('@tauri-apps/api/event', () => originalEvents);
 });

@@ -33,11 +33,11 @@ In **Settings > Recording**, all off until you switch them on. macOS then asks o
 
 A recording belongs to the meeting that you chose in the reminder, or else to the one whose beginning is nearest, from 5 minutes before it until it ends. Only events with other people or with a link to a call count. If two different ones begin at the same time, the recording gets no title and no names. Some calendars know only addresses: then Tandem makes a name of the address, such as Anna Smith of anna.smith@example.com.
 
-Tandem reads the calendars of the Calendar app every minute, also those of Google if they are added there. All-day events, cancelled and declined ones are left out. Nothing is stored or sent, unless titles and names are used for recordings. Then the title and the names of a recorded meeting are kept with it in the database on this Mac, and the names go to the model that writes its summary, so that it spells them right. If that model is a service on the internet, the names leave the Mac. The list of names is not in the folder of the recording or in shared files, and Claude does not get it over the [connection](CLAUDE_CONNECTION.md) or with [**Discuss in Claude**](CLAUDE_SUMMARIES.md#discuss-a-meeting-in-the-claude-app). The names are not sent any more when the switch is off again. The title is used like every other title of a meeting, also in shared files and for Claude. The card and the menu name the site that the link opens. Only addresses of meetings count, not other pages of these sites. Known links: Zoom, Google Meet, Teams, Webex, Whereby, Telemost, Jitsi, FaceTime, Slack, Kontur Talk, SberJazz, Discord.
+Tandem reads the calendars of the Calendar app every minute, when something in them changes and when the Mac wakes up, also those of Google if they are added there. While all three switches are off, it does nothing. All-day events, cancelled and declined ones are left out. Nothing is stored or sent, unless titles and names are used for recordings. Then the title and the names of a recorded meeting are kept with it in the database on this Mac, and the names go to the model that writes its summary, so that it spells them right. If that model is a service on the internet, the names leave the Mac. The list of names is not in the folder of the recording or in shared files, and Claude does not get it over the [connection](CLAUDE_CONNECTION.md) or with [**Discuss in Claude**](CLAUDE_SUMMARIES.md#discuss-a-meeting-in-the-claude-app). The names are not sent any more when the switch is off again. The title is used like every other title of a meeting, also in shared files and for Claude. The card and the menu name the site that the link opens. Only addresses of meetings count, not other pages of these sites. Known links: Zoom, Google Meet, Teams, Webex, Whereby, Telemost, Jitsi, FaceTime, Slack, Kontur Talk, SberJazz, Discord.
 
 ## What counts as a call
 
-macOS tells which programs use the microphone. Tandem checks this every two seconds; it does not listen, and needs no permission for it.
+macOS tells which programs use the microphone. Tandem checks this every two seconds while a microphone is in use; it does not listen, and needs no permission for it. As long as nobody uses a microphone, Tandem waits until macOS says that one has started, which needs almost no energy. Only once a minute it looks by itself, in case it was not told.
 
 | Situation | Offer |
 | --- | --- |
@@ -57,11 +57,14 @@ While something is recorded, the same check tells in which program the call is h
 | Which programs can hold a call | [apps.rs](../frontend/src-tauri/src/call_detection/apps.rs) |
 | When a call starts and ends, and which recording may stop by itself | [detector.rs](../frontend/src-tauri/src/call_detection/detector.rs) |
 | In which program the call of a recording was held | `RecordedCalls` in [detector.rs](../frontend/src-tauri/src/call_detection/detector.rs), [meeting_program.rs](../frontend/src-tauri/src/meeting_program.rs) |
-| Core Audio and answers | [macos.rs](../frontend/src-tauri/src/call_detection/macos.rs) |
+| When to look again | `Next` in [detector.rs](../frontend/src-tauri/src/call_detection/detector.rs) |
+| Core Audio, news of every microphone, and answers | [macos.rs](../frontend/src-tauri/src/call_detection/macos.rs) |
 | Calendar | [calendar/](../frontend/src-tauri/src/calendar/), [Calendar.swift](../frontend/src-tauri/recording-window/Calendar.swift) |
 | Titles and names that are kept with a meeting | [meeting_events.rs](../frontend/src-tauri/src/meeting_events.rs), [calendarEvent.ts](../frontend/src/lib/calendarEvent.ts) |
 | The card, a native panel that does not take the focus | [card.rs](../frontend/src-tauri/src/call_detection/card.rs) |
 | Settings | [CallSettings.tsx](../frontend/src/components/CallSettings.tsx) |
+
+macOS slows down an app without a visible window, and its timers come late then. Tandem asks not to be slowed down while a microphone is in use, a call has just ended or is recorded, and from 5 minutes before the time next to the icon or a reminder changes something. Long work asks for the same, also if nothing happens **When a call starts**: what is left to do after a recording, an import, a new transcript, the speakers, a summary, the text of a dictation or of a file, and the download of a model. Otherwise Tandem lets macOS slow it down. See `without_nap` in [awake.rs](../frontend/src-tauri/src/audio/awake.rs).
 
 The main window keeps running while it is hidden (`backgroundThrottling` in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json)), because it collects the live transcript and saves the meeting. Closing it hides the whole app, so that utilities that quit apps without windows leave Tandem alone.
 

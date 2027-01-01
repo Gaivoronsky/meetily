@@ -16,6 +16,7 @@ use super::vocabulary::{self, Miss, Vocabulary};
 use super::capture::{Copies, Recorded, Unfinished};
 use super::categories::{self, Category};
 use super::{around, capture, modes, script, speech, text, Outcome, IN_BACKGROUND};
+use crate::audio::awake::Awake;
 use crate::audio::decoder::decode_audio_file;
 use crate::audio::encode::wav;
 use crate::effort::Effort;
@@ -76,6 +77,7 @@ enum Receiver {
 
 /// How it ended, and the text
 pub async fn run(app: &AppHandle, job: Job) -> (Outcome, String) {
+    let _awake = Awake::without_nap("Writing a dictation");
     let reply_to = job.reply_to;
     let (mut text, mut finished) = (String::new(), None);
     let outcome = process(app, job, &mut text, &mut finished).await;
@@ -305,6 +307,7 @@ async fn process(app: &AppHandle, job: Job, done: &mut String, finished: &mut Op
 
 /// The sound of a file. Its text only goes into the history: when it is done, the user is somewhere else.
 pub async fn file(app: &AppHandle, path: PathBuf, mode: Mode) -> Outcome {
+    let _awake = Awake::without_nap("Writing down a file");
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let written = async {
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -331,6 +334,7 @@ pub async fn file(app: &AppHandle, path: PathBuf, mode: Mode) -> Outcome {
 /// The same sound in another mode, as it is at the place of the dictation. What was on the screen then is not known any
 /// more.
 pub async fn again(app: &AppHandle, id: &str, mode: Mode) -> Result<Dictation, String> {
+    let _awake = Awake::without_nap("Writing a dictation");
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let state = app.try_state::<AppState>().ok_or("The history is not ready.")?;
     let old = history::get(state.db_manager.pool(), id).await.map_err(|e| e.to_string())?;

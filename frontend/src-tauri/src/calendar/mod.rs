@@ -9,7 +9,7 @@ pub mod commands;
 mod macos;
 
 use crate::meeting_events::Event;
-use crate::settings_files;
+use crate::settings_files::{self, LastRead};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -28,6 +28,8 @@ const SHOWN_BEFORE: f64 = 15.0 * 60.0;
 const REMINDED_BEFORE: f64 = 60.0;
 /// After a start that was missed, for example because the Mac slept
 const STILL_REMINDED: f64 = 120.0;
+/// So long before something changes, macOS must not slow Tandem down any more
+const READY_BEFORE: f64 = 5.0 * 60.0;
 /// Who records so long before a meeting is early for it
 const EARLY: f64 = 5.0 * 60.0;
 /// More people do not help to find a name
@@ -181,6 +183,17 @@ fn needs_reminder(meeting: &Meeting, now: f64) -> bool {
     meeting.start - now <= REMINDED_BEFORE && now - meeting.start <= STILL_REMINDED && meeting.end > now
 }
 
+/// The time counts now or in the next minutes: for the minutes next to the icon, for a reminder, or for an end
+fn is_time_near(meetings: &[Meeting], now: f64) -> bool {
+    let is_near = |from: f64, to: f64| from - READY_BEFORE <= now && now <= to;
+    meetings.iter().any(|meeting| is_near(meeting.start - SHOWN_BEFORE, meeting.start + STILL_REMINDED) || is_near(meeting.end, meeting.end))
+}
+
+/// Whether there can be something to do later without any news: also if nobody knows now what is switched on
+fn looks_again(read: &LastRead<Settings>) -> bool {
+    read.is_old || read.settings.is_on()
+}
+
 /// Title and link of the meeting in the menu
 static NEXT: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
 
@@ -233,6 +246,21 @@ mod tests {
     }
 
     #[test]
+    fn tandem_is_ready_before_anything_changes() {
+        let meetings = [meeting("Long", 10_000.0, 20_000.0, ""), meeting("Next", 16_000.0, 17_000.0, ""), meeting("Night", 60_000.0, 61_000.0, "")];
+        let state = |now: f64| (shown(&meetings, now).map(|meeting| meeting.label(now)), meetings.iter().any(|meeting| needs_reminder(meeting, now)));
+        let seconds = || (0..70_000).map(f64::from);
+        let changes: Vec<f64> = seconds().filter(|now| state(*now) != state(now + 1.0)).collect();
+        assert!(changes.len() > 45);
+        for change in changes {
+            assert!(is_time_near(&meetings, change) && is_time_near(&meetings, change - READY_BEFORE + 1.0), "{change}");
+        }
+        // Not for the whole day: around three beginnings, and before the ends
+        let ready = seconds().filter(|now| is_time_near(&meetings, *now)).count() as f64;
+        assert!(ready <= 3.0 * (READY_BEFORE + SHOWN_BEFORE + STILL_REMINDED) + 3.0 * READY_BEFORE + 6.0, "{ready}");
+    }
+
+    #[test]
     fn people_have_names_also_if_the_calendar_has_only_addresses() {
         let event = |people: &[&str]| Event::from(&Meeting { people: people.iter().map(|name| name.to_string()).collect(), ..meeting(" Sync ", 0.0, 1.0, "") });
         let people = ["Анна Смирнова", "boris.petrov@example.com", "maria_k2+cal@example.com", " ", "room-5@resource.calendar.google.com", "42@example.com", "Boris Petrov"];
@@ -267,6 +295,36 @@ mod tests {
         choose(&meeting("Chosen", 0.0, 1.0, ""));
         assert_eq!(event_for_recording(9e9).map(|event| event.title).as_deref(), Some("Chosen"));
         assert_eq!(event_for_recording(9e9), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_disk_that_is_away_for_a_moment_switches_nothing_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let (disk, away, data) = (dir.path().join("disk"), dir.path().join("away"), dir.path().join("data"));
+        std::fs::create_dir(&disk).unwrap();
+        std::os::unix::fs::symlink(&disk, &data).unwrap();
+        let mut read = LastRead::default();
+        let mut look = || {
+            read.update(Settings::load(&data));
+            (read.settings.reminds, looks_again(&read))
+        };
+        let [plug_out, plug_in] = [(&disk, &away), (&away, &disk)].map(|(from, to)| move || std::fs::rename(from, to).unwrap());
+        assert_eq!(look(), (false, false));
+        // Tandem starts without the disk
+        Settings { reminds: true, ..Default::default() }.save(&data).unwrap();
+        plug_out();
+        assert_eq!(look(), (false, true));
+        plug_in();
+        assert_eq!(look(), (true, true));
+        // It goes while the Mac sleeps
+        plug_out();
+        assert_eq!([look(), look()], [(true, true); 2]);
+        plug_in();
+        assert_eq!(look(), (true, true));
+        // The user switches it off
+        Settings::default().save(&data).unwrap();
+        assert_eq!(look(), (false, false));
     }
 
     #[test]

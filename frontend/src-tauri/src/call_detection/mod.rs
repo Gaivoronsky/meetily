@@ -15,10 +15,13 @@ mod macos;
 mod settings;
 
 #[cfg(target_os = "macos")]
-pub use macos::{remind, start};
+pub use macos::{look_now, remind, start};
 
 #[cfg(not(target_os = "macos"))]
 pub fn start(_app: &tauri::AppHandle) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn look_now() {}
 
 pub fn is_supported() -> bool {
     #[cfg(target_os = "macos")]

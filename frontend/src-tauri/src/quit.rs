@@ -5,6 +5,7 @@
 //! do not: recording-window/Quit.swift asks for them. If the app ends in another way, `keep_for_recovery` in
 //! audio/recording_commands.rs is the last chance.
 
+use crate::audio::awake::Awake;
 use crate::audio::recording_commands::{self, Recording};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -135,6 +136,11 @@ pub fn recording_started() {
 pub fn saving_started() -> Instant {
     let now = Instant::now();
     quitting().saving_since = Some(now);
+    // The page waits with timers, and only then it begins the work after a recording, which has an `Awake` of its own
+    tauri::async_runtime::spawn(async {
+        let _awake = Awake::without_nap("Saving a meeting");
+        tokio::time::sleep(SAVING_LIMIT).await;
+    });
     now
 }
 

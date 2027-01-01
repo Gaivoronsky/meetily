@@ -151,6 +151,7 @@ fn finalize_recording_start() {
     MIC_FALLBACK_FAILED_ATTEMPTS.store(0, Ordering::SeqCst); // fresh mic-recovery budget per session
     reset_speech_detected_flag(); // reset speech-detected emit latch for the new session
     crate::quit::recording_started();
+    crate::call_detection::look_now();
 }
 
 // Global recording manager and transcription task to keep them alive during recording
@@ -973,6 +974,7 @@ async fn stop_recording_for_session<R: Runtime>(
         Ok((manager, guard)) => (Some(manager), guard),
         Err(outcome) => return Ok(outcome),
     };
+    let _awake = super::awake::Awake::without_nap("Saving a recording");
 
     // Emit shutdown progress to frontend
     let _ = app.emit(

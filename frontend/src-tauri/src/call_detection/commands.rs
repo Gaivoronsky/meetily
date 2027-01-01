@@ -30,7 +30,9 @@ fn change<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut Settings)) ->
     let data_dir = data_dir(app)?;
     let mut settings = load(&data_dir)?;
     change(&mut settings);
-    settings.save(&data_dir).map_err(|e| format!("Failed to save the setting: {}", e))
+    settings.save(&data_dir).map_err(|e| format!("Failed to save the setting: {}", e))?;
+    super::look_now();
+    Ok(())
 }
 
 #[command]

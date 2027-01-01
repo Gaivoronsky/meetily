@@ -348,6 +348,7 @@ impl SummaryService {
         summary_language: Option<String>,
         keeps_title: bool,
     ) {
+        let _awake = crate::audio::awake::Awake::without_nap("Writing a summary");
         let start_time = Instant::now();
         info!(
             "Starting background processing for meeting_id: {}",

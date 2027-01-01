@@ -82,6 +82,30 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
     }
 }
 
+/// For who reads the same settings again and again
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Default)]
+pub struct LastRead<T> {
+    pub settings: T,
+    /// The file could not be read since then
+    pub is_old: bool,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl<T> LastRead<T> {
+    /// What the disk does not give now stays as it was. It can be back in a moment, and the user has switched nothing off.
+    pub fn update(&mut self, read: Result<T>) {
+        match read {
+            Ok(settings) => *self = Self { settings, is_old: false },
+            Err(e) => {
+                if !std::mem::replace(&mut self.is_old, true) {
+                    log::warn!("A settings file is not readable now, so what was read before counts: {e:#}");
+                }
+            }
+        }
+    }
+}
+
 /// For settings that allow nothing: how something looks, and where it is. Their last readable state is kept beside the
 /// file, and used instead of the defaults if that is damaged.
 pub fn load_or_last<T: DeserializeOwned + Serialize + Default>(path: &Path) -> Result<T> {

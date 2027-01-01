@@ -33,8 +33,7 @@ interface RecordingState {
   isRecording: boolean;           // Is a recording session active
   isPaused: boolean;              // Is the recording paused
   isActive: boolean;              // Is actively recording (recording && !paused)
-  recordingDuration: number | null;  // Total duration including pauses
-  activeDuration: number | null;     // Active recording time (excluding pauses)
+  activeDuration: number | null;  // Active recording time (excluding pauses), in whole seconds
 
   // NEW: Lifecycle status
   status: RecordingStatus;
@@ -54,6 +53,11 @@ interface RecordingStateContextType extends RecordingState {
 
 const STORAGE_MESSAGE = 'recording-storage';
 
+/** How often the backend is asked during a recording: for the time that is shown, and in case an event got lost */
+const ASK_MS = 500;
+const ASK_WHILE_HIDDEN_MS = 10_000;
+const isVisible = () => document.visibilityState === 'visible';
+
 const RecordingStateContext = createContext<RecordingStateContextType | null>(null);
 
 export const useRecordingState = () => {
@@ -69,7 +73,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     isRecording: false,
     isPaused: false,
     isActive: false,
-    recordingDuration: null,
     activeDuration: null,
     status: RecordingStatus.IDLE,  // NEW: Initialize with IDLE status
     statusMessage: undefined,       // NEW: No message initially
@@ -90,23 +93,28 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
 
   /**
    * Sync recording state with backend
-   * Called on mount (fixes refresh desync) and periodically while recording
+   * Called on mount (fixes refresh desync), when the page is seen again, and periodically while recording
    */
   const syncWithBackend = async () => {
     const polling = pollingIntervalRef.current;
     try {
       const backendState = await recordingService.getRecordingState();
-      // The recording has ended meanwhile, and nothing would correct this answer
-      if (polling && polling !== pollingIntervalRef.current) return backendState.is_recording;
+      // The recording has begun or ended meanwhile, and nothing would correct this answer soon
+      if (polling !== pollingIntervalRef.current) return backendState.is_recording;
+      if (!backendState.is_recording) stopPolling();
 
-      setState(prev => ({
-        ...prev,
+      const time = backendState.active_duration;
+      const next = {
         isRecording: backendState.is_recording,
         isPaused: backendState.is_paused,
         isActive: backendState.is_active,
-        recordingDuration: backendState.recording_duration,
-        activeDuration: backendState.active_duration,
-      }));
+        activeDuration: time == null ? null : Math.floor(time),
+      };
+      // Half of the interface is drawn again with a new state
+      setState(prev => {
+        const isSame = (Object.keys(next) as (keyof typeof next)[]).every(key => prev[key] === next[key]);
+        return isSame ? prev : { ...prev, ...next };
+      });
 
       return backendState.is_recording;
     } catch (error) {
@@ -124,8 +132,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
       clearInterval(pollingIntervalRef.current);
     }
 
-    console.log('[RecordingStateContext] Starting state polling (500ms interval)');
-    pollingIntervalRef.current = setInterval(syncWithBackend, 500);
+    pollingIntervalRef.current = setInterval(syncWithBackend, isVisible() ? ASK_MS : ASK_WHILE_HIDDEN_MS);
   };
 
   /**
@@ -133,7 +140,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
    */
   const stopPolling = () => {
     if (pollingIntervalRef.current) {
-      console.log('[RecordingStateContext] Stopping state polling');
       clearInterval(pollingIntervalRef.current);
       pollingIntervalRef.current = null;
     }
@@ -201,7 +207,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
               isRecording: false,
               isPaused: false,
               isActive: false,
-              recordingDuration: null,
               activeDuration: null,
             };
           });
@@ -217,7 +222,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
             isRecording: false,
             isPaused: false,
             isActive: false,
-            recordingDuration: null,
             activeDuration: null,
             status: RecordingStatus.IDLE,
           }));
@@ -398,16 +402,26 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
 
   /**
    * Initial sync on mount - CRITICAL for fixing refresh desync bug
-   * If backend is recording but UI state is false, this will correct it
+   * If backend is recording but UI state is false, this will correct it. The same when the page is seen again.
    */
   useEffect(() => {
     console.log('[RecordingStateContext] Initial mount - syncing with backend');
     let cancelled = false;
-    // Without the event `recording-started` nothing else would keep the time running
-    syncWithBackend().then((isRecording) => {
-      if (isRecording && !cancelled) startPolling();
-    });
-    return () => { cancelled = true; };
+    const sync = async () => {
+      const isRecording = await syncWithBackend();
+      // Without the event `recording-started` nothing else would keep the time running
+      if (isRecording && !cancelled && !pollingIntervalRef.current) startPolling();
+    };
+    const onVisibility = () => {
+      if (pollingIntervalRef.current) startPolling();
+      if (isVisible()) void sync();
+    };
+    void sync();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   // NEW: Computed helpers from status
