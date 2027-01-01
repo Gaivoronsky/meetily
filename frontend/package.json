@@ -1,6 +1,6 @@
 {
     "name": "meetily",
-    "version": "0.8.0",
+    "version": "0.9.0",
     "private": true,
     "description": "The interface of Tandem, which records meetings and writes what you dictate",
     "scripts": {

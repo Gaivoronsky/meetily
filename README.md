@@ -39,6 +39,10 @@ After the stop a light rises while Tandem finishes the text and, if you like, te
 
 **Tasks.** After a summary Tandem lists what was agreed in the meeting: [who does what until when](docs/TASKS.md), with a link to the place where it was said. What is wrong is corrected or removed with a click, and stays so. On a Mac a task goes into Reminders if you want that.
 
+<p align="center">
+    <img src="docs/images/tasks.png" width="750" alt="The page Tasks in Tandem, with what is due today and in the next days" />
+</p>
+
 **Dictation** (macOS). Press Option+Space in any program, speak, and press it again: the text appears where the cursor is. [Modes](docs/DICTATION.md#modes) decide what happens to it. One writes down what you say, others make a message, a mail or a note of it with a language model. A mode can belong to a program or a site.
 
 <p align="center">
