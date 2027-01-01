@@ -2,6 +2,8 @@ import { afterAll, expect, mock, test } from 'bun:test';
 import { act, create } from 'react-test-renderer';
 const originalCore = { ...await import('@tauri-apps/api/core') };
 const originalEvents = { ...await import('@tauri-apps/api/event') };
+// It asks the document for more than the test has
+const originalSonner = { ...await import('sonner') };
 const originalDocument = globalThis.document;
 globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' }) as Document;
 afterAll(() => {
@@ -9,7 +11,6 @@ afterAll(() => {
   mock.module('@tauri-apps/api/core', () => originalCore);
   mock.module('@tauri-apps/api/event', () => originalEvents);
 });
-const originalSonner = { ...await import('sonner') };
 afterAll(() => { mock.module('sonner', () => originalSonner); });
 const tell = mock((_title: string, _options?: object) => {});
 mock.module('sonner', () => ({ ...originalSonner, toast: Object.assign(() => {}, originalSonner.toast, { info: tell }) }));

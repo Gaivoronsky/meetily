@@ -1,7 +1,7 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
     "productName": "Tandem",
-    "version": "0.7.1",
+    "version": "0.8.0",
     "identifier": "io.github.gaivoronsky.tandem",
     "build": {
         "frontendDist": "../out",
@@ -141,7 +141,7 @@
     },
     "plugins": {
         "updater": {
-            "pubkey": "PUBLIC_KEY_OF_TANDEM",
+            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE3NTM2ODM4OEFDQjJCNkMKUldSc0s4dUtPR2hURjVrQjBLdU9INm40ekdReE56WTRXYVF5blphSWRSc2MvOFdiVHRTd1AxZWgK",
             "endpoints": []
         }
     }

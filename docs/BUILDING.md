@@ -239,7 +239,7 @@ It asks for a password, and writes the private key into this file and the public
 
 - **If the key is lost**, no installed app can take an update any more. Everybody has to download the next version by hand, and that one has a new public key. The app says then that the file is not signed by the makers of Tandem, and has a link to the release.
 - **If somebody else has it**, they still need the right to change the releases on GitHub. Make a new one at once.
-- **To change it** without a download by hand, make one release that is signed with the old key and has the new public one in it. Whoever leaves out this release has to download by hand.
+- **To change it** without a download by hand, make one release that is signed with the old key and has the new public one in it. Whoever leaves out this release has to download by hand. The scripts cannot do that yet: `latest-json.mjs` checks the signature with the key in `tauri.conf.json`, which is the new one then. Teach it to take the old one for this release.
 
 ### Try an update
 

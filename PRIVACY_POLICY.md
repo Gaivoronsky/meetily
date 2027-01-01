@@ -87,7 +87,7 @@ Only a build that was made with the address of a seasonal picture for the sideba
 ### Updates
 On macOS, a Tandem that you have downloaded asks you once whether it may look for a new version. Before you answer, and if you say no, it asks nobody. If you allow it, it asks GitHub at most once a day for a small file that belongs to the latest release. **Check now** in the settings does the same when you click it, and so does the beginning of an update, which then downloads the new version from GitHub too. You can change your answer with **Settings > Application > Look for a new version once a day**.
 
-GitHub sees your IP address, and by the address of the file that somebody asks for Tandem. Tandem sends no version, no identifier, and nothing about your Mac, about you or about your meetings. What GitHub does with its logs is subject to its privacy statement. An app that was built from the source code does not look for updates at all.
+GitHub sees your IP address, and by the address of the file that somebody asks for Tandem. It also counts how often each file of a release is downloaded. Everybody can see this number, also the makers of Tandem. It does not say who it was. Tandem sends no version, no identifier, and nothing about your Mac, about you or about your meetings. What GitHub does with its logs is subject to its privacy statement. An app that was built from the source code does not look for updates at all.
 
 Just before an update Tandem copies its database on your Mac, see [How to Delete It](#how-to-delete-it) for what is in the copy and when it goes.
 

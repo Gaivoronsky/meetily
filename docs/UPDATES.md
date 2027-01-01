@@ -4,7 +4,7 @@ Since version 0.8 a Tandem that you have downloaded for macOS can find a new ver
 
 ## New versions
 
-Home asks once whether Tandem may look for a new version: **Look once a day** or **No**. Nothing is asked from the internet before you answer. **Settings > Application > Look for a new version once a day** changes it later. There you also see which version runs and when Tandem has looked last. **Check now** works with the switch off too.
+Home asks once whether Tandem may look for a new version: **Look once a day** or **No**. Before you answer, Tandem does not ask GitHub for a new version by itself. **Settings > Application > Look for a new version once a day** changes it later. There you also see which version runs and when Tandem has looked last. **Check now** works with the switch off too.
 
 - **GitHub sees a request with your IP address**, for a small file that belongs to the latest release. Tandem sends nothing else with it: not its version, no number for your Mac, and nothing about you or your meetings. See the [privacy policy](../PRIVACY_POLICY.md#updates).
 - Tandem looks at most once a day, and not always at the same time. If that fails, for example without a connection, it tries again a day later.
@@ -26,6 +26,7 @@ Tandem has no [paid membership at Apple](../README.md#the-first-start). So macOS
 - Accessibility: Home has a button for it, as long as it is missing. If Tandem is in the list of macOS already and that does not help, remove it from the list and allow it again.
 - The screen, if you draw on it while you dictate: allow Tandem in **System Settings > Privacy & Security > Screen & System Audio Recording**. **Settings > Other > Draw on the screen** says it as long as that is missing.
 - The API keys: macOS asks once whether Tandem may use its item in the keychain. “Always Allow” ends it.
+- The notifications, if you have switched them on, and the disk, if your data is on another one: macOS can ask about them too.
 
 ### Where Tandem has to be
 

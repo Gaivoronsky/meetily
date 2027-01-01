@@ -36,6 +36,8 @@ of_source() { node -p 'process.argv[2].split(".").reduce((value, name) => value[
 # The installed apps would refuse another one
 [ "$(about CFBundleIdentifier)" = "$(of_source identifier)" ] || fail "it is another app"
 grep -qaF "$(of_source plugins.updater.pubkey)" "$app/Contents/MacOS/meetily" || fail "the app was built with another public key, and could not take the next update"
+# Only release-macos.sh writes it into the app. Whoever took another one would never hear of an update again
+grep -qaF https://github.com/Gaivoronsky/tandem/releases/latest/download/latest.json "$app/Contents/MacOS/meetily" || fail "the app does not know where to look for updates: it is not from release-macos.sh"
 version=$(about CFBundleShortVersionString)
 [ "$(basename "${images[0]}")" = "Tandem_${version}_aarch64.dmg" ] || fail "the disk image has the name of another version"
 archive=$place/files/Tandem_${version}_aarch64.app.tar.gz
