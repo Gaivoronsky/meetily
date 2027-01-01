@@ -70,6 +70,10 @@ afterEach(async () => {
   if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow); else Reflect.deleteProperty(globalThis, 'window');
 });
 
+test('the switch for the meetings says that Claude gets the tasks too', () => {
+  expect(view.root.findByProps({ id: 'claude-access-about' }).props.children).toContain('read all meetings and tasks on this computer, also tasks that you have written yourself');
+});
+
 test('ways to connect appear only after access is allowed', async () => {
   expect(text()).not.toContain('claude mcp add');
   await act(async () => { view.root.findByProps({ id: 'claude-access' }).props.onCheckedChange(true); });

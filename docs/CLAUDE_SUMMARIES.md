@@ -1,6 +1,6 @@
 # Claude in Tandem
 
-Tandem can write summaries with the [Claude Code](https://claude.com/claude-code) that is installed on your computer, using your own Claude account. No API key is needed. Every request that uses a summary model goes the same way: new summaries, regenerated ones, templates, and the context that you add beside the summary. To talk about a meeting, [open it in the Claude app](#discuss-a-meeting-in-the-claude-app).
+Tandem can write summaries with the [Claude Code](https://claude.com/claude-code) that is installed on your computer, using your own Claude account. No API key is needed. Every request that uses a summary model goes the same way: new summaries, regenerated ones, templates, the context that you add beside the summary, and the search for [tasks](TASKS.md). To talk about a meeting, [open it in the Claude app](#discuss-a-meeting-in-the-claude-app).
 
 ## Use
 
@@ -12,7 +12,7 @@ To use another model once, select the model above the summary. The choice applie
 
 On a new installation the setup screen offers Claude if Claude Code is installed. Claude stays off, and no transcript is sent, until you select **Use for summaries**. Tandem no longer downloads a local model for summaries by itself. You can download one in **Settings > Summary** under **Built-in AI**.
 
-The transcript is sent to Anthropic and counts toward the limits of your plan. For summaries without a network, use Built-in AI or Ollama.
+The transcript is sent to Anthropic and counts toward the limits of your plan. After a summary it is sent once more for the [tasks](TASKS.md#what-is-sent), unless you turn off **Settings > Summary > Find tasks**. For summaries without a network, use Built-in AI or Ollama.
 
 ## Discuss a meeting in the Claude app
 
@@ -31,7 +31,7 @@ Earlier versions had a chat of their own on the page of a meeting. Its questions
 
 ## How it works
 
-Tandem runs `claude -p` once per summary, as Anthropic published it, and gives it the transcript through stdin. Claude Code gets no tools, settings, extensions, skills or instruction files, works in an empty temporary directory, and does not save the session.
+Tandem runs `claude -p` once per summary and once per search for tasks, as Anthropic published it, and gives it the transcript through stdin. Claude Code gets no tools, settings, extensions, skills or instruction files, works in an empty temporary directory, and does not save the session.
 
 Claude Code normally attaches a file when a text contains its path after `@`. Tandem prevents this, so nothing said in a meeting can add a file to the request.
 

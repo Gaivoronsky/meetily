@@ -4,7 +4,7 @@ use crate::state::AppState;
 use sqlx::{SqliteConnection, SqlitePool};
 use tauri::{command, State};
 
-async fn read(pool: &SqlitePool, meeting_id: &str) -> Result<String, sqlx::Error> {
+pub(crate) async fn read(pool: &SqlitePool, meeting_id: &str) -> Result<String, sqlx::Error> {
     let notes: Option<Option<String>> = sqlx::query_scalar("SELECT notes_markdown FROM meeting_notes WHERE meeting_id = ?").bind(meeting_id).fetch_optional(pool).await?;
     Ok(notes.flatten().unwrap_or_default())
 }

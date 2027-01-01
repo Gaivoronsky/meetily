@@ -6,6 +6,7 @@ use super::ffmpeg::find_ffmpeg_path;
 use super::retranscription::{find_audio_file, MeetingInUse};
 use super::tracks;
 use crate::database::repositories::speaker::SpeakersRepository;
+use crate::database::repositories::task::TasksRepository;
 use crate::database::repositories::voice::{AnswersRepository, VoicesRepository};
 use crate::database::repositories::{meeting::MeetingsRepository, summary::SummaryProcessesRepository};
 use crate::diarization::commands::update_transcripts_json;
@@ -45,10 +46,13 @@ pub async fn join_meetings<R: Runtime>(app: AppHandle<R>, state: State<'_, AppSt
         return Err("The first part is being transcribed again".into());
     }
     let pool = state.db_manager.pool();
-    crate::voices::watched(&app, pool, join(pool, &meeting, &added)).await.map_err(|e| {
+    let joined = crate::voices::watched(&app, pool, join(pool, &meeting, &added)).await.map_err(|e| {
         log::error!("The recordings were not joined: {:#}", e);
         format!("{:#}", e)
-    })
+    })?;
+    crate::tasks::find::stop(&added);
+    crate::tasks::changed(&app, Some(&meeting));
+    Ok(joined)
 }
 
 async fn join(pool: &SqlitePool, meeting: &str, added: &str) -> Result<Joined> {
@@ -270,8 +274,10 @@ async fn move_text(pool: &SqlitePool, meeting: &str, added: &str, offset: f64) -
         sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name, person_id) SELECT ?, ?, display_name, person_id FROM meeting_speakers WHERE meeting_id = ? AND speaker_key = ?")
             .bind(meeting).bind(&new).bind(added).bind(key).execute(&mut *transaction).await?;
         AnswersRepository::move_to_meeting(&mut transaction, added, key, meeting, &new).await?;
+        TasksRepository::move_key(&mut transaction, added, key, &new).await?;
     }
     VoicesRepository::move_to_meeting(&mut transaction, added, meeting).await?;
+    TasksRepository::move_to_meeting(&mut transaction, added, meeting, offset).await?;
     let moved = sqlx::query("UPDATE transcripts SET meeting_id = ?, audio_start_time = audio_start_time + ?, audio_end_time = audio_end_time + ? WHERE meeting_id = ?")
         .bind(meeting).bind(offset).bind(offset).bind(added).execute(&mut *transaction).await?;
     if moved.rows_affected() > 0 {
@@ -389,6 +395,27 @@ mod tests {
         let samples = VoicesRepository::of_person(&pool, "person-b").await.unwrap();
         assert_eq!(samples.len(), 3);
         assert!(samples.iter().all(|sample| sample.meeting_id.as_deref() == Some("old") && sample.title == "Planning"));
+    }
+
+    #[tokio::test]
+    async fn tasks_go_on_with_the_meeting() {
+        use crate::database::repositories::task::made_up::{owners, put_task};
+        let pool = database().await;
+        // Nobody has a line as spk_2, but the added part gets this number
+        sqlx::query("INSERT INTO meeting_speakers (meeting_id, speaker_key, display_name) VALUES ('old', 'spk_2', 'Carol')").execute(&pool).await.unwrap();
+        for (id, meeting, key, said_at) in [("a", "old", "spk_0", 1.0), ("b", "old", "spk_2", 5.0), ("c", "new", "spk_0", 2.0), ("d", "new", "spk_1", 4.0)] {
+            put_task(&pool, id, meeting, key).await;
+            sqlx::query("UPDATE tasks SET said_at = ? WHERE id = ?").bind(said_at).bind(id).execute(&pool).await.unwrap();
+            TasksRepository::search_ended(&mut *pool.acquire().await.unwrap(), meeting, Some(meeting)).await.unwrap();
+        }
+        // Six seconds later, as the text
+        join(&pool, "old", "new").await.unwrap();
+        assert_eq!(owners(&pool).await, ["a spk_0 Anna (person-a)", "b Carol", "c spk_2 Speaker 3", "d spk_3 Boris (person-b)"]);
+        let mut connection = pool.acquire().await.unwrap();
+        let tasks = TasksRepository::of_meeting(&mut connection, "old").await.unwrap();
+        let places: Vec<_> = tasks.iter().map(|task| (task.id.as_str(), task.said_at, task.line_id.as_deref())).collect();
+        assert_eq!(places, [("a", Some(1.0), Some("a")), ("b", Some(5.0), Some("b")), ("c", Some(8.0), Some("c")), ("d", Some(10.0), Some("d"))]);
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT error FROM task_searches").fetch_all(&mut *connection).await.unwrap(), ["old"]);
     }
 
     /// A name of the first part whose speaker has no line any more, and the names in the whole meeting after it goes on

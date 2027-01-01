@@ -111,7 +111,7 @@ export function ClaudeSettings() {
             <SettingsRow
               htmlFor="claude-access"
               label="Let Claude read meetings"
-              description="Claude can list, search and read all meetings on this computer, but cannot change or delete them. The parts it reads are sent to Anthropic with your conversation."
+              description="Claude can list, search and read all meetings and tasks on this computer, also tasks that you have written yourself, but cannot change or delete them. The parts it reads are sent to Anthropic with your conversation."
             >
               <Switch id="claude-access" aria-describedby="claude-access-about" checked={access.enabled} onCheckedChange={(enabled) => allow({ enabled })} />
             </SettingsRow>

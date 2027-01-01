@@ -130,7 +130,7 @@ function UpdateDialog({ release, isInPlace, isOpen, onClose }: UpdateDialogProps
             <ReleaseNotes className="rounded-lg border border-line bg-card px-3 py-2">{release.notes}</ReleaseNotes>
             <p className="text-sm">
               After that macOS takes Tandem for another app, and you have to allow everything again: the microphone, the system audio and Accessibility,
-              the calendars if Tandem reads them, the screen if you draw on it, and the API keys in the keychain.
+              the calendars and Reminders if Tandem uses them, the screen if you draw on it, and the API keys in the keychain.
             </p>
             {error && <JobError>{error}</JobError>}
             {obstacle && <p role="status" className="text-sm text-warn-ink">{obstacle}</p>}

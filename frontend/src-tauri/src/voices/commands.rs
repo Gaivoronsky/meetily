@@ -332,7 +332,9 @@ pub async fn answer_voice<R: Runtime>(
 ) -> Result<Vec<MeetingSpeaker>, String> {
     let (pool, data_dir) = (state.db_manager.pool(), data_dir(&app)?);
     let seen = Seen { meeting_id: &meeting_id, line_id: &line_id };
-    watched(&app, pool, reply(pool, &data_dir, seen, &speaker_key, &person_id, answer)).await
+    let speakers = watched(&app, pool, reply(pool, &data_dir, seen, &speaker_key, &person_id, answer)).await?;
+    crate::tasks::changed(&app, Some(&meeting_id));
+    Ok(speakers)
 }
 
 #[command]

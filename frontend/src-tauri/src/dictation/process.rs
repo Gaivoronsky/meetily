@@ -449,7 +449,7 @@ async fn write(
         let own = mode.language_model.split_once('/');
         let answer = if own.is_some() || mode.language_model == SUMMARY_MODEL {
             let state = app.try_state::<AppState>().ok_or("Finish the setup of Tandem first.")?;
-            saved_model::ask(state.db_manager.pool(), data_dir.to_path_buf(), own, &instructions, &message, MODEL_LIMIT).await
+            saved_model::ask_at_once(state.db_manager.pool(), data_dir.to_path_buf(), own, &instructions, &message, MODEL_LIMIT).await
         } else {
             /// Dozens of parts come in a second, and the answer waits for every look at the whole text
             const LOOK: Duration = Duration::from_millis(150);

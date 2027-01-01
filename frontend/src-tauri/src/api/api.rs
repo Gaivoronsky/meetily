@@ -770,6 +770,8 @@ pub async fn api_delete_meeting<R: Runtime>(
     match crate::voices::watched(&app, pool, MeetingsRepository::delete_meeting(pool, &meeting_id)).await {
         Ok(true) => {
             log_info!("Successfully deleted meeting {}", meeting_id);
+            crate::tasks::find::stop(&meeting_id);
+            crate::tasks::changed(&app, Some(&meeting_id));
             Ok(serde_json::json!({
                 "status": "success",
                 "message": "Meeting deleted successfully"
@@ -920,7 +922,7 @@ pub async fn api_get_meeting_transcripts<R: Runtime>(
 
 #[tauri::command]
 pub async fn api_save_meeting_title<R: Runtime>(
-    _app: AppHandle<R>,
+    app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
     title: String,
@@ -935,6 +937,7 @@ pub async fn api_save_meeting_title<R: Runtime>(
     match MeetingsRepository::update_meeting_title(pool, &meeting_id, &title).await {
         Ok(true) => {
             log_info!("Successfully saved meeting title");
+            crate::tasks::changed(&app, Some(&meeting_id));
             Ok(serde_json::json!({"message": "Meeting title saved successfully"}))
         }
         Ok(false) => {

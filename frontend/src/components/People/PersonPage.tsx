@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
 import { lastInWords, meetingsInWords, type Person, type PersonMeeting } from '@/lib/people';
 import { formatDuration, meetingLength, startInWords } from '@/lib/time';
+import { PersonTasks } from './PersonTasks';
 import { PersonMenu, type PersonMenuProps } from './usePersonActions';
 import { usePersonMeetings } from './usePersonMeetings';
 import { useSamples, VoiceSamples } from './VoiceSamples';
@@ -168,6 +169,7 @@ export function PersonPage({ id, person, error, reload, onAsk }: PersonPageProps
       </PageHeader>
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-scroll px-5 pb-6 pt-3">
         {person && <VoiceSamples person={person} {...samples} />}
+        {person && <PersonTasks person={person} />}
         {content}
       </div>
       <p role="status" className="sr-only">{found !== null && !isSearching ? `${found} ${found === 1 ? 'remark' : 'remarks'} found` : ''}</p>

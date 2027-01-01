@@ -1,5 +1,6 @@
 use sqlx::{migrate::MigrateDatabase, sqlite::{SqliteConnectOptions, SqlitePoolOptions}, Connection, Result, Sqlite, SqlitePool};
 use crate::database::repositories::summary::SummaryProcessesRepository;
+use crate::database::repositories::task::TasksRepository;
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
@@ -63,6 +64,9 @@ impl DatabaseManager {
             Ok(0) => {}
             Ok(count) => log::info!("{count} summaries were not finished before the last end of the app"),
             Err(e) => log::error!("Unfinished summaries are not marked: {e}"),
+        }
+        if let Err(e) = TasksRepository::forget_removed(&pool).await {
+            log::error!("Removed tasks are not deleted: {e}");
         }
 
         Ok(DatabaseManager { pool })
@@ -291,6 +295,25 @@ mod tests {
         }
         let after = Summaries::get_summary_data(pool, "ready").await.unwrap().unwrap();
         assert_eq!((after.status, after.updated_at, after.error), (ready.status, ready.updated_at, None));
+    }
+
+    #[tokio::test]
+    async fn a_task_that_was_removed_is_gone_after_a_start_if_no_search_would_find_it_again() {
+        use crate::database::repositories::task::State;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("meeting_minutes.sqlite").to_str().unwrap().to_string();
+        let manager = DatabaseManager::new(&file, "").await.unwrap();
+        let pool = manager.pool();
+        add_meeting(pool, "m").await.unwrap();
+        for (text, meeting, state) in [("Buy coffee", None, State::Removed), ("Buy tea", None, State::Done), ("Buy milk", None, State::Open), ("Buy chairs", Some("m"), State::Removed)] {
+            let task = TasksRepository::add(pool, text, meeting, None, None).await.unwrap();
+            TasksRepository::set_state(pool, &task.id, state).await.unwrap();
+        }
+        manager.cleanup().await.unwrap();
+
+        let manager = DatabaseManager::new(&file, "").await.unwrap();
+        let left: Vec<String> = sqlx::query_scalar("SELECT text FROM tasks ORDER BY text").fetch_all(manager.pool()).await.unwrap();
+        assert_eq!(left, ["Buy chairs", "Buy milk", "Buy tea"]);
     }
 
     /// The pool of the app, and another program, which does not wait. All connections but one are taken, so that each

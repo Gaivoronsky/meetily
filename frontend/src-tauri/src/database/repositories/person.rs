@@ -1,5 +1,6 @@
 //! People: a speaker of a meeting who has a name leads to a person, who can be in many meetings.
 
+use super::task::TasksRepository;
 use super::voice::{AnswersRepository, State, VoicesRepository};
 use crate::claude::meetings::{parse_time, LINE_ORDER};
 use crate::claude::search::Query;
@@ -206,6 +207,7 @@ impl PeopleRepository {
         let meetings = Self::write_name(&mut transaction, from, &name).await?;
         AnswersRepository::join_people(&mut transaction, from, into).await?;
         sqlx::query("UPDATE meeting_speakers SET person_id = ? WHERE person_id = ?").bind(into).bind(from).execute(&mut *transaction).await?;
+        TasksRepository::join_people(&mut transaction, from, into).await?;
         let samples = VoicesRepository::join_people(&mut transaction, from, into).await?;
         let gone = sqlx::query("DELETE FROM people WHERE id = ?").bind(from).execute(&mut *transaction).await?;
         if gone.rows_affected() == 0 {
@@ -215,10 +217,12 @@ impl PeopleRepository {
         Ok((meetings, samples))
     }
 
-    /// The names in the meetings stay, as text. Whoever is gone already is no error. Gives the samples of the voice.
+    /// The names in the meetings and in the tasks stay, as text. Whoever is gone already is no error. Gives the samples of
+    /// the voice.
     pub async fn delete(pool: &SqlitePool, id: &str) -> Result<Gone, sqlx::Error> {
         let mut transaction = pool.begin().await?;
         let samples = VoicesRepository::delete_of_person(&mut transaction, id).await?;
+        TasksRepository::keep_name(&mut transaction, id).await?;
         sqlx::query("DELETE FROM people WHERE id = ?").bind(id).execute(&mut *transaction).await?;
         transaction.commit().await?;
         Ok(samples)
@@ -466,6 +470,28 @@ mod tests {
         let mut people: Vec<_> = people.iter().map(|person| (person.name.as_str(), person.meetings, person.seconds)).collect();
         people.sort_by_key(|(name, ..)| *name);
         assert_eq!(people, [("Anna", 3, 25.0), ("Maria", 1, 5.0)]);
+    }
+
+    #[tokio::test]
+    async fn tasks_follow_their_people() {
+        use crate::database::repositories::task::made_up::{database, owners, put_task};
+        use crate::database::repositories::task::{Change, TasksRepository, Whose};
+        let pool = database().await;
+        made_up::add_people(&pool, &["carol"]).await;
+        made_up::add_names(&pool, "m", &[("spk_0", "boris")]).await;
+        put_task(&pool, "a", "m", "spk_0").await;
+        for (id, person) in [("b", "anna"), ("c", "boris"), ("d", "carol")] {
+            put_task(&pool, id, "m", "").await;
+            let owner = Some(Some(Whose::Person { id: person.into() }));
+            TasksRepository::change(&pool, &Change { id: id.into(), owner, ..Default::default() }).await.unwrap().unwrap();
+        }
+        PeopleRepository::rename(&pool, "anna", "Maria").await.unwrap();
+        assert_eq!(owners(&pool).await, ["a spk_0 Boris (boris)", "b Maria (anna)", "c Boris (boris)", "d Carol (carol)"]);
+        PeopleRepository::merge(&pool, "boris", "anna").await.unwrap();
+        assert_eq!(owners(&pool).await, ["a spk_0 Maria (anna)", "b Maria (anna)", "c Maria (anna)", "d Carol (carol)"]);
+        // The name stays as it is now, and not as it was when the task was written
+        let _ = PeopleRepository::delete(&pool, "anna").await.unwrap();
+        assert_eq!(owners(&pool).await, ["a spk_0 Maria", "b Maria", "c Maria", "d Carol (carol)"]);
     }
 
     #[tokio::test]

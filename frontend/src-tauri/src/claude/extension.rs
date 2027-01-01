@@ -97,7 +97,7 @@ mod tests {
         assert_eq!(manifest["server"]["entry_point"], "server/index.js");
         // What Claude knows it by stays, what people read is new
         assert_eq!((&manifest["name"], &manifest["author"]["name"], &manifest["display_name"]), (&"meetily".into(), &"Meetily TinyASR".into(), &"Tandem".into()));
-        assert_eq!(manifest["tools"].as_array().unwrap().len(), 10);
+        assert_eq!(manifest["tools"].as_array().unwrap().len(), 11);
         let launcher = read("server/index.js");
         assert!(launcher.contains(r#"["/Applications/My \"App\".app/meetily","--mcp","/data dir"]"#));
     }

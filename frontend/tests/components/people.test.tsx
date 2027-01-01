@@ -683,9 +683,9 @@ describe('the way back from a meeting', () => {
 });
 
 test('a meeting that was opened from the page of a person goes back to it', async () => {
-  await act(async () => { view = create(<BackButton isFromPerson />); });
+  await act(async () => { view = create(<BackButton goesBack />); });
   await press('Back');
   expect(router.back).toHaveBeenCalledTimes(1);
-  await act(async () => { view!.update(<BackButton isFromPerson={false} />); });
+  await act(async () => { view!.update(<BackButton goesBack={false} />); });
   expect(find('a', 'Back to meetings').props.href).toBe('/meetings');
 });

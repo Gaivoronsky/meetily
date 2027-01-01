@@ -524,6 +524,8 @@ async fn run_retranscription<R: Runtime>(
         }
         let tell = |stage: &str, percent: u32, message: &str| emit_progress(&app, &result.meeting_id, stage, percent, message);
         save_transcripts(pool, tell, &folder_path, &audio_path, &result, speakers, lines, voices.unwrap_or_default(), from, is_new).await?;
+        // They lead to lines, which are other ones now
+        crate::tasks::changed(&app, Some(&result.meeting_id));
     }
     Ok(result)
 }
@@ -1101,7 +1103,7 @@ async fn replace_lines(connection: &mut sqlx::SqliteConnection, meeting_id: &str
 const SPEAKERS_FOUND_PERCENT: u32 = 45;
 
 /// Then the microphone can be that of somebody else, who has sent the file.
-pub(super) fn is_imported(folder: &Path) -> bool {
+pub(crate) fn is_imported(folder: &Path) -> bool {
     about(folder)["source"] == "import"
 }
 
@@ -2216,6 +2218,27 @@ mod tests {
             assert_eq!(rows.first().map(|row| row.1.as_str()), Some(user));
             assert_eq!(rows.last(), Some(&("spk_1".to_string(), "Anna".to_string(), person)));
         }
+    }
+
+    #[tokio::test]
+    async fn a_task_never_gets_to_somebody_else_with_a_new_text() {
+        use crate::database::repositories::task::made_up::{owners, put_task};
+        let old = [(Some("spk_1"), 1.0, 4.0), (Some("spk_0"), 5.0, 9.0), (Some("spk_2"), 11.0, 14.0)];
+        let pool = meeting(&old, &[("spk_0", "Boris"), ("spk_1", "Anna")]).await;
+        for (id, key) in [("a", "spk_1"), ("b", "spk_0"), ("c", "spk_2")] {
+            put_task(&pool, id, "m", key).await;
+        }
+        let people = rows(&pool).await;
+        let [boris, anna] = [&people[0], &people[1]].map(|(_, name, person)| format!("{name} ({})", person.as_ref().unwrap()));
+        // Nobody looks for speakers, so a key means the same one. The third one has no line any more
+        write_again(&pool, &[(1.25, 3.75), (5.0, 8.5)], 0.0).await;
+        assert_eq!(owners(&pool).await, [format!("a spk_1 {anna}"), format!("b spk_0 {boris}"), "c Speaker 3".into()]);
+
+        let said = |speaker: &str, start_s: f64| TranscribedText { speaker: Some(speaker.into()), end_ms: start_s * 1000.0 + 3000.0, ..line("New", start_s) };
+        save(&mut *pool.acquire().await.unwrap(), vec![said("spk_0", 1.0), said("spk_1", 5.0)], ALONE, 0.0).await.unwrap();
+        // Both have the number of the other one now
+        assert_eq!(rows(&pool).await.into_iter().map(|row| row.1).collect::<Vec<_>>(), ["Anna", "Boris"]);
+        assert_eq!(owners(&pool).await, [format!("a {anna}"), format!("b {boris}"), "c Speaker 3".into()]);
     }
 
     #[test]

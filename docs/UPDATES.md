@@ -22,7 +22,7 @@ Home asks once whether Tandem may look for a new version: **Look once a day** or
 
 Tandem has no [paid membership at Apple](../README.md#the-first-start). So macOS takes every version for another app, and **you have to allow everything again**:
 
-- The microphone, the system audio and the calendars: macOS asks when Tandem needs them.
+- The microphone, the system audio, the calendars and Reminders: macOS asks when Tandem needs them.
 - Accessibility: Home has a button for it, as long as it is missing. If Tandem is in the list of macOS already and that does not help, remove it from the list and allow it again.
 - The screen, if you draw on it while you dictate: allow Tandem in **System Settings > Privacy & Security > Screen & System Audio Recording**. **Settings > Other > Draw on the screen** says it as long as that is missing.
 - The API keys: macOS asks once whether Tandem may use its item in the keychain. “Always Allow” ends it.

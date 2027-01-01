@@ -16,7 +16,8 @@ const MIN_TRANSCRIPT_WIDTH = 360;
 export const WIDE_PAGE = MIN_SIDE_WIDTH + MIN_TRANSCRIPT_WIDTH;
 
 /** What the buttons in the header of a meeting open. At first there is only the transcript. */
-export type MeetingSide = 'summary' | 'notes';
+export type MeetingSide = 'summary' | 'notes' | 'tasks';
+const TITLES: Record<MeetingSide, string> = { summary: 'Summary', notes: 'Notes', tasks: 'Tasks' };
 
 /** Part of the page that the side takes, or null if the user has not chosen it. */
 function readStoredRatio(): number | null {
@@ -44,6 +45,9 @@ interface MeetingDetailsSplitViewProps {
   /** Above the summary */
   summaryToolbar: ReactNode;
   notes: ReactNode;
+  tasks: ReactNode;
+  /** Above the tasks */
+  tasksToolbar: ReactNode;
   /** Floats over the lower end, and never over what is open beside the transcript */
   player: ReactNode;
   /** Width of the page */
@@ -52,7 +56,7 @@ interface MeetingDetailsSplitViewProps {
   onClose: () => void;
 }
 
-export function MeetingDetailsSplitView({ transcript, transcriptToolbar, summary, summaryToolbar, notes, player, width, side, onClose }: MeetingDetailsSplitViewProps) {
+export function MeetingDetailsSplitView({ transcript, transcriptToolbar, summary, summaryToolbar, notes, tasks, tasksToolbar, player, width, side, onClose }: MeetingDetailsSplitViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [chosenRatio, setChosenRatio] = useState<number | null>(null);
   const isWide = width >= WIDE_PAGE;
@@ -99,6 +103,8 @@ export function MeetingDetailsSplitView({ transcript, transcriptToolbar, summary
   };
 
   const isBeside = isWide && side !== null;
+  // Something is in the page also while all of it is closed
+  const title = TITLES[side ?? 'summary'];
   const sideWidth = `${ratio * 100}%`;
   // All parts stay mounted: they hold edits and the place in the transcript
   const panel = (isShown: boolean) => cn('min-h-0 min-w-0 flex-1 flex-col overflow-hidden', isShown ? 'flex' : 'hidden');
@@ -131,7 +137,7 @@ export function MeetingDetailsSplitView({ transcript, transcriptToolbar, summary
           aria-valuenow={Math.round(ratio * 100)}
           aria-valuemin={Math.round(minRatio * 100)}
           aria-valuemax={Math.round(maxRatio * 100)}
-          aria-valuetext={`${side === 'notes' ? 'Notes' : 'Summary'} ${Math.round(ratio * 100)} percent`}
+          aria-valuetext={`${title} ${Math.round(ratio * 100)} percent`}
           aria-label="Resize what is beside the transcript"
           tabIndex={0}
           // The line is thin, the place to grab it is not
@@ -141,20 +147,22 @@ export function MeetingDetailsSplitView({ transcript, transcriptToolbar, summary
         />
       )}
       <section
-        aria-label={side === 'notes' ? 'Notes' : 'Summary'}
+        aria-label={title}
         className={cn(panel(side !== null), isBeside && 'flex-none duration-150 ease-out animate-in fade-in slide-in-from-right-2 motion-reduce:animate-none')}
         style={isBeside ? { width: sideWidth, '--player': '0px' } as React.CSSProperties : undefined}
       >
         <div className="shrink-0 @container">
           <div className="flex h-12 items-center gap-2 pl-5 pr-3">
-            <h2 className="flex-1 text-sm font-medium">{side === 'notes' ? 'Notes' : 'Summary'}</h2>
+            <h2 className="flex-1 text-sm font-medium">{title}</h2>
             {/* Mounted also without a summary to see: it has the dialog for the model */}
             <div className={cn('min-w-0', side !== 'summary' && 'hidden')}>{summaryToolbar}</div>
-            <Button variant="ghost" size="icon" title="Close" aria-label={side === 'notes' ? 'Close the notes' : 'Close the summary'} onClick={onClose}><X /></Button>
+            {side === 'tasks' && tasksToolbar}
+            <Button variant="ghost" size="icon" title="Close" aria-label={`Close the ${title.toLowerCase()}`} onClick={onClose}><X /></Button>
           </div>
         </div>
         <div className={panel(side === 'summary')}>{summary}</div>
         <div className={panel(side === 'notes')}>{notes}</div>
+        <div className={panel(side === 'tasks')}>{tasks}</div>
       </section>
       {/* Always at the same place in the tree, or it would stop when the side comes or goes */}
       <div className="absolute bottom-0 left-0" style={{ right: isBeside ? sideWidth : 0 }}>{player}</div>

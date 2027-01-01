@@ -162,8 +162,8 @@ describe('the line that the address leads to', () => {
     listeners.forEach((tell) => tell());
     view?.root.findAll(({ type, props }) => type === 'div' && String(props.className).includes('overflow-y-auto'))[0].props.onScroll?.();
   };
-  const show = (count: number, shownId: string | null, heardId: string | null = null) => act(() => {
-    const element = <VirtualizedTranscriptView segments={lines(count)} shownId={shownId} heardId={heardId} disableAutoScroll />;
+  const show = (count: number, shownId: string | null, heardId: string | null = null, shownTimes = 0) => act(() => {
+    const element = <VirtualizedTranscriptView segments={lines(count)} shownId={shownId} shownTimes={shownTimes} heardId={heardId} disableAutoScroll />;
     if (view) view.update(element); else view = create(element, { createNodeMock });
   });
   /** The page shows the text, or something else instead */
@@ -189,6 +189,16 @@ describe('the line that the address leads to', () => {
     wait();
     show(500, '230');
     expect([jumps.length, marked()]).toEqual([1, []]);
+  });
+
+  test('is shown again if the user asks for it again', () => {
+    show(100, '40');
+    wait();
+    act(() => { scrollTo(0); });
+    show(100, '40');
+    expect([jumps.length, marked()]).toEqual([1, []]);
+    show(100, '40', null, 1);
+    expect([jumps, marked()]).toEqual([[place(40), place(40)], ['segment-40']]);
   });
 
   test('is shown at once if it is in the first page, also in a short list', () => {

@@ -283,8 +283,8 @@ async fn delete_meeting_with_transaction(
         .execute(&mut *transaction)
         .await?;
 
-    // 4. Finally, delete the meeting. What refers to it with ON DELETE CASCADE goes too, also `meeting_chat`: the chats of
-    // older versions, which nothing shows or writes any more
+    // 4. Finally, delete the meeting. What refers to it with ON DELETE CASCADE goes too, like its tasks, and also
+    // `meeting_chat`: the chats of older versions, which nothing shows or writes any more
     let result = sqlx::query("DELETE FROM meetings WHERE id = ?")
         .bind(meeting_id)
         .execute(&mut *transaction)
@@ -330,6 +330,24 @@ mod tests {
         assert!(expected != before && expected.iter().any(|sample| sample.title == "Plan" && sample.date.is_some()));
         assert_eq!(VoicesRepository::of_person(&pool, "anna").await.unwrap(), expected);
         assert_eq!(made_up::answers(&pool).await, ["n spk_0 refused anna"]);
+    }
+
+    #[tokio::test]
+    async fn tasks_go_with_their_meeting() {
+        use crate::database::repositories::task::made_up::{database, owners, put_task};
+        use crate::database::repositories::task::TasksRepository;
+        let pool = database().await;
+        crate::database::repositories::voice::made_up::add_meeting(&pool, "n").await;
+        for (id, meeting) in [("a", "m"), ("b", "n")] {
+            put_task(&pool, id, meeting, "spk_0").await;
+            TasksRepository::search_ended(&mut *pool.acquire().await.unwrap(), meeting, None).await.unwrap();
+        }
+        TasksRepository::add(&pool, "Buy coffee", None, None, None).await.unwrap();
+        assert!(MeetingsRepository::delete_meeting(&pool, "m").await.unwrap());
+        let left: (i64, i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM tasks), (SELECT count(*) FROM task_people), (SELECT count(*) FROM task_searches)").fetch_one(&pool).await.unwrap();
+        assert_eq!(left, (2, 1, 1));
+        sqlx::query("DELETE FROM tasks WHERE meeting_id IS NULL").execute(&pool).await.unwrap();
+        assert_eq!(owners(&pool).await, ["b spk_0 Speaker 1"]);
     }
 
     #[tokio::test]

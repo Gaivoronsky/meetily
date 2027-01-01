@@ -10,6 +10,7 @@ use crate::summary::processor::{
 };
 use crate::summary::templates::{self, Template};
 use crate::ollama::metadata::ModelMetadataCache;
+use crate::tasks;
 use crate::utils::url_origin_for_log;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use log::{error, info, warn};
 
@@ -211,6 +213,67 @@ fn extract_cached_english_markdown(
     }
 }
 
+/// How much text a model can get in one request, in tokens as `rough_token_count` counts them: its context without 300 for
+/// the instructions.
+pub(crate) async fn token_threshold(provider: &LLMProvider, model_name: &str, ollama_endpoint: Option<&str>) -> usize {
+    match provider {
+        LLMProvider::Ollama => match METADATA_CACHE.get_or_fetch(model_name, ollama_endpoint).await {
+            Ok(metadata) => {
+                let optimal = metadata.context_size.saturating_sub(300);
+                info!(
+                    "✓ Using dynamic context for {}: {} tokens (chunk size: {})",
+                    model_name, metadata.context_size, optimal
+                );
+                optimal
+            }
+            Err(e) => {
+                warn!("Failed to fetch context for {}: {}. Using default 4000", model_name, e);
+                4000
+            }
+        },
+        LLMProvider::BuiltInAI => match crate::summary::summary_engine::models::get_model_by_name(model_name) {
+            Some(model) => {
+                let optimal = model.context_size.saturating_sub(300) as usize;
+                info!(
+                    "✓ Using BuiltInAI context size: {} tokens (chunk size: {})",
+                    model.context_size, optimal
+                );
+                optimal
+            }
+            None => {
+                warn!("Unknown model: {}, using default 2048", model_name);
+                1748
+            }
+        },
+        // Companies handle large contexts by themselves
+        _ => 100000,
+    }
+}
+
+/// How many texts somebody waits for
+static AWAITED: LazyLock<watch::Sender<usize>> = LazyLock::new(|| watch::Sender::new(0));
+
+/// Somebody waits for what a model writes, a summary or a dictation, as long as this lives. The search for tasks makes room.
+pub(crate) struct Awaited;
+
+impl Awaited {
+    pub(crate) fn begin() -> Self {
+        AWAITED.send_modify(|count| *count += 1);
+        Self
+    }
+}
+
+impl Drop for Awaited {
+    fn drop(&mut self) {
+        AWAITED.send_modify(|count| *count -= 1);
+    }
+}
+
+/// Waits until somebody waits for a text, or until nobody does.
+pub(crate) async fn until_somebody_waits(is_so: bool) {
+    let _ = AWAITED.subscribe().wait_for(|count| (*count > 0) == is_so).await;
+}
+
 /// Summary service - handles all summary generation logic
 pub struct SummaryService;
 
@@ -325,7 +388,7 @@ impl SummaryService {
     /// the main thread. It updates the database with progress and results.
     ///
     /// # Arguments
-    /// * `_app` - Tauri app handle (for future use)
+    /// * `app` - Tauri app handle
     /// * `pool` - SQLx connection pool
     /// * `meeting_id` - Unique identifier for the meeting
     /// * `text` - Full transcript text
@@ -335,7 +398,7 @@ impl SummaryService {
     /// * `template_id` - Template identifier (e.g., "daily_standup", "standard_meeting")
     /// * `keeps_title` - The title of the summary does not become the name of the meeting
     pub async fn process_transcript_background<R: tauri::Runtime>(
-        _app: AppHandle<R>,
+        app: AppHandle<R>,
         pool: SqlitePool,
         meeting_id: String,
         started_at: DateTime<Utc>,
@@ -349,6 +412,7 @@ impl SummaryService {
         keeps_title: bool,
     ) {
         let _awake = crate::audio::awake::Awake::without_nap("Writing a summary");
+        let _awaited = Awaited::begin();
         let start_time = Instant::now();
         info!(
             "Starting background processing for meeting_id: {}",
@@ -437,54 +501,10 @@ impl SummaryService {
             api_key
         };
 
-        // Dynamically fetch context size based on provider and model
-        let token_threshold = if provider == LLMProvider::Ollama {
-            match METADATA_CACHE.get_or_fetch(&model_name, ollama_endpoint.as_deref()).await {
-                Ok(metadata) => {
-                    // Reserve 300 tokens for prompt overhead
-                    let optimal = metadata.context_size.saturating_sub(300);
-                    info!(
-                        "✓ Using dynamic context for {}: {} tokens (chunk size: {})",
-                        model_name, metadata.context_size, optimal
-                    );
-                    optimal
-                }
-                Err(e) => {
-                    warn!(
-                        "Failed to fetch context for {}: {}. Using default 4000",
-                        model_name, e
-                    );
-                    4000  // Fallback to safe default
-                }
-            }
-        } else if provider == LLMProvider::BuiltInAI {
-            // Get model's context size from registry
-            use crate::summary::summary_engine::models;
-            let model = models::get_model_by_name(&model_name)
-                .ok_or_else(|| format!("Unknown model: {}", model_name));
-
-            match model {
-                Ok(model_def) => {
-                    // Reserve 300 tokens for prompt overhead
-                    let optimal = model_def.context_size.saturating_sub(300) as usize;
-                    info!(
-                        "✓ Using BuiltInAI context size: {} tokens (chunk size: {})",
-                        model_def.context_size, optimal
-                    );
-                    optimal
-                }
-                Err(e) => {
-                    warn!("{}, using default 2048", e);
-                    1748  // 2048 - 300 for overhead
-                }
-            }
-        } else {
-            // Cloud providers (OpenAI, Claude, Groq, CustomOpenAI) handle large contexts automatically
-            100000  // Effectively unlimited for single-pass processing
-        };
+        let token_threshold = token_threshold(&provider, &model_name, ollama_endpoint.as_deref()).await;
 
         // Get app data directory for BuiltInAI provider
-        let app_data_dir = _app.path().app_data_dir().ok();
+        let app_data_dir = app.path().app_data_dir().ok();
 
         if let Some(code) = &summary_language {
             info!("📝 Summary language preference: {}", code);
@@ -624,8 +644,10 @@ impl SummaryService {
                             {
                                 error!("Failed to update meeting name for {}: {}", meeting_id, error);
                             }
+                            tasks::changed(&app, Some(&meeting_id));
                         }
                         info!("Summary saved successfully for meeting_id: {}", meeting_id);
+                        tasks::find::after_summary(&app, &pool, &meeting_id, (model_provider, model_name), summary_language).await;
                     }
                     Ok(false) => warn!("Skipped stale summary completion for meeting_id: {}", meeting_id),
                     Err(error) => error!(
@@ -702,6 +724,84 @@ impl SummaryService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::repositories::task::{made_up, TasksRepository};
+    use crate::summary::llm_client::tests::{read_http_request, request_json};
+    use crate::summary::CustomOpenAIConfig;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn a_small_model_gets_less_at_once() {
+        let built_in = |name| async move { token_threshold(&LLMProvider::BuiltInAI, name, None).await };
+        assert_eq!((built_in("gemma3:1b").await, built_in("gone").await), (32_468, 1748));
+        assert_eq!(token_threshold(&LLMProvider::Claude, "any", None).await, 100_000);
+    }
+
+    /// The model is a server here. It writes the same summary every time, and finds one task.
+    #[tokio::test]
+    async fn after_a_summary_its_model_looks_for_the_tasks() {
+        let (pool, dir) = (made_up::database().await, tempfile::tempdir().unwrap());
+        made_up::add_line(&pool, "m", "long", &"We talk about the launch. ".repeat(5), 40.0, "spk_0").await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = CustomOpenAIConfig { endpoint: format!("http://{}", listener.local_addr().unwrap()), api_key: None, model: "small".into(), max_tokens: None, temperature: None, top_p: None };
+        SettingsRepository::save_custom_openai_config(&pool, &config).await.unwrap();
+        SettingsRepository::save_model_config(&pool, "ollama", "another", "large-v3", None).await.unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let hears = asked.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let request = request_json(&read_http_request(&mut stream).await);
+                let is_about_tasks = request["messages"][0]["content"].as_str().unwrap().contains("list its tasks");
+                let text = if is_about_tasks { r#"[{"task": "Send the draft", "line": 1}]"# } else { "# Launch\n\n## Summary\n\nIt is soon." };
+                let answer = serde_json::json!({ "choices": [{ "message": { "content": text } }] }).to_string();
+                hears.lock().unwrap().push((request["model"].as_str().unwrap().to_string(), is_about_tasks, request["messages"][1]["content"].as_str().unwrap().to_string()));
+                let head = format!("HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", answer.len());
+                stream.write_all(format!("{head}{answer}").as_bytes()).await.unwrap();
+            }
+        });
+        // Its data is in this folder, because that is a whole path
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().identifier = dir.path().to_str().unwrap().into();
+        let app = tauri::test::mock_builder().build(context).unwrap();
+        assert_eq!(app.path().app_data_dir().unwrap(), dir.path());
+
+        let writes = |is_stale: bool| {
+            let (app, pool) = (app.handle().clone(), pool.clone());
+            async move {
+                let started_at = Utc::now();
+                SummaryProcessesRepository::create_or_reset_process(&pool, "m", started_at).await.unwrap();
+                let started_at = if is_stale { started_at - chrono::Duration::days(1) } else { started_at };
+                let token = SummaryService::register_cancellation_token("m", started_at);
+                let text = "We talk about the launch.".to_string();
+                SummaryService::process_transcript_background(
+                    app, pool, "m".into(), started_at, token, text, "custom-openai".into(), "small".into(), String::new(), "standard_meeting".into(), Some("ru".into()), false,
+                )
+                .await;
+            }
+        };
+        writes(false).await;
+        assert!(tasks::find::is_running("m"));
+        while tasks::find::is_running("m") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let found = TasksRepository::of_meeting(&mut *pool.acquire().await.unwrap(), "m").await.unwrap();
+        assert_eq!(found.iter().map(|task| (task.text.as_str(), task.meeting.as_ref().unwrap().title.as_str())).collect::<Vec<_>>(), [("Send the draft", "Launch")]);
+        {
+            let asked = asked.lock().unwrap();
+            let (last, before) = asked.split_last().unwrap();
+            assert!(last.1 && last.2.contains("Title: Launch\n") && last.2.ends_with("in Russian."), "{last:?}");
+            assert!(!before.is_empty() && before.iter().all(|(_, is_about_tasks, _)| !is_about_tasks));
+            assert!(asked.iter().all(|(model, _, _)| model == "small"));
+        }
+
+        // Another summary was begun meanwhile, and then the user does not want it any more
+        writes(true).await;
+        assert!(!tasks::find::is_running("m"));
+        tasks::Settings { finds_tasks: false }.save(dir.path()).unwrap();
+        writes(false).await;
+        assert!(!tasks::find::is_running("m"));
+        assert_eq!(asked.lock().unwrap().iter().filter(|(_, is_about_tasks, _)| *is_about_tasks).count(), 1);
+    }
 
     #[test]
     fn stale_cleanup_keeps_the_replacement_cancellation_token() {

@@ -159,9 +159,11 @@ If it is still wrong, [Retranscribe...](#retranscribe) can use another model or 
 
 ## The page of a meeting
 
-A finished meeting opens with its transcript. Only when it comes [out of the light](#after-the-stop) with a new summary, that is open too. **Summary** and **Notes** at the top open the rest beside it, or in its place if the window is narrow. The same button or the cross closes it again. You can move the line between the two, and the next meeting keeps the width.
+A finished meeting opens with its transcript. Only when it comes [out of the light](#after-the-stop) with a new summary, that is open too. **Summary**, **Notes** and [**Tasks**](TASKS.md#in-a-meeting) at the top open the rest beside it, or in its place if the window is narrow. The same button or the cross closes it again. You can move the line between the two, and the next meeting keeps the width.
 
 If a summary is written while it is not open, its button shows that, and a message says when it is ready. A dot on the button means that something needs you: changes that are not saved, a summary that could not be written, or one about the first part of a [continued meeting](#continue-a-meeting) only. Point at the button to read it.
+
+After a summary Tandem looks for the [tasks](TASKS.md) that people have agreed on: who does what until when. The summary does not wait for that, and nothing opens when it is done. **Tasks** shows the number of the open ones.
 
 If you quit Tandem while a summary is being written, it is not continued. The meeting says so at the next start, and you can have it written again. A summary from before is still there.
 
@@ -214,7 +216,7 @@ If Tandem is ended in another way, it still puts the end of the sound into the f
 - First the new part is saved as a meeting of its own, and only then the two are joined. If that fails, for example because the old meeting was deleted meanwhile, both stay as they are, and a message says so.
 - The sound of the first part from before, and the folder of the new part, go to the Trash of macOS. On other systems they stay in their folders.
 - If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. A name that you have given is kept where the same speaker [is found again](SPEAKERS.md#what-a-new-transcript-keeps). The model on your computer writes the whole text then, also of a part that [a company](#let-a-company-write-every-meeting) has written. If it is off, only the text of the new part is [written once more](#the-text-of-a-recording).
-- Your notes of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar).
+- Your notes of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar) and the [tasks](TASKS.md).
 - If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays. Without automatic summaries, **Settings > Summary > Write it again after a meeting is continued** does this only for meetings that have a summary. It is off by default: a model on the internet gets the whole meeting then without a click.
 - A summary that you have changed by hand is never replaced without a question. The button **Summary** gets a dot, the summary says that it is about the first part only, and **Write it again** makes a new one. This is the same if both settings are off, or if the first summary was still being written.
 - One part with sound and one without cannot be joined.
@@ -254,7 +256,7 @@ This is done on your computer, unless you choose a model of Deepgram, ElevenLabs
 
 While something is recorded, there is room for your own notes [on the left](#while-something-is-recorded). The meeting gets them and the title above them when it is saved, also after a crash if the recording is recovered. Later they are behind the button **Notes** on the [page of the meeting](#the-page-of-a-meeting), where they are saved while you type.
 
-The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or with **Discuss in Claude**. But a summary can mention them. If nothing was said, a summary can be written from the notes alone.
+The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. The search for [tasks](TASKS.md) gets them too, and finds what you have noted as a task. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or with **Discuss in Claude**. But a summary and the tasks can mention them, and Claude can read both. If nothing was said, a summary can be written from the notes alone.
 
 ## Templates of summaries
 
@@ -283,10 +285,11 @@ The filter in the list of meetings chooses by date, length, speakers with a name
 
 ## Delete a meeting
 
-**Delete** in the **...** menu, on the page of the meeting or in the list, takes the meeting out of Tandem: its transcript, its summaries with the earlier ones, and your notes. This cannot be undone. What stays:
+**Delete** in the **...** menu, on the page of the meeting or in the list, takes the meeting out of Tandem: its transcript, its summaries with the earlier ones, its [tasks](TASKS.md), also those that you have written there, and your notes. This cannot be undone. What stays:
 
 - **The folder of the recording**, with the sound and `transcripts.json`, a copy of the text with the names. If you do not want to keep it, delete it yourself. **Open recording folder** in the menu on the page of the meeting shows it, so do that first.
 - **The people** who spoke in it. Whoever was in no other meeting has “no meetings” in [**People**](SPEAKERS.md#people).
+- **What you have put into [Reminders](TASKS.md#reminders)** from its tasks.
 - **The samples of voices** that you have saved from it. They belong to the people, and keep the title and the date of the meeting. The question before the meeting is deleted says so. You can [delete them](SPEAKERS.md#samples) on the page of each person.
 
 ## Import a transcript

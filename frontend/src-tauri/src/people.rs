@@ -5,6 +5,7 @@ use crate::claude::search::Query;
 use crate::database::repositories::person::{is_person, PeopleRepository, Person, PersonMeeting};
 use crate::diarization::commands::update_transcripts_json;
 use crate::state::AppState;
+use crate::tasks;
 use crate::voices;
 use sqlx::SqlitePool;
 use std::path::Path;
@@ -25,8 +26,9 @@ pub async fn get_person_meetings(state: State<'_, AppState>, id: String, query: 
 }
 
 #[command]
-pub async fn rename_person(state: State<'_, AppState>, id: String, name: String) -> Result<Vec<Person>, String> {
+pub async fn rename_person<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String, name: String) -> Result<Vec<Person>, String> {
     let (people, _) = rename(state.db_manager.pool(), &id, &name).await?;
+    tasks::changed(&app, None);
     Ok(people)
 }
 
@@ -35,13 +37,16 @@ pub async fn rename_person(state: State<'_, AppState>, id: String, name: String)
 pub async fn merge_people<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, from_id: String, into_id: String) -> Result<Vec<Person>, String> {
     let (pool, data_dir) = (state.db_manager.pool(), voices::data_dir(&app)?);
     let (people, _) = voices::watched(&app, pool, merge(pool, &data_dir, &from_id, &into_id)).await?;
+    tasks::changed(&app, None);
     Ok(people)
 }
 
 #[command]
 pub async fn delete_person<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, id: String) -> Result<Vec<Person>, String> {
     let (pool, data_dir) = (state.db_manager.pool(), voices::data_dir(&app)?);
-    voices::watched(&app, pool, delete(pool, &data_dir, &id)).await
+    let people = voices::watched(&app, pool, delete(pool, &data_dir, &id)).await?;
+    tasks::changed(&app, None);
+    Ok(people)
 }
 
 async fn list(pool: &SqlitePool) -> Result<Vec<Person>, String> {

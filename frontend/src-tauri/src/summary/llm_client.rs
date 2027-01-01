@@ -17,6 +17,22 @@ pub(crate) fn can_pass(error: &str) -> bool {
     error.starts_with(NOT_SENT) || status.is_some_and(|status| status == 429 || status >= 500)
 }
 
+/// What the user reads when a request has failed. A company can answer with a part of what was sent, and only the words of
+/// its error are shown.
+pub(crate) fn for_user(error: &str) -> String {
+    if error.starts_with(NOT_SENT) {
+        return "The language model cannot be reached.".to_string();
+    }
+    if error.contains("timed out") {
+        return super::saved_model::TOO_LONG.to_string();
+    }
+    let Some(answer) = error.strip_prefix(REFUSED) else { return error.to_string() };
+    let (status, body) = answer.split_once(": ").unwrap_or((answer, ""));
+    let body: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let reason: String = body["error"]["message"].as_str().unwrap_or(status).chars().take(300).collect();
+    format!("The language model has refused: {reason}")
+}
+
 async fn await_or_cancel<T>(
     operation: impl Future<Output = T>,
     cancellation_token: Option<&CancellationToken>,
@@ -557,7 +573,7 @@ fn llm_http_failure_log_message(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use std::{cell::Cell, task::Poll};
@@ -568,7 +584,7 @@ pub(super) mod tests {
         time::{timeout, Duration},
     };
 
-    pub(in crate::summary) async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
+    pub(crate) async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
         let mut request = Vec::new();
         let mut buffer = [0_u8; 1024];
 
@@ -632,6 +648,19 @@ pub(super) mod tests {
         assert_eq!(custom["max_tokens"], 12);
         assert_eq!(custom["temperature"].as_f64(), Some(0.3_f32 as f64));
         assert_eq!(custom["top_p"].as_f64(), Some(0.8_f32 as f64));
+    }
+
+    #[test]
+    fn the_user_reads_why_a_model_has_not_answered() {
+        for (error, text) in [
+            (format!("{NOT_SENT}error sending request for url (http://localhost:11434/v1)"), "The language model cannot be reached."),
+            ("LLM request timed out after 300 seconds".to_string(), "The language model took too long."),
+            (format!(r#"{REFUSED}400 Bad Request: {{"error": {{"message": "Your credit is too low."}}}}"#), "The language model has refused: Your credit is too low."),
+            (format!("{REFUSED}502 Bad Gateway: <html>"), "The language model has refused: 502 Bad Gateway"),
+            ("There is no API key for groq.".to_string(), "There is no API key for groq."),
+        ] {
+            assert_eq!(for_user(&error), text);
+        }
     }
 
     #[test]

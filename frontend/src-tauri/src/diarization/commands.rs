@@ -6,6 +6,7 @@ use crate::database::repositories::meeting::MeetingsRepository;
 use crate::database::repositories::speaker::{MeetingSpeaker, Seen, SpeakersRepository, Who};
 use crate::people::explain;
 use crate::state::AppState;
+use crate::tasks;
 use crate::voices;
 use super::models;
 use sqlx::SqlitePool;
@@ -40,7 +41,9 @@ pub async fn name_meeting_speaker<R: Runtime>(
 ) -> Result<Vec<MeetingSpeaker>, String> {
     let (pool, data_dir) = (state.db_manager.pool(), voices::data_dir(&app)?);
     let seen = Seen { meeting_id: &meeting_id, line_id: &line_id };
-    voices::watched(&app, pool, name_speaker(pool, &data_dir, seen, &speaker_key, &who)).await
+    let speakers = voices::watched(&app, pool, name_speaker(pool, &data_dir, seen, &speaker_key, &who)).await?;
+    tasks::changed(&app, Some(&meeting_id));
+    Ok(speakers)
 }
 
 /// `line_id`: some line that the user sees, see `Seen`
@@ -55,7 +58,9 @@ pub async fn merge_meeting_speakers<R: Runtime>(
 ) -> Result<Vec<MeetingSpeaker>, String> {
     let (pool, data_dir) = (state.db_manager.pool(), voices::data_dir(&app)?);
     let seen = Seen { meeting_id: &meeting_id, line_id: &line_id };
-    voices::watched(&app, pool, merge_speakers(pool, &data_dir, seen, &from_key, &into_key)).await
+    let speakers = voices::watched(&app, pool, merge_speakers(pool, &data_dir, seen, &from_key, &into_key)).await?;
+    tasks::changed(&app, Some(&meeting_id));
+    Ok(speakers)
 }
 
 #[command]

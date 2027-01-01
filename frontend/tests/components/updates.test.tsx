@@ -159,7 +159,7 @@ test('the dialog says what happens, and waits for what goes on', async () => {
   answers.get_update_readiness = () => ({ waits_for: 'Downloading a model', problem: null });
   await show();
   await click('Update...');
-  for (const part of ['Update to Tandem 0.8.1', 'Faster start', 'Your meetings and settings stay', 'the microphone, the system audio and Accessibility', 'the screen if you draw on it', 'keychain']) expect(text()).toContain(part);
+  for (const part of ['Update to Tandem 0.8.1', 'Faster start', 'Your meetings and settings stay', 'the microphone, the system audio and Accessibility', 'the calendars and Reminders if Tandem uses them', 'the screen if you draw on it', 'keychain']) expect(text()).toContain(part);
   expect(text()).toContain('This has to end first: Downloading a model.');
   expect(button('Update and restart').props.disabled).toBe(true);
   // It is done. Only the button is free then

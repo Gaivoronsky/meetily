@@ -30,18 +30,18 @@ interface MeetingDetailsResponse {
 }
 
 /** The page before a meeting is shown. */
-function EmptyPage({ isFromPerson = false, children }: { isFromPerson?: boolean; children: React.ReactNode }) {
+function EmptyPage({ goesBack = false, children }: { goesBack?: boolean; children: React.ReactNode }) {
   return (
     <div className="flex h-full flex-col">
-      <PageHeader className="border-b pl-3" leading={<BackButton isFromPerson={isFromPerson} />} />
+      <PageHeader className="border-b pl-3" leading={<BackButton goesBack={goesBack} />} />
       <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">{children}</div>
     </div>
   );
 }
 
-function LoadingPage({ isFromPerson }: { isFromPerson?: boolean }) {
+function LoadingPage({ goesBack }: { goesBack?: boolean }) {
   return (
-    <EmptyPage isFromPerson={isFromPerson}>
+    <EmptyPage goesBack={goesBack}>
       <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
         <Loader2 className="size-4 animate-spin" /> Loading the meeting...
       </p>
@@ -54,9 +54,12 @@ function MeetingDetailsContent() {
   const meetingId = searchParams.get('id');
   const source = searchParams.get('source'); // Check if navigated from recording
   /** Where to open the transcript */
-  const lineId = searchParams.get('line');
-  // Only the page of a person opens a meeting at a line
-  const isFromPerson = lineId !== null || searchParams.get('from') === 'person';
+  const firstLine = searchParams.get('line');
+  // The page of a person and the list of tasks open a meeting so, and the list of meetings does not
+  const goesBack = firstLine !== null || searchParams.has('from');
+  /** Where a task beside the transcript leads to. `times`: how often one was clicked, because it can be the same one again */
+  const [taskLine, setTaskLine] = useState<{ id: string | null; times: number }>({ id: null, times: 0 });
+  const lineId = taskLine.id ?? firstLine;
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
   const { isAutoSummary, rewritesContinued } = useConfig(); // Get auto-summary toggle state
   const speakerQueue = useSpeakerQueue();
@@ -86,7 +89,7 @@ function MeetingDetailsContent() {
     loadMoreFailed,
     refetch,
     error: transcriptError,
-  } = usePaginatedTranscripts({ meetingId: meetingId || '', lineId });
+  } = usePaginatedTranscripts({ meetingId: meetingId || '', lineId, lineTimes: taskLine.times });
 
   // Check if gemma3:1b model is available in Ollama
   const checkForGemmaModel = useCallback(async (): Promise<boolean> => {
@@ -239,6 +242,7 @@ function MeetingDetailsContent() {
     // Reset auto-generation state to allow new meeting to be checked
     setHasCheckedAutoGen(false);
     setShouldAutoGenerate(false);
+    setTaskLine({ id: null, times: 0 });
   }, [meetingId]);
 
   useEffect(() => {
@@ -332,7 +336,7 @@ function MeetingDetailsContent() {
 
   if (isBroken) {
     return (
-      <EmptyPage isFromPerson={isFromPerson}>
+      <EmptyPage goesBack={goesBack}>
         <AlertCircle aria-hidden="true" strokeWidth={1.5} className="mb-3 size-8 text-ink-faint" />
         <p role="alert" className="text-sm font-medium text-ink">{error}</p>
         <div className="mt-4 flex gap-2">
@@ -354,7 +358,7 @@ function MeetingDetailsContent() {
 
   // Show loading spinner while initial data loads
   if (isLoading || !meetingDetails || meetingDetails.id !== meetingId) {
-    return <LoadingPage isFromPerson={isFromPerson} />;
+    return <LoadingPage goesBack={goesBack} />;
   }
 
   return <PageContent
@@ -383,7 +387,9 @@ function MeetingDetailsContent() {
     loadedCount={loadedCount}
     onLoadMore={loadMore}
     shownId={lineId}
-    isFromPerson={isFromPerson}
+    shownTimes={taskLine.times}
+    onShowLine={(id) => setTaskLine(({ times }) => ({ id, times: times + 1 }))}
+    goesBack={goesBack}
   />;
 }
 

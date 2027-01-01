@@ -50,6 +50,8 @@ export interface VirtualizedTranscriptViewProps {
     heardId?: string | null;
     /** The line to go to when it is loaded. It is marked for a moment, like the one that is played */
     shownId?: string | null;
+    /** Another number for going there again */
+    shownTimes?: number;
     /** The times play the recording from there */
     onPlayFrom?: (second: number) => void;
 }
@@ -178,6 +180,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     onLoadMore,
     heardId = null,
     shownId = null,
+    shownTimes = 0,
     onPlayFrom,
 }) => {
     // Create scroll ref first - shared between virtualizer and auto-scroll hook
@@ -193,7 +196,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         count: segments.length,
         getScrollElement: () => scrollRef.current,
         estimateSize: () => ESTIMATED_ROW_HEIGHT,
-        // While a narrow page shows the summary or the notes, the rows have no height: the known one stays, and with it the place in the text
+        // While a narrow page shows something else instead, the rows have no height: the known one stays, and with it the place in the text
         measureElement: (row, entry, instance) => (
             measureElement(row, entry, instance)
             || instance.measurementsCache[instance.indexFromElement(row)]?.size
@@ -286,6 +289,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
 
     const { markedId, onScroll } = useShownLine({
         shownId,
+        shownTimes,
         segments,
         // It measures a short list too, and draws this again when the list gets a height or loses it
         isVisible: Boolean(virtualizer.scrollRect?.height),

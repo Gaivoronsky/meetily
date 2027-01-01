@@ -1,6 +1,7 @@
 //! One request to a model of the summary settings: the one that writes the summaries, or another one.
 
 use super::llm_client::{can_pass, generate_summary, LLMProvider};
+use super::service::Awaited;
 use crate::database::repositories::setting::SettingsRepository;
 use sqlx::SqlitePool;
 use std::path::PathBuf;
@@ -8,12 +9,13 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub const TOO_LONG: &str = "The language model took too long.";
+pub const NO_MODEL: &str = "Choose a summary model in the settings first.";
 /// Before the next tries, if a failure can pass by itself. Somebody waits for the answer.
 const PAUSES: [Duration; 2] = [Duration::from_millis(800), Duration::from_millis(2500)];
 
 /// `own`: a provider and one of its models, instead of the one that writes the summaries. Its key and its address are
-/// those of the settings. After `limit` the request is stopped, not only left: the built-in model would write its answer
-/// into the next request.
+/// those of the settings. After `limit`, and with `stop`, the request is stopped, not only left: the built-in model would
+/// write its answer into the next request.
 pub async fn ask(
     pool: &SqlitePool,
     data_dir: PathBuf,
@@ -21,6 +23,7 @@ pub async fn ask(
     instructions: &str,
     message: &str,
     limit: Duration,
+    stop: &CancellationToken,
 ) -> Result<String, String> {
     let database = |e: sqlx::Error| match e {
         // Of the keychain. It says what to do
@@ -31,7 +34,7 @@ pub async fn ask(
     let ollama_endpoint = config.as_ref().and_then(|config| config.ollama_endpoint.clone());
     let (provider_name, model) = match own {
         Some((provider, model)) => (provider.to_string(), model.to_string()),
-        None => config.map(|config| (config.provider, config.model)).ok_or("Choose a summary model in the settings first.")?,
+        None => config.map(|config| (config.provider, config.model)).ok_or(NO_MODEL)?,
     };
     let provider = LLMProvider::from_str(&provider_name)?;
     let custom = match provider {
@@ -53,7 +56,7 @@ pub async fn ask(
             .ok_or_else(|| format!("There is no API key for {}.", provider_name))?,
     };
     let client = reqwest::Client::new();
-    let stop = CancellationToken::new();
+    let stop = stop.child_token();
     let answer = async {
         let mut pauses = PAUSES.into_iter();
         loop {
@@ -90,9 +93,40 @@ pub async fn ask(
     }
 }
 
+/// The same for somebody who waits for the answer, such as after a dictation: a model on this computer leaves the search for
+/// tasks for it.
+pub async fn ask_at_once(pool: &SqlitePool, data_dir: PathBuf, own: Option<(&str, &str)>, instructions: &str, message: &str, limit: Duration) -> Result<String, String> {
+    // Before the request, which could not begin otherwise
+    let _awaited = is_here(pool, own.map(|(provider, _)| provider)).await.then(Awaited::begin);
+    ask(pool, data_dir, own, instructions, message, limit, &CancellationToken::new()).await
+}
+
+/// Whether the models of this provider work on this computer, where they are in the way of each other and of a recording.
+/// `own` as in `ask`, without the model
+pub async fn is_here(pool: &SqlitePool, own: Option<&str>) -> bool {
+    let provider = match own {
+        Some(provider) => provider.to_string(),
+        None => match SettingsRepository::get_model_config(pool).await {
+            Ok(Some(config)) => config.provider,
+            _ => return false,
+        },
+    };
+    match LLMProvider::from_str(&provider) {
+        Ok(LLMProvider::Ollama | LLMProvider::BuiltInAI) => true,
+        Ok(LLMProvider::CustomOpenAI) => SettingsRepository::get_custom_openai_config(pool).await.ok().flatten().is_some_and(|config| leads_here(&config.endpoint)),
+        _ => false,
+    }
+}
+
+fn leads_here(endpoint: &str) -> bool {
+    let host = reqwest::Url::parse(endpoint.trim()).ok().and_then(|url| url.host_str().map(str::to_string));
+    host.is_some_and(|host| ["localhost", "127.0.0.1", "[::1]"].contains(&host.as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::llm_client::tests::{read_http_request, request_json};
+    use super::super::service::until_somebody_waits;
     use super::super::CustomOpenAIConfig;
     use super::*;
     use tokio::io::AsyncWriteExt;
@@ -119,7 +153,7 @@ mod tests {
             }
             models
         });
-        let answer = ask(&pool, PathBuf::new(), own, "Correct it.", "helo", Duration::from_secs(20)).await;
+        let answer = ask(&pool, PathBuf::new(), own, "Correct it.", "helo", Duration::from_secs(20), &CancellationToken::new()).await;
         let models = server.await.unwrap();
         assert_eq!(models.len(), count);
         (answer, models)
@@ -133,6 +167,48 @@ mod tests {
         // The address of Ollama is the one of the settings, also if another provider writes the summaries
         let (answer, models) = ask_server(Some(("ollama", "gemma3:1b")), vec![(200, HELLO)]).await;
         assert_eq!((answer.unwrap().as_str(), models), ("Hello.", vec!["gemma3:1b".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn a_model_on_this_computer_is_known() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        assert!(!is_here(&pool, None).await && !is_here(&pool, Some("custom-openai")).await);
+        for (provider, expected) in [("ollama", true), ("builtin-ai", true), ("claude", false), ("claude-code", false), ("gone", false)] {
+            assert_eq!(is_here(&pool, Some(provider)).await, expected, "{provider}");
+        }
+        SettingsRepository::save_model_config(&pool, "builtin-ai", "gemma3:1b", "large-v3", None).await.unwrap();
+        assert!(is_here(&pool, None).await);
+        for (endpoint, expected) in [
+            ("http://localhost:1234/v1", true), ("http://127.0.0.1:8000", true), (" http://[::1]:8000/v1", true), ("http://LOCALHOST/v1", true),
+            ("https://localhost.example.com/v1", false), ("https://example.com/localhost", false), ("http://192.168.1.5:1234/v1", false), ("localhost", false),
+        ] {
+            assert_eq!(leads_here(endpoint), expected, "{endpoint}");
+        }
+        let config = CustomOpenAIConfig { endpoint: "http://localhost:1234/v1".into(), api_key: None, model: "small".into(), max_tokens: None, temperature: None, top_p: None };
+        SettingsRepository::save_custom_openai_config(&pool, &config).await.unwrap();
+        assert!(is_here(&pool, Some("custom-openai")).await);
+    }
+
+    #[tokio::test]
+    async fn a_dictation_is_announced_before_its_request() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        SettingsRepository::save_model_config(&pool, "ollama", "gemma3:1b", "large-v3", Some(&address)).await.unwrap();
+        let server = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            // The search for tasks hears of it, and leaves the model
+            tokio::time::timeout(Duration::from_secs(10), until_somebody_waits(true)).await.unwrap();
+            read_http_request(&mut stream).await;
+            let head = format!("HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", HELLO.len());
+            stream.write_all(format!("{head}{HELLO}").as_bytes()).await.unwrap();
+        };
+        let (answer, ()) = tokio::join!(ask_at_once(&pool, PathBuf::new(), None, "Correct it.", "helo", Duration::from_secs(20)), server);
+        assert_eq!(answer.unwrap(), "Hello.");
+        // And begins again after it
+        tokio::time::timeout(Duration::from_secs(10), until_somebody_waits(false)).await.unwrap();
     }
 
     #[tokio::test]
@@ -154,7 +230,7 @@ mod tests {
         let store = Memory::default();
         store.fail(0, Error::Refused);
         let _app = start_with(&store);
-        let answer = ask(&pool, PathBuf::new(), Some(("groq", "llama")), "", "", PAUSES[0]).await;
+        let answer = ask(&pool, PathBuf::new(), Some(("groq", "llama")), "", "", PAUSES[0], &CancellationToken::new()).await;
         assert_eq!(answer.unwrap_err(), Error::Refused.to_string());
     }
 
@@ -162,13 +238,30 @@ mod tests {
     async fn the_limit_counts_for_all_tries() {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        assert_eq!(ask(&pool, PathBuf::new(), None, "", "", PAUSES[0]).await.unwrap_err(), "Choose a summary model in the settings first.");
-        assert!(ask(&pool, PathBuf::new(), Some(("groq", "llama")), "", "", PAUSES[0]).await.unwrap_err().contains("no API key"));
+        assert_eq!(ask(&pool, PathBuf::new(), None, "", "", PAUSES[0], &CancellationToken::new()).await.unwrap_err(), NO_MODEL);
+        assert!(ask(&pool, PathBuf::new(), Some(("groq", "llama")), "", "", PAUSES[0], &CancellationToken::new()).await.unwrap_err().contains("no API key"));
         // Nothing listens there
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         SettingsRepository::save_model_config(&pool, "ollama", "gemma3:1b", "large-v3", Some(&format!("http://{free}"))).await.unwrap();
         let begun = std::time::Instant::now();
-        assert_eq!(ask(&pool, PathBuf::new(), None, "", "", Duration::from_millis(200)).await.unwrap_err(), TOO_LONG);
+        assert_eq!(ask(&pool, PathBuf::new(), None, "", "", Duration::from_millis(200), &CancellationToken::new()).await.unwrap_err(), TOO_LONG);
         assert!(begun.elapsed() < PAUSES[0]);
+    }
+
+    #[tokio::test]
+    async fn whoever_stops_it_does_not_wait_for_the_answer() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        // Listens, and never answers
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        SettingsRepository::save_model_config(&pool, "ollama", "gemma3:1b", "large-v3", Some(&address)).await.unwrap();
+        let (stop, begun) = (CancellationToken::new(), std::time::Instant::now());
+        let stops = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            stop.cancel();
+        };
+        let (answer, ()) = tokio::join!(ask(&pool, PathBuf::new(), None, "", "", Duration::from_secs(20), &stop), stops);
+        assert!(answer.is_err() && begun.elapsed() < Duration::from_secs(5));
     }
 }

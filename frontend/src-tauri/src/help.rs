@@ -4,11 +4,12 @@
 use tauri::command;
 
 /// By the names that they have in the links to each other. lib/help.ts has the same.
-const DOCUMENTS: [(&str, &str); 10] = [
+const DOCUMENTS: [(&str, &str); 11] = [
     ("DICTATION", include_str!("../../../docs/DICTATION.md")),
     ("RECORDING_WINDOW", include_str!("../../../docs/RECORDING_WINDOW.md")),
     ("MEETINGS", include_str!("../../../docs/MEETINGS.md")),
     ("SPEAKERS", include_str!("../../../docs/SPEAKERS.md")),
+    ("TASKS", include_str!("../../../docs/TASKS.md")),
     ("CALLS", include_str!("../../../docs/CALLS.md")),
     ("AGENTS_BY_VOICE", include_str!("../../../docs/AGENTS_BY_VOICE.md")),
     ("CLAUDE_SUMMARIES", include_str!("../../../docs/CLAUDE_SUMMARIES.md")),

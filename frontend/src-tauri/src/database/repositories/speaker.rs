@@ -1,6 +1,7 @@
 //! Speakers of a meeting: `transcripts.speaker` keys and the names given to them.
 
 use super::person::{is_person, PeopleRepository};
+use super::task::TasksRepository;
 use super::voice::{Answer, AnswersRepository, Shown, State, VoicesRepository, IS_GUESS, IS_MARK};
 use crate::diarization::{assign, Turn};
 use crate::voices::Gone;
@@ -48,7 +49,7 @@ impl MeetingSpeaker {
 }
 
 /// `spk_0` -> "Speaker 1".
-fn default_label(key: &str) -> String {
+pub(super) fn default_label(key: &str) -> String {
     match key.strip_prefix("spk_").and_then(|index| index.parse::<usize>().ok()) {
         Some(index) => format!("Speaker {}", index + 1),
         None => key.to_string(),
@@ -345,6 +346,7 @@ impl SpeakersRepository {
             .execute(&mut *connection)
             .await?;
         AnswersRepository::join_speakers(connection, meeting_id, from, into).await?;
+        TasksRepository::move_key(connection, meeting_id, from, into).await?;
         let person = of_into.as_ref().or(of_from.as_ref()).and_then(|name| name.person_id.clone());
         // One of the two is enough: whoever puts a speaker whom they have named together with one of Tandem wants that name
         if [&of_from, &of_into].into_iter().flatten().any(|name| !name.is_guess) {
@@ -374,12 +376,14 @@ impl SpeakersRepository {
     }
 
     /// After a new search for speakers the keys mean other people. Whoever spoke at the same times as before keeps the
-    /// name and the person, and what was said about the voice. Samples stay: nobody has corrected anything.
+    /// name and the person, and what was said about the voice. Samples stay: nobody has corrected anything. Tasks keep their
+    /// people, but not the keys.
     pub async fn carry_names(
         connection: &mut SqliteConnection,
         meeting_id: &str,
         before: &[Spoken],
     ) -> Result<(), sqlx::Error> {
+        TasksRepository::detach(connection, meeting_id).await?;
         sqlx::query("DELETE FROM meeting_speakers WHERE meeting_id = ?")
             .bind(meeting_id)
             .execute(&mut *connection)
@@ -399,8 +403,9 @@ impl SpeakersRepository {
         Ok(())
     }
 
-    /// Forget the names of those who have no line any more, and what was said about their voices.
+    /// Forget the names of those who have no line any more, and what was said about their voices. Their tasks keep the names.
     pub async fn drop_unused(connection: &mut SqliteConnection, meeting_id: &str) -> Result<(), sqlx::Error> {
+        TasksRepository::detach_unused(connection, meeting_id).await?;
         sqlx::query(
             "DELETE FROM meeting_speakers WHERE meeting_id = ?1
              AND speaker_key NOT IN (SELECT speaker FROM transcripts WHERE meeting_id = ?1 AND speaker IS NOT NULL)",
@@ -469,7 +474,7 @@ struct Somebody {
 }
 
 /// Of the user, until there is a real one
-const USER_NAME: &str = "You";
+pub(crate) const USER_NAME: &str = "You";
 
 /// A remark, and the name of whoever says it
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -560,6 +565,7 @@ fn new_key<'a>(answer: &Answer, all: &[Answer], names: &BTreeMap<&'a str, &'a Sp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::repositories::task::made_up::{owners, put_task};
     use crate::database::repositories::voice::made_up::{add_answers, add_names, add_sample, answer, answers, put_together, samples, say_who};
 
     async fn meeting() -> SqlitePool {
@@ -1415,6 +1421,22 @@ mod tests {
         // Both are one now: the one who said more
         let now = [spoken("spk_0", None, 0.0, 90.0)];
         assert_eq!(names(&now), [("spk_0".to_string(), "Anna".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn the_tasks_of_a_speaker_go_on_with_whoever_it_is() {
+        let pool = meeting().await;
+        add_meeting(&pool, "n", "2026-12-20T09:00:00Z").await;
+        for (id, meeting, key) in [("a", "m", "spk_0"), ("b", "m", "spk_1"), ("c", "m", "spk_2"), ("d", "n", "spk_2")] {
+            put_task(&pool, id, meeting, key).await;
+        }
+        name(&pool, "m", "spk_0", "Anna").await;
+        let anna = format!("spk_0 Anna ({})", person_of(&pool, "m", "spk_0").await.unwrap());
+        // The same person, so both are one
+        name(&pool, "m", "spk_2", "anna").await;
+        assert_eq!(owners(&pool).await, [format!("a {anna}"), "b spk_1 Speaker 2".into(), format!("c {anna}"), "d spk_2 Speaker 3".into()]);
+        let _ = put_together(&pool, "m", "spk_1", "spk_0").await.unwrap();
+        assert_eq!(owners(&pool).await, [format!("a {anna}"), format!("b {anna}"), format!("c {anna}"), "d spk_2 Speaker 3".into()]);
     }
 
     #[tokio::test]

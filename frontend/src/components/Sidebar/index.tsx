@@ -3,13 +3,15 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BookA, Boxes, CircleHelp, Home, MessageSquareText, NotebookText, Settings, Users } from 'lucide-react';
+import { BookA, Boxes, CircleHelp, Home, ListChecks, MessageSquareText, NotebookText, Settings, Users } from 'lucide-react';
 import Logo from '@/components/Logo';
 import { IconTile } from '@/components/ui/icon-tile';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useDictation } from '@/contexts/DictationContext';
 import { useMeetingStage } from '@/contexts/MeetingStageContext';
 import { useSettings } from '@/contexts/SettingsContext';
+import { useTasks } from '@/contexts/TasksContext';
+import { dueOfUser } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
 import { RecordingIndicator } from './RecordingIndicator';
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast';
@@ -28,9 +30,14 @@ export default function Sidebar() {
   const { isModelsInSidebar } = useConfig();
   // Until it is known, as on a Mac: nothing moves then
   const hasDictation = useDictation().overview?.supported !== false;
+  const { tasks, today } = useTasks();
+  const due = dueOfUser(tasks ?? [], today).length;
 
-  const page = (href: string, label: string, icon: React.ReactNode, isActive = pathname === href) => (
-    <Link href={href} aria-current={isActive ? 'page' : undefined} className={item(isActive)}>{icon}{label}</Link>
+  const page = (href: string, label: string, icon: React.ReactNode, isActive = pathname === href, due = 0) => (
+    <Link href={href} aria-current={isActive ? 'page' : undefined} className={item(isActive)}>
+      {icon}{label}
+      {due > 0 && <span title="Due today or before" className="ml-auto pr-1 text-xs tabular-nums text-ink-muted">{due}<span className="sr-only"> due</span></span>}
+    </Link>
   );
 
   return (
@@ -45,6 +52,7 @@ export default function Sidebar() {
         {hasDictation && page('/dictate', 'Dictate', <IconTile icon={MessageSquareText} color="blue" />)}
         {page('/meetings', 'Meetings', <IconTile icon={NotebookText} color="blue" />,
           pathname === '/meetings' || pathname === '/meeting-details')}
+        {page('/tasks', 'Tasks', <IconTile icon={ListChecks} color="blue" />, pathname === '/tasks', due)}
         {page('/people', 'People', <IconTile icon={Users} color="blue" />)}
         {hasDictation && page('/vocabulary', 'Vocabulary', <IconTile icon={BookA} color="blue" />)}
         {isModelsInSidebar && (

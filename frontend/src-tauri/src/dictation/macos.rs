@@ -108,7 +108,8 @@ pub struct Shortcut<'a> {
     pub keys: &'a str,
 }
 
-fn take(text: *mut c_char) -> Option<String> {
+/// A text that Swift gives away
+pub(crate) fn take(text: *mut c_char) -> Option<String> {
     if text.is_null() {
         return None;
     }
@@ -117,7 +118,7 @@ fn take(text: *mut c_char) -> Option<String> {
     Some(owned)
 }
 
-fn c_text(text: &str) -> CString {
+pub(crate) fn c_text(text: &str) -> CString {
     CString::new(text.replace('\0', "")).unwrap_or_default()
 }
 

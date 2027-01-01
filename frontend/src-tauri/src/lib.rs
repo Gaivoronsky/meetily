@@ -79,6 +79,7 @@ pub mod diarization;
 pub mod settings_files;
 pub mod state;
 pub mod summary;
+pub mod tasks;
 pub mod tray;
 #[cfg(target_os = "macos")]
 pub mod updates;
@@ -817,6 +818,16 @@ pub fn run() {
             people::rename_person,
             people::merge_people,
             people::delete_person,
+            tasks::commands::get_tasks,
+            tasks::commands::get_meeting_tasks,
+            tasks::commands::add_task,
+            tasks::commands::change_task,
+            tasks::commands::set_task_state,
+            tasks::commands::get_task_settings,
+            tasks::commands::set_task_settings,
+            tasks::find::find_tasks,
+            tasks::find::stop_finding_tasks,
+            tasks::reminders::add_task_to_reminders,
             voices::commands::remember_voice,
             voices::commands::get_voices,
             voices::commands::get_voice_answers,

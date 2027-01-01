@@ -23,6 +23,7 @@ const CONTENTS: Record<string, string> = {
   'notifications.json': 'Notifications',
   'onboarding-status.json': 'The first setup, which starts again',
   'preferences.json': 'Reminder to tell the participants',
+  'tasks.json': 'Finding tasks after a summary',
   'updates.json': 'Looking for new versions, which Tandem asks about again',
 };
 

@@ -76,7 +76,7 @@ export function NotesPanel({ meetingId, onChange }: NotesPanelProps) {
         onChange={(event) => { unsaved.current = event.target.value; setNotes(event.target.value); }}
         onBlur={save}
       />
-      <p className="text-xs text-ink-muted">The notes are not in the shared or saved file. The model that writes the summary gets them, so the summary can mention them.</p>
+      <p className="text-xs text-ink-muted">The notes are not in the shared or saved file. The models that write the summary and look for tasks get them, so both can mention them.</p>
     </div>
   );
 }

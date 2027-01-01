@@ -6,6 +6,8 @@
     <string>Tandem needs access to your microphone to record meetings and what you dictate.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Tandem reminds you of the meetings in your calendars, shows the next one in the menu bar, and can name recordings and their speakers after them. It only reads the calendars.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Tandem puts a task into Reminders when you ask for it. It does not read the others.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

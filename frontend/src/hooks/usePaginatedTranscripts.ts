@@ -10,6 +10,8 @@ interface UsePaginatedTranscriptsProps {
     initialTimestamp?: number;
     /** Pages are loaded until this line is there */
     lineId?: string | null;
+    /** Another number looks for the same line once more */
+    lineTimes?: number;
 }
 
 interface UsePaginatedTranscriptsReturn {
@@ -51,6 +53,7 @@ export function usePaginatedTranscripts({
     meetingId,
     initialTimestamp,
     lineId,
+    lineTimes = 0,
 }: UsePaginatedTranscriptsProps): UsePaginatedTranscriptsReturn {
     const [metadata, setMetadata] = useState<MeetingMetadata | null>(null);
     const [transcripts, setTranscripts] = useState<Transcript[]>([]);
@@ -66,7 +69,7 @@ export function usePaginatedTranscripts({
     const requestIdRef = useRef(0);
     const isLoadingRef = useRef(false);
     const lastLoadTimeRef = useRef(0); // Debounce protection
-    /** The last line that was looked for, with or without success */
+    /** The last line that was looked for and its number, with or without success */
     const soughtLineRef = useRef<string | null>(null);
 
     const isCurrentRequest = useCallback((requestId: number) =>
@@ -216,13 +219,14 @@ export function usePaginatedTranscripts({
 
     // Look for a line, page after page. Only once: after that the user decides what is loaded.
     useEffect(() => {
-        if (!lineId) soughtLineRef.current = null;
+        const wanted = lineId ? `${lineId} ${lineTimes}` : null;
+        if (!wanted) soughtLineRef.current = null;
         // Right after a change of the meeting the state is still that of the one before
-        if (!lineId || soughtLineRef.current === lineId || metadata?.id !== meetingId || isLoading || isLoadingMore || error) return;
+        if (!wanted || soughtLineRef.current === wanted || metadata?.id !== meetingId || isLoading || isLoadingMore || error) return;
         const isMissing = !transcripts.some(({ id }) => id === lineId);
         if (isMissing && hasMore && !loadMoreFailed) void loadNextPage();
-        else soughtLineRef.current = lineId;
-    }, [lineId, meetingId, metadata, transcripts, hasMore, isLoading, isLoadingMore, loadMoreFailed, error, loadNextPage]);
+        else soughtLineRef.current = wanted;
+    }, [lineId, lineTimes, meetingId, metadata, transcripts, hasMore, isLoading, isLoadingMore, loadMoreFailed, error, loadNextPage]);
 
     // Convert to segments (memoized)
     const segments = useMemo(() =>

@@ -58,6 +58,7 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [IconTile](../frontend/src/components/ui/icon-tile.tsx) | A colored square with an icon in menus and lists |
 | [ProgramIcon](../frontend/src/components/Dictation/ProgramIcon.tsx), [MeetingProgram](../frontend/src/components/Meetings/MeetingProgram.tsx) | The icon of an installed program, or a plain window in the same size, also while it loads. Of a dictation or a meeting it stands with the name before the time, or below the text where the time has a column of its own, and a long name gives way |
 | [SpeakerAvatars](../frontend/src/components/SpeakerAvatars.tsx) | Circles with first letters |
+| [TaskRow](../frontend/src/components/Tasks/TaskRow.tsx), [TaskList, KeepsFocus](../frontend/src/components/Tasks/TaskList.tsx) with [useTicked](../frontend/src/components/Tasks/taskActions.ts) | A task is the same in every list, and is changed in its place. `TaskList` is a card with rows. One `KeepsFocus` is around all lists of a page: if a row goes or moves to another list, the focus goes with it, or to the row in its place. With the hook a task that is ticked off stays where it is, so that a wrong click can be taken back |
 | [time.ts](../frontend/src/lib/time.ts) | Durations, days and groups by day |
 
 ## Light

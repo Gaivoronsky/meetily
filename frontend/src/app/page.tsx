@@ -13,6 +13,7 @@ import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useMeetingStage } from '@/contexts/MeetingStageContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
+import { DueTasks } from './_components/DueTasks';
 import { HomeSummary } from './_components/HomeSummary';
 import { RecentMeetings } from './_components/RecentMeetings';
 import { RecordingHeader } from './_components/RecordingHeader';
@@ -282,6 +283,7 @@ export default function Home() {
               <PermissionCard />
               <SlowConnection />
               <UpdateCard />
+              <DueTasks />
               <RecentMeetings {...meetingCards} />
               <Dictations />
             </div>

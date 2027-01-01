@@ -8,7 +8,7 @@ let transcript: any;
 /** Whether the page says that there is a summary, to the hook of the speakers */
 let hasSummary: unknown;
 /** What the page tells the header about its address */
-let isFromPerson: boolean;
+let goesBack: boolean;
 /** What the page gives the view with its parts */
 let parts: any;
 let generation: object = {};
@@ -16,6 +16,12 @@ let generation: object = {};
 let summaryOptions: { isVeiled?: boolean };
 const tellEnd = mock((_isShown: boolean) => {});
 let isDirty = false;
+/** What is known of the tasks, and what the page gives their panel */
+let meetingTasks: { tasks: Array<{ state: string }>; search: { state: string } } | null = null;
+let tasksPanel: any;
+const showLine = mock((_id: string) => {});
+/** Of the page. 0 is a narrow one too */
+let width = 0;
 /** What Rust knows of the recording. A list is given one by one */
 let seconds: number | null;
 /** Rust has not answered yet whether there is one */
@@ -45,13 +51,15 @@ const fakes: Record<string, () => Record<string, unknown>> = {
     },
   }),
   [`${details}/MeetingActions`]: () => ({ MeetingActions: Nothing }),
-  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: (props: any) => { isFromPerson = props.isFromPerson; return props.children; } }),
+  [`${details}/MeetingHeader`]: () => ({ MeetingHeader: (props: any) => { goesBack = props.goesBack; return props.children; } }),
   [`${details}/DiscussInClaude`]: () => ({ DiscussInClaude: Nothing }),
   [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: (props: any) => { transcript = props; return null; } }),
   [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: Nothing }),
   [`${details}/SummaryPanel`]: () => ({ SummaryPanel: Nothing }),
   [`${details}/NotesPanel`]: () => ({ NotesPanel: Nothing }),
-  [`${details}/MeetingDetailsSplitView`]: () => ({ WIDE_PAGE: 760, MeetingDetailsSplitView: (props: any) => { parts = props; return <>{props.transcript}{props.player}</>; } }),
+  [`${details}/TasksPanel`]: () => ({ TasksPanel: (props: any) => { tasksPanel = props; return null; }, TasksToolbar: Nothing }),
+  '../../src/contexts/TasksContext': () => ({ useMeetingTasks: () => ({ found: meetingTasks }) }),
+  [`${details}/MeetingDetailsSplitView`]: () => ({ WIDE_PAGE: 760, MeetingDetailsSplitView: (props: any) => { parts = props; return <>{props.transcript}{props.player}{props.tasks}</>; } }),
   [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting, summaryData }: any) => ({ aiSummary: summaryData, isSummaryDirty: isDirty, transcripts: meeting.transcripts }) }),
   [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: (options: typeof summaryOptions) => { summaryOptions = options; return { summaryStatus: 'idle', tellEnd, ...generation }; } }),
   [`${hooks}/useTemplates`]: () => ({ useTemplates: () => ({ isLoading: false }) }),
@@ -124,12 +132,12 @@ const page = (props: object = {}) => (
   <PageContent
     {...{ transcriptError: null, isLoadingTranscripts: false, hasMore: false, isLoadingMore: false, loadMoreFailed: false, totalCount: 3, loadedCount: 3 }}
     meeting={{ id: 'meeting-1', transcripts: [] }} segments={lines} summaryData={null} initialSummary={null} shownId={null}
-    onRefetchTranscripts={async () => {}} onLoadMore={() => {}} {...props}
+    onRefetchTranscripts={async () => {}} onLoadMore={() => {}} onShowLine={showLine} {...props}
   />
 );
 const show = (element = page()) => act(async () => {
   if (view) view.update(element);
-  else view = create(element, { createNodeMock: ({ type, props }: any) => { if (type === 'button') return { focus: () => { focused.push(props['aria-label']); } }; if (type !== 'audio') return null; sounds.push(new Sound(props)); return sounds.at(-1); } });
+  else view = create(element, { createNodeMock: ({ type, props }: any) => { if (type === 'button') return { focus: () => { focused.push(props['aria-label']); } }; if (type === 'div' && width) return { clientWidth: width }; if (type !== 'audio') return null; sounds.push(new Sound(props)); return sounds.at(-1); } });
 });
 const leave = async () => {
   const last = view!;
@@ -168,27 +176,29 @@ afterEach(async () => {
 
 test('the header knows whether the page of a person has opened the meeting, for the way back', async () => {
   await show();
-  expect(isFromPerson).toBe(false);
-  await show(page({ isFromPerson: true }));
-  expect(isFromPerson).toBe(true);
+  expect(goesBack).toBe(false);
+  await show(page({ goesBack: true }));
+  expect(goesBack).toBe(true);
 });
 
 test('a meeting opens with its transcript alone, also with a summary, and the buttons open and close the rest', async () => {
   await show(page({ summaryData: { markdown: 'Done' } }));
   expect(hasSummary).toBe(true);
   expect(parts.side).toBeNull();
-  const pressed = () => ['Summary', 'Notes'].map((name) => view!.root.findByProps({ type: undefined, 'aria-label': name, variant: 'glass' }).props['aria-pressed']);
-  expect(pressed()).toEqual([false, false]);
+  const pressed = () => ['Summary', 'Notes', 'Tasks'].map((name) => view!.root.findByProps({ type: undefined, 'aria-label': name, variant: 'glass' }).props['aria-pressed']);
+  expect(pressed()).toEqual([false, false, false]);
   await press('Summary');
-  expect([parts.side, pressed()]).toEqual(['summary', [true, false]]);
+  expect([parts.side, pressed()]).toEqual(['summary', [true, false, false]]);
   await press('Notes');
-  expect([parts.side, pressed()]).toEqual(['notes', [false, true]]);
-  await press('Close: Notes');
+  expect([parts.side, pressed()]).toEqual(['notes', [false, true, false]]);
+  await press('Tasks');
+  expect([parts.side, pressed(), tasksPanel.isOpen]).toEqual(['tasks', [false, false, true], true]);
+  await press('Close: Tasks');
   expect(parts.side).toBeNull();
   await press('Summary');
   focused.length = 0;
   await act(async () => { parts.onClose(); });
-  expect([parts.side, pressed()]).toEqual([null, [false, false]]);
+  expect([parts.side, pressed()]).toEqual([null, [false, false, false]]);
   // Where it was before
   expect(focused).toEqual(['Summary']);
 });
@@ -245,6 +255,42 @@ test('the button says what the closed summary would say', async () => {
   expect(button('Close: Summary').props['aria-label']).toBe('Summary');
   generation = {};
   isDirty = false;
+});
+
+test('the button of the tasks says how many are open, and how the search for them goes', async () => {
+  const look = async (state: string, tasks: string[] = []) => {
+    meetingTasks = { tasks: tasks.map((each) => ({ state: each })), search: { state } };
+    await show();
+    const { props, children } = view!.root.findAll(({ type, props }) => type === 'button' && String(props['aria-label']).startsWith('Tasks'))[0];
+    return [props['aria-label'], JSON.stringify(children.map((child) => (typeof child === 'string' ? child : child.props.className))).includes('bg-warn-ink')];
+  };
+  expect(await look('never')).toEqual(['Tasks', false]);
+  expect(await look('running', ['open'])).toEqual(['Tasks, 1 open, being looked for', false]);
+  expect(await look('done', ['open', 'done', 'open'])).toEqual(['Tasks, 2 open', false]);
+  expect(await look('failed')).toEqual(['Tasks, could not be looked for', true]);
+  // The panel says it itself
+  await press('Tasks, could not be looked for');
+  expect(await look('failed')).toEqual(['Tasks', false]);
+  meetingTasks = null;
+});
+
+test('a task leads to its line, and the panel goes only if it stands in the place of the transcript', async () => {
+  showLine.mockClear();
+  await show();
+  await press('Tasks');
+  // Without a transcript and notes there is nothing to read
+  expect([tasksPanel.model, tasksPanel.canFind]).toEqual(['test', false]);
+  await show(page({ meeting: { id: 'meeting-1', transcripts: [{}] } }));
+  expect(tasksPanel.canFind).toBe(true);
+  await act(async () => { tasksPanel.onShowLine('l1'); });
+  expect([parts.side, showLine.mock.calls]).toEqual([null, [['l1']]]);
+  await leave();
+  width = 900;
+  await show();
+  await press('Tasks');
+  await act(async () => { tasksPanel.onShowLine('l2'); });
+  expect([parts.side, showLine.mock.calls]).toEqual(['tasks', [['l1'], ['l2']]]);
+  width = 0;
 });
 
 test('a meeting without a recording has no player, and its times are no buttons', async () => {

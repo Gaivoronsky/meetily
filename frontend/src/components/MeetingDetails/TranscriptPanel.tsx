@@ -43,8 +43,10 @@ interface TranscriptPanelProps {
   onLoadMore: () => void;
   /** The line that is played */
   heardId: string | null;
-  /** The line that the address leads to */
+  /** The line that the address leads to, or a task beside the text */
   shownId: string | null;
+  /** Another number for going there again */
+  shownTimes?: number;
   /** Missing without a recording */
   onPlayFrom?: (second: number) => void;
 }
@@ -73,6 +75,7 @@ export function TranscriptPanel({
   onLoadMore,
   heardId,
   shownId,
+  shownTimes,
   onPlayFrom,
 }: TranscriptPanelProps) {
   const attendees = useMeetingAttendees(meetingId);
@@ -102,6 +105,7 @@ export function TranscriptPanel({
           onLoadMore={onLoadMore}
           heardId={heardId}
           shownId={shownId}
+          shownTimes={shownTimes}
           onPlayFrom={onPlayFrom}
           emptyState={isLoading ? (
             <p role="status" className="flex items-center justify-center gap-2 text-sm">

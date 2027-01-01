@@ -37,8 +37,8 @@ graph TD
 *   **Tauri Core:** Manages the window, handles events, and gives the frontend its commands.
 *   **Audio Engine:** Captures audio from the microphone and system, processes it, and prepares it for transcription.
 *   **Transcription Engine:** Uses local speech-to-text models (Whisper, Parakeet, TinyASR or Cohere Transcribe) to transcribe the captured audio. Whisper can use a [graphics card](GPU_ACCELERATION.md), the others run on the processor.
-*   **Database:** A local SQLite database that stores meeting metadata, transcripts, people, what their voices are like, summaries and dictations. The sound is in files. On macOS the API keys are not in it but in the [login keychain](DICTATION.md#api-keys).
-*   **Summary Engine:** Asks a language model for the summary: a built-in one, Ollama, the user's Claude Code, or a company or server with a key. See [summary/](../frontend/src-tauri/src/summary/).
+*   **Database:** A local SQLite database that stores meeting metadata, transcripts, people, what their voices are like, summaries, tasks and dictations. The sound is in files. On macOS the API keys are not in it but in the [login keychain](DICTATION.md#api-keys).
+*   **Summary Engine:** Asks a language model for the summary, and then for the [tasks](#tasks): a built-in one, Ollama, the user's Claude Code, or a company or server with a key. See [summary/](../frontend/src-tauri/src/summary/).
 
 ## Frontend and Native Communication
 
@@ -246,6 +246,24 @@ SQLite overwrites what it deletes (`secure_delete`), and what it needs for a mom
 
 Nothing with the numbers of a voice has `Debug`, so that it cannot get into a log. [promise.rs](../frontend/src-tauri/src/voices/promise.rs) has a made-up meeting with a sample, a name of Tandem, a question and a refusal. The tests of the server for Claude, the command line, the files of a recording and the log look for all of that. Whatever is new and gives a text to somebody needs such a test too.
 
+## Tasks
+
+[TASKS.md](TASKS.md) tells what the user sees. The code is in [tasks/](../frontend/src-tauri/src/tasks/), and the tables are in [task.rs](../frontend/src-tauri/src/database/repositories/task.rs):
+
+- `tasks` has the text, the day, the time in the meeting and the line as it was then. A task without a meeting was written by the user. `is_kept` marks what the user has touched: written, changed, done, removed or put into Reminders. What is removed stays in the table, because the next search has to know it. Without a meeting no search can find it again, so it is deleted at the next start of the app.
+- `task_people` has who does a task (`owner`) and for whom (`for`).
+- `task_searches` has when the last search in a meeting has ended, and why it has failed, as a sentence for the user.
+
+**Who somebody is now** is found when a task is read. As long as the speakers of a meeting are the same, the row has the key of the speaker, and name and person come from `meeting_speakers`. So a name that is given later is in the task too. Before the keys mean other people, `detach` writes down who it was, in the same transaction, and takes the key away. A key must never lead to somebody else. So whatever writes new speakers into `transcripts` has to call it, or `move_key` if the speaker is the same and only the key is another one. The user is marked with `is_user`, and stays the user also if that speaker gets another name.
+
+**The search** is a request of its own after the summary, and not a part of it: it does not depend on the template, the language or what the user has changed in the summary, each task has a line, and a failure does not touch the summary. [find.rs](../frontend/src-tauri/src/tasks/find.rs) gives the model the numbered lines and reads a JSON array from its answer. A model with a small context gets them in parts. It runs after the summary is finished for the page, one for each meeting at a time, and holds an `Awake`. A model on this computer does one thing after another. So its search gives way to a summary, and the one after a summary also to a recording: it waits for the end, and a request that is running is stopped and made again. A search by a click does not wait for a recording. Imported sound has the moment of the import as its date, so its tasks get no day, only the words.
+
+**Putting together** is one transaction in `put_together`. What was found before and not touched gives way to what is found now. If a new task is the same as one of these, it keeps its ID and the time when it was first found. If it is the same as one that the user has touched, it is left out. [same.rs](../frontend/src-tauri/src/tasks/same.rs) compares them by the beginnings of their words, the owner and the line, and reads and writes nothing. The nearer the lines, the less has to agree, but another name or another number always makes another task. If the meeting was deleted, or has other lines than those that the model has read, no task is saved. In the second case the panel says so, and the user can try again.
+
+Every change sends the event `tasks-changed`, also one of a person, a speaker or a meeting that a task shows. The pages read the tasks again then.
+
+**Reminders** are only written, in [Reminders.swift](../frontend/src-tauri/recording-window/Reminders.swift). macOS knows only full access for them. It needs the text `NSRemindersFullAccessUsageDescription` in [Info.plist](../frontend/src-tauri/Info.plist). The entitlement is the one of the calendars, because there is none for reminders. The identifier is kept in `tasks.reminder_id`, and nothing is read back with it.
+
 ## Folder of the Data
 
 Most of what Tandem keeps is in `app_data_dir()`; [MEETINGS.md](MEETINGS.md#what-does-not-move) has what is not. On macOS the user can [move it](MEETINGS.md#folder-with-all-data). The usual folder is a symbolic link to the new one then, and nothing else in the code knows about it. A setting with the path would have to be read at every place that asks for the folder, and by the hooks of the agents and the server for Claude, whose command lines name the usual one. SQLite follows the link before it names its journal, so all programs share one, and files that are replaced as a whole are replaced in the folder, not the link itself.
@@ -336,6 +354,6 @@ Most settings are small JSON files in the data folder. Those that Rust writes it
 
 A damaged file gets another name beside the new one, such as `calendar.json.damaged`, the defaults are used, and Tandem says once which settings that are and where the old file is. With the defaults Claude may read nothing, the calendar is not read, no call is recorded by itself, and Tandem does not look for updates before the user has answered again. The audio of recordings is saved again, also if that was switched off. If the disk does not give a file of Rust at the moment, it is left alone, and nothing is saved over it. What waits for calls and for meetings keeps to the settings that it has read before, and looks again. The files of the plugin are looked at before it reads them, because it begins empty and writes over a damaged file. If the disk does not give one of these at the moment, the plugin still writes over it. See [settings_files.rs](../frontend/src-tauri/src/settings_files.rs).
 
-The recording window allows nothing and has a style and a place that people get used to. So its last readable settings are kept as `recording-window.json.last`, and come back instead of the defaults if the file is damaged. The last change can be missing then, and Tandem says so.
+The recording window allows nothing and has a style and a place that people get used to. So its last readable settings are kept as `recording-window.json.last`, and come back instead of the defaults if the file is damaged. The last change can be missing then, and Tandem says so. The same goes for `tasks.json`: looking for tasks after a summary is on by default, and a damaged file must not switch it on again.
 
 The settings, modes and vocabulary of dictation are not replaced by defaults. Nothing is saved over a damaged one, and the page of the dictations says so until it is repaired, see [store.rs](../frontend/src-tauri/src/dictation/store.rs). Without them no link controls it, and without the file of the script none runs.

@@ -34,6 +34,7 @@ import { Stage } from '@/components/MeetingLight/Stage'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider, tellImportIsOff } from '@/contexts/ImportDialogContext'
 import { SettingsProvider } from '@/contexts/SettingsContext'
+import { TasksProvider } from '@/contexts/TasksContext'
 import { DictationProvider } from '@/contexts/DictationContext'
 import { RecordingWindowProvider } from '@/contexts/RecordingWindowContext'
 import { isDraggedOut } from '@/lib/dragOut'
@@ -252,6 +253,7 @@ export default function RootLayout({
                           <RecordingPostProcessingProvider>
                             <ImportDialogProvider onOpen={handleOpenImportDialog}>
                             <SettingsProvider>
+                            <TasksProvider>
                             <RecordingWindowProvider>
                             <DictationProvider>
                               {/* Nothing until the backend answers, so that the main app does not flash before the setup */}
@@ -279,6 +281,7 @@ export default function RootLayout({
                               <ClaudeChangesNotice />
                             </DictationProvider>
                             </RecordingWindowProvider>
+                            </TasksProvider>
                             </SettingsProvider>
                             </ImportDialogProvider>
                           </RecordingPostProcessingProvider>

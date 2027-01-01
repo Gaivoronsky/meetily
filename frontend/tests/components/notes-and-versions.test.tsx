@@ -49,6 +49,8 @@ afterEach(async () => { await act(async () => view?.unmount()); });
 test('notes are saved on the way out, for the meeting they are about', async () => {
   await act(async () => { view = create(<NotesPanel meetingId="a" />); });
   expect(field().value).toBe('Ask Anna');
+  // Who reads them
+  expect(JSON.stringify(view.toJSON())).toContain('The models that write the summary and look for tasks get them, so both can mention them.');
   await type('Ask Anna and Boris');
   await act(async () => { view.update(<NotesPanel meetingId="b" />); });
   expect(stored).toEqual({ a: 'Ask Anna and Boris' });

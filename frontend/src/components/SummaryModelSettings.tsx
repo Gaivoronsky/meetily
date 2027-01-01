@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
+import { FindTasksRow } from '@/components/Settings/FindTasksRow';
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
 import { SummaryTemplates } from '@/components/SummaryTemplates';
 import { SummaryTemplateSettings } from '@/components/SummaryTemplateSettings';
@@ -139,6 +140,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
         >
           <Switch id="rewrite-continued" checked={isAutoSummary || rewritesContinued} disabled={isAutoSummary} onCheckedChange={setRewritesContinued} />
         </SettingsRow>
+        <FindTasksRow />
         <SummaryTemplateSettings />
         <SummaryLanguageSettings />
       </SettingsGroup>

@@ -41,6 +41,7 @@ const element = (width: number, side: MeetingSide | null) => (
   <MeetingDetailsSplitView
     width={width} side={side} onClose={onClose}
     summary={<Part name="summary" />} summaryToolbar={<Part name="toolbar" />} notes={<Part name="notes" />}
+    tasks={<Part name="tasks" />} tasksToolbar={<Part name="find" />}
     transcript={<Part name="transcript" />} transcriptToolbar={null} player={<Player />}
   />
 );
@@ -56,7 +57,7 @@ const shown = () => view!.root.findAllByType('output').filter((node) => {
 const separator = () => view!.root.findByProps({ role: 'separator' });
 const press = (key: string) => act(async () => { separator().props.onKeyDown({ key, preventDefault() {} }); });
 
-test('a wide page opens the summary or the notes beside the transcript, a narrow one in its place, and nothing is mounted again', async () => {
+test('a wide page opens the summary, the notes or the tasks beside the transcript, a narrow one in its place, and nothing is mounted again', async () => {
   mounts = 0;
   await show(900, null);
   expect(shown()).toEqual(['transcript']);
@@ -71,13 +72,19 @@ test('a wide page opens the summary or the notes beside the transcript, a narrow
   expect(shown()).toEqual(['toolbar', 'summary']);
   await show(660, null);
   expect(shown()).toEqual(['transcript']);
-  expect(mounts).toBe(4);
+  // The button for the tasks holds nothing, so it comes and goes
+  expect(mounts).toBe(5);
+  await show(900, 'tasks');
+  expect(shown()).toEqual(['transcript', 'find', 'tasks']);
+  expect(mounts).toBe(6);
 });
 
 test('what is open says how it is called and can be closed there', async () => {
   await show(900, 'notes');
   const close = () => view!.root.findAll(({ type, props }) => type === 'button' && props.title === 'Close')[0].props;
   expect(close()['aria-label']).toBe('Close the notes');
+  await show(900, 'tasks');
+  expect([close()['aria-label'], separator().props['aria-valuetext']]).toEqual(['Close the tasks', 'Tasks 53 percent']);
   await show(900, 'summary');
   expect(view!.root.findAllByType('h2').map(({ props }) => props.children)).toEqual(['Transcript', 'Summary']);
   onClose.mockClear();

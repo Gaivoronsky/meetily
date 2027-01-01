@@ -1,6 +1,7 @@
 //! Read-only access to the meetings for the MCP server.
 
-use crate::database::repositories::speaker::MeetingSpeaker;
+use crate::database::repositories::speaker::{MeetingSpeaker, USER_NAME};
+use crate::database::repositories::task::{Task, TaskPerson, TasksRepository};
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
@@ -149,6 +150,38 @@ pub async fn summary(connection: &mut SqliteConnection, meeting_id: &str) -> Res
     Ok(result.and_then(|result| Some(result["markdown"].as_str()?.trim().to_string())).filter(|text| !text.is_empty()))
 }
 
+/// Without those that are removed. Nothing if the app has not opened the database since there are tasks.
+pub async fn tasks(connection: &mut SqliteConnection) -> Result<Option<Vec<Task>>> {
+    match TasksRepository::all(connection).await {
+        Err(sqlx::Error::Database(e)) if e.message().starts_with("no such table") => Ok(None),
+        tasks => Ok(Some(tasks?)),
+    }
+}
+
+/// "2027-01-08 | Anna | Send the draft | for Boris | "Weekly" 2026-12-30 [05:12] | meeting id: ..."
+pub fn describe_task(task: &Task) -> String {
+    // The user can have a name in a meeting, and Claude does not know whose it is
+    let name = |who: &TaskPerson| if who.is_user { USER_NAME.to_string() } else { who.name.clone() };
+    let day = |time: &str| parse_time(time).map_or("unknown date".to_string(), |time| time.format("%Y-%m-%d").to_string());
+    let words = task.due_words.as_ref().map(|words| format!("\"{}\"", words));
+    let mut parts = vec![
+        task.due_on.clone().or(words).unwrap_or("no day".to_string()),
+        task.owner.as_ref().map_or("nobody yet".to_string(), name),
+        task.text.clone(),
+    ];
+    parts.extend(task.for_whom.as_ref().map(|who| format!("for {}", name(who))));
+    parts.extend(task.done_at.as_ref().map(|time| format!("done {}", day(time))));
+    match &task.meeting {
+        Some(meeting) => {
+            let said = task.said_at.map_or(String::new(), |start| format!(" [{}]", format_time(start)));
+            parts.push(format!("\"{}\" {}{}", meeting.title.trim(), day(&meeting.started), said));
+            parts.push(format!("meeting id: {}", meeting.id));
+        }
+        None => parts.push("written without a meeting".to_string()),
+    }
+    parts.join(" | ")
+}
+
 impl Meeting {
     pub fn speaker_label(&self, key: Option<&str>) -> Option<String> {
         self.speakers.iter().find(|speaker| Some(speaker.key.as_str()) == key).map(MeetingSpeaker::label)
@@ -178,7 +211,7 @@ impl Meeting {
     }
 }
 
-fn format_time(seconds: f64) -> String {
+pub(crate) fn format_time(seconds: f64) -> String {
     let seconds = seconds.max(0.0) as u64;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {

@@ -80,7 +80,7 @@ export function useMeetingActions() {
       )}
       <ConfirmationModal
         isOpen={isDeleteOpen}
-        text={`Delete “${deleted?.title}” with its transcript and summary from Tandem? Files in its recording folder, such as the audio and a copy of the transcript, stay on this computer.${deleted?.hasSample ? ' A sample of a voice that was taken from it stays with the person.' : ''} This action cannot be undone.`}
+        text={`Delete “${deleted?.title}” with its transcript, summary, notes and tasks from Tandem? Files in its recording folder, such as the audio and a copy of the transcript, stay on this computer.${deleted?.hasSample ? ' A sample of a voice that was taken from it stays with the person.' : ''} This action cannot be undone.`}
         onConfirm={() => {
           if (deleted) void remove(deleted);
           setIsDeleteOpen(false);

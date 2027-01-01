@@ -83,7 +83,9 @@ let refresh: () => Promise<void>;
 let mounts = 0;
 let page: { transcript: string; autoSummary: boolean };
 let shownId: string | null;
-let isFromPerson: boolean;
+let showLine: (lineId: string) => void;
+let shownTimes: number;
+let goesBack: boolean;
 let program: unknown;
 /** What the content tells about its summary, and that it has begun one by itself */
 let tellWork: (work: { isStarting: boolean; isSummarizing: boolean; hasFailed: boolean }) => void;
@@ -103,7 +105,7 @@ function SummaryView(props: any) {
   transcriptError = props.transcriptError;
   page = { transcript: props.segments[0]?.text, autoSummary: props.shouldAutoGenerate };
   program = props.meeting.program;
-  [shownId, isFromPerson] = [props.shownId, props.isFromPerson];
+  [shownId, shownTimes, showLine, goesBack] = [props.shownId, props.shownTimes, props.onShowLine, props.goesBack];
   [tellWork, autoSummaryBegins] = [props.onSummaryWork, props.onAutoGenerateComplete];
   useEffect(() => { mounts += 1; }, []);
   return <output>{props.meeting.id}:{summaryState.summaryStatus}:{JSON.stringify(data.aiSummary)}</output>;
@@ -452,12 +454,35 @@ test('the address leads to a line, also to another one while the meeting is open
   expect([shownId, offsets.length, mounts]).toEqual([null, 4, 1]);
 });
 
+test('a task leads to its line, in any page and also twice, and not any more in another meeting', async () => {
+  const offsets: number[] = [];
+  readTranscripts = async (_id, offset) => {
+    offsets.push(offset);
+    return { transcripts: [{ id: `line-${offset}`, text: 'Hello', timestamp: '', audio_start_time: offset }], total_count: 5, has_more: offset < 4 };
+  };
+  shownLine = 'line-1';
+  await show();
+  await act(async () => showLine('line-3'));
+  expect([shownId, shownTimes, offsets, mounts]).toEqual(['line-3', 1, [0, 1, 2, 3], 1]);
+  await act(async () => showLine('line-3'));
+  expect([shownId, shownTimes, offsets.length]).toEqual(['line-3', 2, 4]);
+  // The text was read again, and only its first page
+  await act(async () => { await refresh(); });
+  expect(offsets).toEqual([0, 1, 2, 3, 0]);
+  await act(async () => showLine('line-3'));
+  expect(offsets).toEqual([0, 1, 2, 3, 0, 1, 2, 3]);
+  shownLine = null;
+  selectedMeeting = 'meeting-b';
+  await show();
+  expect(shownId).toBeNull();
+});
+
 test('the way back is the same one while a meeting is loading, and if that failed', async () => {
   const wayBack = () => renderer!.root.findAllByProps({ title: 'Back' }).length > 0;
   for (const read of [() => new Promise(() => {}), async () => { throw new Error('Database unavailable'); }]) {
     readMetadata = read;
-    // From a remark, from a sample of the voice, and from the list of meetings
-    for ([shownLine, from] of [['line-1', null], [null, 'person'], [null, null]]) {
+    // From a remark or a task, from a sample of the voice, from a task without a line, and from the list of meetings
+    for ([shownLine, from] of [['line-1', null], [null, 'person'], [null, 'tasks'], [null, null]]) {
       await show();
       expect(wayBack()).toBe(shownLine !== null || from !== null);
       await act(async () => renderer!.unmount());
@@ -466,13 +491,13 @@ test('the way back is the same one while a meeting is loading, and if that faile
   }
 });
 
-test('the open meeting knows whether the page of a person has opened it', async () => {
+test('the open meeting knows whether another page than the list of meetings has opened it', async () => {
   const found: boolean[] = [];
-  for ([shownLine, from] of [['line-1', null], [null, 'person'], [null, null]]) {
+  for ([shownLine, from] of [['line-1', null], [null, 'person'], [null, 'tasks'], [null, null]]) {
     await show();
-    found.push(isFromPerson);
+    found.push(goesBack);
   }
-  expect(found).toEqual([true, true, false]);
+  expect(found).toEqual([true, true, true, false]);
 });
 
 describe('the page tells whether it has something left to do', () => {

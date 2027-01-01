@@ -14,7 +14,8 @@ Tandem is built on the principle that your meeting data should remain private an
 - **Meeting content**: Stays on your device, unless you choose one of the services below
 - **AI summaries**: Generated locally or through your chosen LLM provider
 - **Program of a call**: On macOS a meeting keeps the name and the identifier of the program in which its call was held, for example Zoom. It keeps no title of a window and no address. This stays on your device, and neither shared files nor Claude get it
-- **People**: Tandem keeps a list of those to whom you have given a name in a meeting, and shows what each of them has said. It is made from your transcripts and stays on your device. Shared files, Claude and a provider that you choose for summaries get the names in a transcript, and nothing else of this list
+- **People**: Tandem keeps a list of those to whom you have given a name in a meeting, and shows what each of them has said. It is made from your transcripts and stays on your device. Shared files, Claude and a provider that you choose for summaries get the names in a transcript. Claude and the provider also get the names in the tasks. Nobody gets anything else of this list
+- **Tasks**: After a summary Tandem looks for what was agreed in the meeting, with the model that has written the summary. The tasks are in the database on your device, and are deleted with their meeting. A task that you remove is not shown any more, but stays in the database as long as its meeting, so that it is not found again. One without a meeting is deleted the next time that Tandem starts. Tasks are not in shared files. Claude gets them only if it may read your meetings: then also those that you have written yourself, but not those that you have removed
 - **Voices**: Tandem remembers the voice of somebody only if you want it, and keeps it on your device, see [Voices of People](#voices-of-people)
 
 ### Your Data Ownership
@@ -93,6 +94,8 @@ Just before an update Tandem copies its database on your Mac, see [How to Delete
 
 ### LLM Providers (Optional)
 If you choose an external provider for summaries, it gets the transcript with the names of the speakers, your notes, the context that you add, and the names of the people who were invited, if recordings take them from your calendar. If a dictation mode has a language model of a provider, that gets what you have dictated, words of your vocabulary and what the mode may see, such as the program, the title of its window, the address of the page, your name, the text around the cursor, and what you have selected or copied. Providers with a key are also asked which models they have.
+
+**For the tasks the provider gets the transcript a second time**, after every summary: with the names of the speakers, which of them is you, your notes, the title and the day of the meeting, and the tasks in it that you have written, changed, marked as done, removed or put into Reminders. These come with the names of those who do them, also if you have given one to somebody who was not in the meeting. If the answer of the provider cannot be read, Tandem asks once more with the same text. To prevent all this, turn off **Settings > Summary > Find tasks**. Then the provider gets it only when you select **Find tasks** or **Look again** in a meeting.
 - **Anthropic Claude**, with your key or through your Claude Code: Subject to Anthropic's privacy policy
 - **OpenAI**: Subject to OpenAI's privacy policy
 - **Groq**: Subject to Groq's privacy policy
@@ -102,12 +105,16 @@ If you choose an external provider for summaries, it gets the transcript with th
 - **Your own OpenAI-compatible endpoint**: Everything goes to the address that you enter
 - **Ollama**: Processed on your device, unless you enter another address or choose a cloud model of Ollama. Tandem asks it for its models at every start
 
+### Reminders (Optional)
+On macOS **Add to Reminders** puts a task into the Reminders app, with its text, its day, the title of the meeting, and the name of whoever does it if that is somebody else. Tandem does it only when you click that, and reads nothing there. Reminders can synchronise its lists with iCloud or another account, and share them with other people, as you have set it up there. Tandem does not delete the reminder, also not with the task or the meeting.
+- **Apple**, or whoever has the account of the list: Subject to their privacy policy
+
 ### Discuss in Claude (Optional)
 **Discuss in Claude** opens the Claude app with a message that has the title, the date, the summary and the transcript of the meeting, or puts the meeting on the clipboard for you to paste. Tandem sends nothing: the message goes to Anthropic when you send it there, and a long text can be uploaded by the Claude app as soon as you paste it. Your private notes are not included.
 - **Anthropic Claude**: Subject to Anthropic's privacy policy
 
 ### Meetings and Dictations in Claude (Optional)
-If you switch on **Settings > Claude > Let Claude read meetings** or one of the switches below it, the programs of Claude that you connect can read them. The parts that Claude reads for an answer are sent to Anthropic. All of this is off by default.
+If you switch on **Settings > Claude > Let Claude read meetings** or one of the switches below it, the programs of Claude that you connect can read them. The switch for the meetings is also that for all tasks, also for those that you have written yourself without a meeting. The parts that Claude reads for an answer are sent to Anthropic. All of this is off by default.
 - **Anthropic Claude**: Subject to Anthropic's privacy policy
 
 ### Voice Models of Companies (Optional)

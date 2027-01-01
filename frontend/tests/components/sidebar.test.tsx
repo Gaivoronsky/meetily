@@ -1,10 +1,12 @@
 import React, { useEffect } from 'react';
 import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { dayOf } from '../../src/lib/tasks';
 
 const paths = [
   'next/navigation', 'next/link', '../../src/contexts/ConfigContext', '../../src/contexts/SettingsContext', '../../src/contexts/DictationContext', '../../src/components/Logo',
   '../../src/components/Sidebar/RecordingIndicator', '../../src/components/Sidebar/SidebarProvider', '../../src/components/shared/DownloadProgressToast',
+  '../../src/contexts/TasksContext',
 ];
 const originals = await Promise.all(paths.map(async (path) => ({ ...await import(path) })));
 afterAll(() => { paths.forEach((path, index) => mock.module(path, () => originals[index])); });
@@ -29,6 +31,9 @@ replace(8, { DownloadProgressToastProvider: () => {
   useEffect(() => { downloads += 1; }, []);
   return null;
 } });
+const today = dayOf(new Date());
+let tasks: object[] | null = null;
+replace(9, { useTasks: () => ({ tasks, today }) });
 const { default: Sidebar } = await import('../../src/components/Sidebar');
 const { MeetingStageContext } = await import('../../src/contexts/MeetingStageContext');
 
@@ -59,18 +64,34 @@ test('the models are in the sidebar only if the user wants them there', async ()
   expect([isActive(0), isActive(1)]).toEqual([false, true]);
 });
 
-test('the people come after the meetings on every system, and are marked on the page of a person too', async () => {
+test('the tasks and the people come after the meetings on every system, and are marked on their pages', async () => {
   const links = () => view.root.findAllByType('a').map(({ props }) => props.href);
   for (const supported of [true, false]) {
     overview = { supported };
     await show();
-    expect(links()[links().indexOf('/meetings') + 1]).toBe('/people');
+    expect(links().slice(links().indexOf('/meetings')).slice(0, 3)).toEqual(['/meetings', '/tasks', '/people']);
     await act(async () => { view.unmount(); });
   }
   // The address of a person has only another query
-  pathname = '/people';
+  for (pathname of ['/tasks', '/people']) {
+    await show();
+    expect(view.root.findAllByProps({ 'aria-current': 'page' }).filter(({ type }) => type === 'a').map(({ props }) => props.href)).toEqual([pathname]);
+    if (pathname === '/tasks') await act(async () => { view.unmount(); });
+  }
+});
+
+test('the tasks have the number of those that the user has to do by now, and none without them', async () => {
+  const count = () => view.root.findAllByProps({ title: 'Due today or before' }).map(({ children }) => children[0]);
+  const task = (due_on: string | null, is_user = true, state = 'open') => ({ state, due_on, owner: { name: 'You', is_user, person_id: null } });
+  tasks = null;
   await show();
-  expect(view.root.findAllByProps({ 'aria-current': 'page' }).filter(({ type }) => type === 'a').map(({ props }) => props.href)).toEqual(['/people']);
+  expect(count()).toEqual([]);
+  tasks = [task(today), task('2020-01-01'), task(null), task('2999-01-01'), task(today, false), task(today, true, 'done')];
+  await act(async () => { view.update(<Sidebar />); });
+  expect(count()).toEqual(['2']);
+  tasks = [task(null)];
+  await act(async () => { view.update(<Sidebar />); });
+  expect(count()).toEqual([]);
 });
 
 test('a recording has the whole window, and what the sidebar knows about downloads stays', async () => {

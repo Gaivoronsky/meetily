@@ -1,6 +1,6 @@
 //! Settings that begin again with their defaults if their file is damaged. The damaged file is kept beside the new one,
 //! and the interface tells it once. The defaults allow nothing: no Claude, no calendar and no recording by itself. Only the
-//! recording window goes back to its last readable settings.
+//! recording window and the search for tasks go back to their last readable settings.
 //!
 //! The files of dictation are not among them. They take work to write, so nothing replaces them, see dictation/store.rs.
 
@@ -106,8 +106,9 @@ impl<T> LastRead<T> {
     }
 }
 
-/// For settings that allow nothing: how something looks, and where it is. Their last readable state is kept beside the
-/// file, and used instead of the defaults if that is damaged.
+/// For settings that allow nothing: how something looks, and where it is. And for what is on without a file: nobody wants it
+/// back who has switched it off. Their last readable state is kept beside the file, and used instead of the defaults if that
+/// is damaged.
 pub fn load_or_last<T: DeserializeOwned + Serialize + Default>(path: &Path) -> Result<T> {
     let changing = lock();
     let last = with_ending(path, ".last");

@@ -37,6 +37,8 @@ After the stop a light rises while Tandem finishes the text and, if you like, te
     <img src="docs/images/people.png" width="750" alt="The page of a person in Tandem, with what they have said in several meetings" />
 </p>
 
+**Tasks.** After a summary Tandem lists what was agreed in the meeting: [who does what until when](docs/TASKS.md), with a link to the place where it was said. What is wrong is corrected or removed with a click, and stays so. On a Mac a task goes into Reminders if you want that.
+
 **Dictation** (macOS). Press Option+Space in any program, speak, and press it again: the text appears where the cursor is. [Modes](docs/DICTATION.md#modes) decide what happens to it. One writes down what you say, others make a message, a mail or a note of it with a language model. A mode can belong to a program or a site.
 
 <p align="center">
@@ -50,7 +52,7 @@ There is more, some of it [only on a Mac](#what-works-where):
 - [Recording window](docs/RECORDING_WINDOW.md): a small window over all programs that shows and controls a recording or a dictation.
 - [Meetings later](docs/MEETINGS.md): continue one, import sounds, videos and transcripts, write the text again with another model, share it as a Markdown file.
 - [Summaries](docs/MEETINGS.md#templates-of-summaries) with your own templates. They come from a built-in model or Ollama on your computer, from [your Claude Code](docs/CLAUDE_SUMMARIES.md), or with your key from Anthropic, OpenAI, Google (Gemini), xAI (Grok), Groq, OpenRouter or a server that is compatible with OpenAI.
-- [Claude](docs/CLAUDE_CONNECTION.md) can read your meetings if you allow it, and you can [discuss one](docs/CLAUDE_SUMMARIES.md#discuss-a-meeting-in-the-claude-app) in the Claude app.
+- [Claude](docs/CLAUDE_CONNECTION.md) can read your meetings and tasks if you allow it, and you can [discuss one](docs/CLAUDE_SUMMARIES.md#discuss-a-meeting-in-the-claude-app) in the Claude app.
 - [Coding agents](docs/AGENTS_BY_VOICE.md): answer Claude Code, Codex and others by voice while you work in another program.
 - [Vocabulary](docs/DICTATION.md#vocabulary): names and terms that have to be spelled right, and texts that are written instead of a word.
 - [Command line](docs/DICTATION.md#command-line), with [commands for Raycast, Alfred and Shortcuts](scripts/launchers/README.md).
@@ -60,13 +62,13 @@ There is more, some of it [only on a Mac](#what-works-where):
 | | macOS 14.2 or later | Windows | Linux |
 | --- | --- | --- | --- |
 | Recording the microphone and the sound of the computer | yes | yes | yes, with PulseAudio or `pipewire-pulse` |
-| Live transcript, speakers, people, notes, summaries | yes | yes | yes |
+| Live transcript, speakers, people, notes, summaries, tasks | yes | yes | yes |
 | Import, continuing a meeting, saving it as Markdown | yes | yes | yes |
 | Claude reads meetings | yes | yes | yes |
 | Dictation, modes and vocabulary | yes | no | no |
 | Recording window, offers to record calls, calendar | yes | no | no |
 | Coding agents by voice, command line | yes | no | no |
-| Sharing menu, discussing a meeting in the Claude app | yes | no | no |
+| Sharing menu, tasks in Reminders, discussing a meeting in the Claude app | yes | no | no |
 | Keys of companies | in the keychain | as plain text in the database | as plain text in the database |
 
 Tandem is developed and tested on a Mac with Apple silicon. The columns for Windows and Linux say what the code is made for. **Nobody has tested the current state there.**
@@ -86,7 +88,7 @@ With a key of yours, Deepgram, ElevenLabs, OpenAI or Groq can write a dictation 
 
 ## What stays on your computer
 
-Recordings, transcripts, dictations and settings are files on your computer. Tandem collects no usage data and has no server of its own. It downloads the models from Hugging Face, and asks GitHub once a day for a new version if you allow that. Anything else is sent only if you choose a service for it: a company for speech gets the sound, and one for texts gets the transcript of a meeting with your notes, or what you have dictated and what the mode may see, such as the text around the cursor. If you let Claude read your meetings, what it reads goes to Anthropic. The [privacy policy](PRIVACY_POLICY.md) has the details.
+Recordings, transcripts, dictations and settings are files on your computer. Tandem collects no usage data and has no server of its own. It downloads the models from Hugging Face, and asks GitHub once a day for a new version if you allow that. Anything else is sent only if you choose a service for it: a company for speech gets the sound, and one for texts gets the transcript of a meeting with your notes, once for the summary and once for the tasks, or what you have dictated and what the mode may see, such as the text around the cursor. If you let Claude read your meetings, what it reads goes to Anthropic. The [privacy policy](PRIVACY_POLICY.md) has the details.
 
 ## Install
 
@@ -131,13 +133,14 @@ There is no download for these. You build Tandem from the source code, see [Buil
 
 ## Documents
 
-The first ten are also in the help of the app.
+The first eleven are also in the help of the app.
 
 | Document | What is in it |
 | --- | --- |
 | [Dictation](docs/DICTATION.md) | Keys, modes, models, vocabulary, history, command line |
 | [Meetings](docs/MEETINGS.md) | Folders, the text of a recording, notes, templates, continuing, importing, sharing |
 | [Speakers](docs/SPEAKERS.md) | Who said what, how exact that is, and the people of all meetings |
+| [Tasks](docs/TASKS.md) | What is found in a meeting, how to correct it, Reminders, what is sent |
 | [Calls and calendar](docs/CALLS.md) | Offers to record, reminders |
 | [Recording window](docs/RECORDING_WINDOW.md) | Its styles, its keys and its notices |
 | [Coding agents by voice](docs/AGENTS_BY_VOICE.md) | Which agents, what they can ask, and the rules |

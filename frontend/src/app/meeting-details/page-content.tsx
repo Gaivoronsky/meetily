@@ -1,11 +1,12 @@
 "use client";
 import { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { Copy, FileText, Loader2, NotebookPen, type LucideIcon } from 'lucide-react';
+import { Copy, FileText, ListChecks, Loader2, NotebookPen, type LucideIcon } from 'lucide-react';
 import { MeetingSummary, SummaryProcessResponse, TranscriptSegmentData } from '@/types';
 import { Button } from '@/components/ui/button';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { errorText } from '@/lib/utils';
+import { claudeModelName } from '@/components/ClaudeCodeStatus';
 import { DiscussInClaude } from '@/components/MeetingDetails/DiscussInClaude';
 import { MeetingActions } from '@/components/MeetingDetails/MeetingActions';
 import { MeetingHeader } from '@/components/MeetingDetails/MeetingHeader';
@@ -14,6 +15,7 @@ import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryToolbar } from '@/components/MeetingDetails/SummaryToolbar';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
 import { NotesPanel } from '@/components/MeetingDetails/NotesPanel';
+import { TasksPanel, TasksToolbar } from '@/components/MeetingDetails/TasksPanel';
 import { MeetingDetailsSplitView, WIDE_PAGE, type MeetingSide } from '@/components/MeetingDetails/MeetingDetailsSplitView';
 import type { SummaryBasis } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
@@ -32,10 +34,12 @@ import { lineAt, useMeetingSound } from '@/hooks/meeting-details/useMeetingSound
 import { useMeetingSpeakers } from '@/hooks/useMeetingSpeakers';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useMeetingStage } from '@/contexts/MeetingStageContext';
+import { useMeetingTasks } from '@/contexts/TasksContext';
 
 const SIDES: Array<{ id: MeetingSide; label: string; icon: LucideIcon }> = [
   { id: 'summary', label: 'Summary', icon: FileText },
   { id: 'notes', label: 'Notes', icon: NotebookPen },
+  { id: 'tasks', label: 'Tasks', icon: ListChecks },
 ];
 
 export default function PageContent({
@@ -58,7 +62,9 @@ export default function PageContent({
   loadedCount,
   onLoadMore,
   shownId,
-  isFromPerson = false,
+  shownTimes,
+  onShowLine,
+  goesBack = false,
 }: {
   meeting: any;
   summaryData: MeetingSummary | null;
@@ -79,10 +85,13 @@ export default function PageContent({
   totalCount: number;
   loadedCount: number;
   onLoadMore: () => void;
-  /** The line of the transcript that the address leads to */
+  /** The line of the transcript that the address leads to, or a task that was clicked */
   shownId: string | null;
+  /** Another number each time a task was clicked */
+  shownTimes?: number;
+  onShowLine: (lineId: string) => void;
   /** For the way back, see `BackButton` */
-  isFromPerson?: boolean;
+  goesBack?: boolean;
 }) {
   // State
   const [customPrompt, setCustomPrompt] = useState<string>('');
@@ -278,6 +287,24 @@ export default function PageContent({
     : isFirstPartOnly ? 'about the first part only'
     : null;
 
+  const meetingTasks = useMeetingTasks(meeting.id);
+  const openTasks = meetingTasks.found?.tasks.filter(({ state }) => state === 'open').length ?? 0;
+  const search = meetingTasks.found?.search.state;
+  const isSearching = search === 'running';
+  const tasksNews = isSearching ? 'being looked for' : search === 'failed' ? 'could not be looked for' : null;
+  /** What looks for tasks: the saved model, also if this meeting has another one for its summaries */
+  const tasksProps = {
+    ...meetingTasks,
+    meetingId: meeting.id,
+    canFind: basis !== 'nothing',
+    model: modelConfig.provider === 'claude-code' ? claudeModelName(modelConfig.model) : modelConfig.model || null,
+  };
+  const showLine = (lineId: string) => {
+    // It has the place of the transcript there
+    if (width < WIDE_PAGE) closeSide();
+    onShowLine(lineId);
+  };
+
   const generateSummary = () => {
     void startSummary(customPrompt, hasTypedTitle(meeting.id));
   };
@@ -299,11 +326,13 @@ export default function PageContent({
         onRename={meetingData.renameMeeting}
         onDragOut={totalCount > 0 ? () => void copyOperations.handleExport('drag_meeting') : undefined}
         speakers={speakers}
-        isFromPerson={isFromPerson}
+        goesBack={goesBack}
       >
         {SIDES.map(({ id, label, icon: Icon }) => {
-          const news = id === 'summary' && side !== id ? summaryNews : null;
-          const name = news ? `${label}, ${news}` : label;
+          const news = side === id ? null : { summary: summaryNews, notes: null, tasks: tasksNews }[id];
+          const count = id === 'tasks' ? openTasks : 0;
+          const name = [label, count > 0 && `${count} open`, news].filter(Boolean).join(', ');
+          const isWorking = { summary: isGenerating, notes: false, tasks: isSearching }[id];
           return (
             <Button
               key={id}
@@ -316,9 +345,10 @@ export default function PageContent({
               className="relative aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
               onClick={() => setSide(side === id ? null : id)}
             >
-              {id === 'summary' && isGenerating ? <Loader2 className="animate-spin" /> : <Icon />}
+              {isWorking ? <Loader2 className="animate-spin" /> : <Icon />}
               {width >= WIDE_PAGE && label}
-              {news && !isGenerating && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-warn-ink" />}
+              {width >= WIDE_PAGE && count > 0 && <span className="text-xs tabular-nums opacity-70">{count}</span>}
+              {news && !isWorking && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-warn-ink" />}
             </Button>
           );
         })}
@@ -392,6 +422,8 @@ export default function PageContent({
           />
         }
         notes={<NotesPanel meetingId={meeting.id} onChange={setNotes} />}
+        tasksToolbar={<TasksToolbar {...tasksProps} />}
+        tasks={<TasksPanel {...tasksProps} isOpen={side === 'tasks'} onShowLine={showLine} />}
         transcriptToolbar={
           <Button
             variant="ghost"
@@ -429,6 +461,7 @@ export default function PageContent({
             onLoadMore={onLoadMore}
             heardId={heardId}
             shownId={shownId}
+            shownTimes={shownTimes}
             onPlayFrom={sound ? playFrom : undefined}
           />
         }

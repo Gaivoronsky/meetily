@@ -46,7 +46,7 @@ const show = (text: string | null, shouldAutoGenerate: boolean) => act(async () 
       {...{ transcriptError: null, isLoadingTranscripts: false, hasMore: false, isLoadingMore: false, loadMoreFailed: false, totalCount: 1, loadedCount: 1 }}
       meeting={{ id: 'm', transcripts: lines }} segments={lines as any} summaryData={null} shouldAutoGenerate={shouldAutoGenerate}
       initialSummary={{ first_part_only: summary.isFirstPartOnly ? { template_id: 'retro', may_be_edited: false } : null } as any}
-      onRefetchTranscripts={async () => {}} onLoadMore={() => {}} shownId={null} onSummaryWork={tellWork}
+      onRefetchTranscripts={async () => {}} onLoadMore={() => {}} shownId={null} onShowLine={() => {}} onSummaryWork={tellWork}
     />,
   );
 });

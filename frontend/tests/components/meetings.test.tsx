@@ -112,7 +112,7 @@ test('the question before a meeting is deleted tells that a sample of a voice fr
   // Nobody can agree before it is known what stays
   expect(text()).toBe('null');
   await act(async () => answerList(samples));
-  expect(text()).toContain(`Delete “Second”`);
+  expect(text()).toContain(`Delete “Second” with its transcript, summary, notes and tasks from Tandem?`);
   expect(text()).toContain(`${stays} This action cannot be undone.`);
   await press('Cancel');
 

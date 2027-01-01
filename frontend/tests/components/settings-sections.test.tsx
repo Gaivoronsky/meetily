@@ -47,6 +47,7 @@ const answers: Record<string, () => unknown> = {
   get_command_line_tool: () => [true, '/bin/tandem'],
   get_dictation_script: () => ({ path: null, problem: null }),
   get_updates: () => (isMac ? { version: '1.0.0', looks: false, last_look: null, found: { version: '1.1.0', notes: '' }, is_put_away: true, installed: null } : null),
+  get_task_settings: () => ({ finds_tasks: true }),
   get_voices: () => [{ id: 'a', person_id: 'anna', meeting_id: null, seconds: 30 }],
   list_microphones: () => ['Mac'],
   get_audio_devices: () => [],
@@ -154,6 +155,7 @@ test('every setting is in its section, and only there', async () => {
     all.push(...rows());
   }
   expect(all).toContain('Keep the model ready');
+  expect(all.filter((label) => label === 'Find tasks')).toHaveLength(1);
   expect(all.filter((label) => Object.values(ROWS).flat().includes(label)).sort()).toEqual(Object.values(ROWS).flat().sort());
 });
 

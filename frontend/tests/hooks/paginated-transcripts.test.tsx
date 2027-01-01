@@ -20,8 +20,8 @@ afterAll(() => { mock.module('@tauri-apps/api/core', () => originalCore); });
 
 let state: ReturnType<typeof usePaginatedTranscripts>;
 let renderer: ReactTestRenderer | undefined;
-function View({ meetingId, lineId }: { meetingId: string | null; lineId?: string | null }) {
-  state = usePaginatedTranscripts({ meetingId, lineId });
+function View({ meetingId, lineId, lineTimes }: { meetingId: string | null; lineId?: string | null; lineTimes?: number }) {
+  state = usePaginatedTranscripts({ meetingId, lineId, lineTimes });
   return <output>{state.metadata?.id}:{state.transcripts.map(t => t.text).join(',')}</output>;
 }
 beforeEach(() => {
@@ -33,9 +33,9 @@ afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
   renderer = undefined;
 });
-async function show(meetingId: string | null, lineId?: string | null) {
+async function show(meetingId: string | null, lineId?: string | null, lineTimes?: number) {
   await act(async () => {
-    const view = <View meetingId={meetingId} lineId={lineId} />;
+    const view = <View meetingId={meetingId} lineId={lineId} lineTimes={lineTimes} />;
     if (renderer) renderer.update(view);
     else renderer = create(view);
   });
@@ -260,6 +260,21 @@ describe('a line that the address leads to', () => {
     await resolve(request('metadata', 'A', 1), metadata('A'));
     await answer(500);
     expect(offsets()).toEqual([0, 100, 0]);
+  });
+
+  test('is looked for again after another click, also if the meeting was read again meanwhile', async () => {
+    await open('line-150', 500);
+    await show('A', 'line-150', 1);
+    // It is there
+    expect(offsets()).toEqual([0, 100]);
+    await act(async () => { void state.refetch(); });
+    await resolve(request('metadata', 'A', 1), metadata('A'));
+    await answer(500);
+    expect(offsets()).toEqual([0, 100, 0]);
+    await show('A', 'line-150', 2);
+    await answer(500);
+    expect(offsets()).toEqual([0, 100, 0, 100]);
+    expect(state.transcripts.some(({ id }) => id === 'line-150')).toBe(true);
   });
 
   test('of another meeting waits for the first page of that one', async () => {

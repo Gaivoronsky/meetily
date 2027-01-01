@@ -38,7 +38,7 @@ The list begins with whoever was in the newest meeting, and says in how many mee
 
 ### The page of a person
 
-Select a person to see in how many meetings they have spoken, for how long, and when the last one was. Below are the [samples of the voice](#samples), and then all that they have said, the newest meeting first. A long meeting shows the first 20 remarks and **Show all**, and after 30 meetings there is **Show more**.
+Select a person to see in how many meetings they have spoken, for how long, and when the last one was. Below are the [samples of the voice](#samples), then the open [tasks](TASKS.md) of this person and those that others want to do for them, if there are some, and then all that they have said, the newest meeting first. A long meeting shows the first 20 remarks and **Show all**, and after 30 meetings there is **Show more**.
 
 - **What was said** at the top looks for words. It finds the remarks that have all of them, in Russian and English also in other forms.
 - A click on a remark opens the meeting at this line, and marks it for a moment. The arrow at the top of the meeting leads back to the same place and the same search.
@@ -54,6 +54,7 @@ These are in the **...** menu of a person, in the list and on the page:
 | **Delete** | Takes the person out of **People** | They stay, as text |
 
 - **Summaries that are written already keep the old name.** A new summary has the new one.
+- The [tasks](TASKS.md#who-somebody-is) of a person follow a new name and go to whoever stays. After **Delete** they keep the name as text.
 - Putting two people together and deleting one cannot be undone. The window says so before.
 - The [samples of both voices](#samples) stay when two people are put together, at most 10, and the oldest ones go first. **Delete** deletes the samples of the person too.
 - Another person can have the new name already. Both stay two people then, and the window says so.
@@ -63,7 +64,7 @@ These are in the **...** menu of a person, in the list and on the page:
 
 ### Where this is kept
 
-The people are in the database on this computer, like the transcripts. Claude, copied text, saved and shared files, and summaries get the names in the transcript, and nothing else about the people. The samples of their voices are on this computer too, see the [privacy policy](../PRIVACY_POLICY.md#voices-of-people).
+The people are in the database on this computer, like the transcripts. Claude, copied text, saved and shared files, summaries and the search for tasks get the names in the transcript, and nothing else about the people. Claude also reads the names in the [tasks](TASKS.md#claude). The search for tasks also gets those to whom you have given a task of this meeting, and is told [which speaker you are](TASKS.md#what-is-sent). The samples of their voices are on this computer too, see the [privacy policy](../PRIVACY_POLICY.md#voices-of-people).
 
 ## Voices
 
@@ -151,7 +152,7 @@ More samples [help](#recognizing-people). Take them from meetings that sound dif
 In a call your side is called **You**. If you give this speaker your name and remember the voice, later calls have your name instead of “You” if Tandem is sure. It never asks about your side: if it is not sure, “You” stays.
 
 - **Summaries then speak of you by your name**, like of everybody else, and copied text has it too. You are in **People**, with what you have said.
-- Claude knows that “You” is the user, but not that this name is yours. Tell it when you ask about yourself.
+- Claude knows that “You” is the user, but not that this name is yours. Tell it when you ask about yourself. Only in the list of [tasks](TASKS.md#claude) yours are always those of “You”.
 - To have “You” back in one meeting, type it as the name. If you had given or confirmed your name there, the next search for speakers can bring it back. For all later meetings delete your samples.
 
 ### What it cannot do
