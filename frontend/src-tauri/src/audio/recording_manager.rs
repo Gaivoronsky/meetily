@@ -58,6 +58,44 @@ const AUDIO_WAKE_DURATION: Duration = Duration::from_millis(300);
 #[cfg(target_os = "macos")]
 const AUDIO_WAKE_SWAP_DURATION: Duration = Duration::from_millis(150);
 
+/// Plays nothing while it lives. cpal keeps a stream alive that is only dropped, if its device was found by its name. It
+/// would play its silence until Tandem quits, and coreaudiod does not let the Mac sleep meanwhile. So every way out
+/// pauses it first.
+#[cfg(target_os = "macos")]
+struct Silence(cpal::Stream);
+
+#[cfg(target_os = "macos")]
+impl Silence {
+    fn play(device: &cpal::Device, config: cpal::SupportedStreamConfig) -> Result<Self> {
+        let on_error = |err| error!("[AUDIO_WAKE] Output stream error: {}", err);
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::F32 => {
+                device.build_output_stream(&config.into(), |data: &mut [f32], _: &cpal::OutputCallbackInfo| data.fill(0.0), on_error, None)?
+            }
+            // BT HFP mode frequently picks I16 for the output config — without
+            // this branch the wake would error out exactly when we need it most.
+            cpal::SampleFormat::I16 => {
+                device.build_output_stream(&config.into(), |data: &mut [i16], _: &cpal::OutputCallbackInfo| data.fill(0), on_error, None)?
+            }
+            format => {
+                return Err(anyhow::anyhow!("Unsupported sample format: {:?}", format));
+            }
+        };
+        let silence = Self(stream);
+        silence.0.play()?;
+        Ok(silence)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Silence {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.pause() {
+            error!("[AUDIO_WAKE] The silence does not stop: {}", e);
+        }
+    }
+}
+
 /// Synchronous implementation of the wake. Must be called from a blocking
 /// thread (not directly from async code) because it sleeps 300 ms and does
 /// sync cpal I/O. The async wrapper below routes to it via spawn_blocking.
@@ -75,38 +113,10 @@ fn wake_audio_connection_sync(speaker_device_name: &str) -> Result<()> {
     info!("[AUDIO_WAKE] Output config: {} Hz, {} channels",
           config.sample_rate().0, config.channels());
 
-    let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => {
-            output_device.build_output_stream(
-                &config.into(),
-                |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                    for sample in data.iter_mut() { *sample = 0.0; }
-                },
-                |err| error!("[AUDIO_WAKE] Output stream error: {}", err),
-                None,
-            )?
-        }
-        cpal::SampleFormat::I16 => {
-            // BT HFP mode frequently picks I16 for the output config — without
-            // this branch the wake would error out exactly when we need it most.
-            output_device.build_output_stream(
-                &config.into(),
-                |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
-                    for sample in data.iter_mut() { *sample = 0; }
-                },
-                |err| error!("[AUDIO_WAKE] Output stream error: {}", err),
-                None,
-            )?
-        }
-        format => {
-            return Err(anyhow::anyhow!("Unsupported sample format: {:?}", format));
-        }
-    };
-
-    stream.play()?;
+    let silence = Silence::play(&output_device, config)?;
     info!("[AUDIO_WAKE] Playing silence for {} ms to wake audio connection...", AUDIO_WAKE_DURATION.as_millis());
     std::thread::sleep(AUDIO_WAKE_DURATION);
-    drop(stream);
+    drop(silence);
     info!("[AUDIO_WAKE] Audio wake completed");
 
     Ok(())
@@ -152,34 +162,9 @@ pub async fn wake_audio_connection_for_swap(speaker_device_name: &str) -> Result
                     .and_then(|d| d.default_output_config().ok().map(|c| (d, c)))
             })
             .ok_or_else(|| anyhow::anyhow!("No output device available for wake"))?;
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => {
-                output_device.build_output_stream(
-                    &config.into(),
-                    |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                        for sample in data.iter_mut() { *sample = 0.0; }
-                    },
-                    |err| error!("[AUDIO_WAKE] Hot-swap wake error: {}", err),
-                    None,
-                )?
-            }
-            cpal::SampleFormat::I16 => {
-                output_device.build_output_stream(
-                    &config.into(),
-                    |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
-                        for sample in data.iter_mut() { *sample = 0; }
-                    },
-                    |err| error!("[AUDIO_WAKE] Hot-swap wake error: {}", err),
-                    None,
-                )?
-            }
-            format => {
-                return Err(anyhow::anyhow!("Unsupported sample format for wake: {:?}", format));
-            }
-        };
-        stream.play()?;
+        let silence = Silence::play(&output_device, config)?;
         std::thread::sleep(AUDIO_WAKE_SWAP_DURATION);
-        drop(stream);
+        drop(silence);
         info!("[AUDIO_WAKE] Hot-swap wake completed");
         Ok(())
     }).await.map_err(|e| anyhow::anyhow!("Join error: {}", e))?
@@ -508,6 +493,8 @@ impl RecordingManager {
     pub fn pause_recording(&self) -> Result<()> {
         info!("Pausing recording");
         self.state.pause_recording()?;
+        #[cfg(target_os = "macos")]
+        self.rest_monitor(true);
         self.stay_awake(false);
         Ok(())
     }
@@ -516,8 +503,42 @@ impl RecordingManager {
     pub fn resume_recording(&self) -> Result<()> {
         info!("Resuming recording");
         self.state.resume_recording()?;
+        #[cfg(target_os = "macos")]
+        self.rest_monitor(false);
         self.stay_awake(true);
         Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn rest_monitor(&self, is_resting: bool) {
+        if let Some(monitor) = &self.device_monitor {
+            monitor.rest(is_resting);
+        }
+    }
+
+    /// All open streams, for a pause. The caller stops them without the lock of the recording.
+    #[cfg(target_os = "macos")]
+    pub(super) fn take_streams(&mut self) -> Vec<super::stream::AudioStream> {
+        [self.stream_manager.take_mic_stream(), self.stream_manager.take_system_stream()].into_iter().flatten().collect()
+    }
+
+    /// The devices of this recording that are not open, the microphone first
+    #[cfg(target_os = "macos")]
+    pub(super) fn missing_streams(&self) -> Vec<(super::recording_state::DeviceType, Arc<AudioDevice>)> {
+        use super::recording_state::DeviceType;
+        let (has_microphone, has_system) = self.stream_manager.has_streams();
+        let microphone = self.state.get_microphone_device().filter(|_| !has_microphone);
+        let system = self.state.get_system_device().filter(|_| !has_system);
+        let missing = [microphone.map(|device| (DeviceType::Microphone, device)), system.map(|device| (DeviceType::System, device))];
+        missing.into_iter().flatten().collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_stream(&mut self, role: &super::recording_state::DeviceType, stream: super::stream::AudioStream) {
+        match role {
+            super::recording_state::DeviceType::Microphone => self.stream_manager.set_mic_stream(stream),
+            super::recording_state::DeviceType::System => self.stream_manager.set_system_stream(stream),
+        }
     }
 
     /// Check if recording is currently paused
@@ -756,11 +777,77 @@ mod awake_tests {
 mod wake_tests {
     use super::*;
 
+    /// Whoever looks whether the output is in use has it alone
+    static OUTPUT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[test]
     fn wake_fails_gracefully_for_unknown_device() {
         // Nonexistent device name fails at the `find` step — no audio hardware needed.
         // Asserts the wake is non-fatal (returns Err, does not panic).
         assert!(wake_audio_connection_sync("__no_such_device__").is_err());
+    }
+
+    /// The output of the system, found by its name as a recording does it
+    fn output() -> Option<(String, cpal::Device)> {
+        let host = cpal::default_host();
+        let name = host.default_output_device()?.name().ok()?;
+        let device = host.output_devices().ok()?.find(|device| device.name().ok().as_ref() == Some(&name))?;
+        Some((name, device))
+    }
+
+    /// Whether this process still uses the device
+    fn is_running(name: &str) -> bool {
+        use cidre::core_audio::{PropSelector, System};
+        System::devices().unwrap_or_default().iter()
+            .filter(|device| device.name().is_ok_and(|own| own.to_string() == name))
+            .any(|device| device.bool_prop(&PropSelector::DEVICE_IS_RUNNING.global_addr()).unwrap_or(false))
+    }
+
+    /// Plays zeros on the output of the system for less than half a second.
+    #[tokio::test]
+    async fn the_silence_that_wakes_the_output_ends() {
+        let _alone = OUTPUT.lock().await;
+        let Some((name, device)) = output() else { return };
+        assert!(!is_running(&name));
+        let silence = Silence::play(&device, device.default_output_config().unwrap()).unwrap();
+        assert!(is_running(&name));
+        drop(silence);
+        assert!(!is_running(&name));
+        wake_audio_connection_for_swap(&name).await.unwrap();
+        assert!(!is_running(&name));
+    }
+
+    /// Zeros again. For cpal an output is a stream like a microphone, and no permission is needed for it.
+    #[tokio::test]
+    async fn a_stream_that_is_only_dropped_turns_its_device_off() {
+        let _alone = OUTPUT.lock().await;
+        let Some((name, device)) = output() else { return };
+        let config = device.default_output_config().unwrap().into();
+        let stream = device.build_output_stream(&config, |data: &mut [f32], _: &cpal::OutputCallbackInfo| data.fill(0.0), |_| {}, None).unwrap();
+        let stream = super::super::stream::made_up::of_cpal(stream);
+        assert!(is_running(&name));
+        drop(stream);
+        assert!(!is_running(&name));
+    }
+
+    /// Nothing is opened: cpal is not even asked for a format that Tandem does not know.
+    #[test]
+    fn a_microphone_that_does_not_open_leaves_nothing_behind() {
+        use super::super::{audio_processing::LoudnessNormalizer, devices, pipeline::AudioCapture, recording_state::DeviceType, stream::AudioStream};
+        let Some((_, device)) = output() else { return };
+        let state = RecordingState::new();
+        state.start_recording().unwrap();
+        // As a pause leaves it
+        state.keep_loudness("headset", LoudnessNormalizer::new(1, 48000).unwrap());
+        let headset = Arc::new(AudioDevice::new("headset".into(), devices::DeviceType::Input));
+        let capture = AudioCapture::new(headset.clone(), state.clone(), 48000, 1, DeviceType::Microphone, None);
+        let config = cpal::SupportedStreamConfig::new(1, cpal::SampleRate(48000), cpal::SupportedBufferSize::Unknown, cpal::SampleFormat::F64);
+        assert!(AudioStream::open_cpal(headset, &device, &config, capture.clone()).is_err());
+        // For the next try
+        assert!(state.take_loudness("headset").is_some());
+        // The device goes later, and a recording ends after ten errors
+        capture.handle_stream_error(cpal::StreamError::DeviceNotAvailable);
+        assert_eq!(state.get_error_count(), 0);
     }
 }
 

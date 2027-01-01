@@ -224,6 +224,20 @@ pub(crate) fn automatic_microphone<R: Runtime>(app: &AppHandle<R>, gone: Option<
     }
 }
 
+/// That of the Mac itself, if it has one
+#[cfg(target_os = "macos")]
+fn built_in_microphone(there: Vec<super::devices::Microphone>) -> Option<super::AudioDevice> {
+    let built_in = there.into_iter().find(|microphone| microphone.connection == super::devices::Connection::BuiltIn)?;
+    Some(super::AudioDevice::new(built_in.name, DeviceType::Input))
+}
+
+/// Whether a recording can go on with another one than this. If not, there is nothing to change.
+#[cfg(target_os = "macos")]
+fn has_other_microphone<R: Runtime>(app: &AppHandle<R>, name: &str) -> bool {
+    let is_other = |device: super::AudioDevice| device.name != name;
+    automatic_microphone(app, Some(name)).is_ok_and(is_other) || built_in_microphone(super::devices::microphones()).is_some_and(is_other)
+}
+
 /// The name of the microphone that the stars choose, or nothing if it is the one of the system
 #[tauri::command]
 pub async fn get_preferred_microphone<R: Runtime>(app: AppHandle<R>) -> Option<String> {
@@ -1362,6 +1376,12 @@ pub(crate) fn has_microphone() -> bool {
     RECORDING_MANAGER.lock().unwrap().as_ref().is_some_and(|m| m.get_state().get_microphone_device().is_some())
 }
 
+/// See `RecordingState::waits_for_sound`
+#[cfg(target_os = "macos")]
+pub(crate) fn waits_for_sound() -> bool {
+    RECORDING_MANAGER.lock().unwrap().as_ref().is_some_and(|m| m.get_state().waits_for_sound())
+}
+
 /// Get recording statistics
 pub async fn get_transcription_status() -> TranscriptionStatus {
     TranscriptionStatus {
@@ -1385,6 +1405,8 @@ pub async fn pause_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), String
     let manager_guard = RECORDING_MANAGER.lock().unwrap();
     if let Some(manager) = manager_guard.as_ref() {
         manager.pause_recording().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        follow_pause(&app, manager.get_state().clone());
 
         // Emit pause event to frontend
         app.emit(
@@ -1419,6 +1441,8 @@ pub async fn resume_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), Strin
     let manager_guard = RECORDING_MANAGER.lock().unwrap();
     if let Some(manager) = manager_guard.as_ref() {
         manager.resume_recording().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        follow_pause(&app, manager.get_state().clone());
 
         // Emit resume event to frontend
         app.emit(
@@ -1437,6 +1461,46 @@ pub async fn resume_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), Strin
     } else {
         Err("No recording manager found".to_string())
     }
+}
+
+/// Turn the devices off for a pause, and on again after it. Nobody waits for that: the recording is paused or goes on at
+/// once, and takes the sound of each device as soon as it comes.
+#[cfg(target_os = "macos")]
+fn follow_pause<R: Runtime>(app: &AppHandle<R>, session: Arc<super::RecordingState>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if !session.is_paused() {
+            // The hardware may have gone to rest, as before a recording. It wakes up while the devices open.
+            let output = session.get_system_device().map(|device| device.name.clone()).unwrap_or_default();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = super::recording_manager::wake_audio_connection_for_swap(&output).await {
+                    warn!("[AUDIO_WAKE] Wake after a pause failed: {}", e);
+                }
+            });
+        }
+        let open = |device, session, role| super::stream::AudioStream::create(device, session, role, None);
+        let on_lost = |role, device: Arc<super::AudioDevice>, is_first: bool| {
+            let (app, session) = (app.clone(), session.clone());
+            async move {
+                let is_microphone = role == super::recording_state::DeviceType::Microphone;
+                if is_microphone && is_first {
+                    // The user has just asked for it, whatever has failed before
+                    MIC_FALLBACK_FAILED_ATTEMPTS.store(0, Ordering::SeqCst);
+                }
+                if is_microphone && has_other_microphone(&app, &device.name) {
+                    trigger_mic_fallback_to_default(app, device.name.clone(), session).await;
+                } else if is_first {
+                    // The page shows this notice on every system
+                    let _ = app.emit("linux-audio-notice", serde_json::json!({"error": true, "message": if is_microphone {
+                        "The microphone did not come back after the pause, and there is no other one. Tandem keeps trying."
+                    } else {
+                        "The sound of the computer did not come back after the pause. Tandem keeps trying."
+                    }}));
+                }
+            }
+        };
+        super::pause::keep_following(&RECORDING_MANAGER, &session, open, on_lost).await;
+    });
 }
 
 /// Check if recording is currently paused
@@ -1551,12 +1615,13 @@ const MAX_MIC_FALLBACK_ATTEMPTS: u32 = 3;
 async fn perform_mic_hot_swap_task<R: Runtime>(
     new_device_name: String,
     expected_device_name: &str,
+    changes: u32,
     session: &Arc<super::RecordingState>,
     app: AppHandle<R>,
 ) -> Result<bool, String> {
     info!("[HOT_SWAP] Starting mic hot-swap to '{}'", new_device_name);
 
-    match do_mic_swap(&new_device_name, expected_device_name, session).await {
+    match do_mic_swap(&new_device_name, expected_device_name, changes, session).await {
         Ok(false) => Ok(false),
         Ok(true) => {
             info!("[HOT_SWAP] Mic switched to '{}'", new_device_name);
@@ -1573,7 +1638,7 @@ async fn perform_mic_hot_swap_task<R: Runtime>(
             warn!("[HOT_SWAP] First attempt failed: {} — retrying in 500ms", e);
             tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
-            match do_mic_swap(&new_device_name, expected_device_name, session).await {
+            match do_mic_swap(&new_device_name, expected_device_name, changes, session).await {
                 Ok(false) => Ok(false),
                 Ok(true) => {
                     info!("[HOT_SWAP] Mic switched to '{}' on retry", new_device_name);
@@ -1599,11 +1664,34 @@ async fn perform_mic_hot_swap_task<R: Runtime>(
     }
 }
 
-/// Phased mic swap — lock is never held during async I/O.
-async fn do_mic_swap(device_name: &str, expected_device_name: &str, session: &Arc<super::RecordingState>) -> Result<bool, String> {
+async fn do_mic_swap(device_name: &str, expected_device_name: &str, changes: u32, session: &Arc<super::RecordingState>) -> Result<bool, String> {
+    swap_microphone(&RECORDING_MANAGER, device_name, expected_device_name, changes, session, |device, session| {
+        super::stream::AudioStream::create(device, session, super::recording_state::DeviceType::Microphone, None)
+    }, default_output_device).await
+}
+
+/// Phased mic swap — lock is never held during async I/O. `changes` is `RecordingState::microphone_changes` of the moment
+/// in which the microphone was lost.
+async fn swap_microphone<F: std::future::Future<Output = Result<super::stream::AudioStream>> + Send + 'static>(
+    recording: &Mutex<Option<RecordingManager>>,
+    device_name: &str,
+    expected_device_name: &str,
+    changes: u32,
+    session: &Arc<super::RecordingState>,
+    open: impl FnOnce(Arc<super::AudioDevice>, Arc<super::RecordingState>) -> F,
+    find_output: impl FnOnce() -> Result<super::AudioDevice> + Send + 'static,
+) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    let _changing = super::pause::changing().await;
+    // The end of the pause opens the microphone, and finds another one if it is still lost
+    #[cfg(target_os = "macos")]
+    if session.is_paused() {
+        return Ok(false);
+    }
+
     // Phase 1: Lock briefly — verify identity, take old stream OUT (no teardown under lock)
     let old_mic = {
-        let mut guard = RECORDING_MANAGER.lock().unwrap();
+        let mut guard = recording.lock().unwrap();
         let manager = guard.as_mut().ok_or_else(|| "Recording manager not available".to_string())?;
         if !manager.is_recording() {
             return Err("Recording stopped — aborting mic hot-swap".to_string());
@@ -1617,6 +1705,11 @@ async fn do_mic_swap(device_name: &str, expected_device_name: &str, session: &Ar
         }
         #[cfg(not(target_os = "linux"))]
         let _ = expected_device_name;
+        // The end of a pause has opened the lost one after all while this waited
+        if session.microphone_changes() != changes {
+            info!("[HOT_SWAP] The microphone is back, no other one is needed");
+            return Ok(false);
+        }
         manager.take_mic_stream_for_swap()
     }; // lock released
 
@@ -1626,13 +1719,22 @@ async fn do_mic_swap(device_name: &str, expected_device_name: &str, session: &Ar
     // Non-fatal: the replacement stream is created next regardless, so a
     // teardown error/stall on the already-dead device must not abort the swap.
     if let Some(s) = old_mic {
-        if let Err(e) = s.stop().await {
+        #[cfg(target_os = "macos")]
+        let stopped = super::pause::unless_paused(session, super::pause::within(s.stop())).await;
+        #[cfg(not(target_os = "macos"))]
+        let stopped = s.stop().await;
+        if let Err(e) = stopped {
             warn!("[HOT_SWAP] Failed to stop old mic stream (proceeding): {}", e);
         }
     }
 
     // Phase 2: Async I/O WITHOUT lock — may be slow, that's OK
     tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+    // Paused meanwhile, see above
+    #[cfg(target_os = "macos")]
+    if session.is_paused() {
+        return Ok(false);
+    }
 
     // Build the AudioDevice directly from the name — the caller
     // (trigger_mic_fallback_to_default) already resolved it via
@@ -1647,23 +1749,34 @@ async fn do_mic_swap(device_name: &str, expected_device_name: &str, session: &Ar
     ));
 
     info!("[HOT_SWAP] Creating new mic stream for '{}' (lock released)", device_name);
-    let new_stream = super::stream::AudioStream::create(
-        device_arc.clone(),
-        session.clone(),
-        super::recording_state::DeviceType::Microphone,
-        None,
-    ).await.map_err(|e| format!("Failed to create mic stream: {}", e))?;
+    let opening = open(device_arc.clone(), session.clone());
+    // It may take as long as it needs, because another try would have to begin anew. Only a pause does not wait for it.
+    #[cfg(target_os = "macos")]
+    let opening = super::pause::unless_paused(session, async { super::pause::aside(opening).await? });
+    let opened = opening.await;
+    #[cfg(target_os = "macos")]
+    if opened.is_err() && session.is_paused() {
+        return Ok(false);
+    }
+    let new_stream = opened.map_err(|e| format!("Failed to create mic stream: {}", e))?;
 
     // Resolve the current default output OUTSIDE the lock — a CoreAudio stall here
     // must not block stop_recording (which needs RECORDING_MANAGER). (P1 #1)
+    // Neither may it block a pause. The output is only for the device monitor, which can do without it.
+    #[cfg(target_os = "macos")]
+    let output = super::pause::unless_paused(session, super::pause::within(async { find_output() })).await;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let output = find_output();
     #[cfg(not(target_os = "linux"))]
-    let system_name = default_output_device().ok().map(|d| d.name);
+    let system_name = output.ok().map(|d| d.name);
+    #[cfg(target_os = "linux")]
+    let _ = find_output;
 
     #[cfg(target_os = "linux")]
     {
         let mut stream = Some(new_stream);
         {
-            let mut guard = RECORDING_MANAGER.lock().unwrap();
+            let mut guard = recording.lock().unwrap();
             if let Some(manager) = guard.as_mut() {
                 if recording_live() && Arc::ptr_eq(manager.get_state(), session) {
                     manager.set_mic_stream_after_swap(stream.take().unwrap(), device_arc, None);
@@ -1678,21 +1791,22 @@ async fn do_mic_swap(device_name: &str, expected_device_name: &str, session: &Ar
     #[cfg(not(target_os = "linux"))]
     {
     // Phase 3: Lock briefly — install ONLY if still the same session
+    let mut stream = Some(new_stream);
     {
-        let mut guard = RECORDING_MANAGER.lock().unwrap();
-        match guard.as_mut() {
-            Some(manager) if Arc::ptr_eq(manager.get_state(), session) => {
-                manager.set_mic_stream_after_swap(new_stream, device_arc, system_name);
-                info!("[HOT_SWAP] Mic hot-swap to '{}' completed", device_name);
-            }
-            Some(_) => {
-                return Err("Session changed during hot-swap — discarding stale mic stream".to_string());
-            }
-            None => {
-                return Err("Recording manager gone during hot-swap".to_string());
-            }
+        let mut guard = recording.lock().unwrap();
+        if let Some(manager) = guard.as_mut().filter(|manager| Arc::ptr_eq(manager.get_state(), session)) {
+            manager.set_mic_stream_after_swap(stream.take().unwrap(), device_arc, system_name);
+            info!("[HOT_SWAP] Mic hot-swap to '{}' completed", device_name);
         }
     } // lock released
+    // The recording has ended meanwhile, and nobody else would turn this microphone off
+    if let Some(stale) = stream {
+        #[cfg(target_os = "macos")]
+        let _ = super::pause::within(stale.stop()).await;
+        #[cfg(not(target_os = "macos"))]
+        let _ = stale.stop().await;
+        return Err("Recording stopped during hot-swap — discarding stale mic stream".to_string());
+    }
     }
 
     Ok(true)
@@ -1741,8 +1855,9 @@ fn spawn_device_event_processor<R: Runtime>(
                 _ = async {
                     #[cfg(target_os = "linux")]
                     recovery_tick.tick().await;
+                    // Elsewhere there is nothing to do between the events
                     #[cfg(not(target_os = "linux"))]
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    std::future::pending::<()>().await;
                 } => {
                     #[cfg(target_os = "linux")]
                     {
@@ -2059,6 +2174,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
     disconnected_name: String,
     session: Arc<super::RecordingState>,
 ) {
+    let changes = session.microphone_changes();
     if !session_live(&session) {
         info!(
             "[MIC_FALLBACK] Not recording — skipping fallback for '{}'",
@@ -2067,7 +2183,12 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         return;
     }
 
-    #[cfg(target_os = "linux")]
+    // The end of a pause has found another microphone already, or opens one itself
+    #[cfg(target_os = "macos")]
+    if session.is_paused() {
+        return;
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if session.get_microphone_device().as_ref().map(|d| d.name.as_str()) != Some(disconnected_name.as_str()) {
         return;
     }
@@ -2183,6 +2304,9 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         let fallback = linux_default_device(true).await;
         #[cfg(not(target_os = "linux"))]
         let fallback = automatic_microphone(&app, Some(&disconnected_name));
+        // A headset can still be there and not open, for example because a phone uses it now
+        #[cfg(target_os = "macos")]
+        let fallback = fallback.map(|device| if device.name == disconnected_name { built_in_microphone(super::devices::microphones()).unwrap_or(device) } else { device });
         #[cfg(target_os = "linux")]
         if !session_live(&session) { return; }
         match fallback {
@@ -2284,7 +2408,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
     // perform_mic_hot_swap_task performs its own retry-once logic on failure
     // and emits the mic-device-switched / mic-swap-failed events, so we can
     // just delegate here. It does NOT touch MIC_SWAP_IN_PROGRESS internally.
-    match perform_mic_hot_swap_task(fallback_name.clone(), &disconnected_name, &session, app.clone()).await {
+    match perform_mic_hot_swap_task(fallback_name.clone(), &disconnected_name, changes, &session, app.clone()).await {
         Ok(false) => {},
         Ok(true) => {
             info!(
@@ -2492,6 +2616,186 @@ mod stop_admission_tests {
         let mut manager: Option<i32> = None;
         assert!(take_for_stop(&mut manager, &stopping, true, |_| true).is_err());
         assert!(!stopping.load(Ordering::SeqCst));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod microphone_change_tests {
+    use super::*;
+    use super::super::recording_state::DeviceType::Microphone;
+    use super::super::stream::made_up;
+
+    /// Of a recording that runs
+    fn manager() -> RecordingManager {
+        let manager = RecordingManager::new();
+        manager.get_state().start_recording().unwrap();
+        manager
+    }
+
+    fn output() -> Result<super::super::AudioDevice> {
+        Ok(super::super::AudioDevice::new("headphones".into(), DeviceType::Output))
+    }
+
+    #[tokio::test]
+    async fn a_microphone_that_opens_after_the_stop_does_not_stay_on() {
+        // Nothing is recorded then, or already the next meeting
+        for is_next_there in [false, true] {
+            let manager = manager();
+            let session = manager.get_state().clone();
+            let recording = Mutex::new(Some(manager));
+            let on = Arc::new(());
+            let result = swap_microphone(&recording, "next", "last", 0, &session, |device, session| {
+                *recording.lock().unwrap() = is_next_there.then(self::manager);
+                std::future::ready(Ok(made_up::stream(device, session, Microphone, 0.1, on.clone())))
+            }, output).await;
+            assert!(result.is_err());
+            assert_eq!(recording.lock().unwrap().as_ref().map(|manager| manager.active_stream_count()), is_next_there.then_some(0));
+            made_up::wait_until("the microphone is off", || Arc::strong_count(&on) == 1).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_recording_that_goes_on_keeps_its_new_microphone() {
+        let manager = manager();
+        let session = manager.get_state().clone();
+        let recording = Mutex::new(Some(manager));
+        let on = Arc::new(());
+        let open = |device, session| std::future::ready(Ok(made_up::stream(device, session, Microphone, 0.1, on.clone())));
+        let result = swap_microphone(&recording, "next", "last", 0, &session, open, output).await;
+        assert_eq!(result, Ok(true));
+        tokio::task::yield_now().await;
+        assert_eq!(Arc::strong_count(&on), 2);
+        assert_eq!(session.get_microphone_device().unwrap().name, "next");
+        // Also a manager that is only dropped turns everything off
+        drop(recording);
+        made_up::wait_until("the microphone is off", || Arc::strong_count(&on) == 1).await;
+    }
+
+    #[tokio::test]
+    async fn a_microphone_that_is_back_is_not_replaced() {
+        let manager = manager();
+        let session = manager.get_state().clone();
+        let recording = Mutex::new(Some(manager));
+        let on = Arc::new(());
+        // The end of a pause holds this while it opens the devices
+        let changing = super::super::pause::changing().await;
+        let change = swap_microphone(&recording, "next", "last", session.microphone_changes(), &session, |_, _| -> std::future::Ready<Result<super::super::stream::AudioStream>> {
+            panic!("The one that is back works")
+        }, output);
+        tokio::pin!(change);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(50), &mut change).await.is_err());
+        let last = Arc::new(super::super::AudioDevice::new("last".into(), DeviceType::Input));
+        let back = made_up::stream(last, session.clone(), Microphone, 0.1, on.clone());
+        recording.lock().unwrap().as_mut().unwrap().set_stream(&Microphone, back);
+        drop(changing);
+        assert_eq!(change.await, Ok(false));
+        assert_eq!(recording.lock().unwrap().as_ref().unwrap().active_stream_count(), 1);
+        tokio::task::yield_now().await;
+        assert_eq!(Arc::strong_count(&on), 2);
+    }
+
+    #[test]
+    fn the_last_resort_is_the_microphone_of_the_mac() {
+        use super::super::devices::{Connection, Microphone};
+        let there = |connections: &[Connection]| connections.iter().map(|connection| Microphone {
+            name: format!("{connection:?}"), connection: *connection, is_running: false,
+        }).collect::<Vec<_>>();
+        let found = built_in_microphone(there(&[Connection::Bluetooth, Connection::Virtual, Connection::BuiltIn]));
+        assert_eq!(found.unwrap().name, "BuiltIn");
+        assert!(built_in_microphone(there(&[Connection::Bluetooth, Connection::Phone])).is_none());
+    }
+
+    #[tokio::test]
+    async fn in_a_pause_no_microphone_is_opened() {
+        let manager = manager();
+        let session = manager.get_state().clone();
+        manager.pause_recording().unwrap();
+        let recording = Mutex::new(Some(manager));
+        let result = swap_microphone(&recording, "next", "last", 0, &session, |_, _| -> std::future::Ready<Result<super::super::stream::AudioStream>> {
+            panic!("It would be on during the pause")
+        }, output).await;
+        assert_eq!(result, Ok(false));
+        assert!(session.get_microphone_device().is_none());
+    }
+
+    /// A call of Core Audio that takes long, and when it began
+    #[derive(Clone)]
+    struct Hangs(std::time::Duration, Arc<Mutex<Option<std::time::Instant>>>);
+
+    impl Hangs {
+        fn new(milliseconds: u64) -> Self {
+            Self(std::time::Duration::from_millis(milliseconds), Arc::default())
+        }
+
+        fn call(&self) {
+            *self.1.lock().unwrap() = Some(std::time::Instant::now());
+            std::thread::sleep(self.0);
+        }
+
+        fn begun(&self) -> Option<std::time::Instant> {
+            *self.1.lock().unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pause_does_not_wait_for_the_change_of_a_microphone() {
+        // The microphone hangs, or the output that is looked up after it
+        for is_open in [false, true] {
+            let manager = manager();
+            let session = manager.get_state().clone();
+            let recording = Mutex::new(Some(manager));
+            let hangs = Hangs::new(400);
+            let (of_microphone, of_output) = (hangs.clone(), hangs.clone());
+            let change = swap_microphone(&recording, "next", "last", 0, &session, |device, session| async move {
+                if !is_open {
+                    of_microphone.call();
+                }
+                Ok(made_up::stream(device, session, Microphone, 0.1, Arc::new(())))
+            }, move || {
+                of_output.call();
+                output()
+            });
+            let pause = async {
+                made_up::wait_until("it hangs", || hangs.begun().is_some()).await;
+                recording.lock().unwrap().as_ref().unwrap().pause_recording().unwrap();
+            };
+            // The pause can turn everything off after that
+            let (result, ()) = tokio::join!(change, pause);
+            assert!(hangs.begun().unwrap().elapsed() < hangs.0 / 2);
+            // One that is open already is taken, so that the pause finds it
+            assert_eq!(result, Ok(is_open));
+            assert_eq!(recording.lock().unwrap().as_ref().unwrap().active_stream_count(), is_open as usize);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_next_microphone_may_be_slow() {
+        let manager = manager();
+        let session = manager.get_state().clone();
+        let recording = Mutex::new(Some(manager));
+        // Longer than the end of a pause waits for a device
+        let slow = Hangs::new(700);
+        let result = swap_microphone(&recording, "next", "last", 0, &session, |device, session| async move {
+            slow.call();
+            Ok(made_up::stream(device, session, Microphone, 0.1, Arc::new(())))
+        }, output).await;
+        assert_eq!(result, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn a_microphone_is_taken_also_if_nobody_finds_the_output() {
+        let manager = manager();
+        let session = manager.get_state().clone();
+        let recording = Mutex::new(Some(manager));
+        let hangs = Hangs::new(1500);
+        let of_output = hangs.clone();
+        let open = |device, session| std::future::ready(Ok(made_up::stream(device, session, Microphone, 0.1, Arc::new(()))));
+        let result = swap_microphone(&recording, "next", "last", 0, &session, open, move || {
+            of_output.call();
+            output()
+        }).await;
+        assert_eq!(result, Ok(true));
+        assert!(hangs.begun().unwrap().elapsed() < hangs.0);
     }
 }
 

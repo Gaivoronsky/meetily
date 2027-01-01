@@ -185,7 +185,7 @@ struct Clock: View {
   let last: Double?
 
   var body: some View {
-    TimelineView(.periodic(from: model.startedAt, by: model.state.phase == .recording ? 1 : 3600)) { _ in
+    TimelineView(.periodic(from: model.startedAt, by: model.isCounting ? 1 : 3600)) { _ in
       Text(clock((last ?? model.elapsed) + 0.01)).monospacedDigit()
     }
   }

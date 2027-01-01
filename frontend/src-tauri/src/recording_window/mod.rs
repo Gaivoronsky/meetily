@@ -27,6 +27,8 @@ pub fn start(_app: &tauri::AppHandle) {}
 /// What the controller has to know
 enum Message {
     Recording(state::Event),
+    /// See `time_goes_on`
+    TimeGoesOn,
     /// The audio system reported a problem. Most of them do not end the recording.
     AudioError(String),
     Transcript { sequence_id: u64, text: String },
@@ -118,6 +120,11 @@ pub fn set_in_front(on: bool) {
     send(Message::InFront(on));
 }
 
+/// The first sound after a pause has come, and the clock of the window goes on.
+pub fn time_goes_on() {
+    send(Message::TimeGoesOn);
+}
+
 /// Can be told as often as you like.
 pub fn show_offer(offer: DictationOffer) {
     send(Message::Offer(offer));
@@ -166,5 +173,28 @@ pub fn report_start_failure(reason: &str) {
     if !reason.contains("already in progress") {
         let reason = crate::audio::recording_commands::start_error_text(reason);
         send(Message::Recording(state::Event::StartFailed(reason.to_string())));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::audio::{recording_state::{AudioChunk, DeviceType}, RecordingState};
+
+    #[test]
+    fn the_window_hears_when_the_time_goes_on_after_a_pause() {
+        let (sender, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        CONTROLLER.set(sender).unwrap_or_else(|_| panic!("No other test listens"));
+        let mut hears = || std::iter::from_fn(|| messages.try_recv().ok()).any(|message| matches!(message, Message::TimeGoesOn));
+        let recording = RecordingState::new();
+        let (sender, _chunks) = tokio::sync::mpsc::unbounded_channel();
+        recording.set_audio_sender(sender);
+        recording.start_recording().unwrap();
+        recording.pause_recording().unwrap();
+        recording.resume_recording().unwrap();
+        recording.send_audio_chunk(AudioChunk {
+            data: vec![0.1; 480], sample_rate: 48000, timestamp: 0.0, chunk_id: 0, device_type: DeviceType::System, source: None, apart: None,
+        }).unwrap();
+        assert!(hears());
     }
 }

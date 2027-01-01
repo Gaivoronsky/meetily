@@ -114,6 +114,8 @@ Your voice gets the usual loudness in the recording, also if you speak quietly o
 - **On the right** is the live text. The buttons above it copy the text and show the chosen language, which can only be changed after the recording. The second one is missing if the model decides about the language itself.
 - **At the lower edge** is a thin strip of light, blue while you speak and green while the others do. The wave has these colors too. In a pause the light goes out.
 
+**Pause** turns the microphone and the sound of the computer off, and the orange dot of macOS goes. **Resume** turns them on again. That takes a moment, over Bluetooth a second or more, and what is said until then is not in the recording. If the microphone is not there any more, the recording goes on with another one, and Tandem says so. If there is no other one, Tandem says that too and keeps trying. On Windows and Linux both stay on during a pause, but nothing of them is kept.
+
 On a Mac the small [recording window](RECORDING_WINDOW.md#while-tandem-is-in-front) shows the recording as soon as you go to another program, unless its style is **None**.
 
 ## After the stop
@@ -300,6 +302,7 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Task | File |
 | --- | --- |
 | The page during a recording | [RecordingHeader.tsx](../frontend/src/app/_components/RecordingHeader.tsx), [RecordingNotes.tsx](../frontend/src/app/_components/RecordingNotes.tsx), [TranscriptPanel.tsx](../frontend/src/app/_components/TranscriptPanel.tsx), and the buttons in [RecordingControls.tsx](../frontend/src/components/RecordingControls.tsx) |
+| The microphone and the sound of the computer in a pause | [pause.rs](../frontend/src-tauri/src/audio/pause.rs), see [architecture.md](architecture.md#a-pause) |
 | A title that is typed during a recording | [recordingTitle.ts](../frontend/src/lib/recordingTitle.ts) |
 | The light after the stop | [MeetingStageContext.tsx](../frontend/src/contexts/MeetingStageContext.tsx), [MeetingLight/](../frontend/src/components/MeetingLight/), see [architecture.md](architecture.md#the-light-over-a-meeting) |
 | Phrases of the live text and of a whole recording | [phrases.rs](../frontend/src-tauri/src/audio/phrases.rs), see [architecture.md](architecture.md#audio-pipeline) |

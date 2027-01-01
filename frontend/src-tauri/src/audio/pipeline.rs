@@ -303,6 +303,21 @@ impl AudioMixerRingBuffer {
         Some(result)
     }
 
+    /// A stream begins, or sends sound again after it has sent nothing for a while. The buffers only know how much has
+    /// come from each side, so its first `count` samples would go to the start of the window, up to 600 ms too early.
+    /// They are heard now: next to what the other side has sent last.
+    #[cfg(target_os = "macos")]
+    fn begin(&mut self, device_type: &DeviceType, count: usize) {
+        let (own, other) = match device_type {
+            DeviceType::Microphone => (&mut self.mic_buffer, &self.system_buffer),
+            DeviceType::System => (&mut self.system_buffer, &self.mic_buffer),
+        };
+        let start = other.len().saturating_sub(count);
+        if own.len() < start {
+            own.resize(start, 0.0);
+        }
+    }
+
     fn take_dropped_samples(&mut self) -> (u64, u64) {
         let dropped = (self.mic_dropped_samples, self.system_dropped_samples);
         self.mic_dropped_samples = 0;
@@ -434,6 +449,8 @@ pub struct AudioCapture {
     high_pass_filter: Arc<std::sync::Mutex<Option<HighPassFilter>>>,
     // EBU R128 normalizer for microphone audio (per-device, stateful)
     normalizer: Arc<std::sync::Mutex<Option<LoudnessNormalizer>>>,
+    #[cfg(target_os = "macos")]
+    is_closed: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(target_os = "linux")]
     fallback_clock: Arc<std::sync::Mutex<(Option<f64>, u64)>>,
 }
@@ -519,7 +536,11 @@ impl AudioCapture {
             };
 
             // Initialize EBU R128 normalizer (professional loudness standard)
-            let norm = match LoudnessNormalizer::new(1, TARGET_SAMPLE_RATE) {
+            #[cfg(target_os = "macos")]
+            let known = state.take_loudness(&device.name);
+            #[cfg(not(target_os = "macos"))]
+            let known = None;
+            let norm = match known.map_or_else(|| LoudnessNormalizer::new(1, TARGET_SAMPLE_RATE), Ok) {
                 Ok(normalizer) => {
                     info!("✅ EBU R128 normalizer initialized for microphone '{}' (target: -23 LUFS)", device.name);
                     Some(normalizer)
@@ -605,8 +626,50 @@ impl AudioCapture {
             noise_suppressor: Arc::new(std::sync::Mutex::new(noise_suppressor)),
             high_pass_filter: Arc::new(std::sync::Mutex::new(high_pass_filter)),
             normalizer: Arc::new(std::sync::Mutex::new(normalizer)),
+            #[cfg(target_os = "macos")]
+            is_closed: Arc::default(),
             // Using global recording time for sync
         }
+    }
+
+    /// The device sends at this rate from now on. It is still the same stream.
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_sample_rate(&mut self, sample_rate: u32) {
+        if sample_rate == self.sample_rate || sample_rate == 0 {
+            return;
+        }
+        *self = Self {
+            chunk_counter: self.chunk_counter.clone(),
+            is_closed: self.is_closed.clone(),
+            ..Self::new(self.device.clone(), self.state.clone(), sample_rate, self.channels, self.device_type.clone(), self.recording_sender.clone())
+        };
+    }
+
+    /// Call it before the stream is stopped. cpal keeps the callbacks of a stream until the app ends, and also tells them
+    /// later that the device has gone. Each pause leaves such a stream behind, and after ten errors a recording ends.
+    #[cfg(target_os = "macos")]
+    pub(super) fn close(&self) {
+        self.is_closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Call it when no sound comes any more. The next stream of this microphone goes on with the loudness of this one.
+    #[cfg(target_os = "macos")]
+    pub(super) fn leave(&self) {
+        if let Some(loudness) = self.normalizer.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            self.state.keep_loudness(&self.device.name, loudness);
+        }
+        *self.resampler.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    #[cfg(target_os = "macos")]
+    fn is_closed(&self) -> bool {
+        self.is_closed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The stream has sent nothing for a while, and what comes now belongs to its own time.
+    #[cfg(target_os = "macos")]
+    pub(super) fn begin_again(&self) {
+        self.chunk_counter.store(0, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Process audio data directly from callback
@@ -621,7 +684,11 @@ impl AudioCapture {
 
     fn process_audio_data_with_timestamp(&self, data: &[f32], timestamp: Option<f64>) {
         // Check if still recording
-        if !self.state.is_recording() || (cfg!(target_os = "linux") && self.state.is_paused()) {
+        if !self.state.is_recording() || (cfg!(any(target_os = "linux", target_os = "macos")) && self.state.is_paused()) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.is_closed() {
             return;
         }
 
@@ -903,6 +970,10 @@ impl AudioCapture {
 
     /// Handle stream errors with enhanced disconnect detection
     pub fn handle_stream_error(&self, error: cpal::StreamError) {
+        #[cfg(target_os = "macos")]
+        if self.is_closed() {
+            return;
+        }
         error!("Audio stream error for {}: {}", self.device.name, error);
 
         let error_str = error.to_string().to_lowercase();
@@ -1084,38 +1155,32 @@ impl AudioPipeline {
         // This ensures ALL chunks are processed during shutdown, fixing premature meeting completion
         // Previous bug: Loop checked `while self.state.is_recording()` which caused early exit when
         // stop_recording() was called, losing flush signals and remaining chunks in the pipeline
-        loop {
-            let wait = std::time::Duration::from_millis(50);
-            // Receive audio chunks with timeout
-            match tokio::time::timeout(
-                wait,
-                self.receiver.recv()
-            ).await {
-                Ok(Some(chunk)) => {
-                    // PERFORMANCE: Check for flush signal (special chunk with ID >= u64::MAX - 10)
-                    // Multiple flush signals may be sent to ensure processing
-                    if chunk.chunk_id >= u64::MAX - 10 {
-                        info!("📥 Received FLUSH signal #{} - flushing VAD processor", u64::MAX - chunk.chunk_id);
-                        self.flush_remaining_audio()?;
-                        // Continue processing to handle any remaining chunks
-                        continue;
-                    }
-
-                    if self.last_summary_time.elapsed() >= std::time::Duration::from_secs(60) {
-                        self.emit_log_summary(false);
-                    }
-
-                    #[cfg(target_os = "linux")]
-                    self.ring_buffer.add_samples_at(chunk.device_type, chunk.data,
-                        (chunk.timestamp * self.sample_rate as f64).round().max(0.0) as u64);
-                    #[cfg(not(target_os = "linux"))]
-                    self.ring_buffer.add_samples(chunk.device_type, chunk.data);
-                    self.mix_ready(false, chunk.timestamp);
-
-                }
-                Ok(None) => break,
-                Err(_) => continue,
+        // It waits without a limit: in a pause nothing comes, and nothing has to be done
+        while let Some(chunk) = self.receiver.recv().await {
+            // PERFORMANCE: Check for flush signal (special chunk with ID >= u64::MAX - 10)
+            // Multiple flush signals may be sent to ensure processing
+            if chunk.chunk_id >= u64::MAX - 10 {
+                info!("📥 Received FLUSH signal #{} - flushing VAD processor", u64::MAX - chunk.chunk_id);
+                self.flush_remaining_audio()?;
+                // Continue processing to handle any remaining chunks
+                continue;
             }
+
+            if self.last_summary_time.elapsed() >= std::time::Duration::from_secs(60) {
+                self.emit_log_summary(false);
+            }
+
+            #[cfg(target_os = "linux")]
+            self.ring_buffer.add_samples_at(chunk.device_type, chunk.data,
+                (chunk.timestamp * self.sample_rate as f64).round().max(0.0) as u64);
+            // The first one of its stream
+            #[cfg(target_os = "macos")]
+            if chunk.chunk_id == 0 {
+                self.ring_buffer.begin(&chunk.device_type, chunk.data.len());
+            }
+            #[cfg(not(target_os = "linux"))]
+            self.ring_buffer.add_samples(chunk.device_type, chunk.data);
+            self.mix_ready(false, chunk.timestamp);
         }
 
         self.flush_remaining_audio()?;
@@ -1452,8 +1517,12 @@ mod source_tests {
             receiver, phrase_sender, RecordingState::new(), 0, RATE as u32, String::new(), unknown, String::new(), unknown,
         ).unwrap();
         pipeline.recording_sender_for_mixed = is_saved.then_some(recording_sender);
-        for (index, (device_type, timestamp, data)) in chunks.into_iter().enumerate() {
-            sender.send(AudioChunk { data, sample_rate: RATE as u32, timestamp, chunk_id: index as u64, device_type, source: None, apart: None }).unwrap();
+        // Of the microphone and of the system: the time of the last chunk, and how many there were since the side has begun
+        let mut sides = [(f64::MIN, 0); 2];
+        for (device_type, timestamp, data) in chunks {
+            let side = &mut sides[(device_type == DeviceType::System) as usize];
+            *side = (timestamp, if timestamp - side.0 > 0.15 { 0 } else { side.1 + 1 });
+            sender.send(AudioChunk { data, sample_rate: RATE as u32, timestamp, chunk_id: side.1, device_type, source: None, apart: None }).unwrap();
         }
         drop(sender);
         pipeline.run().await.unwrap();
@@ -1561,6 +1630,58 @@ mod source_tests {
         }
         #[cfg(not(target_os = "linux"))]
         assert!((phrases[2].timestamp - 9.0).abs() < 0.8, "{}", phrases[2].timestamp);
+    }
+
+    /// The first word of the others, or a microphone that comes later than they do
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_side_that_begins_later_is_heard_at_its_time() {
+        for (first, second) in [(DeviceType::Microphone, DeviceType::System), (DeviceType::System, DeviceType::Microphone)] {
+            // In the middle of the first window, shortly before its end, and in a later one
+            for begin in [12_288, 28_160, 105_472] {
+                let mut ring = AudioMixerRingBuffer::new(RATE as u32);
+                let (mut microphone, mut system) = (Vec::new(), Vec::new());
+                for now in (512..=RATE * 4).step_by(512) {
+                    ring.add_samples(first.clone(), vec![0.1; 512]);
+                    // Devices do not send equally much at a time
+                    if now > begin && (now - begin) % 1024 == 0 {
+                        if now - begin == 1024 {
+                            ring.begin(&second, 1024);
+                        }
+                        ring.add_samples(second.clone(), vec![0.5; 1024]);
+                    }
+                    while let Some(window) = ring.extract_window(false) {
+                        microphone.extend(window.0);
+                        system.extend(window.1);
+                    }
+                }
+                let (own, other) = if first == DeviceType::Microphone { (microphone, system) } else { (system, microphone) };
+                assert_eq!(other.iter().position(|sample| *sample != 0.0), Some(begin), "{second:?}");
+                // The side that was there has got no hole for it
+                assert!(own.iter().all(|sample| *sample == 0.1), "{second:?} at {begin}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_others_can_be_silent_for_a_while() {
+        // Each tenth of a second has its own number, and both sides send the same
+        let sounds = [(DeviceType::Microphone, 0..100), (DeviceType::System, 33..41), (DeviceType::System, 52..70)];
+        let chunks = (0..100).flat_map(|index| {
+            let there = sounds.iter().filter(move |(_, times)| times.contains(&index));
+            there.map(move |(device_type, _)| (device_type.clone(), index as f64 / 10.0, vec![(index + 1) as f32; 4800]))
+        });
+        let (_, recorded) = run(chunks.collect(), true).await;
+        let pairs: Vec<f32> = recorded.iter().flat_map(|chunk| chunk.apart.iter().flatten()).copied().collect();
+        let begins = |side: usize, index: usize| pairs.iter().skip(side).step_by(2).position(|sample| *sample == (index + 1) as f32).unwrap();
+        for index in [33, 52] {
+            // A window can end between the two chunks of the same moment
+            let (own, other) = (begins(0, index), begins(1, index));
+            assert!(own.abs_diff(other) <= 4800, "{index}: {own} and {other}");
+        }
+        let heard = pairs.iter().skip(1).step_by(2).filter(|sample| **sample != 0.0).count();
+        assert_eq!(heard, (8 + 18) * 4800);
     }
 
     #[tokio::test]

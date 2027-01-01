@@ -64,7 +64,23 @@ The microphone is brought to the usual loudness of speech before that, see `Loud
 
 The input-processing target is 48 kHz; VAD-selected transcription segments are sent at 16 kHz. Timing and buffering settings belong to the implementation, so inspect the current code rather than assuming a fixed mixing-window duration. During shutdown, the pipeline drains its channel and flushes remaining speech before completing.
 
+The two sounds are put next to each other by how much has come from each side. A side that has sent less than the other when a window is full gets silence for the rest. On macOS the first chunk of a stream, which has the number 0, goes next to what the other side has sent last. Without that a side that begins later than the other would be heard up to 600 ms too early.
+
+On macOS the sound of the computer comes from a tap, see [core_audio.rs](../frontend/src-tauri/src/audio/capture/core_audio.rs). It starts at once and sends silence until something plays, so a recording that begins in silence does not wait for the others. If a device sends nothing while nothing plays, the sound after it counts as the beginning of a stream. The output can change its sample rate during a recording, for example when the microphone of the same headset begins to work, so each chunk is read at the rate that the tap has then.
+
 On Linux, [pulse_linux.rs](../frontend/src-tauri/src/audio/capture/pulse_linux.rs) captures microphone and system audio through the PulseAudio protocol, including on PipeWire. It dispatches pending mainloop events in bounded nonblocking bursts, sleeping only when idle, so capture can keep up without starving sample delivery or stop checks.
+
+### A pause
+
+On Windows and Linux the devices go on while a recording is paused, and what they send is thrown away. On macOS [pause.rs](../frontend/src-tauri/src/audio/pause.rs) closes both, so that the orange dot goes and the Mac may sleep:
+
+- `pause_recording` and `resume_recording` only change the state, and nobody waits for a device. `keep_following` runs after each of them and makes the devices fit to the state, until they do. So the last press of the button counts, also if the devices are slow.
+- After the pause both streams are made anew, as at the start of a recording: the microphone first, because a headset can change the sample rate of the sound that it plays. The other one does not wait longer than 5 seconds for a device that is slow. That one is taken when it is there.
+- If the microphone does not open, `trigger_mic_fallback_to_default` looks for another one, as for a microphone that was disconnected. If there is no other one, or if the sound of the computer does not come back, the page says so.
+- As long as a device is missing, `keep_following` tries it again until the next pause: after 2 seconds, and then more and more rarely, up to once a minute. The device monitor would not do that, because the device is still there.
+- Whoever opens or closes a device of a running recording holds `changing`: a pause, its end, and the change of a lost microphone. The lock of the recording is never held meanwhile. A pause does not wait for a device that is still opening: the other one goes off at once, and that one as soon as it is there.
+- The time of the recording goes on with the first sound after the pause, so that it stays that of the file. The clock of the recording window counts on its own, so it is told to stand still until then. The loudness of the microphone goes on as it was before.
+- The device monitor rests, because no device can be lost.
 
 ### Phrases
 

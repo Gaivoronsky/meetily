@@ -1,4 +1,5 @@
 // Audio device monitoring for disconnect/reconnect detection
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -9,7 +10,26 @@ use log::{debug, info, warn, error};
 #[cfg(target_os = "macos")]
 use cidre::{core_audio as ca, os};
 
-use super::devices::{AudioDevice, list_audio_devices};
+use super::devices::AudioDevice;
+
+/// While a device is missing, and where the system does not tell about changes
+const FAST: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 2000 });
+/// Where it tells, only in case that it does not
+const SLOW: Duration = Duration::from_millis(if cfg!(test) { 1000 } else { 30_000 });
+
+/// How long until the next look at the devices. The looks at a missing one are counted, so they have to be fast.
+fn pace(is_told: bool, is_missing: bool) -> Duration {
+    if is_told && !is_missing { SLOW } else { FAST }
+}
+
+/// The devices that are there now
+async fn look() -> Result<Vec<AudioDevice>> {
+    // Only the names are compared
+    #[cfg(target_os = "macos")]
+    return Ok(super::devices::discovery::audio_device_names()?.into_iter().map(|name| AudioDevice::new(name, super::devices::DeviceType::Output)).collect());
+    #[cfg(not(target_os = "macos"))]
+    super::devices::list_audio_devices().await
+}
 
 /// Device monitoring events
 #[derive(Debug, Clone)]
@@ -176,6 +196,7 @@ pub struct AudioDeviceMonitor {
     /// its next poll cycle and updates its tracked device list.
     /// Format: (new_mic_name, optional_new_system_name)
     device_update_mailbox: Arc<std::sync::Mutex<Option<(String, Option<String>)>>>,
+    is_resting: Arc<AtomicBool>,
 }
 
 impl AudioDeviceMonitor {
@@ -192,6 +213,7 @@ impl AudioDeviceMonitor {
                 stop_signal,
                 device_change_notify,
                 device_update_mailbox: Arc::new(std::sync::Mutex::new(None)),
+                is_resting: Arc::default(),
             },
             event_receiver,
         )
@@ -213,6 +235,16 @@ impl AudioDeviceMonitor {
                 if new_system_name.is_some() { pending.1 = new_system_name; }
             }
         }
+        // The next look can be far away
+        #[cfg(target_os = "macos")]
+        self.device_change_notify.notify_one();
+    }
+
+    /// In a pause no device is open, so none can be lost. After it all of them are looked at at once.
+    #[cfg(target_os = "macos")]
+    pub fn rest(&self, is_resting: bool) {
+        self.is_resting.store(is_resting, Ordering::SeqCst);
+        self.device_change_notify.notify_one();
     }
 
     /// Start monitoring specified devices
@@ -254,9 +286,16 @@ impl AudioDeviceMonitor {
         let stop_signal = self.stop_signal.clone();
         let device_change_notify = self.device_change_notify.clone();
         let device_update_mailbox = self.device_update_mailbox.clone();
+        let is_resting = self.is_resting.clone();
 
         let handle = tokio::spawn(async move {
-            Self::monitor_loop(monitored_devices, event_sender, stop_signal, device_change_notify, device_update_mailbox).await;
+            #[cfg(target_os = "macos")]
+            let listener = register_device_change_listeners(device_change_notify.clone());
+            #[cfg(target_os = "macos")]
+            let is_told = listener.is_some();
+            #[cfg(not(target_os = "macos"))]
+            let is_told = false;
+            Self::monitor_loop(monitored_devices, event_sender, stop_signal, device_change_notify, device_update_mailbox, is_resting, is_told, look).await;
         });
 
         self.monitor_handle = Some(handle);
@@ -277,18 +316,19 @@ impl AudioDeviceMonitor {
     }
 
     /// Main monitoring loop
-    async fn monitor_loop(
+    async fn monitor_loop<F: std::future::Future<Output = Result<Vec<AudioDevice>>>>(
         mut monitored_devices: Vec<MonitoredDevice>,
         event_sender: mpsc::UnboundedSender<DeviceEvent>,
         stop_signal: Arc<tokio::sync::Notify>,
         device_change_notify: Arc<tokio::sync::Notify>,
         device_update_mailbox: Arc<std::sync::Mutex<Option<(String, Option<String>)>>>,
+        is_resting: Arc<AtomicBool>,
+        is_told: bool,
+        look: impl Fn() -> F,
     ) {
         let mut last_device_list = Vec::new();
-        let check_interval = Duration::from_secs(2); // Poll every 2 seconds
-
-        #[cfg(target_os = "macos")]
-        let _listener_guard = register_device_change_listeners(device_change_notify.clone());
+        // Something may have gone before anybody told about changes
+        let mut next_look = FAST;
 
         loop {
             // Check for stop signal with timeout
@@ -301,16 +341,21 @@ impl AudioDeviceMonitor {
                     debug!("Device monitor woken by Core Audio callback — checking devices immediately");
                     // Fall through to poll/diff below
                 }
-                _ = tokio::time::sleep(check_interval) => {
+                _ = tokio::time::sleep(next_look), if !is_resting.load(Ordering::SeqCst) => {
                     // Continue with monitoring check
                 }
             }
+            if is_resting.load(Ordering::SeqCst) {
+                monitored_devices.iter_mut().for_each(|device| device.consecutive_missing = 0);
+                continue;
+            }
 
             // Get current device list
-            let current_devices = match list_audio_devices().await {
+            let current_devices = match look().await {
                 Ok(devices) => devices,
                 Err(e) => {
                     error!("Failed to list audio devices: {}", e);
+                    next_look = FAST;
                     continue;
                 }
             };
@@ -411,18 +456,7 @@ impl AudioDeviceMonitor {
                 }
             }
 
-            // Adjust check interval based on device states
-            // If any device is missing, check more frequently
-            let has_missing = monitored_devices.iter().any(|d| d.consecutive_missing > 0);
-            let next_interval = if has_missing {
-                Duration::from_secs(2) // Fast polling when device missing
-            } else {
-                Duration::from_secs(5) // Slower polling when all devices present
-            };
-
-            if next_interval != check_interval {
-                debug!("Adjusting monitor interval to {:?}", next_interval);
-            }
+            next_look = pace(is_told, monitored_devices.iter().any(|d| d.consecutive_missing > 0));
         }
     }
 }
@@ -468,5 +502,107 @@ mod tests {
 
         // Stop should be safe even if not started
         monitor.stop_monitoring().await;
+    }
+
+    /// Devices that come and go as the test wants it
+    struct MadeUp {
+        monitor: AudioDeviceMonitor,
+        events: mpsc::UnboundedReceiver<DeviceEvent>,
+        there: Arc<std::sync::Mutex<Vec<&'static str>>>,
+        looks: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl MadeUp {
+        /// Watches the microphone "headset"
+        fn watch(is_told: bool) -> Self {
+            let (monitor, events) = AudioDeviceMonitor::new();
+            let there = Arc::new(std::sync::Mutex::new(vec!["headset", "of the computer"]));
+            let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            tokio::spawn(AudioDeviceMonitor::monitor_loop(
+                vec![MonitoredDevice::new("headset".into(), DeviceMonitorType::Microphone)],
+                monitor.event_sender.clone(), monitor.stop_signal.clone(), monitor.device_change_notify.clone(),
+                monitor.device_update_mailbox.clone(), monitor.is_resting.clone(), is_told,
+                { let (there, looks) = (there.clone(), looks.clone()); move || {
+                    looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let there = there.lock().unwrap().iter().map(|name| AudioDevice::new(name.to_string(), super::super::devices::DeviceType::Input)).collect();
+                    std::future::ready(Ok(there))
+                } },
+            ));
+            Self { monitor, events, there, looks }
+        }
+
+        /// With the slow pace
+        async fn after_the_start(self) -> Self {
+            while self.looks() == 0 {
+                tokio::time::sleep(FAST).await;
+            }
+            self
+        }
+
+        fn looks(&self) -> usize {
+            self.looks.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        /// The first device that is missed within this time
+        async fn missed(&mut self, limit: Duration) -> Option<String> {
+            let missed = async {
+                while let Some(event) = self.events.recv().await {
+                    if let DeviceEvent::DeviceDisconnected { device_name, .. } = event {
+                        return Some(device_name);
+                    }
+                }
+                None
+            };
+            tokio::time::timeout(limit, missed).await.ok().flatten()
+        }
+    }
+
+    #[tokio::test]
+    async fn devices_that_are_there_are_hardly_looked_at() {
+        let (told, not_told) = (MadeUp::watch(true), MadeUp::watch(false));
+        tokio::time::sleep(SLOW / 2).await;
+        // The one after the start
+        assert_eq!(told.looks(), 1);
+        assert!(not_told.looks() > 3);
+    }
+
+    #[tokio::test]
+    async fn a_lost_microphone_is_noticed_as_fast_as_before() {
+        let mut devices = MadeUp::watch(true).after_the_start().await;
+        devices.there.lock().unwrap().remove(0);
+        devices.monitor.device_change_notify.notify_one();
+        // One look is not enough, and the next ones do not wait for the slow pace
+        assert_eq!(devices.missed(SLOW * 3 / 4).await.as_deref(), Some("headset"));
+        assert!(devices.looks() >= 2);
+    }
+
+    #[tokio::test]
+    async fn a_change_that_nobody_tells_is_found_too() {
+        let mut devices = MadeUp::watch(true).after_the_start().await;
+        devices.there.lock().unwrap().remove(0);
+        assert_eq!(devices.missed(SLOW * 5).await.as_deref(), Some("headset"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn in_a_pause_nothing_is_missed() {
+        let mut devices = MadeUp::watch(true).after_the_start().await;
+        devices.monitor.rest(true);
+        devices.there.lock().unwrap().remove(0);
+        devices.monitor.device_change_notify.notify_one();
+        let looks = devices.looks();
+        assert_eq!(devices.missed(SLOW * 3 / 2).await, None);
+        assert_eq!(devices.looks(), looks);
+        // The headphones are still in their case after it
+        devices.monitor.rest(false);
+        assert_eq!(devices.missed(SLOW * 3 / 4).await.as_deref(), Some("headset"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_new_microphone_is_watched_at_once() {
+        let mut devices = MadeUp::watch(true).after_the_start().await;
+        devices.monitor.notify_mic_swapped("another".into(), None);
+        assert_eq!(devices.missed(SLOW * 3 / 4).await.as_deref(), Some("another"));
     }
 }

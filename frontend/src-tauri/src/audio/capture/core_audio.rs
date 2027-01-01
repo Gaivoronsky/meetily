@@ -121,6 +121,11 @@ impl CoreAudioCapture {
         // Previous configuration included both sub_device_list (output device) and tap_list (tap of same device)
         // This caused duplicate audio capture, resulting in echo (YouTube audio appeared twice)
         // The tap alone provides all the system audio we need
+        //
+        // The device starts at once and sends silence until something plays. With auto start its start would wait for the
+        // first sound of another program: the recording would begin with nothing from this side, and the first word of
+        // the others could be cut off while the device starts. Chrome captures the sound of a Mac the same way, with
+        // only a tap and without auto start.
         let agg_desc = cf::DictionaryOf::with_keys_values(
             &[
                 ca::aggregate_device_keys::is_private(),
@@ -135,7 +140,7 @@ impl CoreAudioCapture {
             &[
                 cf::Boolean::value_true().as_type_ref(),
                 cf::Boolean::value_false(),
-                cf::Boolean::value_true(),
+                cf::Boolean::value_false(),
                 cf::str!(c"meetily-audio-tap").as_type_ref(),
                 &output_uid,
                 &cf::Uuid::new().to_cf_string(),

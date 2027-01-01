@@ -57,6 +57,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 | Device discovery and platform configuration | [devices/](frontend/src-tauri/src/audio/devices/) |
 | Audio permissions | [permissions.rs](frontend/src-tauri/src/audio/permissions.rs) |
 | Audio capture | [capture/](frontend/src-tauri/src/audio/capture/) |
+| The microphone and the sound of the computer during a pause (macOS) | [pause.rs](frontend/src-tauri/src/audio/pause.rs), [architecture.md](docs/architecture.md#a-pause) |
 | Mixing, resampling, VAD, and what a model gets of a meeting | [pipeline.rs](frontend/src-tauri/src/audio/pipeline.rs), [vad.rs](frontend/src-tauri/src/audio/vad.rs), [phrases.rs](frontend/src-tauri/src/audio/phrases.rs), [architecture.md](docs/architecture.md#phrases) |
 | Recording output, and its parts, which are the only sound until `audio.mp4` is whole | [recording_saver.rs](frontend/src-tauri/src/audio/recording_saver.rs), [checkpoints.rs](frontend/src-tauri/src/audio/checkpoints.rs), [architecture.md](docs/architecture.md#parts-of-a-recording) |
 | Transcription providers and workers | [transcription/](frontend/src-tauri/src/audio/transcription/) |

@@ -18,6 +18,8 @@ pub mod ffmpeg_mixer;  // NEW: FFmpeg-style adaptive audio mixer
 // New simplified audio system
 pub mod recording_state;
 pub mod awake;
+#[cfg(target_os = "macos")]
+pub(crate) mod pause;
 pub mod sources;
 pub mod phrases;
 pub mod pipeline;

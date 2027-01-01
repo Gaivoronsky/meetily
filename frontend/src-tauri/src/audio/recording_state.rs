@@ -109,10 +109,15 @@ pub struct RecordingState {
     // Core recording state
     is_recording: AtomicBool,
     is_paused: AtomicBool,
+    /// Tells `rests`
+    #[cfg(target_os = "macos")]
+    rest: tokio::sync::Notify,
 
     // Audio devices
     microphone_device: Mutex<Option<Arc<AudioDevice>>>,
     system_device: Mutex<Option<Arc<AudioDevice>>>,
+    /// Counts the streams that have replaced the first one
+    microphone_changes: AtomicU32,
 
     // Audio pipeline
     audio_sender: Mutex<Option<mpsc::UnboundedSender<AudioChunk>>>,
@@ -134,6 +139,9 @@ pub struct RecordingState {
     // Pause time tracking
     pause_start: Mutex<Option<Instant>>,
     total_pause_duration: Mutex<std::time::Duration>,
+    /// How loud a microphone was made until its stream was closed. After a pause its next stream goes on with that.
+    #[cfg(target_os = "macos")]
+    loudness: Mutex<Option<(String, super::audio_processing::LoudnessNormalizer)>>,
 }
 
 impl RecordingState {
@@ -143,8 +151,11 @@ impl RecordingState {
             capture_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             is_recording: AtomicBool::new(false),
             is_paused: AtomicBool::new(false),
+            #[cfg(target_os = "macos")]
+            rest: tokio::sync::Notify::new(),
             microphone_device: Mutex::new(None),
             system_device: Mutex::new(None),
+            microphone_changes: AtomicU32::new(0),
             audio_sender: Mutex::new(None),
             buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
             error_count: AtomicU32::new(0),
@@ -155,6 +166,8 @@ impl RecordingState {
             recording_start: Mutex::new(None),
             pause_start: Mutex::new(None),
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
+            #[cfg(target_os = "macos")]
+            loudness: Mutex::new(None),
         })
     }
 
@@ -180,6 +193,8 @@ impl RecordingState {
         // Without this, Arc<AudioDevice> references persist and keep the mic active
         *self.microphone_device.lock().unwrap() = None;
         *self.system_device.lock().unwrap() = None;
+        #[cfg(target_os = "macos")]
+        self.rest.notify_waiters();
         log::info!("Recording stopped, device references cleared");
     }
 
@@ -191,8 +206,13 @@ impl RecordingState {
             return Err(anyhow::anyhow!("Recording is already paused"));
         }
 
+        // Under the lock, so that sound that is just coming in does not end this pause. The last one still goes on if no
+        // device has sent anything since.
+        let mut pause_start = self.pause_start.lock().unwrap();
         self.is_paused.store(true, Ordering::SeqCst);
-        *self.pause_start.lock().unwrap() = Some(Instant::now());
+        pause_start.get_or_insert_with(Instant::now);
+        #[cfg(target_os = "macos")]
+        self.rest.notify_waiters();
         log::info!("Recording paused");
         Ok(())
     }
@@ -205,15 +225,33 @@ impl RecordingState {
             return Err(anyhow::anyhow!("Recording is not paused"));
         }
 
-        // Calculate pause duration and add to total
-        if let Some(pause_start) = self.pause_start.lock().unwrap().take() {
-            let pause_duration = pause_start.elapsed();
-            *self.total_pause_duration.lock().unwrap() += pause_duration;
-            log::info!("Recording resumed after pause of {:.2}s", pause_duration.as_secs_f64());
-        }
+        // On macOS the devices only open now. The time goes on with their first sound, so that it stays that of the file.
+        #[cfg(not(target_os = "macos"))]
+        self.end_pause();
 
         self.is_paused.store(false, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Calculate pause duration and add to total. Without a pause it does nothing.
+    fn end_pause(&self) {
+        // Whoever reads the time holds the same lock, and never sees a pause that is counted nowhere
+        let mut pause_start = self.pause_start.lock().unwrap();
+        if cfg!(target_os = "macos") && self.is_paused() {
+            return;
+        }
+        if let Some(pause_duration) = pause_start.take().map(|start| start.elapsed()) {
+            *self.total_pause_duration.lock().unwrap() += pause_duration;
+            log::info!("Recording resumed after pause of {:.2}s", pause_duration.as_secs_f64());
+            crate::recording_window::time_goes_on();
+        }
+    }
+
+    /// After a pause, until a device sends its first sound. The time stands still as long.
+    #[cfg(target_os = "macos")]
+    pub fn waits_for_sound(&self) -> bool {
+        let pause_start = self.pause_start.lock().unwrap();
+        pause_start.is_some() && !self.is_paused()
     }
 
     pub fn is_recording(&self) -> bool {
@@ -226,6 +264,19 @@ impl RecordingState {
 
     pub fn is_active(&self) -> bool {
         self.is_recording() && !self.is_paused()
+    }
+
+    /// Returns as soon as the recording is paused or over.
+    #[cfg(target_os = "macos")]
+    pub(super) async fn rests(&self) {
+        loop {
+            // Before the look, so that nothing is missed between the two
+            let change = self.rest.notified();
+            if !self.is_active() {
+                return;
+            }
+            change.await;
+        }
     }
 
     // Device management
@@ -245,6 +296,15 @@ impl RecordingState {
         self.system_device.lock().unwrap().clone()
     }
 
+    pub(super) fn count_microphone_change(&self) {
+        self.microphone_changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Whoever replaces a lost microphone sees by this number whether another stream has come meanwhile.
+    pub(super) fn microphone_changes(&self) -> u32 {
+        self.microphone_changes.load(Ordering::SeqCst)
+    }
+
     // Audio pipeline management
     pub fn set_audio_sender(&self, sender: mpsc::UnboundedSender<AudioChunk>) {
         *self.audio_sender.lock().unwrap() = Some(sender);
@@ -255,6 +315,8 @@ impl RecordingState {
         if self.is_paused() {
             return Ok(()); // Silently discard chunks while paused
         }
+        #[cfg(target_os = "macos")]
+        self.end_pause();
 
         if let Some(sender) = self.audio_sender.lock().unwrap().as_ref() {
             sender.send(chunk).map_err(|_| anyhow::anyhow!("Failed to send audio chunk"))?;
@@ -357,17 +419,10 @@ impl RecordingState {
 
     pub fn get_active_recording_duration(&self) -> Option<f64> {
         self.recording_start.lock().unwrap().map(|start| {
+            let pause_start = self.pause_start.lock().unwrap();
             let total_duration = start.elapsed().as_secs_f64();
             let pause_duration = self.get_total_pause_duration();
-            let current_pause = if self.is_paused() {
-                self.pause_start
-                    .lock()
-                    .unwrap()
-                    .map(|p| p.elapsed().as_secs_f64())
-                    .unwrap_or(0.0)
-            } else {
-                0.0
-            };
+            let current_pause = pause_start.map(|p| p.elapsed().as_secs_f64()).unwrap_or(0.0);
             total_duration - pause_duration - current_pause
         })
     }
@@ -387,6 +442,17 @@ impl RecordingState {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn keep_loudness(&self, microphone: &str, loudness: super::audio_processing::LoudnessNormalizer) {
+        *self.loudness.lock().unwrap() = Some((microphone.to_string(), loudness));
+    }
+
+    /// `None` for another microphone: its voice has another loudness.
+    #[cfg(target_os = "macos")]
+    pub(super) fn take_loudness(&self, microphone: &str) -> Option<super::audio_processing::LoudnessNormalizer> {
+        self.loudness.lock().unwrap().take().filter(|kept| kept.0 == microphone).map(|kept| kept.1)
+    }
+
     // Memory management
     pub fn get_buffer_pool(&self) -> AudioBufferPool {
         self.buffer_pool.clone()
@@ -404,6 +470,10 @@ impl RecordingState {
         *self.recording_start.lock().unwrap() = None;
         *self.pause_start.lock().unwrap() = None;
         *self.total_pause_duration.lock().unwrap() = std::time::Duration::ZERO;
+        #[cfg(target_os = "macos")]
+        {
+            *self.loudness.lock().unwrap() = None;
+        }
         self.error_count.store(0, Ordering::SeqCst);
         self.recoverable_error_count.store(0, Ordering::SeqCst);
 
@@ -419,8 +489,11 @@ impl Default for RecordingState {
             capture_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             is_recording: AtomicBool::new(false),
             is_paused: AtomicBool::new(false),
+            #[cfg(target_os = "macos")]
+            rest: tokio::sync::Notify::new(),
             microphone_device: Mutex::new(None),
             system_device: Mutex::new(None),
+            microphone_changes: AtomicU32::new(0),
             audio_sender: Mutex::new(None),
             buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
             error_count: AtomicU32::new(0),
@@ -431,6 +504,8 @@ impl Default for RecordingState {
             recording_start: Mutex::new(None),
             pause_start: Mutex::new(None),
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
+            #[cfg(target_os = "macos")]
+            loudness: Mutex::new(None),
         }
     }
 }
@@ -443,6 +518,53 @@ impl Clone for RecordingStats {
             total_duration: self.total_duration,
             last_activity: self.last_activity,
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod pause_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_time_goes_on_with_the_first_sound_after_a_pause() {
+        let state = RecordingState::new();
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        state.set_audio_sender(sender);
+        state.start_recording().unwrap();
+        let send = || state.send_audio_chunk(AudioChunk {
+            data: vec![0.1; 480], sample_rate: 48000, timestamp: 0.0, chunk_id: 0, device_type: DeviceType::System, source: None, apart: None,
+        }).unwrap();
+        let time = || state.get_active_recording_duration().unwrap();
+        send();
+        state.pause_recording().unwrap();
+        let before = time();
+        std::thread::sleep(Duration::from_millis(50));
+        // What still comes from the devices does not end the pause
+        send();
+        assert!(!state.waits_for_sound());
+        state.resume_recording().unwrap();
+        assert!(state.is_active() && state.get_current_pause_duration().is_none());
+        // The clocks must not run ahead
+        assert!(state.waits_for_sound());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!((time() - before).abs() < 0.01, "{} and {before}", time());
+        send();
+        assert!(state.get_total_pause_duration() >= 0.1 && !state.waits_for_sound());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(time() - before >= 0.05);
+    }
+
+    #[test]
+    fn a_pause_that_no_device_has_ended_goes_on_in_the_next_one() {
+        let state = RecordingState::new();
+        state.start_recording().unwrap();
+        for _ in 0..2 {
+            state.pause_recording().unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            state.resume_recording().unwrap();
+        }
+        assert!(state.get_active_recording_duration().unwrap() < 0.02);
     }
 }
 

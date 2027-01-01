@@ -239,7 +239,7 @@ async fn tell(tap: &Tap, mut sound: impl FnMut() -> Option<bool>, mut send: impl
     loop {
         moments.tick().await;
         let Some(is_taken) = sound() else { return };
-        // Also in a pause, in which the devices go on: it must not be told after it
+        // Also in a pause: what came shortly before it must not be told after it
         let peaks = tap.take_peaks();
         if is_taken {
             send(sides.levels(peaks));

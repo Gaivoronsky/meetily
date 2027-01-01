@@ -11,7 +11,7 @@ use super::recording_state::{RecordingState, DeviceType};
 use super::capture::{AudioCaptureBackend, get_current_backend};
 
 #[cfg(target_os = "macos")]
-use super::capture::CoreAudioCapture;
+use super::capture::{CoreAudioCapture, CoreAudioStream};
 
 #[cfg(target_os = "linux")]
 use super::capture::pulse_enumerator::PulseListError;
@@ -56,6 +56,9 @@ unsafe impl Send for StreamBackend {}
 pub struct AudioStream {
     device: Arc<AudioDevice>,
     backend: StreamBackend,
+    /// What the stream gives its sound to
+    #[cfg(target_os = "macos")]
+    capture: AudioCapture,
     #[cfg(target_os = "linux")]
     delivery: Option<Arc<AtomicBool>>,
 }
@@ -189,19 +192,35 @@ impl AudioStream {
             recording_sender,
         );
 
+        Self::open_cpal(device, &cpal_device, &config, capture)
+    }
+
+    pub(super) fn open_cpal(device: Arc<AudioDevice>, cpal_device: &Device, config: &SupportedStreamConfig, capture: AudioCapture) -> Result<Self> {
         // Build the appropriate stream based on sample format
-        let stream = Self::build_stream(&cpal_device, &config, capture.clone())?;
+        let stream = Self::build_stream(cpal_device, config, capture.clone());
+        // cpal also keeps a stream that does not start, and tells it later that its device has gone. The next try needs
+        // the loudness that this one has taken.
+        #[cfg(target_os = "macos")]
+        if stream.is_err() {
+            capture.close();
+            capture.leave();
+        }
+        let stream = stream?;
 
         // Start the stream
-        stream.play()?;
-        info!("CPAL stream started for device: {}", device.name);
-
-        Ok(Self {
+        let started = stream.play();
+        let stream = Self {
             device,
             backend: StreamBackend::Cpal(stream),
+            #[cfg(target_os = "macos")]
+            capture,
             #[cfg(target_os = "linux")]
             delivery: None,
-        })
+        };
+        // After an error it is dropped, which also turns the device off
+        started?;
+        info!("CPAL stream started for device: {}", stream.device.name);
+        Ok(stream)
     }
 
     /// Create a Core Audio stream (macOS only)
@@ -249,40 +268,10 @@ impl AudioStream {
         info!("🔊 Stream: Spawning tokio task to poll Core Audio stream...");
         let task = tokio::spawn({
             let capture = capture.clone();
-            let mut stream = core_stream;
 
             async move {
-                use futures_util::StreamExt;
-
-                let mut buffer = Vec::new();
-                let mut frame_count = 0;
-                let frames_per_chunk = 1024; // Process in chunks of 1024 samples
-
                 info!("✅ Stream: Core Audio processing task started for {}", device_name);
-
-                let mut _sample_count = 0u64;
-                while let Some(sample) = stream.next().await {
-                    _sample_count += 1;
-                    // if _sample_count % 48000 == 0 {
-                    //     info!("📊 Stream: Received {} samples from Core Audio stream", _sample_count);
-                    // }
-
-                    buffer.push(sample);
-                    frame_count += 1;
-
-                    // Process when we have enough samples
-                    if frame_count >= frames_per_chunk {
-                        capture.process_audio_data(&buffer);
-                        buffer.clear();
-                        frame_count = 0;
-                    }
-                }
-
-                // Process any remaining samples
-                if !buffer.is_empty() {
-                    capture.process_audio_data(&buffer);
-                }
-
+                pass_on(core_stream, CoreAudioStream::sample_rate, capture).await;
                 info!("⚠️ Stream: Core Audio processing task ended for {}", device_name);
             }
         });
@@ -294,6 +283,7 @@ impl AudioStream {
             backend: StreamBackend::CoreAudio {
                 task: Some(task),
             },
+            capture,
         })
     }
 
@@ -620,13 +610,48 @@ impl AudioStream {
                 should_stop.store(true, std::sync::atomic::Ordering::Release);
             }
             _ => {
-                // CPAL/CoreAudio backends clean themselves up through their own
-                // Drop implementations; no explicit signal is needed here.
+                // CPAL cleans itself up when it is dropped, and on macOS
+                // `AudioStream` does; no explicit signal is needed here.
             }
         }
     }
 
+    /// Let go of the device now. A second time does nothing.
+    #[cfg(target_os = "macos")]
+    fn turn_off(&self) {
+        self.capture.close();
+        match &self.backend {
+            // cpal keeps a stream alive that is only dropped, if its device was found by its name. The microphone would
+            // stay on until Tandem quits.
+            StreamBackend::Cpal(stream) => {
+                if let Err(e) = stream.pause() {
+                    warn!("Failed to pause the stream of {}: {}", self.device.name, e);
+                }
+            }
+            // The tap ends with the task that listens to it, and a task goes on if only its handle is dropped
+            StreamBackend::CoreAudio { task } => {
+                if let Some(task) = task {
+                    task.abort();
+                }
+            }
+        }
+        self.capture.leave();
+    }
+
+    /// Stop the stream and give its task a moment to let go of the tap.
+    #[cfg(target_os = "macos")]
+    pub async fn stop(self) -> Result<()> {
+        info!("Stopping audio stream for device: {}", self.device.name);
+        self.turn_off();
+        if matches!(self.backend, StreamBackend::CoreAudio { .. }) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        info!("Audio stream stopped");
+        Ok(())
+    }
+
     /// Stop the stream and wait for its capture thread/task to finish.
+    #[cfg(not(target_os = "macos"))]
     pub async fn stop(self) -> Result<()> {
         #[cfg(target_os = "linux")]
         self.request_finish();
@@ -642,18 +667,6 @@ impl AudioStream {
                 }
                 info!("Stream paused, now dropping to release callbacks");
                 drop(stream);
-            }
-            #[cfg(target_os = "macos")]
-            StreamBackend::CoreAudio { task } => {
-                // Abort the processing task and wait briefly for cleanup
-                if let Some(task_handle) = task {
-                    info!("Aborting Core Audio task...");
-                    task_handle.abort();
-                    // Give the runtime a moment to clean up the aborted task
-                    // This helps ensure Arc references in the closure are dropped
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                    info!("Core Audio task aborted");
-                }
             }
             #[cfg(target_os = "linux")]
             StreamBackend::Pulse { task, worker_error, .. } => {
@@ -673,6 +686,54 @@ impl AudioStream {
         drop(self.device);
         info!("Audio stream stopped and device reference dropped");
         Ok(())
+    }
+}
+
+/// Gives the sound of the tap to the pipeline, in chunks of 1024 samples, until the tap ends. The output can change its
+/// `rate` meanwhile, for example when the microphone of the same headset begins to work. What comes after that would be
+/// heard at the wrong speed.
+#[cfg(target_os = "macos")]
+async fn pass_on<S: futures_util::Stream<Item = f32> + Unpin>(mut sound: S, rate: impl Fn(&S) -> u32, mut capture: AudioCapture) {
+    use futures_util::{FutureExt, StreamExt};
+    /// A tap that works sends something every few milliseconds, also silence
+    const NOTHING_COMES: std::time::Duration = std::time::Duration::from_millis(100);
+
+    let mut chunk = Vec::with_capacity(1024);
+    let send = |chunk: &mut Vec<f32>, sound: &S, capture: &mut AudioCapture| {
+        if !chunk.is_empty() {
+            capture.set_sample_rate(rate(sound));
+            capture.process_audio_data(chunk);
+            chunk.clear();
+        }
+    };
+    loop {
+        // A timer for each sample would be expensive, so there is one only when no sample is ready
+        let next = match sound.next().now_or_never() {
+            Some(next) => next,
+            None => match tokio::time::timeout(NOTHING_COMES, sound.next()).await {
+                Ok(next) => next,
+                // Some devices send nothing while nothing plays
+                Err(_) => {
+                    send(&mut chunk, &sound, &mut capture);
+                    capture.begin_again();
+                    sound.next().await
+                }
+            },
+        };
+        let Some(sample) = next else { break };
+        chunk.push(sample);
+        if chunk.len() == 1024 {
+            send(&mut chunk, &sound, &mut capture);
+        }
+    }
+    send(&mut chunk, &sound, &mut capture);
+}
+
+/// Whoever forgets to stop a stream must not leave its device on.
+#[cfg(target_os = "macos")]
+impl Drop for AudioStream {
+    fn drop(&mut self) {
+        self.turn_off();
     }
 }
 
@@ -844,12 +905,13 @@ impl AudioStreamManager {
 
     /// Set a new microphone stream (used after hot-swap creation).
     pub fn set_mic_stream(&mut self, stream: AudioStream) {
+        self.state.count_microphone_change();
         self.microphone_stream = Some(stream);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn take_system_stream(&mut self) -> Option<AudioStream> { self.system_stream.take() }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn set_system_stream(&mut self, stream: AudioStream) { self.system_stream = Some(stream); }
 
     #[cfg(target_os = "linux")]
@@ -870,6 +932,12 @@ impl AudioStreamManager {
     #[cfg(target_os = "linux")]
     pub fn has_working_streams(&self) -> bool {
         self.has_working_stream(true) || self.has_working_stream(false)
+    }
+
+    /// Whether the microphone and the system have one
+    #[cfg(target_os = "macos")]
+    pub(super) fn has_streams(&self) -> (bool, bool) {
+        (self.microphone_stream.is_some(), self.system_stream.is_some())
     }
 
     /// Get stream count
@@ -905,6 +973,123 @@ impl Drop for AudioStreamManager {
         }
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod tap_tests {
+    use super::*;
+    use tokio::time::{sleep, Duration};
+
+    #[tokio::test]
+    async fn sound_after_a_silence_without_samples_begins_anew() {
+        let state = RecordingState::new();
+        state.start_recording().unwrap();
+        let (sender, mut chunks) = mpsc::unbounded_channel();
+        state.set_audio_sender(sender);
+        let device = Arc::new(AudioDevice::new("tap".into(), super::super::devices::DeviceType::Output));
+        let capture = AudioCapture::new(device, state, 48000, 1, DeviceType::System, None);
+        let (samples, sound) = futures_channel::mpsc::unbounded();
+        let task = tokio::spawn(pass_on(sound, |_| 48000, capture));
+        let play = |count: usize| (0..count).for_each(|_| samples.unbounded_send(0.5).unwrap());
+
+        play(1500);
+        // A device that is only a bit late goes on
+        sleep(Duration::from_millis(20)).await;
+        play(1000);
+        sleep(Duration::from_millis(300)).await;
+        play(1024 + 10);
+        sleep(Duration::from_millis(20)).await;
+        drop(samples);
+        task.await.unwrap();
+        let mut sent = Vec::new();
+        while let Ok(chunk) = chunks.try_recv() {
+            sent.push((chunk.chunk_id, chunk.data.len()));
+        }
+        // The end of what was heard before the silence does not wait for the next sound
+        assert_eq!(sent, [(0, 1024), (1, 1024), (2, 452), (0, 1024), (1, 10)]);
+    }
+
+    /// As the output of a headset does it when its microphone begins to work
+    #[tokio::test]
+    async fn the_speed_stays_right_if_the_output_changes_its_rate() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let state = RecordingState::new();
+        state.start_recording().unwrap();
+        let (sender, mut chunks) = mpsc::unbounded_channel();
+        state.set_audio_sender(sender);
+        let device = Arc::new(AudioDevice::new("tap".into(), super::super::devices::DeviceType::Output));
+        let capture = AudioCapture::new(device, state, 48000, 1, DeviceType::System, None);
+        let (samples, sound) = futures_channel::mpsc::unbounded();
+        let rate = Arc::new(AtomicU32::new(48000));
+        let task = tokio::spawn({
+            let (rate, capture) = (rate.clone(), capture.clone());
+            pass_on(sound, move |_| rate.load(Ordering::SeqCst), capture)
+        });
+        let mut sent = Vec::new();
+        // A second at each rate
+        for seconds in 1..=2 {
+            let new = if seconds == 1 { 48000 } else { 24000 };
+            rate.store(new, Ordering::SeqCst);
+            (0..new).for_each(|_| samples.unbounded_send(0.5).unwrap());
+            super::made_up::wait_until("all of it has come", || {
+                while let Ok(chunk) = chunks.try_recv() {
+                    sent.push((chunk.chunk_id, chunk.data.len()));
+                }
+                sent.iter().map(|(_, count)| count).sum::<usize>() > seconds * 48000 - 4000
+            }).await;
+        }
+        let count: usize = sent.iter().map(|(_, count)| count).sum();
+        assert!(count <= 2 * 48000, "{count}");
+        // It is still the same stream: it goes on where it was, and can be closed
+        assert!(sent.iter().enumerate().all(|(index, (id, _))| *id == index as u64));
+        capture.close();
+        (0..4096).for_each(|_| samples.unbounded_send(0.5).unwrap());
+        drop(samples);
+        task.await.unwrap();
+        assert!(chunks.try_recv().is_err());
+    }
+}
+
+/// Streams for tests, without the devices of a recording
+#[cfg(all(test, target_os = "macos"))]
+pub(super) mod made_up {
+    use super::*;
+
+    /// It is on as long as somebody but the test has `on`. Until then it sends the same sample again and again, in chunks
+    /// of 10 ms.
+    pub(crate) fn stream(device: Arc<AudioDevice>, state: Arc<RecordingState>, role: DeviceType, sample: f32, on: Arc<()>) -> AudioStream {
+        let capture = AudioCapture::new(device.clone(), state, 48000, 1, role, None);
+        let task = tokio::spawn({
+            let capture = capture.clone();
+            async move {
+                let _on = on;
+                let mut moments = tokio::time::interval(std::time::Duration::from_millis(10));
+                loop {
+                    moments.tick().await;
+                    capture.process_audio_data(&[sample; 480]);
+                }
+            }
+        });
+        AudioStream { device, backend: StreamBackend::CoreAudio { task: Some(task) }, capture }
+    }
+
+    pub(crate) async fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
+        // Tests of the same devices wait for each other
+        for _ in 0..1000 {
+            if is_so() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("Not true after 10 seconds: {what}");
+    }
+
+    pub(crate) fn of_cpal(stream: Stream) -> AudioStream {
+        let device = Arc::new(AudioDevice::new("made up".into(), super::super::devices::DeviceType::Input));
+        let capture = AudioCapture::new(device.clone(), RecordingState::new(), 48000, 1, DeviceType::Microphone, None);
+        AudioStream { device, backend: StreamBackend::Cpal(stream), capture }
+    }
+}
+
 // Callers check Pause before reading its completed total so Resume cannot admit a future timestamp.
 #[cfg(target_os = "linux")]
 fn linux_sample_timestamp(wall_origin: f64, first_frame: u64, paused: f64) -> f64 {

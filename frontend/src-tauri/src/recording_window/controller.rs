@@ -224,6 +224,7 @@ impl Controller {
             download_mb: None,
             saving_failed: self.state.saving_failed(),
             elapsed,
+            time_stands: phase == Phase::Recording && recording_commands::waits_for_sound(),
             mic_silent: self.silence.is_silent(),
             shortcut: self.shortcut(),
             cancel_shortcut: None,
@@ -342,6 +343,7 @@ impl Controller {
                 }
                 self.handle(event).await;
             }
+            Message::TimeGoesOn => self.show().await,
             Message::AudioError(reason) => {
                 let recording = recording_commands::get_recording_state().await;
                 if recording["is_active"] == false && recording["is_paused"] == false {
@@ -630,6 +632,7 @@ fn dictation_view<'a>(dictation: &'a DictationView, settings: &'a Settings, styl
         download_mb: dictation.download_mb,
         saving_failed: false,
         elapsed: if dictation.phase == Phase::Recording { dictation.started.elapsed().as_secs_f64() } else { 0.0 },
+        time_stands: false,
         // The small window has no place for the message, which tells of a microphone that hears nothing
         mic_silent: mic_silent || dictation.phase == Phase::Recording && dictation.message.is_some(),
         shortcut: dictation.shortcut.as_deref(),

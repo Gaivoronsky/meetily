@@ -51,6 +51,8 @@ pub struct View<'a> {
     pub saving_failed: bool,
     /// Seconds without pauses. The window counts on.
     pub elapsed: f64,
+    /// The devices still open after a pause, and the window does not count yet
+    pub time_stands: bool,
     pub mic_silent: bool,
     /// Shown at the button
     pub shortcut: Option<&'a str>,
@@ -150,6 +152,7 @@ mod tests {
             download_mb: Some(670),
             saving_failed: false,
             elapsed: 12.5,
+            time_stands: true,
             mic_silent: false,
             shortcut: Some("alt+shift+KeyR"),
             cancel_shortcut: None,
@@ -171,7 +174,7 @@ mod tests {
         let agreed = json!({
             "kind": "meeting", "title": null, "style": "classic", "keepOnScreen": false, "makesRoom": true, "liveText": false,
             "phase": "recording", "message": null, "isText": false, "offersModels": true, "downloadMb": 670, "savingFailed": false, "elapsed": 12.5,
-            "micSilent": false, "shortcut": "alt+shift+KeyR", "cancelShortcut": null,
+            "timeStands": true, "micSilent": false, "shortcut": "alt+shift+KeyR", "cancelShortcut": null,
             "meetingShortcut": "alt+shift+KeyR", "meeting": 2,
             "templates": [{ "id": "standard_meeting", "name": "Standard Meeting" }], "template": "standard_meeting", "choosing": null,
             "modes": [{ "id": "default", "name": "Voice to text" }], "mode": "default", "dictationShortcut": "alt+Space",

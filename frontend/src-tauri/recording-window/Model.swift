@@ -53,6 +53,8 @@ struct WindowState: Decodable, Equatable {
   var savingFailed = false
   /// Seconds without pauses
   var elapsed = 0.0
+  /// The devices still open after a pause, and nothing is counted yet
+  var timeStands = false
   var micSilent = false
   var shortcut: String?
   /// Ends a dictation without a text, in every program
@@ -115,7 +117,8 @@ final class Model: ObservableObject {
   var list: [Template] { listsModes ? state.modes : state.templates }
   var chosen: String { listsModes ? state.mode : state.template }
 
-  var elapsed: Double { state.phase == .recording ? uptime - startedUptime : state.elapsed }
+  var isCounting: Bool { state.phase == .recording && !state.timeStands }
+  var elapsed: Double { isCounting ? uptime - startedUptime : state.elapsed }
   var isRunning: Bool { state.phase.isRunning }
   /// As long as the big window has nothing to ask or to tell. ClassicView shows its button then.
   var canShrink: Bool { !isChoosingTemplate && !isAskingToDiscard && state.phase != .failed && state.phase != .idle }

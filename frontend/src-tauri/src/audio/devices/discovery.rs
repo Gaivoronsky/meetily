@@ -1,13 +1,15 @@
 use anyhow::Result;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use log::{error, info};
+use log::error;
+#[cfg(target_os = "linux")]
+use log::info;
 
 use super::configuration::AudioDevice;
 use super::platform;
 
 /// List all available audio devices on the system
 pub async fn list_audio_devices() -> Result<Vec<AudioDevice>> {
-    info!("🎙️ list_audio_devices: start");
+    crate::perf_debug!("🎙️ list_audio_devices: start");
     #[cfg(not(target_os = "linux"))]
     let host = cpal::default_host();
 
@@ -32,7 +34,7 @@ pub async fn list_audio_devices() -> Result<Vec<AudioDevice>> {
             platform::configure_macos_audio(&host)?
         }
     };
-    info!("🎙️ list_audio_devices: platform enumeration done, {} device(s) so far", devices.len());
+    crate::perf_debug!("🎙️ list_audio_devices: platform enumeration done, {} device(s) so far", devices.len());
 
     // Add any additional devices from the default host.
     //
@@ -57,6 +59,25 @@ pub async fn list_audio_devices() -> Result<Vec<AudioDevice>> {
     }
 
     Ok(devices)
+}
+
+/// Only the names of all devices, for somebody who looks again and again. `list_audio_devices` finds the same names, but
+/// asks every device for its formats too, which takes two hundred times as long.
+#[cfg(target_os = "macos")]
+pub fn audio_device_names() -> Result<Vec<String>> {
+    Ok(cpal::default_host().devices()?.filter_map(|device| device.name().ok()).collect())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod name_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[tokio::test]
+    async fn the_quick_look_finds_every_device() {
+        let listed: BTreeSet<_> = list_audio_devices().await.unwrap().into_iter().map(|device| device.name).collect();
+        assert_eq!(audio_device_names().unwrap().into_iter().collect::<BTreeSet<_>>(), listed);
+    }
 }
 
 /// Trigger audio permission request on platforms that require it
