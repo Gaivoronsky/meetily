@@ -1,19 +1,14 @@
 import React, { useEffect } from 'react';
 import { ListChecks, Loader2, RefreshCw } from 'lucide-react';
-import { toast } from 'sonner';
 import { Pending } from '@/components/Meetings/EmptyState';
 import { AddTask } from '@/components/Tasks/AddTask';
-import { useTicked } from '@/components/Tasks/taskActions';
+import { ask, useTicked } from '@/components/Tasks/taskActions';
 import { KeepsFocus, TaskList } from '@/components/Tasks/TaskList';
 import { Button } from '@/components/ui/button';
 import { type useMeetingTasks, useTasks } from '@/contexts/TasksContext';
-import { asMessage } from '@/lib/messages';
 import { type Task, TasksAPI, type TaskSearch } from '@/lib/tasks';
-import { errorText } from '@/lib/utils';
 
-const ask = (work: Promise<void>) => { work.catch((reason) => toast.error(...asMessage(errorText(reason)))); };
-
-interface TasksPanelProps extends ReturnType<typeof useMeetingTasks> {
+export interface TasksPanelProps extends ReturnType<typeof useMeetingTasks> {
   meetingId: string;
   /** The panel is in the page also while it is closed */
   isOpen: boolean;

@@ -5,10 +5,11 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 // Only the page itself is real: when it writes a summary by itself, and what it tells about the old one
 const Nothing = () => null;
 let panel: any;
+let toolbar: any;
 let noteText: (notes: string) => void;
 let templateOfSummary: string | null | undefined;
 const generate = mock(async (_context: string, _keepsTitle?: boolean, _isWanted?: () => boolean) => {});
-let summary: { summaryStatus: string; isFirstPartOnly: boolean; summaryError?: string | null };
+let summary: { summaryStatus: string; isFirstPartOnly: boolean; isStarting?: boolean; summaryError?: string | null };
 const tellWork = mock((_work: unknown) => {});
 let data: { aiSummary: unknown; isSummaryDirty: boolean };
 const details = '../../src/components/MeetingDetails';
@@ -18,10 +19,10 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${details}/MeetingActions`]: () => ({ MeetingActions: Nothing }),
   [`${details}/MeetingHeader`]: () => ({ MeetingHeader: Nothing }),
   [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: Nothing }),
-  [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: Nothing }),
+  [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: (props: any) => { toolbar = props; return null; } }),
   [`${details}/SummaryPanel`]: () => ({ SummaryPanel: (props: any) => { panel = props; return null; } }),
   [`${details}/NotesPanel`]: () => ({ NotesPanel: ({ onChange }: any) => { noteText = onChange; return null; } }),
-  [`${details}/MeetingDetailsSplitView`]: () => ({ MeetingDetailsSplitView: (props: any) => <>{props.summary}{props.notes}</> }),
+  [`${details}/MeetingDetailsSplitView`]: () => ({ MeetingDetailsSplitView: (props: any) => <>{props.summaryToolbar}{props.summary}{props.notes}</> }),
   [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting }: any) => ({ ...data, transcripts: meeting.transcripts }) }),
   [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: () => ({ ...summary, handleGenerateSummary: generate, tellEnd() {} }) }),
   [`${hooks}/useTemplates`]: () => ({ useTemplates: (template: any) => { templateOfSummary = template; return { isLoading: false }; } }),
@@ -29,7 +30,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),
   [`${hooks}/useMeetingSound`]: () => ({ useMeetingSound: () => null }),
   '../../src/hooks/useMeetingSpeakers': () => ({ useMeetingSpeakers: () => ({ speakers: [] }) }),
-  '../../src/contexts/ConfigContext': () => ({ useConfig: () => ({ modelConfig: { provider: 'ollama', model: 'test' }, isModelConfigLoading: false }) }),
+  '../../src/contexts/ConfigContext': () => ({ useConfig: () => ({ modelConfig: { provider: 'ollama', model: 'test' }, isModelConfigLoading: false, isModelConfigSaved: true }) }),
 };
 const originals = await Promise.all(Object.keys(fakes).map(async (path) => [path, { ...await import(path) }] as const));
 for (const [path, exports] of originals) mock.module(path, () => ({ ...exports, ...fakes[path]() }));
@@ -78,7 +79,7 @@ test('a summary does not replace the title that was typed during the recording',
   await show('word '.repeat(30), true);
   expect(generate.mock.calls).toEqual([['', true, expect.any(Function)]]);
   // Without automatic summaries the first one is written by hand
-  await act(async () => { panel.onGenerate(); });
+  await act(async () => { toolbar.onGenerate(); });
   expect(generate.mock.calls.at(-1)).toEqual(['', true]);
   await act(async () => view.unmount());
   generate.mockClear();
@@ -112,52 +113,33 @@ test('a finished summary of the whole meeting is not written again', async () =>
   expect(generate).not.toHaveBeenCalled();
 });
 
-test('the page knows what a summary would be written from', async () => {
+test('the page knows whether there is something to summarize', async () => {
   summary = { summaryStatus: 'idle', isFirstPartOnly: false };
   data.aiSummary = null;
   await show('Can you hear me?', false);
-  expect(panel.basis).toBe('few words');
-  await act(async () => { noteText('Ask Anna'); });
-  expect(panel.basis).toBe('transcript');
+  expect(toolbar.canSummarize).toBe(true);
   await act(async () => view.unmount());
   await show(null, false);
-  expect(panel.basis).toBe('nothing');
+  expect(toolbar.canSummarize).toBe(false);
   await act(async () => { noteText('Ask Anna'); });
-  expect(panel.basis).toBe('notes');
+  expect(toolbar.canSummarize).toBe(true);
 });
 
 test('the page tells from the start on that a summary is on its way, and how that ends', async () => {
   const told = () => tellWork.mock.calls.at(-1)![0];
+  const nothing = { isStarting: false, isSummarizing: false, isAsked: false, hasFailed: false };
   let draws = 0;
-  const draw = () => act(async () => { noteText(`${draws++}`); });
-  let finishStart!: () => void;
-  generate.mockImplementationOnce(() => new Promise<void>((resolve) => { finishStart = resolve; }));
+  const become = (next: Partial<typeof summary>) => act(async () => { summary = { ...summary, ...next }; noteText(`${draws++}`); });
   await show('word '.repeat(30), true);
+  expect(generate).toHaveBeenCalledTimes(1);
   // The model is checked, and the status does not know about it yet
-  expect(told()).toEqual({ isStarting: true, isSummarizing: false, hasFailed: false });
-  summary = { ...summary, summaryStatus: 'processing' };
-  await draw();
-  expect(told()).toEqual({ isStarting: true, isSummarizing: true, hasFailed: false });
-  await act(async () => { finishStart(); });
-  expect(told()).toEqual({ isStarting: false, isSummarizing: true, hasFailed: false });
-  summary = { ...summary, summaryStatus: 'error', summaryError: 'No connection' };
-  await draw();
-  expect(told()).toEqual({ isStarting: false, isSummarizing: false, hasFailed: true });
+  await become({ isStarting: true });
+  expect(told()).toEqual({ ...nothing, isStarting: true });
+  await become({ isStarting: false, summaryStatus: 'processing' });
+  expect(told()).toEqual({ ...nothing, isSummarizing: true });
+  await become({ summaryStatus: 'error', summaryError: 'No connection' });
+  expect(told()).toEqual({ ...nothing, hasFailed: true });
   // The next meeting begins without all that
   await act(async () => view.update(<></>));
-  expect(told()).toEqual({ isStarting: false, isSummarizing: false, hasFailed: false });
-});
-
-test('a start by hand counts too, also if it fails', async () => {
-  summary = { summaryStatus: 'idle', isFirstPartOnly: false };
-  await show('word '.repeat(30), false);
-  let finishStart!: () => void;
-  generate.mockImplementation(() => new Promise<void>((resolve) => { finishStart = resolve; }));
-  for (const start of [() => panel.onGenerate(), () => panel.onRewrite()]) {
-    await act(async () => { start(); });
-    expect(tellWork.mock.calls.at(-1)![0]).toMatchObject({ isStarting: true });
-    await act(async () => { finishStart(); });
-    expect(tellWork.mock.calls.at(-1)![0]).toMatchObject({ isStarting: false });
-  }
-  generate.mockImplementation(async () => {});
+  expect(told()).toEqual(nothing);
 });

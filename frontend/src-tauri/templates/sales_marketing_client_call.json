@@ -1,44 +1,27 @@
 {
-      "name": "Client / Sales Meeting",
-      "description": "Capture client goals, deliverables, and next steps.",
-      "sections": [
-        {
-          "title": "Meeting Metadata",
-          "instruction": "Date, time, location/modality, account manager",
-          "format": "string"
-        },
-        {
-          "title": "Attendees",
-          "instruction": "Client and vendor attendees with roles",
-          "format": "list"
-        },
-        {
-          "title": "Client Goals & Success Criteria",
-          "instruction": "What the client wants to achieve and how success will be measured",
-          "format": "paragraph"
-        },
-        {
-          "title": "Agreed Deliverables",
-          "instruction": "Deliverables, owners, and due dates",
-          "format": "list",
-          "item_format": "| **Deliverable** | **Owner** | **Due Date** |\n| --- | --- | --- |"
-        },
-        {
-          "title": "Commercial Terms Discussed",
-          "instruction": "Pricing, SLAs, payment terms or contract items discussed",
-          "format": "paragraph"
-        },
-        {
-          "title": "Risks & Concerns",
-          "instruction": "Client concerns, blockers, or escalation items",
-          "format": "list",
-          "item_format": "| **Concern** | **Impact** | **Owner** |\n| --- | --- | --- |"
-        },
-        {
-          "title": "Next Steps",
-          "instruction": "Actions, owners, and due dates",
-          "format": "list",
-          "item_format": "| **Owner** | **Action** | **Due Date** |\n| --- | --- | --- |"
-        }
-      ]
+  "name": "Client call",
+  "description": "What the client wants, terms and numbers, doubts, and the next contact.",
+  "instruction": "Nobody reads a long text. They look at these notes for ten seconds. Begin with one sentence of at most 20 words, directly below the title and without a heading: what the client wants and where the matter stands.\n\nThen at most 7 bullets in the whole text, whatever the number of sections and the length of the meeting. At most 14 words in a bullet: one fact, as a telegram would say it. Choose what matters most, and leave out what is on its way as planned.",
+  "sections": [
+    {
+      "title": "What the client wants",
+      "instruction": "What they want to reach, and what matters most to them",
+      "format": "list"
+    },
+    {
+      "title": "Terms and numbers",
+      "instruction": "Prices, amounts, days and conditions. Say of each whether it is agreed or was only named",
+      "format": "list"
+    },
+    {
+      "title": "Doubts",
+      "instruction": "What the client does not like or what could stop them",
+      "format": "list"
+    },
+    {
+      "title": "Next contact",
+      "instruction": "When and how they speak again, in one bullet",
+      "format": "list"
     }
+  ]
+}

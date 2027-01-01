@@ -531,7 +531,7 @@ export const AISummary = ({ summary, onSummaryChange }: Props) => {
   };
 
   return (
-    <div ref={rootRef} className="px-[54px]">
+    <div ref={rootRef} className="px-5">
       {selectedBlocks.length > 1 && (
         <textarea
           ref={hiddenInputRef}

@@ -22,7 +22,8 @@ interface MeetingFilterMenuProps {
 /** Which meetings the list shows: from when, how long and with whom. Many names are scrolled inside their group. */
 export function MeetingFilterMenu({ cards, value, onChange }: MeetingFilterMenuProps) {
   const isOn = isFiltering(value);
-  const names = Object.fromEntries((useTemplateList() ?? []).map(({ id, name }) => [id, name]));
+  // Tandem had the first one before there were tasks, and its summaries are still here
+  const names = { action_items: 'Action Items', ...Object.fromEntries((useTemplateList() ?? []).map(({ id, name }) => [id, name])) };
   // A name that nobody has any more can still be chosen
   const withChosen = (all: string[], chosen: string) => (chosen && !all.includes(chosen) ? [...all, chosen] : all);
   const speakers = withChosen(speakerNames(cards), value.speaker);
@@ -36,7 +37,7 @@ export function MeetingFilterMenu({ cards, value, onChange }: MeetingFilterMenuP
   const templates = withChosen([...new Set(cards.flatMap(({ template }) => template ?? []))], value.template);
   if (templates.length > 0) {
     // A deleted template has only its ID
-    groups.push({ key: 'template', label: 'Summary template', options: [['', 'Any template'], ...templates.map((id) => [id, names[id] ?? id])] });
+    groups.push({ key: 'template', label: 'Summary template', options: [['', 'Any template'], ...templates.map((id) => [id, (names as Record<string, string>)[id] ?? id])] });
   }
 
   return (

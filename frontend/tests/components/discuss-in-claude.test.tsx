@@ -15,6 +15,7 @@ let way: string | Error;
 const invoke = mock(async (command: string, args?: Record<string, any>): Promise<unknown> => {
   switch (command) {
     case 'api_get_meeting_transcripts': return { transcripts: lines, total_count: lines.length };
+    case 'get_meeting_tasks': return { tasks: [], search: { state: 'done' } };
     case 'get_meeting_speakers': return [{ key: 'spk_0', name: 'Anna', seconds: 5 }, { key: 'spk_1', name: 'You', seconds: 5 }];
     case 'api_detect_transcript_summary_language': {
       const text = args!.transcriptTexts.join('\n');
@@ -83,6 +84,14 @@ test('the request is in the language of the summary, or of what was said', async
   expect((await discussion(meeting, '')).whole).toContain('my own questions. Answer in the language of the meeting.\n');
   languages = {};
   expect((await discussion(meeting, '')).whole).toContain('Answer in the language of the meeting.');
+});
+
+test('Claude learns whose the tasks without a name are, if there are some', async () => {
+  const summary = 'We begin.\n\n- [ ] Send the contract\n- [ ] Anna: Call the bank (2027-01-08)';
+  expect((await discussion(meeting, summary)).request).toContain('is me. An open task (“- [ ]”) without a name is mine, or nobody has taken it on yet.\n\nI want');
+  languages = { begin: 'ru' };
+  expect((await discussion(meeting, summary)).request).toContain('Открытая задача («- [ ]») без имени — моя, или её пока никто не взял.');
+  expect((await discussion(meeting, 'We begin.\n\n- [x] Done')).request).not.toContain('- [ ]');
 });
 
 test('nothing in a meeting can pass for the request of the user', async () => {

@@ -1,39 +1,17 @@
 {
-  "name": "Daily Standup",
-  "description": "Time-boxed daily updates for engineering/product teams.",
+  "name": "Standup",
+  "description": "One line for each person: what is next, and what is in the way.",
+  "instruction": "Nobody reads a long text. They look at these notes for ten seconds. Begin with one sentence of at most 20 words, directly below the title and without a heading: what is most important today, above all what is in the way.\n\nThen at most 8 bullets in the whole text, or one for each person if there are more people, whatever the length of the meeting. At most 14 words in a bullet: one fact, as a telegram would say it. Choose what matters most, and leave out what is on its way as planned. The people come first.",
   "sections": [
     {
-      "title": "Date",
-      "instruction": "YYYY-MM-DD",
-      "format": "string"
-    },
-    {
-      "title": "Attendees",
-      "instruction": "List of participants present",
+      "title": "Person by person",
+      "instruction": "One bullet for each person who has told something about their work, and only one: the name, then what they do next or what stops them. What is done only if others wait for it. Somebody who has only asked or greeted gets none",
       "format": "list"
     },
     {
-      "title": "Yesterday",
-      "instruction": "What I completed yesterday (short bullets)",
-      "format": "list",
-      "example_item_format": "| **Owner** | **Completed Work** |\n| --- | --- |"
-    },
-    {
-      "title": "Today",
-      "instruction": "Planned work for today (short bullets)",
-      "format": "list",
-      "example_item_format": "| **Owner** | **Planned Work** |\n| --- | --- |"
-    },
-    {
-      "title": "Blockers",
-      "instruction": "Any impediments and owner if known",
-      "format": "list",
-      "item_format": "| **Owner** | **Blocker** | Impact |\n| --- | --- | --- |"
-    },
-    {
-      "title": "Notes",
-      "instruction": "Optional quick notes or announcements",
-      "format": "paragraph"
+      "title": "For everybody",
+      "instruction": "What changes something for more than one person. At most two bullets",
+      "format": "list"
     }
   ]
 }

@@ -124,6 +124,13 @@ export function dayInWords(day: string, today: string): string {
   return weekdayAndDay(day, day <= dayAfter(today, -300) || day >= dayAfter(today, 300));
 }
 
+/** "Wed" for the next days, otherwise "Jan 8". Where there is little room */
+export function dayInShort(day: string, today: string): string {
+  if (day === today || day === dayAfter(today, 1)) return dayInWords(day, today);
+  const isNear = day > today && day < dayAfter(today, 7);
+  return dateOf(day).toLocaleDateString('en-US', isNear ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+}
+
 export const isOverdue = ({ state, due_on }: Task, today: string) => state === 'open' && due_on !== null && due_on < today;
 
 /** Of the same day in the order from before. Without a day at the end */
@@ -133,6 +140,39 @@ const soonestFirst = (tasks: Task[]) => [...tasks].sort((one, other) => (one.due
 export const dueOfUser = (tasks: Task[], today: string) => (
   soonestFirst(tasks.filter(({ state, owner, due_on }) => state === 'open' && owner?.is_user && due_on !== null && due_on <= today))
 );
+
+/** What the user has to do, and then what the others have to do */
+export const userFirst = (tasks: Task[]) => {
+  const isOfUser = ({ owner }: Task) => owner?.is_user ?? false;
+  return [...soonestFirst(tasks.filter(isOfUser)), ...soonestFirst(tasks.filter((task) => !isOfUser(task)))];
+};
+
+/** What is no text of its own in Markdown. The page shows a line of bold text as a heading */
+const NO_PARAGRAPH = /^\s*($|#{1,6}\s|[-*+]\s|\d+[.)]\s|[|>]|```|\*\*[^*]+\*\*\s*$)/;
+
+/** "**Subject:** The launch" in any language: such a text is a letter that the user sends to others */
+export const isLetter = (summary: string) => /^\s*\*\*[^*\n]+(?:[:：]\*\*|\*\*[:：])[ \t]*\S/.test(summary);
+
+/**
+ * A summary as it leaves the app: with the tasks that are still open after its first paragraph, where the page has them.
+ * What has no name is for the user, or nobody has taken it yet. There is no title, because it would be in another language.
+ *
+ * Others can get this text. So it has only tasks that were said in the meeting: the rest is from the private notes, or the
+ * user has typed it. A letter has none.
+ */
+export function withOpenTasks(summary: string, tasks: Task[]): string {
+  if (isLetter(summary)) return summary;
+  const said = tasks.filter(({ state, quote }) => state === 'open' && quote !== null);
+  const open = userFirst(said).map(({ text, owner, due_on, due_words }) => {
+    const until = due_on ?? due_words;
+    return `- [ ] ${owner && !owner.is_user ? `${owner.name}: ` : ''}${text}${until ? ` (${until})` : ''}`;
+  });
+  if (open.length === 0) return summary;
+  const lines = summary.trim().split('\n');
+  const end = lines.findIndex((line) => NO_PARAGRAPH.test(line));
+  const first = end < 0 ? lines : lines.slice(0, end);
+  return [first, open, lines.slice(first.length)].map((part) => part.join('\n').trim()).filter(Boolean).join('\n\n');
+}
 
 export interface TaskGroup {
   key: string;

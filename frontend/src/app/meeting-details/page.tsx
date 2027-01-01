@@ -65,6 +65,7 @@ function MeetingDetailsContent() {
   const speakerQueue = useSpeakerQueue();
   const waitsForSpeakers = useSpeakerJob(meetingId) !== null;
   const [meetingDetails, setMeetingDetails] = useState<MeetingDetailsResponse | null>(null);
+  /** Null on a loaded page: it could not be read, and there can be one */
   const [summaryResponse, setSummaryResponse] = useState<SummaryProcessResponse | null>(null);
   const [meetingSummary, setMeetingSummary] = useState<MeetingSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -245,6 +246,19 @@ function MeetingDetailsContent() {
     setTaskLine({ id: null, times: 0 });
   }, [meetingId]);
 
+  const openIdRef = useRef(meetingId);
+  openIdRef.current = meetingId;
+  const readSummary = useCallback(async () => {
+    try {
+      const response = await invoke<SummaryProcessResponse>('api_get_summary', { meetingId });
+      if (openIdRef.current !== meetingId) return;
+      setSummaryResponse(response);
+      setMeetingSummary(response.status === 'idle' ? null : parseSummaryContent(response.data));
+    } catch (error) {
+      console.error('Could not read the summary:', error);
+    }
+  }, [meetingId]);
+
   useEffect(() => {
     console.log('MeetingDetails useEffect triggered - meetingId:', meetingId);
 
@@ -264,33 +278,9 @@ function MeetingDetailsContent() {
     setIsLoading(true);
 
     let cancelled = false;
-    const fetchMeetingSummary = async () => {
-      try {
-        const response = await invoke<SummaryProcessResponse>('api_get_summary', {
-          meetingId,
-        });
-        if (cancelled) return;
-        setSummaryResponse(response);
-        const summary = parseSummaryContent(response.data);
-        setMeetingSummary(response.status === 'idle' ? null : summary);
-      } catch (error) {
-        if (cancelled) return;
-        console.error('FETCH SUMMARY: Error fetching meeting summary:', error);
-        setMeetingSummary(null);
-      }
-    };
-
-    const loadData = async () => {
-      try {
-        await fetchMeetingSummary();
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    };
-
-    loadData();
+    void readSummary().then(() => { if (!cancelled) setIsLoading(false); });
     return () => { cancelled = true; };
-  }, [meetingId]);
+  }, [meetingId, readSummary]);
 
   // Only auto-generate if:
   // 1. We have meeting details
@@ -322,14 +312,17 @@ function MeetingDetailsContent() {
 
   // The light waits for the end of all this, see lib/meetingStage.ts. An error is an end too
   const { report } = useMeetingStage();
-  const [{ isStarting, isSummarizing, hasFailed }, setSummaryWork] = useState(NO_SUMMARY_WORK);
+  const [summaryWork, setSummaryWork] = useState(NO_SUMMARY_WORK);
+  const isLoaded = meetingDetails?.id === meetingId;
+  // For a moment it is still about the meeting before
+  const { isStarting, isSummarizing, isAsked, hasFailed } = isLoaded ? summaryWork : NO_SUMMARY_WORK;
   const isPreparing = !isBroken && (
-    isLoading || meetingDetails?.id !== meetingId || waitsForSpeakers || isTextOld || isCheckDue || shouldAutoGenerate || isStarting
+    isLoading || !isLoaded || waitsForSpeakers || isTextOld || isCheckDue || shouldAutoGenerate || isStarting
   );
   const isFromRecording = source === 'recording';
   useEffect(() => {
-    report(meetingId ? { meetingId, isFromRecording, isPreparing, isSummarizing, hasFailed, isBroken } : null);
-  }, [report, meetingId, isFromRecording, isPreparing, isSummarizing, hasFailed, isBroken]);
+    report(meetingId ? { meetingId, isFromRecording, isPreparing, isSummarizing, isAsked, hasFailed, isBroken } : null);
+  }, [report, meetingId, isFromRecording, isPreparing, isSummarizing, isAsked, hasFailed, isBroken]);
   useEffect(() => () => report(null), [report]);
   // Otherwise nobody would write the summary of a new meeting
   useUnfinished('meeting', isPreparing);
@@ -364,6 +357,7 @@ function MeetingDetailsContent() {
   return <PageContent
     key={meetingId}
     initialSummary={summaryResponse}
+    onReadSummary={readSummary}
     meeting={meetingDetails}
     summaryData={meetingSummary}
     shouldAutoGenerate={shouldAutoGenerate}

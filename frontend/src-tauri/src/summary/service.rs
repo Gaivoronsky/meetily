@@ -5,9 +5,10 @@ use crate::summary::llm_client::LLMProvider;
 use crate::summary::language_detection::detect_summary_language;
 use crate::summary::metadata::read_detected_summary_language_from_metadata;
 use crate::summary::processor::{
-    clean_llm_markdown_detailed, extract_meeting_name_from_markdown, generate_meeting_summary,
+    build_final_report_system_prompt, clean_llm_markdown_detailed, extract_meeting_name_from_markdown, generate_meeting_summary,
     language_name_from_code, require_visible_markdown,
 };
+use crate::summary::saved_model;
 use crate::summary::templates::{self, Template};
 use crate::ollama::metadata::ModelMetadataCache;
 use crate::tasks;
@@ -128,14 +129,9 @@ fn build_summary_cache_source(
     }
 }
 
-fn template_cache_fingerprint(template: &Template) -> String {
-    let rendered_template = format!(
-        "{}\n---SECTION-INSTRUCTIONS---\n{}\n---KEEPS-EMPTY---\n{}",
-        template.to_markdown_structure(),
-        template.to_section_instructions(),
-        template.keep_empty_sections
-    );
-    stable_text_fingerprint(&rendered_template)
+/// Of all that the model is told, so that a new version of the app does not translate what an older one has asked for
+fn template_cache_fingerprint(template: &Template, finds_tasks: bool) -> String {
+    stable_text_fingerprint(&build_final_report_system_prompt("", template, true, finds_tasks))
 }
 
 fn normalise_summary_language_for_cache(summary_language: Option<&str>) -> Option<String> {
@@ -527,7 +523,11 @@ impl SummaryService {
                 return;
             }
         };
-        let template_fingerprint = template_cache_fingerprint(&template);
+        let finds_tasks = match &app_data_dir {
+            Some(dir) => tasks::find::looks_by_itself(&pool, dir, &meeting_id).await,
+            None => false,
+        };
+        let template_fingerprint = template_cache_fingerprint(&template, finds_tasks);
 
         let cache_source = build_summary_cache_source(
             &text,
@@ -592,6 +592,8 @@ impl SummaryService {
             summary_language.as_deref(),
             detected_summary_language.as_deref(),
             cached_english.as_deref(),
+            saved_model::is_here(&pool, Some(&model_provider)).await,
+            finds_tasks,
         )
         .await;
 
@@ -754,7 +756,8 @@ mod tests {
                 let is_about_tasks = request["messages"][0]["content"].as_str().unwrap().contains("list its tasks");
                 let text = if is_about_tasks { r#"[{"task": "Send the draft", "line": 1}]"# } else { "# Launch\n\n## Summary\n\nIt is soon." };
                 let answer = serde_json::json!({ "choices": [{ "message": { "content": text } }] }).to_string();
-                hears.lock().unwrap().push((request["model"].as_str().unwrap().to_string(), is_about_tasks, request["messages"][1]["content"].as_str().unwrap().to_string()));
+                let message = |index: usize| request["messages"][index]["content"].as_str().unwrap();
+                hears.lock().unwrap().push((request["model"].as_str().unwrap().to_string(), is_about_tasks, [message(0), message(1)].join("\n")));
                 let head = format!("HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", answer.len());
                 stream.write_all(format!("{head}{answer}").as_bytes()).await.unwrap();
             }
@@ -765,21 +768,21 @@ mod tests {
         let app = tauri::test::mock_builder().build(context).unwrap();
         assert_eq!(app.path().app_data_dir().unwrap(), dir.path());
 
-        let writes = |is_stale: bool| {
+        let writes = |is_stale: bool, text: &str| {
+            let text = text.to_string();
             let (app, pool) = (app.handle().clone(), pool.clone());
             async move {
                 let started_at = Utc::now();
                 SummaryProcessesRepository::create_or_reset_process(&pool, "m", started_at).await.unwrap();
                 let started_at = if is_stale { started_at - chrono::Duration::days(1) } else { started_at };
                 let token = SummaryService::register_cancellation_token("m", started_at);
-                let text = "We talk about the launch.".to_string();
                 SummaryService::process_transcript_background(
                     app, pool, "m".into(), started_at, token, text, "custom-openai".into(), "small".into(), String::new(), "standard_meeting".into(), Some("ru".into()), false,
                 )
                 .await;
             }
         };
-        writes(false).await;
+        writes(false, "We talk about the launch.").await;
         assert!(tasks::find::is_running("m"));
         while tasks::find::is_running("m") {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -795,12 +798,21 @@ mod tests {
         }
 
         // Another summary was begun meanwhile, and then the user does not want it any more
-        writes(true).await;
+        writes(true, "We talk about the launch.").await;
         assert!(!tasks::find::is_running("m"));
         tasks::Settings { finds_tasks: false }.save(dir.path()).unwrap();
-        writes(false).await;
+        writes(false, "We talk about the launch.").await;
         assert!(!tasks::find::is_running("m"));
-        assert_eq!(asked.lock().unwrap().iter().filter(|(_, is_about_tasks, _)| *is_about_tasks).count(), 1);
+        // So little was said that nobody looks by themselves
+        tasks::Settings { finds_tasks: true }.save(dir.path()).unwrap();
+        sqlx::query("DELETE FROM transcripts WHERE id = 'long'").execute(&pool).await.unwrap();
+        writes(false, "Call me.").await;
+        assert!(!tasks::find::is_running("m"));
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.iter().filter(|(_, is_about_tasks, _)| *is_about_tasks).count(), 1);
+        // The tasks are in the text only if nobody looks for them
+        let told = |words: &str| asked.iter().filter(|(_, _, text)| text.contains(words)).count();
+        assert_eq!((told("The app shows the tasks"), told("the heading \"Tasks\"")), (2, 2));
     }
 
     #[test]
@@ -922,6 +934,7 @@ mod tests {
             description: "Test template".to_string(),
             instruction: None,
             keep_empty_sections: false,
+            is_own: false,
             sections: vec![crate::summary::templates::TemplateSection {
                 title: section_title.to_string(),
                 instruction: "Summarize this section".to_string(),
@@ -934,10 +947,9 @@ mod tests {
 
     #[test]
     fn test_template_cache_fingerprint_changes_with_rendered_template() {
-        assert_ne!(
-            template_cache_fingerprint(&test_template("Summary")),
-            template_cache_fingerprint(&test_template("Decisions"))
-        );
+        let summary = template_cache_fingerprint(&test_template("Summary"), true);
+        assert_ne!(summary, template_cache_fingerprint(&test_template("Decisions"), true));
+        assert_ne!(summary, template_cache_fingerprint(&test_template("Summary"), false));
     }
 
     #[test]

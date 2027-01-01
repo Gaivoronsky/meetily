@@ -321,52 +321,146 @@
   overflow: visible !important;
 }
 
+/* A summary is read at a glance: one sentence, small titles, bullets with their times */
+.bn-container .bn-editor {
+  padding-inline: 20px;
+}
+
 .bn-container .bn-default-styles {
   font-family: inherit;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 13px;
 }
 
-/* Headings of a note: 20, 15 and 14 px. BlockNote does not write the first level into the page.
-   The menu left of a block is as high as its line. */
+.bn-container .bn-editor .bn-block-outer {
+  line-height: 20px;
+  /* The tasks stand between the blocks, and would not move with them */
+  transition: none;
+}
+
+.bn-container .bn-editor .bn-block-content {
+  padding: 2px 0;
+  transition: none;
+}
+
+.bn-container .bn-editor > .bn-block-group > .bn-block-outer:first-child > .bn-block > [data-content-type='paragraph'] {
+  font-size: 15px;
+  line-height: 1.45;
+  margin-bottom: 8px;
+}
+
+/* BlockNote does not write the first level into the page */
 .bn-container.bn-shadcn .bn-editor [data-content-type='heading'] {
-  --level: 20px;
-}
-
-.bn-container.bn-shadcn .bn-editor [data-content-type='heading'][data-level='2'] {
   --level: 15px;
 }
 
-.bn-container.bn-shadcn .bn-editor [data-content-type='heading'][data-level='3'] {
-  --level: 14px;
+.bn-container.bn-shadcn .bn-editor [data-content-type='heading']:is([data-level='2'], [data-level='3']) {
+  --level: 11px;
+  color: var(--ink-muted);
 }
 
-.bn-container.bn-shadcn .bn-side-menu[data-block-type='heading'] {
-  height: 30px;
+.bn-container.bn-shadcn .bn-editor [data-content-type='heading']:is([data-level='2'], [data-level='3']) :is(h2, h3) {
+  font-weight: 500;
 }
 
-.bn-container.bn-shadcn .bn-side-menu[data-block-type='heading'][data-level='1'] {
-  height: 36px;
+/* Not below the tasks, which have their own room */
+.bn-container .bn-editor .bn-block-outer + .bn-block-outer:has(> .bn-block > [data-content-type='heading']) {
+  margin-top: 11px;
 }
 
-.bn-container .bn-editor .bn-block-outer:not(:first-child):has(> .bn-block > [data-content-type='heading']) {
-  margin-top: 16px;
+.bn-container .bn-editor .bn-block-outer > .bn-block > [data-content-type='bulletListItem']::before {
+  content: '' !important;
+  flex: none;
+  min-width: 0;
+  width: 4px;
+  height: 4px;
+  margin: 8px 10px 0 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--ink-muted);
 }
 
-/* Five columns are usual: long words stay whole, and the table scrolls */
+/* The time of a bullet is a button at the right edge, and its text is not seen until somebody writes there. See
+   components/AISummary/summaryParts.ts */
+.bn-container .bn-block:has(> .summary-time) {
+  position: relative;
+}
+
+.bn-container .bn-block-content:has(.summary-time-text) {
+  padding-right: 48px;
+}
+
+.bn-container .summary-time {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  border-radius: 6px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bn-container .summary-time:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.bn-container .summary-time:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+}
+
+.summary-time-text {
+  display: none;
+}
+
+.ProseMirror-focused[contenteditable='true'] .is-written-in {
+  display: inline;
+  color: var(--ink-muted);
+}
+
+.ProseMirror-focused[contenteditable='true'] .bn-block:has(> .bn-block-content .is-written-in) > .summary-time {
+  display: none;
+}
+
+.bn-container .bn-editor [data-content-type='numberedListItem']::before,
+.bn-container .bn-editor [data-content-type='checkListItem'] > div > div {
+  min-width: 20px;
+  padding-right: 0;
+  justify-content: flex-start;
+}
+
+/* As wide as the text */
+.bn-container .bn-editor [data-content-type='table'] .tableWrapper {
+  padding-inline: 0;
+}
+
+/* Old summaries have tables with five columns. Each is as wide as its text needs, and not 120 px. Long words stay whole,
+   and what does not fit scrolls. */
 .bn-container .bn-editor [data-content-type='table'] table {
-  font-size: 13px;
+  --default-cell-min-width: 0 !important;
+  min-width: 0 !important;
+  table-layout: auto;
+  font-size: 12px;
+  line-height: 17px;
   word-break: normal;
 }
 
 .bn-container .bn-editor [data-content-type='table'] :is(th, td) {
-  border-color: var(--line-strong);
+  padding: 5px 8px 5px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .bn-container .bn-editor [data-content-type='table'] :is(th, th strong) {
   color: var(--ink-muted);
   font-size: 11px;
   font-weight: 500;
+}
+
+.bn-container .bn-editor [data-content-type='table'] td:first-child strong {
+  font-weight: inherit;
 }
 
 .bn-container {

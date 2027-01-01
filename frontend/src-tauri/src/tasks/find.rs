@@ -121,11 +121,16 @@ pub async fn stop_finding_tasks<R: Runtime>(app: AppHandle<R>, meeting_id: Strin
 /// `language`: the code of that of the summary
 pub async fn after_summary<R: Runtime>(app: &AppHandle<R>, pool: &SqlitePool, meeting_id: &str, model: (String, String), language: Option<String>) {
     let Ok(data_dir) = data_dir(app) else { return };
-    if !Settings::load(&data_dir).is_ok_and(|settings| settings.finds_tasks) || !is_worth_it(pool, meeting_id).await {
+    if !looks_by_itself(pool, &data_dir, meeting_id).await {
         return;
     }
     let (pool, id) = (pool.clone(), meeting_id.to_string());
     run(app.clone(), pool.clone(), id.clone(), |stop| async move { find(&pool, data_dir, &id, Some(model), language, &stop, || !quit::is_free()).await });
+}
+
+/// Whether the app looks for the tasks after a summary. If not, they have to be in its text, so its model is told that.
+pub async fn looks_by_itself(pool: &SqlitePool, data_dir: &Path, meeting_id: &str) -> bool {
+    Settings::load(data_dir).is_ok_and(|settings| settings.finds_tasks) && is_worth_it(pool, meeting_id).await
 }
 
 /// Notes show that a meeting matters, also if little or nothing was said.

@@ -12,6 +12,7 @@ let platform = 'macos';
 const invoke = mock(async (command: string, _args?: Record<string, any>): Promise<unknown> => {
   if (command === 'api_get_meeting_transcripts') return { transcripts: [{ text: 'Shall we begin?', timestamp: '', audio_start_time: 1, speaker: 'spk_0' }], total_count: 1 };
   if (command === 'get_meeting_speakers') return [{ key: 'spk_0', name: 'Anna', seconds: 5, person_id: 'person-a' }];
+  if (command === 'get_meeting_tasks') return { tasks: [], search: { state: 'done' } };
   if (command === 'api_get_summary') return { status: 'completed', data: summary };
   return null;
 });
@@ -23,7 +24,7 @@ mock.module(modules[3], () => ({ ...originals[3], useMeetingCards: () => ({ card
 mock.module(modules[4], () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }));
 const { MeetingHeader } = await import('../../src/components/MeetingDetails/MeetingHeader');
 const { MeetingLink } = await import('../../src/components/Meetings/MeetingLink');
-const { isDraggedOut } = await import('../../src/lib/dragOut');
+const { filesFromOutside } = await import('../../src/lib/dragOut');
 
 let view: ReactTestRenderer;
 const header = (onDragOut?: () => void) => act(async () => {
@@ -98,8 +99,9 @@ test('on other systems the link stays a link', async () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 
-test('its own file is not offered for import', () => {
-  expect(isDraggedOut(['/private/var/folders/x/T/tandem-drag/meeting-1/Weekly.md'])).toBe(true);
-  expect(isDraggedOut(['/Users/me/meeting.mp3'])).toBe(false);
-  expect(isDraggedOut(undefined)).toBe(false);
+test('only files of others are offered for import, and not its own, a text or a link', () => {
+  expect(filesFromOutside(['/Users/me/meeting.mp3', 'C:\\Meetings\\talk.wav'])).toHaveLength(2);
+  expect(filesFromOutside(['/private/var/folders/x/T/tandem-drag/meeting-1/Weekly.md'])).toEqual([]);
+  // As Tauri tells of a text on macOS, and of a link on Linux
+  for (const paths of [undefined, [], ['https://example.com/talk.mp3']]) expect(filesFromOutside(paths)).toEqual([]);
 });

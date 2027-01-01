@@ -42,6 +42,10 @@ pub struct Template {
     /// Sections without information stay, for notes with a fixed form
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_empty_sections: bool,
+
+    /// It is from the folder of the user, which the file does not say
+    #[serde(skip)]
+    pub is_own: bool,
 }
 
 impl Template {
@@ -80,42 +84,17 @@ impl Template {
         self.instruction.as_deref().map(str::trim).filter(|instruction| !instruction.is_empty())
     }
 
-    /// Generates a clean markdown template structure
-    pub fn to_markdown_structure(&self) -> String {
-        let mut markdown = String::from("# <Add Title here>\n\n");
-
-        for section in &self.sections {
-            markdown.push_str(&format!("**{}**\n\n", section.title));
+    /// What the model is told about the text below the title: the instruction, and then the sections with their headings
+    pub fn to_instructions(&self) -> String {
+        let mut instructions = self.whole_instruction().unwrap_or_default().to_string();
+        if self.sections.is_empty() {
+            return instructions;
         }
-
-        markdown
-    }
-
-    /// Generates section-specific instructions for the LLM
-    pub fn to_section_instructions(&self) -> String {
-        let mut instructions = String::from(
-            "- **For the main title (`# [AI-Generated Title]`):** Analyze the entire transcript and create a concise, descriptive title for the meeting.\n"
-        );
-
-        if let Some(instruction) = self.whole_instruction() {
-            instructions.push_str(&format!("- **For everything below the title:** {}\n", instruction));
-        }
-
+        instructions.push_str("\n\nThese sections, in this order and each below its heading:\n");
         for section in &self.sections {
-            instructions.push_str(&format!(
-                "- **For the '{}' section:** {}.\n",
-                section.title, section.instruction.trim().trim_end_matches('.')
-            ));
-
-            // Add item format instructions if present
-            let item_format = section.item_format.as_ref()
-                .or(section.example_item_format.as_ref());
-
-            if let Some(format) = item_format {
-                instructions.push_str(&format!(
-                    "  - Items in this section should follow the format: `{}`.\n",
-                    format
-                ));
+            instructions.push_str(&format!("- \"## {}\": {}.", section.title, section.instruction.trim().trim_end_matches('.')));
+            if let Some(format) = section.item_format.as_ref().or(section.example_item_format.as_ref()) {
+                instructions.push_str(&format!(" Items in this section should follow the format: `{}`.\n", format));
             } else {
                 let form = match section.format.as_str() {
                     "list" => "a bullet list",
@@ -123,11 +102,10 @@ impl Template {
                     _ => "text",
                 };
                 // The form had no effect before, so a file written by hand can ask for a list in a section with text
-                instructions.push_str(&format!("  - Write it as {}, unless the instruction asks for another form.\n", form));
+                instructions.push_str(&format!(" Write it as {}, unless the instruction asks for another form.\n", form));
             }
         }
-
-        instructions
+        instructions.trim().to_string()
     }
 }
 
@@ -142,6 +120,7 @@ mod tests {
             description: "A test template".to_string(),
             instruction: None,
             keep_empty_sections: false,
+            is_own: false,
             sections: vec![
                 TemplateSection {
                     title: "Summary".to_string(),
@@ -163,6 +142,7 @@ mod tests {
             description: "A test template".to_string(),
             instruction: None,
             keep_empty_sections: false,
+            is_own: false,
             sections: vec![],
         };
 
@@ -176,6 +156,7 @@ mod tests {
             description: "Test".to_string(),
             instruction: None,
             keep_empty_sections: false,
+            is_own: false,
             sections: vec![
                 TemplateSection {
                     title: "Test".to_string(),
@@ -198,8 +179,7 @@ mod tests {
     #[test]
     fn a_template_can_be_one_instruction() {
         let mail = read(r#"{"name": "Mail", "instruction": "Write an e-mail to the client."}"#).unwrap();
-        assert_eq!(mail.to_markdown_structure(), "# <Add Title here>\n\n");
-        assert!(mail.to_section_instructions().ends_with("- **For everything below the title:** Write an e-mail to the client.\n"));
+        assert_eq!(mail.to_instructions(), "Write an e-mail to the client.");
         assert!(read(r#"{"name": "Mail", "instruction": " "}"#).is_err());
         assert!(read(r#"{"name": " ", "instruction": "Write an e-mail"}"#).is_err());
     }
@@ -216,9 +196,9 @@ mod tests {
     fn the_model_is_told_the_form_of_a_section() {
         let sections = ["paragraph", "list", "string"].map(|format| format!(r#"{{"title": "{format}", "instruction": "x.", "format": "{format}"}}"#)).join(",");
         let template = read(&format!(r#"{{"name": "All", "sections": [{sections}]}}"#)).unwrap();
-        let instructions = template.to_section_instructions();
+        let instructions = template.to_instructions();
         for (format, form) in [("paragraph", "text"), ("list", "a bullet list"), ("string", "one line")] {
-            assert!(instructions.contains(&format!("'{format}' section:** x.\n  - Write it as {form}, unless the instruction asks")), "{instructions}");
+            assert!(instructions.contains(&format!("- \"## {format}\": x. Write it as {form}, unless the instruction asks")), "{instructions}");
         }
     }
 }

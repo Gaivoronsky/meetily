@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'b
 import { useEffect, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { parseSummaryContent } from '../../src/lib/summary-content';
+import type { ModelConfig } from '../../src/components/ModelSettingsModal';
 import type { MeetingSummary, SummaryProcessResponse } from '../../src/types';
 
 // Bun shares module mocks between test files; restore application modules after this suite.
@@ -25,6 +26,8 @@ let startProcess: () => Promise<{ process_id: string }>;
 let getSummary: (meetingId: string) => Promise<SummaryProcessResponse>;
 let transcripts: Array<Record<string, unknown>> | null;
 let notes: string;
+/** Ollama answers then */
+let lookAtModel: Promise<void> | undefined;
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
   if (command === 'api_get_meetings') return [];
   if (command === 'doodle_sync') return null;
@@ -37,7 +40,8 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   if (command === 'get_meeting_speakers') return [{ key: 'spk_0', name: 'Anna', seconds: 5 }];
   // A question is no name, and no model gets it
   if (command === 'get_voice_answers') return [{ speaker_key: 'spk_1', person_id: 'martha', name: 'Martha', state: 'ask' }];
-  if (command === 'get_ollama_models') return [{ name: 'test' }];
+  if (command === 'get_ollama_models') { await lookAtModel; return [{ name: 'test' }]; }
+  if (command === 'builtin_ai_is_model_ready') return false;
   if (command === 'api_process_transcript') return startProcess();
   if (command === 'api_cancel_summary') return { cancelled: true };
   throw new Error(`Unexpected command: ${command}`);
@@ -58,6 +62,8 @@ const response = (overrides: Partial<SummaryProcessResponse> = {}): SummaryProce
 let isSummaryShown = false;
 let isVeiled = false;
 const onShowSummary = mock(() => {});
+let onOpenModelSettings: (() => void) | undefined;
+let modelConfig: ModelConfig;
 let state: ReturnType<typeof useSummaryGeneration>;
 function Status({ initialSummary, meetingId = 'meeting-a' }: {
   initialSummary: SummaryProcessResponse; meetingId?: string;
@@ -66,7 +72,7 @@ function Status({ initialSummary, meetingId = 'meeting-a' }: {
   const [title, updateMeetingTitle] = useState('Original title');
   state = useSummaryGeneration({
     meeting: { id: meetingId },
-    transcripts: [], modelConfig: { provider: 'ollama', model: 'test', whisperModel: 'base' },
+    transcripts: [], modelConfig, onOpenModelSettings,
     isModelConfigLoading: false, selectedTemplate: 'daily_standup',
     setAiSummary, updateMeetingTitle, initialSummary, isSummaryShown, isVeiled, onShowSummary,
   });
@@ -85,7 +91,8 @@ beforeEach(() => {
     value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   });
   renderer = undefined as unknown as ReactTestRenderer;
-  [isSummaryShown, isVeiled] = [false, false];
+  [isSummaryShown, isVeiled, onOpenModelSettings] = [false, false, undefined];
+  modelConfig = { provider: 'ollama', model: 'test', whisperModel: 'base' };
   onShowSummary.mockClear();
   timers.clear(); notify.mockClear(); invoke.mockClear();
   getSummary = async () => response();
@@ -185,6 +192,53 @@ describe('a meeting that was continued after its summary', () => {
     await tick();
     expect(state.isFirstPartOnly).toBe(false);
     expect(text()).toContain('Both parts');
+  });
+});
+
+describe('the start of a summary', () => {
+  const requests = () => invoke.mock.calls.filter(([command]) => command === 'api_process_transcript').length;
+  /** As far as the question to Ollama, which answers later */
+  const begin = async () => {
+    let answer!: () => void;
+    lookAtModel = new Promise((done) => { answer = done; });
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => { void state.handleGenerateSummary(''); });
+    expect([state.isStarting, state.summaryStatus, requests()]).toEqual([true, 'idle', 0]);
+    return () => act(async () => { answer(); lookAtModel = undefined; });
+  };
+
+  test('is known until the summary has a status', async () => {
+    const answer = await begin();
+    await answer();
+    expect([state.isStarting, state.summaryStatus, requests()]).toEqual([false, 'processing', 1]);
+  });
+
+  test('can be stopped, and nothing is sent then', async () => {
+    const answer = await begin();
+    await act(async () => { await state.handleStopGeneration(); });
+    expect(state.isStarting).toBe(false);
+    await answer();
+    expect([state.isStarting, state.summaryStatus, requests()]).toEqual([false, 'idle', 0]);
+  });
+
+  test('sends one request if it is begun twice', async () => {
+    const answer = await begin();
+    await act(async () => { void state.handleGenerateSummary(''); });
+    await answer();
+    expect([state.summaryStatus, requests()]).toEqual(['processing', 1]);
+  });
+
+  test('opens the settings of a model that cannot be used, and a message says why, unless the page has a button for that', async () => {
+    modelConfig = { provider: 'builtin-ai', model: 'small', whisperModel: 'base' };
+    isSummaryShown = true;
+    const open = mock(() => {});
+    for (const offers of [true, false]) {
+      onOpenModelSettings = offers ? undefined : open;
+      await show(response({ status: 'idle', start: null }));
+      await act(async () => { await state.handleGenerateSummary(''); });
+      expect([state.isStarting, state.summaryError]).toEqual([false, expect.stringContaining('cannot be used')]);
+      expect([open.mock.calls.length, notify.mock.calls.length]).toEqual(offers ? [0, 0] : [1, 1]);
+    }
   });
 });
 

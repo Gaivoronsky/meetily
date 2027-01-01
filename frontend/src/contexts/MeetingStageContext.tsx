@@ -6,7 +6,7 @@ import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import { useSpeakerJob, useSpeakerQueue } from '@/contexts/SpeakerQueueContext';
 import type { LightMood } from '@/lib/meetingLight';
-import { type Facts, follow, type Followed, HOME, isFinishing, type PageWork, WAITS, waitsFor } from '@/lib/meetingStage';
+import { canVeil, type Facts, follow, type Followed, HOME, isFinishing, type PageWork, WAITS, waitsFor } from '@/lib/meetingStage';
 import type { SpeakerJobStatus } from '@/lib/speakerQueue';
 import { SpeakersAPI } from '@/lib/speakers';
 import { isMotionReduced } from '@/lib/utils';
@@ -25,6 +25,8 @@ export interface MeetingStage {
   /** The light fills the window and the page comes out of it. The veil is there until the end of that */
   isRising: boolean;
   isSidebarHidden: boolean;
+  /** Whether a summary that the user asks for now gets the veil. Otherwise its panel has to tell how it goes */
+  canVeil: boolean;
   /** Until this recording is over */
   showSidebar: () => void;
   /** The veil goes, the work goes on */
@@ -37,7 +39,7 @@ export interface MeetingStage {
 
 /** Outside of the provider nothing happens, and nothing is veiled */
 export const MeetingStageContext = createContext<MeetingStage>({
-  mood: 'off', progress: 0, flash: 0, veil: null, isRising: false, isSidebarHidden: false,
+  mood: 'off', progress: 0, flash: 0, veil: null, isRising: false, isSidebarHidden: false, canVeil: false,
   showSidebar() {}, showText() {}, report() {}, takeSummaryShown: () => false,
 });
 
@@ -91,7 +93,8 @@ function useNames(meetingId: string | null, isFollowing: boolean) {
 }
 
 /**
- * What the window shows while a meeting is recorded and processed: the light, and for a new meeting the veil over its page.
+ * What the window shows while a meeting is recorded and processed: the light, and the veil over the page of a new meeting, or
+ * of one whose summary the user waits for.
  * It only looks at the work, which goes on below it as always. The rules are in lib/meetingStage.ts.
  */
 export function MeetingStageProvider({ children }: { children: React.ReactNode }) {
@@ -124,7 +127,7 @@ export function MeetingStageProvider({ children }: { children: React.ReactNode }
     setIsSidebarWanted(false);
   }
 
-  const { isVeiled = false, isRising = false } = followed ?? {};
+  const { isVeiled = false, isAsked = false, isRising = false } = followed ?? {};
   useEffect(() => {
     if (!isVeiled || isRising) return;
     const timer = setInterval(() => setNow((seconds) => seconds + 1), 1000);
@@ -132,7 +135,8 @@ export function MeetingStageProvider({ children }: { children: React.ReactNode }
   }, [isVeiled, isRising]);
 
   const queue = useSpeakerQueue();
-  const veiledId = isVeiled ? followed?.meetingId ?? null : null;
+  // The end of a job is told in a message, unless the veil tells it
+  const veiledId = isVeiled && !isAsked ? followed?.meetingId ?? null : null;
   useEffect(() => { queue?.setVeiled(veiledId); }, [queue, veiledId]);
 
   const followedRef = useRef(followed);
@@ -148,10 +152,10 @@ export function MeetingStageProvider({ children }: { children: React.ReactNode }
         setFollowed({ ...last, isRising: true });
         return;
       }
-      if (isReady || last.isRising) {
-        newSummaryRef.current = last.hasSummary ? last.meetingId : null;
-        setIsFading(true);
-      }
+      const isOver = isReady || last.isRising;
+      // Whoever has asked for the summary finds it open, also if they were in another program when it was ready
+      if (isOver || (waitsUntil === 'end' && last.isAsked && last.isVeiled)) newSummaryRef.current = last.hasSummary ? last.meetingId : null;
+      if (isOver) setIsFading(true);
       setFollowed(null);
     }, WAITS[waitsUntil]);
     return () => clearTimeout(timer);
@@ -185,13 +189,14 @@ export function MeetingStageProvider({ children }: { children: React.ReactNode }
         : followed ? 'strip'
           : isFading ? 'fade' : 'off';
   const isSidebarHidden = (isLive && !isSidebarWanted) || isVeiled;
+  const hasRoom = canVeil(facts);
   const progress = followed?.progress ?? 0;
   const meetingId = followed?.meetingId ?? null;
   const caption = newest === null ? followed?.caption ?? '' : `This sounds like ${newest.name}`;
   const stage = useMemo<MeetingStage>(() => ({
-    mood, progress, flash, isRising, isSidebarHidden, showSidebar, showText, report, takeSummaryShown,
+    mood, progress, flash, isRising, isSidebarHidden, canVeil: hasRoom, showSidebar, showText, report, takeSummaryShown,
     veil: isVeiled ? { caption, names, meetingId, job } : null,
-  }), [mood, progress, flash, isRising, isSidebarHidden, showSidebar, showText, takeSummaryShown, isVeiled, caption, names, meetingId, job]);
+  }), [mood, progress, flash, isRising, isSidebarHidden, hasRoom, showSidebar, showText, takeSummaryShown, isVeiled, caption, names, meetingId, job]);
 
   return <MeetingStageContext.Provider value={stage}>{children}</MeetingStageContext.Provider>;
 }

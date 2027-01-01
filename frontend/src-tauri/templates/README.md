@@ -4,33 +4,32 @@ These are the templates that Tandem brings. The app contains this folder. [Templ
 
 ## Available Templates
 
-### 1. `daily_standup.json`
-Time-boxed daily updates template designed for engineering/product teams.
+| File | Name | What it gives |
+| --- | --- | --- |
+| `standard_meeting.json` | Short notes | The default: one sentence, at most five facts, and what is still open |
+| `detailed_notes.json` | Detailed notes | The decisions, then every topic under a heading of its own, and what is still open |
+| `daily_standup.json` | Standup | One bullet for each person: what is next and what is in the way. Then what concerns everybody |
+| `project_sync.json` | Project status | Where the project stands, what is late, risks, decisions, and what others have waited for |
+| `retrospective.json` | Retrospective | What went well, what did not, and what will be tried |
+| `sales_marketing_client_call.json` | Client call | What the client wants, terms and numbers, doubts, and the next contact |
+| `follow_up_email.json` | Follow-up e-mail | A message to the other participants |
+| `psychatric_session.json` | Therapy session (SOAP) | Four parts that are always there |
 
-**Sections:**
-- Date
-- Attendees
-- Yesterday (completed work)
-- Today (planned work)
-- Blockers
-- Notes
+The names of the files are the IDs, also in the settings and in the meetings, so they stay. `action_items` is gone: whoever has chosen it gets `standard_meeting`, unless they have a file of their own with this name.
 
-### 2. `standard_meeting.json`
-General-purpose meeting notes template focusing on key outcomes and actions.
+## What Every Template Has
 
-**Sections:**
-- Summary
-- Key Decisions
-- Action Items
-- Discussion Highlights
+A file has only what is special for its template. The rest is the same for all and in [processor.rs](../src/summary/processor.rs): who reads the text, the title, no tables and no bold text, the time at the end of each bullet, that the tasks are not in it if Tandem looks for them, and the language. If a template asks for something else, such as a table, that counts.
 
-### 3. `action_items.json`
-Only the tasks with owner and date, and the open questions.
+### Times
 
-### 4. `follow_up_email.json`
-A message to the other participants. It has an instruction for the whole text instead of sections.
+The model is told to end each bullet with the time of the line where it was said, such as `[05:12]`. Before the summary is saved, [times.rs](../src/summary/times.rs) looks at every time in square brackets:
 
-There are also `project_sync.json`, `retrospective.json`, `sales_marketing_client_call.json` and `psychatric_session.json`.
+- Only those stay at which a line of the transcript begins. One that is at most two seconds away from a line is corrected, and every other one is taken out. Of several in one pair of brackets the first one counts.
+- **With a template from this folder** a bullet keeps one time, at its end, and there are none in other text.
+- **With a template from the folder of the user** each time stays in its place. So the template can ask for them in headings, at the beginning of a paragraph, or more than once in a bullet.
+
+On the page a time at the end of a bullet is a button that leads to the transcript. Anywhere else it is text.
 
 ## Template Structure
 

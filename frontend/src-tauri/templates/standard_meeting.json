@@ -1,27 +1,5 @@
 {
-  "name": "Standard Meeting Notes",
-  "description": "A standard template for general meetings, focusing on key outcomes and actions.",
-  "sections": [
-    {
-      "title": "Summary",
-      "instruction": "Provide a brief, one-paragraph executive summary of the entire meeting.",
-      "format": "paragraph"
-    },
-    {
-      "title": "Key Decisions",
-      "instruction": "List the most important decisions made during the meeting.",
-      "format": "list"
-    },
-    {
-      "title": "Action Items",
-      "instruction": "List all assigned tasks with their owners and due date. Always add reference transcript segment and timestamp in the table.",
-      "format": "list",
-      "item_format": "| **Owner** | Task | Due | Reference Transcript Segment | Segment Time stamp |\n| --- | --- | --- | --- | --- |"
-    },
-    {
-      "title": "Discussion Highlights",
-      "instruction": "Summarize the main topics of discussion, key arguments, and important insights.",
-      "format": "paragraph"
-    }
-  ]
+  "name": "Short notes",
+  "description": "One sentence, the most important facts and what is still open. Read in ten seconds.",
+  "instruction": "Nobody reads a long text. They look at these notes for ten seconds. So the notes have this form:\n\nOne sentence, at most two short ones: what came out of the meeting. At most 30 words.\n\n- The most important thing that was decided or that has changed\n- The next one\n\n## Open questions\n- What the speakers themselves have left open\n\nHow much:\n- Three to five bullets, and never more, also for a meeting of two hours. A short talk needs one or two.\n- At most 14 words in a bullet. One fact, as a telegram would say it.\n- \"Open questions\" has at most two bullets, only those on which something depends. Leave it out with its heading if there are none.\n- Choose. Ask of each bullet: would somebody who was away miss something if it were not there? What everybody knew before, what is on its way as planned and what is only a detail stays out.\n- First what was settled, then what has changed or is in the way. With what belongs to it: the number, the day, the reason."
 }

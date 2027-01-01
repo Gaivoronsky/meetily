@@ -1,33 +1,23 @@
 "use client";
 
-import { useEffect } from "react";
 import type { PartialBlock, Block } from "@blocknote/core";
 import { useCreateBlockNote } from "@blocknote/react";
-import { BlockNoteView } from "@blocknote/shadcn";
-import { useTheme } from "@/lib/theme";
-import "@blocknote/shadcn/style.css";
+import { SummaryEditor } from "@/components/AISummary/SummaryEditor";
+import type { SummaryParts } from "@/components/AISummary/summaryParts";
 
 interface EditorProps {
   initialContent?: Block[];
-  onChange?: (blocks: Block[]) => void;
-  editable?: boolean;
+  parts: SummaryParts;
+  onChange: (blocks: Block[]) => void;
+  editable: boolean;
 }
 
-export default function Editor({ initialContent, onChange, editable = true }: EditorProps) {
-  const theme = useTheme();
+export default function Editor({ initialContent, parts, onChange, editable }: EditorProps) {
   const editor = useCreateBlockNote({
     initialContent: initialContent as PartialBlock[] | undefined,
     domAttributes: { editor: { 'aria-label': 'Summary' } },
+    extensions: [parts],
   });
 
-  // Handle content changes
-  useEffect(() => {
-    if (!onChange) return;
-    const unsubscribe = editor.onChange(() => onChange(editor.document));
-    return () => {
-      if (typeof unsubscribe === 'function') unsubscribe();
-    };
-  }, [editor, onChange]);
-
-  return <BlockNoteView editor={editor} editable={editable} theme={theme} />;
+  return <SummaryEditor editor={editor} editable={editable} onChange={() => onChange(editor.document)} />;
 }

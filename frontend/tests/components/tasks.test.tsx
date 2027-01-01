@@ -51,6 +51,7 @@ replace(9, { usePlatform: () => platform });
 const { default: TasksPage } = await import('../../src/app/tasks/page');
 const { DueTasks } = await import('../../src/app/_components/DueTasks');
 const { PersonTasks } = await import('../../src/components/People/PersonTasks');
+const { SummaryTasks } = await import('../../src/components/MeetingDetails/SummaryTasks');
 const { TasksPanel, TasksToolbar } = await import('../../src/components/MeetingDetails/TasksPanel');
 const { KeepsFocus } = await import('../../src/components/Tasks/TaskList');
 const { FindTasksRow } = await import('../../src/components/Settings/FindTasksRow');
@@ -565,6 +566,74 @@ describe('the tasks of a meeting', () => {
     await type(find('input', 'Add a task'), 'Call');
     await act(async () => { view!.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
     expect(calls('add_task')).toEqual([{ text: 'Call', meetingId: 'm', owner: { kind: 'user' }, dueOn: null }]);
+  });
+});
+
+describe('the tasks in a summary', () => {
+  const onShowAll = mock(() => {});
+  function InSummary({ isOpen = true, ...props }: { isOpen?: boolean; canFind?: boolean; model?: string | null }) {
+    return <SummaryTasks {...useMeetingTasks('m')} meetingId="m" isOpen={isOpen} canFind model="gemma3:4b" onShowAll={onShowAll} {...props} />;
+  }
+  const draw = (props = {}) => act(async () => view!.update(<TasksProvider><InSummary {...props} /></TasksProvider>));
+  const names = () => view!.root.findAllByType('li').map((one) => one.findByProps({ type: 'checkbox' }).props['aria-label']);
+
+  test('are five open ones, first those of the user, each in one line', async () => {
+    tasks = [
+      task('1', { owner: anna, due_on: '2026-12-30' }), task('2', { due_on: '2027-01-08' }), task('3', { due_on: '2026-12-31' }), task('4', { state: 'done' }),
+      task('5', { owner: null, due_words: 'next week' }), task('6', { owner: anna, due_on: '2027-01-04' }), task('7', { owner: anna }),
+    ];
+    await show(<InSummary />);
+    expect(names()).toEqual(['Task 3', 'Task 2', 'Task 1', 'Task 6', 'Task 5']);
+    expect(view!.root.findAllByType('li').map((one) => textOf(one).split('Today')[0])).toEqual(['Task 3Tomorrow', 'Task 2Jan 8', 'Task 1Anna ·', 'Task 6Anna ·Mon', 'Task 5Nobody yet ·next week']);
+    expect(all('button', 'More actions for Task 3')).toEqual([]);
+    expect(textOf(find('button', 'Show all tasks of the meeting'))).toBe('All 6 ');
+    await press('Show all tasks of the meeting');
+    expect(onShowAll).toHaveBeenCalledTimes(1);
+  });
+
+  test('one that is ticked off stays in its place until the summary is closed', async () => {
+    tasks = Array.from({ length: 6 }, (_, index) => task(String(index), { due_on: `2027-01-0${index + 1}` }));
+    await show(<InSummary />);
+    await tick('short-1');
+    expect([names(), textOf(find('button', 'Show all tasks of the meeting')), tasks[1].state]).toEqual([['Task 0', 'Task 1', 'Task 2', 'Task 3', 'Task 4'], 'All 5 ', 'done']);
+    expect(all('button', 'Task 1')[0].props.className).toContain('line-through');
+    await draw({ isOpen: false });
+    await draw();
+    expect(names()).toEqual(['Task 0', 'Task 2', 'Task 3', 'Task 4', 'Task 5']);
+  });
+
+  test('say while they are looked for, and why that has failed', async () => {
+    search = { state: 'running', error: null, ended_at: null };
+    await show(<InSummary />);
+    expect(shown()).toBe(' Looking for tasks...');
+    search = { state: 'failed', error: 'Ollama did not answer.', ended_at: '' };
+    // Those from before stay
+    tasks = [task('1')];
+    await act(async () => tell('tasks-changed', { meeting_id: 'm' }));
+    expect([names(), shown().includes('Could not look for tasks. Ollama did not answer.')]).toEqual([['Task 1'], true]);
+    await press('Try again');
+    expect(calls('find_tasks')).toEqual([{ meetingId: 'm' }]);
+  });
+
+  test('can be looked for if nobody has done that, and are nothing if there are none', async () => {
+    search = { state: 'never', error: null, ended_at: null };
+    await show(<InSummary />);
+    await act(async () => { view!.root.findByType('button').props.onClick(); });
+    expect([view!.root.findByType('button').props.title, calls('find_tasks').length]).toEqual(['The transcript and your notes go to gemma3:4b', 1]);
+    for (const without of [{ canFind: false }, { model: null }]) {
+      await draw(without);
+      expect(view!.toJSON()).toBeNull();
+    }
+    await leave();
+    // The text of the summary has them then
+    findsTasks = false;
+    await show(<InSummary />);
+    expect(view!.toJSON()).toBeNull();
+    await leave();
+    [findsTasks, search] = [true, { state: 'done', error: null, ended_at: '' }];
+    tasks = [task('1', { state: 'done' })];
+    await show(<InSummary />);
+    expect(view!.toJSON()).toBeNull();
   });
 });
 

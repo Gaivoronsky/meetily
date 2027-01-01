@@ -117,7 +117,6 @@ export function SummaryToolbar({
 
       {canSummarize && (
         <>
-          {/* Without a summary the field is on the page */}
           {hasSummary && (
             <Popover>
               <PopoverTrigger asChild>

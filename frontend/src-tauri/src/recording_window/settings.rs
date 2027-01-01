@@ -1,6 +1,7 @@
 //! What the user chose for the recording window.
 
 use crate::settings_files;
+use crate::summary::templates::id_now;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Mutex;
@@ -62,7 +63,9 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(data_dir: &Path) -> anyhow::Result<Self> {
-        settings_files::load_or_last(&data_dir.join(FILE))
+        let mut settings: Self = settings_files::load_or_last(&data_dir.join(FILE))?;
+        settings.choices.template = id_now(&settings.choices.template).to_string();
+        Ok(settings)
     }
 
     pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
@@ -124,6 +127,8 @@ mod tests {
         let older = load(r#"{ "style": "none", "classic_position": { "x": 0.5, "y": 0.1 }, "gone": 1 }"#);
         assert_eq!(older.choices, Choices { style: Style::None, ..Default::default() });
         assert_eq!(older.classic_position, Some(Position { x: 0.5, y: 0.1 }));
+        // There is no such template any more
+        assert_eq!(load(r#"{ "template": "action_items" }"#).choices.template, "standard_meeting");
     }
 
     #[test]

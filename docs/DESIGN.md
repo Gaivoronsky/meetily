@@ -58,8 +58,20 @@ The interface is not selectable. Add `selectable` to what people said or wrote: 
 | [IconTile](../frontend/src/components/ui/icon-tile.tsx) | A colored square with an icon in menus and lists |
 | [ProgramIcon](../frontend/src/components/Dictation/ProgramIcon.tsx), [MeetingProgram](../frontend/src/components/Meetings/MeetingProgram.tsx) | The icon of an installed program, or a plain window in the same size, also while it loads. Of a dictation or a meeting it stands with the name before the time, or below the text where the time has a column of its own, and a long name gives way |
 | [SpeakerAvatars](../frontend/src/components/SpeakerAvatars.tsx) | Circles with first letters |
-| [TaskRow](../frontend/src/components/Tasks/TaskRow.tsx), [TaskList, KeepsFocus](../frontend/src/components/Tasks/TaskList.tsx) with [useTicked](../frontend/src/components/Tasks/taskActions.ts) | A task is the same in every list, and is changed in its place. `TaskList` is a card with rows. One `KeepsFocus` is around all lists of a page: if a row goes or moves to another list, the focus goes with it, or to the row in its place. With the hook a task that is ticked off stays where it is, so that a wrong click can be taken back |
+| [TaskRow](../frontend/src/components/Tasks/TaskRow.tsx), [TaskList, KeepsFocus](../frontend/src/components/Tasks/TaskList.tsx) with [useTicked](../frontend/src/components/Tasks/taskActions.ts) | A task is the same in every list, and is changed in its place. `TaskList` is a card with rows. One `KeepsFocus` is around all lists of a page: if a row goes or moves to another list, the focus goes with it, or to the row in its place. With the hook a task that is ticked off stays where it is, so that a wrong click can be taken back. `isShort` is for a place where the tasks are not the only thing: one line without the menu, with the name and a short day at the right |
 | [time.ts](../frontend/src/lib/time.ts) | Durations, days and groups by day |
+
+## Summary
+
+A [summary](MEETINGS.md#the-summary) is read at a glance: on the first screen of a panel that is 480 px wide are the sentence, the tasks and most of the facts. Its text is a document of BlockNote, and its look is in [globals.css](../frontend/src/app/globals.css).
+
+- **The first paragraph** has 15 px, and everything else 13 px in lines of 20 px. Headings are small titles like those of groups: 11 px, `text-ink-muted`.
+- **The time of a fact** stands at the right edge, 11 px and `text-ink-muted`, in the line where the fact begins.
+- **The tasks** are a card with at most five rows of one line. They stand over a place that the editor leaves for them, and not inside of it. So its styles do not reach them, and nothing that one does with them can change the text. They follow the first paragraph. In an e-mail they stand above everything.
+- **Nothing that is only shown may get into the document.** What a summary has besides its text is drawn by [summaryParts.ts](../frontend/src/components/AISummary/summaryParts.ts). To look at a summary never makes it a changed one.
+- **The buttons over selected text** have to fit into the panel, so there are none for the alignment and the colors. Markdown has neither. They go with Escape and with a click elsewhere.
+- **Nothing stands beside a block**, and nothing in it is dragged to another place. Only a table has its handles, for the menus of its rows and columns. Tauri takes every drop in the window, for files that are imported, so the page never gets one.
+- **Tables** come only from older versions and from templates that ask for them. They have 12 px, thin lines between the rows and none between the columns, and scroll in their own box if they do not fit.
 
 ## Light
 
@@ -79,6 +91,7 @@ It is made of two streams, blue for the user and green for the others, in both t
 
 - **It holds nothing up and hides nothing.** The result waits only for the rise. An error, a question and what leaves the computer have their words above the light, with their buttons.
 - **The page is hidden, not covered.** While a new meeting is processed, a veil stands in place of its page: what is done in 24 px, the names of recognized people, and **Show the text**. A background for it would make the window opaque.
+- **There is a veil only if somebody waits**: after a recording that they have seen stop, and after a click on **Summary** in a meeting that has none. Whatever else is written or looked for has the strip. Another summary in place of an old one has no veil, because the old one can still be read.
 - **What floats over the light is opaque**, because the light can be behind it. The buttons are pills with `bg-popover`, `border-line-strong` and `shadow-float`, also under the pointer. The names are pills with 17% of the color of their speaker in `--floating`.
 - **It costs little.** A recording takes hours, so the canvas of `voice` and `strip` covers only the lower 30% of the window: with each picture the window is put together anew where the canvas is. Nothing is drawn while the window cannot be seen.
 - **It can stand still.** With reduced motion it only changes its height when more is done. Without WebGL it is a plain gradient that stands still too.
@@ -110,7 +123,7 @@ The mark has no color of its own. Do not give it one, and do not use it as a dec
 
 | Part | Size |
 | --- | --- |
-| Sidebar | 200 px, items 35 px high, radius 12. Hidden while Home shows a recording and while a veil is there |
+| Sidebar | 200 px, items 35 px high, radius 12. Hidden while Home shows a recording and while a veil is there. The page below the veil keeps its place |
 | Header | 50 px. On macOS the window buttons are over the sidebar. Without it the header leaves 84 px for them |
 | Recording | Two halves with a line between them: title and notes, and the live text. The title has 20 px, and neither it nor the notes have a frame |
 | Card | radius `rounded-card` (18), padding 16; rows at least 46 px high, a line between them |
@@ -124,7 +137,9 @@ The mark has no color of its own. Do not give it one, and do not use it as a dec
 
 ## States
 
-Every list and page needs its own empty, loading and error state: one short sentence about what is there or what went wrong, and the action that helps. Loading is a small spinner (`Loader2` with `animate-spin`) with text. Disabled controls are 40% opaque. Focus is a 2 px blue ring, only for the keyboard. Long titles are cut with `truncate` and shown whole in `title`. The operating system setting to reduce motion is respected. Messages (`toast`) appear below the header, and in a meeting below its toolbar. Do not repeat in a message what the page shows itself: a changed setting, a finished summary, or what the veil over a new meeting has told.
+Every list and page needs its own empty, loading and error state: one short sentence about what is there or what went wrong, and the action that helps. Loading is a small spinner (`Loader2` with `animate-spin`) with text. Disabled controls are 40% opaque. Focus is a 2 px blue ring, only for the keyboard. Long titles are cut with `truncate` and shown whole in `title`. The operating system setting to reduce motion is respected. Messages (`toast`) appear below the header, and in a meeting below its toolbar. Do not repeat in a message what the page shows itself: a changed setting, a finished summary, or what the veil over a meeting has told.
+
+**Summary** in a meeting has no empty state. Its button writes the first summary itself, and the tooltip says who gets the transcript for that.
 
 What floats over the lower end of a page covers nothing: the page says in the variable `--player` how much room it needs, and what scrolls there ends above it.
 

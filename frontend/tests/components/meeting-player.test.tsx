@@ -66,7 +66,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${hooks}/useCopyOperations`]: () => ({ useCopyOperations: () => ({}) }),
   [`${hooks}/useMeetingOperations`]: () => ({ useMeetingOperations: () => ({}) }),
   '../../src/hooks/useMeetingSpeakers': () => ({ useMeetingSpeakers: (...args: unknown[]) => { hasSummary = args[3]; return { speakers: [] }; } }),
-  '../../src/contexts/ConfigContext': () => ({ useConfig: () => ({ modelConfig: { provider: 'ollama', model: 'test' }, isModelConfigLoading: false }) }),
+  '../../src/contexts/ConfigContext': () => ({ useConfig: () => ({ modelConfig: { provider: 'ollama', model: 'test' }, isModelConfigLoading: false, isModelConfigSaved: true }) }),
   '../../src/contexts/RecordingStateContext': () => ({ useRecordingState: () => recording }),
 };
 const originals = await Promise.all(Object.keys(fakes).map(async (path) => [path, { ...await import(path) }] as const));
@@ -131,7 +131,7 @@ const lines = [line('a', 0, 4), line('b', 10, 14), line('c', 20, 24)];
 const page = (props: object = {}) => (
   <PageContent
     {...{ transcriptError: null, isLoadingTranscripts: false, hasMore: false, isLoadingMore: false, loadMoreFailed: false, totalCount: 3, loadedCount: 3 }}
-    meeting={{ id: 'meeting-1', transcripts: [] }} segments={lines} summaryData={null} initialSummary={null} shownId={null}
+    meeting={{ id: 'meeting-1', transcripts: [] }} segments={lines} summaryData={null} initialSummary={{ status: 'idle', data: null } as any} shownId={null}
     onRefetchTranscripts={async () => {}} onLoadMore={() => {}} onShowLine={showLine} {...props}
   />
 );
@@ -242,7 +242,7 @@ test('the button says what the closed summary would say', async () => {
   const name = async (state: object, dirty = false) => {
     generation = state;
     isDirty = dirty;
-    await show();
+    await show(page({ summaryData: { markdown: 'Done' } }));
     return view!.root.findAll(({ type, props }) => type === 'button' && String(props['aria-label']).startsWith('Summary'))[0].props['aria-label'];
   };
   expect(await name({})).toBe('Summary');
@@ -255,6 +255,17 @@ test('the button says what the closed summary would say', async () => {
   expect(button('Close: Summary').props['aria-label']).toBe('Summary');
   generation = {};
   isDirty = false;
+});
+
+test('a summary whose text was deleted by hand stays open, and is not written again by a click, until that is saved', async () => {
+  const emptied = () => page({ summaryData: { MeetingName: 'Weekly', _section_order: [] } });
+  isDirty = true;
+  await show(emptied());
+  await press('Summary, unsaved changes');
+  expect([parts.side, hasSummary]).toEqual(['summary', true]);
+  isDirty = false;
+  await show(emptied());
+  expect([parts.side, hasSummary]).toEqual([null, false]);
 });
 
 test('the button of the tasks says how many are open, and how the search for them goes', async () => {
@@ -422,6 +433,19 @@ test('a recording and a dictation stop it, but not the end of a dictation', asyn
   await act(async () => { ready(null); });
   expect(sounds[1].isPlaying).toBe(false);
   expect(button('Play').props.disabled).toBe(false);
+});
+
+test('the light over the page stops it, because nobody could do that then', async () => {
+  const showIn = (veil: object | null) => show((
+    <MeetingStageContext.Provider value={{ veil, takeSummaryShown: () => false } as any}>{page()}</MeetingStageContext.Provider>
+  ) as any);
+  await showIn(null);
+  await press('Play');
+  expect(sounds[0].isPlaying).toBe(true);
+  await showIn({});
+  expect(sounds[0].isPlaying).toBe(false);
+  await showIn(null);
+  expect(sounds[0].isPlaying).toBe(false);
 });
 
 test('a dictation stops it before its microphone is open, and it can be played again if that does not work', async () => {

@@ -137,7 +137,7 @@ The wave shows how loud each part of the first track is. FFmpeg decodes it at 8 
 
 ## The Light over a Meeting
 
-While a meeting is recorded and processed, the main window has a [light](DESIGN.md#light) at its lower edge. After the stop a veil in place of the page [tells what is done](MEETINGS.md#after-the-stop). Both only look at the work: stopping, saving, queueing and summarizing go on as without them.
+While a meeting is recorded and processed, the main window has a [light](DESIGN.md#light) at its lower edge. After the stop a veil in place of the page [tells what is done](MEETINGS.md#after-the-stop), and also while somebody waits for a summary that [they have asked for](MEETINGS.md#the-page-of-a-meeting). Both only look at the work: stopping, saving, queueing and summarizing go on as without them.
 
 | Part | Location |
 | --- | --- |
@@ -145,13 +145,14 @@ While a meeting is recorded and processed, the main window has a [light](DESIGN.
 | The facts, the clock and the names. The only place that decides what is seen | [MeetingStageContext.tsx](../frontend/src/contexts/MeetingStageContext.tsx) |
 | The light, the page above it and the veil | `Stage` in [MeetingLight/](../frontend/src/components/MeetingLight/) |
 
-The facts are the status of the recording, the path, the job of the meeting in the queue of [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), and what the [page of the meeting](../frontend/src/app/meeting-details/page.tsx) reports about itself: that it is not decided yet whether there is something to do, that a summary is written, or that something has failed. New work after a recording has to be in one of them. Otherwise the light ends before it.
+The facts are the status of the recording, the path, the job of the meeting in the queue of [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), and what the [page of the meeting](../frontend/src/app/meeting-details/page.tsx) reports about itself: that it is not decided yet whether there is something to do, that a summary is written, that the user has asked for it and waits (`isAsked`), or that something has failed. New work after a recording has to be in one of them. Otherwise the light ends before it.
 
 - **The page under the veil stays mounted**, because Home saves the meeting and the page of the meeting starts its summary. It is `inert` and has `visibility: hidden`.
 - **The veil comes** when a recording stops that Home shows in a visible window. If another page is open, nothing is veiled, and there is only the strip.
+- **It also comes with a click on Summary** in a meeting that has none. It begins anew then, and waits for nothing but the summary: what is done with the text goes on below it and is told by the page. `canVeil` says whether there is room for it. During a recording there is none, and while a company gets the sound the page has to show the button that refuses it. So the page opens the panel instead, which says how it goes.
 - **It ends with the rise** when nothing has been left to do for 0.4 seconds, because two kinds of work do not always touch. If the window cannot be seen then, or with reduced motion, there is no rise.
-- **It ends at once** if another page or another meeting is open, if the recording is discarded or the next one begins, and if the meeting cannot be saved or loaded. It does not wait for ever either: 8 seconds for the page of a saved meeting, and 20 seconds for a page that does not say what it does.
-- **The progress never goes back.** The text has the first quarter, the job the part up to 65%, and the summary the part up to 95%. Nobody knows how long a text or a summary takes, so these two go by the time.
+- **It ends at once** if another page or another meeting is open, if the recording is discarded or the next one begins, and if the meeting cannot be saved or loaded, or the summary that was asked for cannot be written. It does not wait for ever either: 8 seconds for the page of a saved meeting, and 20 seconds for a page that does not say what it does.
+- **The progress never goes back.** The text has the first quarter, the job the part up to 65%, and the summary the part up to 95%. One that was asked for has the whole way for itself. Nobody knows how long a text or a summary takes, so these two go by the time.
 
 ### Levels of the voices
 

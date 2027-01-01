@@ -15,14 +15,16 @@ import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryToolbar } from '@/components/MeetingDetails/SummaryToolbar';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
 import { NotesPanel } from '@/components/MeetingDetails/NotesPanel';
+import { SummaryTasks } from '@/components/MeetingDetails/SummaryTasks';
 import { TasksPanel, TasksToolbar } from '@/components/MeetingDetails/TasksPanel';
 import { MeetingDetailsSplitView, WIDE_PAGE, type MeetingSide } from '@/components/MeetingDetails/MeetingDetailsSplitView';
-import type { SummaryBasis } from '@/components/EmptyStateSummary';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { NO_SUMMARY_WORK, type SummaryWork } from '@/lib/meetingStage';
+import { loadAllTranscripts } from '@/lib/meetingFile';
 import { hasTypedTitle } from '@/lib/recordingTitle';
 import { hasVisibleSummaryContent, parseSummaryContent } from '@/lib/summary-content';
 import { isTooShort } from '@/lib/summaryInput';
+import { lineNear } from '@/lib/summaryTimes';
 
 // Custom hooks
 import { useMeetingData } from '@/hooks/meeting-details/useMeetingData';
@@ -42,10 +44,14 @@ const SIDES: Array<{ id: MeetingSide; label: string; icon: LucideIcon }> = [
   { id: 'tasks', label: 'Tasks', icon: ListChecks },
 ];
 
+/** Who reads the meeting. Null if there is no model */
+const modelName = ({ provider, model }: ModelConfig) => (!model ? null : provider === 'claude-code' ? claudeModelName(model) : model);
+
 export default function PageContent({
   meeting,
   summaryData,
   initialSummary,
+  onReadSummary,
   shouldAutoGenerate = false,
   onAutoGenerateComplete,
   onSummaryWork,
@@ -68,7 +74,9 @@ export default function PageContent({
 }: {
   meeting: any;
   summaryData: MeetingSummary | null;
+  /** Null if it could not be read */
   initialSummary: SummaryProcessResponse | null;
+  onReadSummary?: () => Promise<void>;
   shouldAutoGenerate?: boolean;
   onAutoGenerateComplete?: () => void;
   /** For the light, which goes on until the summary is written */
@@ -96,9 +104,11 @@ export default function PageContent({
   // State
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const [notes, setNotes] = useState('');
-  // Every meeting begins with its transcript alone, except one that comes out of the light with a new summary
+  // Every meeting begins with its transcript alone, until the user opens something or a new summary comes out of the light
   const [side, setSide] = useState<MeetingSide | null>(null);
   const sideButtons = useRef<Partial<Record<MeetingSide, HTMLButtonElement | null>>>({});
+  /** The light has taken the focus from the button, which somebody has pressed with the keyboard */
+  const isFocusDue = useRef(false);
   const closeSide = () => {
     // The cross goes away with the side, and the focus would go with it
     if (side) sideButtons.current[side]?.focus();
@@ -122,7 +132,7 @@ export default function PageContent({
   }, []);
 
   // Get model config from ConfigContext
-  const { modelConfig, setModelConfig, isModelConfigLoading } = useConfig();
+  const { modelConfig, setModelConfig, isModelConfigLoading, isModelConfigSaved } = useConfig();
 
   // Claude model for the summaries of this meeting until the page is left; the default stays.
   const [claudeModel, setClaudeModel] = useState<string | null>(null);
@@ -130,12 +140,16 @@ export default function PageContent({
     () => claudeModel ? { ...modelConfig, provider: 'claude-code', model: claudeModel } : modelConfig,
     [claudeModel, modelConfig],
   );
+  const savedModel = isModelConfigSaved ? modelName(modelConfig) : null;
+  const model = claudeModel ? modelName(summaryModelConfig) : savedModel;
+  const hasModel = model !== null || isModelConfigLoading;
 
   // Custom hooks
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
   // A summary that is written again for a continued meeting keeps its form
   const templates = useTemplates(initialSummary?.first_part_only?.template_id);
-  const hasSummary = hasVisibleSummaryContent(meetingData.aiSummary);
+  // One whose text was deleted by hand is still there until that is saved
+  const hasSummary = hasVisibleSummaryContent(meetingData.aiSummary) || (meetingData.aiSummary !== null && meetingData.isSummaryDirty);
   const {
     speakers, people, answers, areAnswersLoading, isFull, name: nameSpeaker, renamePerson, merge, answerVoice, rememberVoice,
   } = useMeetingSpeakers(meeting.id, segments, onRefetchTranscripts, hasSummary);
@@ -172,8 +186,13 @@ export default function PageContent({
     }
   };
 
-  const { veil, takeSummaryShown } = useMeetingStage();
+  const { veil, canVeil, takeSummaryShown } = useMeetingStage();
   const isVeiled = veil !== null;
+  /** The user has asked for a summary, but the model or the templates are not known yet */
+  const [isDue, setIsDue] = useState(false);
+  /** They wait for it below the light, and have not asked for the text */
+  const [isWaiting, setIsWaiting] = useState(false);
+  const isSummaryShown = side === 'summary' || isWaiting;
   const summaryGeneration = useSummaryGeneration({
     initialSummary,
     meeting,
@@ -184,8 +203,9 @@ export default function PageContent({
     onMeetingUpdated,
     updateMeetingTitle: meetingData.updateMeetingTitle,
     setAiSummary: meetingData.setAiSummary,
-    onOpenModelSettings: handleOpenModelSettings,
-    isSummaryShown: side === 'summary',
+    // Without a summary the panel has a button for that
+    onOpenModelSettings: isSummaryShown && !hasSummary ? undefined : handleOpenModelSettings,
+    isSummaryShown,
     isVeiled,
     onShowSummary: () => setSide('summary'),
   });
@@ -214,78 +234,98 @@ export default function PageContent({
     setHeardId(null);
   }, [sound]);
 
-  const { summaryStatus, summaryError, isFirstPartOnly, handleGenerateSummary, tellEnd } = summaryGeneration;
-  // Before the page is seen, or it would be there for a moment without the summary
+  const { summaryStatus, summaryError, isStarting, isFirstPartOnly, handleGenerateSummary, tellEnd } = summaryGeneration;
+  const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
+  /** An old summary can be changed until the new one is really written */
+  const isWriting = isGenerating || (!hasSummary && (isDue || isStarting));
+  const hasFailed = !!summaryError && !isWriting;
+
+  // Before the page is seen, or it would be there for a moment without the summary. `canVeil` changes if a recording begins,
+  // and then the veil does not come any more
   useLayoutEffect(() => {
     if (isVeiled) return;
     const isNew = takeSummaryShown(meeting.id);
     if (isNew) setSide('summary');
     tellEnd(isNew);
-  }, [isVeiled, takeSummaryShown, meeting.id, tellEnd]);
+    setIsWaiting(false);
+    if (isFocusDue.current) sideButtons.current.summary?.focus();
+    isFocusDue.current = false;
+  }, [isVeiled, canVeil, takeSummaryShown, meeting.id, tellEnd]);
+  // The panel says what is wrong. The veil goes at once then, see lib/meetingStage.ts
+  useLayoutEffect(() => {
+    if (!isWaiting || isWriting || (hasModel && !hasFailed)) return;
+    setIsWaiting(false);
+    setSide('summary');
+  }, [isWaiting, isWriting, hasModel, hasFailed]);
 
   const isDirtyRef = useRef(false);
   isDirtyRef.current = meetingData.isSummaryDirty;
-  const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
-
-  const [isStarting, setIsStarting] = useState(false);
-  const startSummary = useCallback(async (...args: Parameters<typeof handleGenerateSummary>) => {
-    setIsStarting(true);
-    try {
-      await handleGenerateSummary(...args);
-    } finally {
-      setIsStarting(false);
-    }
-  }, [handleGenerateSummary]);
-  const hasFailed = !!summaryError;
-  useEffect(() => { onSummaryWork?.({ isStarting, isSummarizing: isGenerating, hasFailed }); }, [onSummaryWork, isStarting, isGenerating, hasFailed]);
+  const isAsked = isWaiting && isWriting;
+  useEffect(() => {
+    onSummaryWork?.({ isStarting: isDue || isStarting, isSummarizing: isGenerating, isAsked, hasFailed });
+  }, [onSummaryWork, isDue, isStarting, isGenerating, isAsked, hasFailed]);
   useEffect(() => () => onSummaryWork?.(NO_SUMMARY_WORK), [onSummaryWork]);
+
+  const isSettled = !isModelConfigLoading && !templates.isLoading;
+  useEffect(() => {
+    if (!isDue || !isSettled) return;
+    setIsDue(false);
+    if (hasModel) void handleGenerateSummary(customPrompt, hasTypedTitle(meeting.id));
+  }, [isDue, isSettled, hasModel, handleGenerateSummary, customPrompt, meeting.id]);
 
   // Auto-generate only after the model configuration has settled and the default template is known.
   useEffect(() => {
-    if (
-      !shouldAutoGenerate
-      || (summaryGeneration.summaryStatus !== 'idle' && (!isFirstPartOnly || isGenerating))
-      || isModelConfigLoading
-      || templates.isLoading
-      || autoGenerationStartedMeetingIdRef.current === meeting.id
-    ) {
-      return;
-    }
-
+    if (!shouldAutoGenerate || !isSettled || autoGenerationStartedMeetingIdRef.current === meeting.id) return;
     autoGenerationStartedMeetingIdRef.current = meeting.id;
     onAutoGenerateComplete?.();
+    // The user has asked for it before
+    if (isDue || isStarting || isGenerating || (summaryStatus !== 'idle' && !isFirstPartOnly)) return;
     // The user is changing the old summary: then the page only offers to write it again
     const isWanted = () => !isFirstPartOnly || !isDirtyRef.current;
     if (!isWanted()) return;
     console.log(`🤖 Auto-generating summary with ${modelConfig.provider}/${modelConfig.model}...`);
-    void startSummary('', isFirstPartOnly || hasTypedTitle(meeting.id), isWanted);
+    void handleGenerateSummary('', isFirstPartOnly || hasTypedTitle(meeting.id), isWanted);
   }, [
     shouldAutoGenerate,
     meeting.id,
+    isDue,
+    isStarting,
     isFirstPartOnly,
     isGenerating,
-    isModelConfigLoading,
-    templates.isLoading,
+    isSettled,
     modelConfig.provider,
     modelConfig.model,
-    startSummary,
-    summaryGeneration.summaryStatus,
+    handleGenerateSummary,
+    summaryStatus,
     onAutoGenerateComplete,
   ]);
 
   const hasNotes = notes.trim() !== '';
   const isShort = useMemo(() => !hasMore && isTooShort(segments.map(({ text }) => text)), [hasMore, segments]);
-  const basis: SummaryBasis = meetingData.transcripts.length === 0
-    ? hasNotes ? 'notes' : 'nothing'
-    : isShort && !hasNotes ? 'few words' : 'transcript';
+  const canSummarize = meetingData.transcripts.length > 0 || hasNotes;
   const isClaude = summaryModelConfig.provider === 'claude-code';
 
   /** What the user would not know while the summary is closed */
-  const summaryNews = isGenerating ? 'being written'
+  const isUnread = initialSummary === null && !hasSummary && !isWriting && !summaryError;
+  const summaryNews = isWriting ? 'being written'
+    : isUnread ? 'could not be read'
     : meetingData.isSummaryDirty ? 'unsaved changes'
     : summaryError ? 'could not be written'
     : isFirstPartOnly ? 'about the first part only'
     : null;
+
+  /** A click on Summary writes one. Nothing could be shown in its panel */
+  const isOffered = !hasSummary && !isUnread && !isWriting && !summaryError && (hasModel || !canSummarize);
+  const summaryOffer = hasSummary || summaryNews ? null
+    : !canSummarize ? 'There is nothing to summarize'
+    : !hasModel ? 'Choose a model in Settings > Summary first'
+    : `Write the summary.${model ? ` The transcript and your notes go to ${model}` : ''}`;
+  useLayoutEffect(() => {
+    if (side !== 'summary' || !isOffered) return;
+    // It was stopped, and the button for that is gone
+    sideButtons.current.summary?.focus();
+    setSide(null);
+  }, [side, isOffered]);
 
   const meetingTasks = useMeetingTasks(meeting.id);
   const openTasks = meetingTasks.found?.tasks.filter(({ state }) => state === 'open').length ?? 0;
@@ -296,21 +336,51 @@ export default function PageContent({
   const tasksProps = {
     ...meetingTasks,
     meetingId: meeting.id,
-    canFind: basis !== 'nothing',
-    model: modelConfig.provider === 'claude-code' ? claudeModelName(modelConfig.model) : modelConfig.model || null,
+    canFind: canSummarize,
+    model: savedModel,
+  };
+  const showTasks = () => {
+    // The button that had the focus goes with the summary
+    sideButtons.current.tasks?.focus();
+    setSide('tasks');
   };
   const showLine = (lineId: string) => {
     // It has the place of the transcript there
     if (width < WIDE_PAGE) closeSide();
     onShowLine(lineId);
   };
-
-  const generateSummary = () => {
-    void startSummary(customPrompt, hasTypedTitle(meeting.id));
+  const showTime = async (second: number) => {
+    try {
+      // Not only the lines that are on the page already
+      const lineId = lineNear(await loadAllTranscripts(meeting.id), second);
+      if (lineId) showLine(lineId);
+    } catch (error) {
+      toast.error('Could not open the transcript there', { description: errorText(error) });
+    }
   };
 
-  const rewriteSummary = () => {
-    void startSummary(customPrompt, true);
+  const askForSummary = () => {
+    if (!canSummarize) {
+      toast.info('There is nothing to summarize', { description: 'This meeting has no text and no notes.' });
+      return;
+    }
+    setIsDue(true);
+    const isLit = canVeil && hasModel;
+    isFocusDue.current = isLit && !!sideButtons.current.summary && document.activeElement === sideButtons.current.summary;
+    setIsWaiting(isLit);
+    // "Show the text" has to lead to the text, also in a narrow window
+    setSide(isLit ? null : 'summary');
+  };
+
+  const pressSide = (id: MeetingSide) => {
+    if (id === 'summary' && isOffered) askForSummary();
+    // The second click of two comes before the veil
+    else if (!isWaiting) setSide(side === id ? null : id);
+  };
+
+  const stopSummary = () => {
+    setIsDue(false);
+    void summaryGeneration.handleStopGeneration();
   };
 
   const copyTranscript = () => {
@@ -332,18 +402,18 @@ export default function PageContent({
           const news = side === id ? null : { summary: summaryNews, notes: null, tasks: tasksNews }[id];
           const count = id === 'tasks' ? openTasks : 0;
           const name = [label, count > 0 && `${count} open`, news].filter(Boolean).join(', ');
-          const isWorking = { summary: isGenerating, notes: false, tasks: isSearching }[id];
+          const isWorking = { summary: isWriting, notes: false, tasks: isSearching }[id];
           return (
             <Button
               key={id}
               ref={(element) => { sideButtons.current[id] = element; }}
               variant="glass"
               size={width >= WIDE_PAGE ? 'default' : 'icon'}
-              title={side === id ? `Close: ${label}` : name}
+              title={side === id ? `Close: ${label}` : (id === 'summary' && summaryOffer) || name}
               aria-label={name}
               aria-pressed={side === id}
               className="relative aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
-              onClick={() => setSide(side === id ? null : id)}
+              onClick={() => pressSide(id)}
             >
               {isWorking ? <Loader2 className="animate-spin" /> : <Icon />}
               {width >= WIDE_PAGE && label}
@@ -370,14 +440,14 @@ export default function PageContent({
         width={width}
         side={side}
         onClose={closeSide}
-        summaryToolbar={
+        summaryToolbar={!isUnread && (
           <SummaryToolbar
             meetingId={meeting.id}
-            canSummarize={basis !== 'nothing'}
+            canSummarize={canSummarize}
             hasSummary={hasSummary}
-            isGenerating={isGenerating}
-            onGenerate={generateSummary}
-            onStop={summaryGeneration.handleStopGeneration}
+            isGenerating={isWriting}
+            onGenerate={() => void handleGenerateSummary(customPrompt, hasTypedTitle(meeting.id))}
+            onStop={stopSummary}
             context={customPrompt}
             onContextChange={setCustomPrompt}
             templates={templates.availableTemplates}
@@ -397,7 +467,7 @@ export default function PageContent({
             summaryVersion={meetingData.summaryVersion}
             onRestore={(summary) => meetingData.setAiSummary(parseSummaryContent(summary))}
           />
-        }
+        )}
         summary={
           <SummaryPanel
             summary={meetingData.aiSummary}
@@ -406,16 +476,16 @@ export default function PageContent({
             hasSummary={hasSummary}
             isFirstPartOnly={isFirstPartOnly}
             isDirty={meetingData.isSummaryDirty}
-            basis={basis}
-            hasModel={modelConfig.provider !== null && modelConfig.model !== null}
+            hasModel={hasModel}
             isModelLoading={isModelConfigLoading}
-            isGenerating={isGenerating}
+            isGenerating={isWriting}
             isClaude={isClaude}
             error={summaryError}
-            context={customPrompt}
-            onContextChange={setCustomPrompt}
-            onGenerate={generateSummary}
-            onRewrite={rewriteSummary}
+            onRead={isUnread ? onReadSummary : undefined}
+            tasks={<SummaryTasks {...tasksProps} isOpen={side === 'summary'} onShowAll={showTasks} />}
+            onShowTime={(second) => void showTime(second)}
+            onTryAgain={askForSummary}
+            onRewrite={() => void handleGenerateSummary(customPrompt, true)}
             onSave={meetingData.handleSaveSummary}
             onChange={meetingData.handleSummaryChange}
             onDirtyChange={meetingData.setIsSummaryDirty}
@@ -470,6 +540,7 @@ export default function PageContent({
             meetingId={meeting.id}
             sound={sound}
             from={playedFrom}
+            isOpen={!isVeiled}
             onPosition={(second) => setHeardId(second === null ? null : lineAt(segments, second, hasMore))}
           />
         )}

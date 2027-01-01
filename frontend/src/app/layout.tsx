@@ -37,7 +37,7 @@ import { SettingsProvider } from '@/contexts/SettingsContext'
 import { TasksProvider } from '@/contexts/TasksContext'
 import { DictationProvider } from '@/contexts/DictationContext'
 import { RecordingWindowProvider } from '@/contexts/RecordingWindowContext'
-import { isDraggedOut } from '@/lib/dragOut'
+import { filesFromOutside } from '@/lib/dragOut'
 import { followTheme, SET_THEME } from '@/lib/theme'
 import { SettingsDialog } from '@/components/Settings/SettingsDialog'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
@@ -154,7 +154,7 @@ export default function RootLayout({
       console.log('[Layout] Audio file dropped:', audioFile);
       setImportFile({ path: audioFile });
       setShowImportDialog(true);
-    } else if (paths.length > 0) {
+    } else {
       toast.error('This cannot be imported', { description: `Tandem can import ${getAudioFormatsDisplayList()}.`, duration: 8000 });
     }
   }, []);
@@ -169,7 +169,7 @@ export default function RootLayout({
     const setupListeners = async () => {
       // Drag enter/over - show overlay only if beta feature is enabled
       const unlistenDragEnter = await listen<{ paths?: string[] }>('tauri://drag-enter', ({ payload }) => {
-        if (loadBetaFeatures().importAndRetranscribe && !isDraggedOut(payload.paths)) {
+        if (loadBetaFeatures().importAndRetranscribe && filesFromOutside(payload.paths).length > 0) {
           setShowDropOverlay(true);
         }
       });
@@ -191,9 +191,10 @@ export default function RootLayout({
       unlisteners.push(unlistenDragLeave);
 
       // Drop - process files
-      const unlistenDrop = await listen<{ paths: string[] }>('tauri://drag-drop', (event) => {
+      const unlistenDrop = await listen<{ paths?: string[] }>('tauri://drag-drop', ({ payload }) => {
         setShowDropOverlay(false);
-        if (!isDraggedOut(event.payload.paths)) handleFileDrop(event.payload.paths);
+        const files = filesFromOutside(payload.paths);
+        if (files.length > 0) handleFileDrop(files);
       });
       if (cleanedUpRef.current) {
         unlistenDrop();

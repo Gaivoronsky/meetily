@@ -83,8 +83,9 @@ interface UseSummaryGenerationProps {
   onMeetingUpdated?: () => Promise<void>;
   updateMeetingTitle: (title: string) => void;
   setAiSummary: (summary: MeetingSummary | null) => void;
+  /** For a model that cannot be used. Missing if the page shows a way to the settings itself */
   onOpenModelSettings?: () => void;
-  /** Otherwise the end is told in a message */
+  /** Its panel is open, or opens as soon as it has something to show. Otherwise the end is told in a message */
   isSummaryShown?: boolean;
   /** The page is below the light, and can come out of it with the summary. What there is to tell waits for `tellEnd` */
   isVeiled?: boolean;
@@ -113,6 +114,8 @@ export function useSummaryGeneration({
       ? restored?.error || NO_REASON
       : null,
   );
+  /** The text and the model are looked at, before the summary has a status */
+  const [isStarting, setIsStarting] = useState(false);
   /** The meeting was continued after the summary was written */
   const [isFirstPartOnly, setIsFirstPartOnly] = useState(!!restored?.first_part_only);
   // A ref, because the polling keeps the callbacks from when it started
@@ -409,26 +412,23 @@ export function useSummaryGeneration({
     if (isCovered || !isSummaryShownRef.current) toast.error('Could not write the summary', { description: message, duration: 10_000 });
   }, []);
 
-  /**
-   * With `keepsTitle` the summary does not rename the meeting. `isWanted` is asked again when the model was checked,
-   * which can take a while. From then on the old summary cannot be edited.
-   */
-  const handleGenerateSummary = useCallback(async (customPrompt: string = '', keepsTitle = false, isWanted: () => boolean = () => true) => {
-    if (isModelConfigLoading) {
-      toast.info('The model settings are still loading', { description: 'Try again in a moment.' });
-      return;
-    }
+  /** What the summary is written from. Null if that cannot be: `fail` says why */
+  const prepareSummary = useCallback(async (fail: typeof showPreflightError) => {
+    const askForModel = (message: string) => {
+      fail(message, !!onOpenModelSettings);
+      onOpenModelSettings?.();
+    };
     const allTranscripts = await fetchAllTranscripts(meeting.id);
     if (!allTranscripts) {
-      showPreflightError('The transcript could not be loaded.');
-      return;
+      fail('The transcript could not be loaded.');
+      return null;
     }
     let notes = '';
     if (!allTranscripts.length) {
       notes = await invokeTauri<string>('get_meeting_notes', { meetingId: meeting.id }).catch(() => '');
       if (!notes.trim()) {
-        showPreflightError('There is no transcript and there are no notes to summarize.');
-        return;
+        fail('There is no transcript and there are no notes to summarize.');
+        return null;
       }
     }
 
@@ -438,49 +438,51 @@ export function useSummaryGeneration({
           endpoint: modelConfig.ollamaEndpoint || null,
         });
         if (models.length === 0) {
-          showPreflightError('Ollama has no models. Download one in Settings > Summary.');
-          return;
+          fail('Ollama has no models. Download one in Settings > Summary.');
+          return null;
         }
       }
       if (modelConfig.provider === 'builtin-ai') {
         if (!modelConfig.model) {
-          showPreflightError('Choose a model first.', true);
-          onOpenModelSettings?.();
-          return;
+          askForModel('Choose a model first.');
+          return null;
         }
         const isReady = await invokeTauri<boolean>('builtin_ai_is_model_ready', {
           modelName: modelConfig.model,
           refresh: true,
         });
         if (!isReady) {
-          showPreflightError('The chosen model cannot be used. Download it, or choose another one.', true);
-          onOpenModelSettings?.();
-          return;
+          askForModel('The chosen model cannot be used. Download it, or choose another one.');
+          return null;
         }
       }
     } catch (error) {
       console.error('Failed to validate summary model:', error);
-      showPreflightError(`${asSentence(errorText(error))} You can choose another model in Settings > Summary.`);
-      return;
+      fail(`${asSentence(errorText(error))} You can choose another model in Settings > Summary.`);
+      return null;
     }
 
-    const source = notes ? { transcriptText: '', transcriptTexts: [notes] } : await buildSummaryTranscriptPayload(allTranscripts);
-    if (!isWanted()) return;
-    await processSummary({
-      ...source,
-      customPrompt,
-      keepsTitle,
-    });
-  }, [
-    buildSummaryTranscriptPayload,
-    fetchAllTranscripts,
-    isModelConfigLoading,
-    meeting.id,
-    modelConfig,
-    onOpenModelSettings,
-    processSummary,
-    showPreflightError,
-  ]);
+    return notes ? { transcriptText: '', transcriptTexts: [notes] } : buildSummaryTranscriptPayload(allTranscripts);
+  }, [buildSummaryTranscriptPayload, fetchAllTranscripts, meeting.id, modelConfig, onOpenModelSettings]);
+
+  /**
+   * With `keepsTitle` the summary does not rename the meeting. `isWanted` is asked again when the model was checked,
+   * which can take a while. From then on the old summary cannot be edited.
+   */
+  const handleGenerateSummary = useCallback(async (customPrompt: string = '', keepsTitle = false, isWanted: () => boolean = () => true) => {
+    if (isModelConfigLoading) {
+      toast.info('The model settings are still loading', { description: 'Try again in a moment.' });
+      return;
+    }
+    const startId = ++generationIdRef.current;
+    /** Not if it was stopped meanwhile */
+    const isGoingOn = () => startId === generationIdRef.current;
+    setIsStarting(true);
+    const source = await prepareSummary((...told) => { if (isGoingOn()) showPreflightError(...told); });
+    if (!isGoingOn()) return;
+    setIsStarting(false);
+    if (source && isWanted()) await processSummary({ ...source, customPrompt, keepsTitle });
+  }, [isModelConfigLoading, prepareSummary, processSummary, showPreflightError]);
 
   // Public API: Regenerate summary from the current saved transcript
   const handleRegenerateSummary = useCallback(async () => {
@@ -505,6 +507,7 @@ export function useSummaryGeneration({
     if (!processId) {
       generationIdRef.current += 1;
       activeProcessIdRef.current = null;
+      setIsStarting(false);
       setSummaryStatus('idle');
       setSummaryError(null);
       return;
@@ -541,6 +544,7 @@ export function useSummaryGeneration({
   return {
     summaryStatus,
     summaryError,
+    isStarting,
     isFirstPartOnly,
     handleGenerateSummary,
     handleRegenerateSummary,

@@ -742,6 +742,88 @@ describe('an open meeting', () => {
   });
 });
 
+describe('a summary that the user has asked for in an open meeting', () => {
+  const ask = (more: Partial<PageWork> = {}) => report({ isFromRecording: false, isAsked: true, isSummarizing: true, ...more });
+  const opened = { isFromRecording: false };
+  beforeEach(async () => {
+    await become({ path: '/meeting-details', currentMeeting: { id: 'new', title: 'Weekly' } });
+    await report(opened);
+    expect([told(), stage.canVeil]).toEqual([['off', null], true]);
+    await ask({ isSummarizing: false, isPreparing: true });
+  });
+
+  test('has the light from the first moment on, and the meeting comes out of it with the summary', async () => {
+    expect([told(), stage.isSidebarHidden]).toEqual([['summary', 'Writing the summary'], true]);
+    const before = stage.progress;
+    await ask();
+    await pass(30_000);
+    expect(told()).toEqual(['summary', 'Writing the summary']);
+    expect(stage.progress).toBeGreaterThan(before);
+    await report(opened);
+    await comeOut();
+    expect([stage.veil, stage.mood, stage.isSidebarHidden]).toEqual([null, 'fade', false]);
+    expect(stage.takeSummaryShown('new')).toBe(true);
+  });
+
+  test('goes on below the text if that is shown', async () => {
+    await ask();
+    await act(async () => { stage.showText(); });
+    expect([told(), stage.isSidebarHidden]).toEqual([['strip', null], false]);
+    await report({ ...opened, isSummarizing: true });
+    await report(opened);
+    await pass(400);
+    expect([stage.mood, stage.isRising, stage.takeSummaryShown('new')]).toEqual(['off', false, false]);
+  });
+
+  test('leaves no light and opens nothing if it fails', async () => {
+    await ask();
+    await report({ ...opened, hasFailed: true });
+    expect([told(), stage.isSidebarHidden]).toEqual([['off', null], false]);
+    await pass(5000);
+    expect([stage.isRising, stage.takeSummaryShown('new')]).toEqual([false, false]);
+  });
+
+  test('is ready without the rise if motion is reduced, and is open without all of it in a hidden window', async () => {
+    isReduced = true;
+    await ask();
+    await report(opened);
+    await pass(400);
+    expect([stage.veil, stage.isRising, stage.takeSummaryShown('new')]).toEqual([null, false, true]);
+    await pass(3000);
+    await ask();
+    page.visibilityState = 'hidden';
+    await report(opened);
+    await pass(400);
+    expect([told(), stage.isRising, stage.takeSummaryShown('new')]).toEqual([['off', null], false, true]);
+    // It is opened once
+    expect(stage.takeSummaryShown('new')).toBe(false);
+  });
+
+  test('gives way to a recording and to another page', async () => {
+    await ask();
+    await become({ status: STARTING });
+    expect([told(), stage.canVeil, stage.isSidebarHidden]).toEqual([['strip', null], false, false]);
+    await become({ status: IDLE });
+    expect(told()).toEqual(['strip', null]);
+    await report(opened);
+    await pass(400);
+    await ask();
+    expect(told()).toEqual(['summary', 'Writing the summary']);
+    await leave('/meetings');
+    expect([told(), stage.isSidebarHidden]).toEqual([['off', null], false]);
+  });
+
+  test('does not hide that the speakers are identified: the veil has not told that', async () => {
+    await ask();
+    await inQueue(() => { queue.add(job()); queue.setPaused(false); });
+    await pass(2000);
+    await progress(80, 'recognizing');
+    expect(told()).toEqual(['summary', 'Writing the summary']);
+    await finish();
+    expect([told(), names(), messages]).toEqual([['summary', 'Writing the summary'], [], [['new', null]]]);
+  });
+});
+
 test('outside of the provider nothing happens, and nothing is veiled', async () => {
   await act(async () => { view!.update(<Probe />); });
   await act(async () => { stage.report(null); stage.showText(); stage.showSidebar(); });

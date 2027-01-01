@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { MeetingSummary, SummaryProcessResponse, Transcript } from '@/types';
 import { speakersOf, transcriptLine } from '@/lib/speakers';
 import { parseSummaryContent } from '@/lib/summary-content';
+import { TasksAPI, withOpenTasks } from '@/lib/tasks';
 
 // A meeting as Markdown, for saving, sharing, opening in a program, dragging and discussing it in Claude
 
@@ -33,13 +34,18 @@ export interface Meeting {
   started: string | null;
 }
 
+export const withTasksOf = async (meetingId: string, summary: string) => (
+  summary.trim() && withOpenTasks(summary.trim(), (await TasksAPI.ofMeeting(meetingId)).tasks)
+);
+
 /** `all` is the whole transcript. Without the private notes, which belong to the user alone. */
 export async function meetingText({ id, title, started }: Meeting, summary: string, all: Transcript[]): Promise<string> {
   const speakers = await speakersOf(id, all);
+  const withTasks = await withTasksOf(id, summary);
   const parts = [
     `# ${title}`,
     started && new Date(started).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }),
-    summary.trim() && `## Summary\n\n${summary.trim()}`,
+    withTasks && `## Summary\n\n${withTasks}`,
     all.length > 0 && `## Transcript\n\n${all.map((line) => transcriptLine(line, speakers)).join('\n\n')}`,
   ];
   return `${parts.filter(Boolean).join('\n\n')}\n`;

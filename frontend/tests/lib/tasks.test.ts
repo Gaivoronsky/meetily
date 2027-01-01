@@ -1,5 +1,7 @@
-import { expect, test } from 'bun:test';
-import { byDay, byDoneDay, byOwner, dayAfter, dayInWords, dayOf, dueOfUser, findTasks, isOverdue, nextMonday, type Task, withTask } from '../../src/lib/tasks';
+import { describe, expect, test } from 'bun:test';
+import {
+  byDay, byDoneDay, byOwner, dayAfter, dayInShort, dayInWords, dayOf, dueOfUser, findTasks, isOverdue, nextMonday, type Task, userFirst, withOpenTasks, withTask,
+} from '../../src/lib/tasks';
 
 /** A Wednesday */
 const TODAY = '2026-12-30';
@@ -24,6 +26,11 @@ test('next Monday is never today', () => {
 test('a day in words has its weekday, and a year only if it is far away', () => {
   const words = ['2026-12-30', '2026-12-31', '2027-01-08', '2026-12-29', '2027-12-30', '2025-12-30'].map((day) => dayInWords(day, TODAY));
   expect(words).toEqual(['Today', 'Tomorrow', 'Fri, Jan 8', 'Tue, Dec 29', 'Thu, Dec 30, 2027', 'Tue, Dec 30, 2025']);
+});
+
+test('where there is little room a day of the next week is only its name', () => {
+  expect(['2026-12-29', TODAY, '2026-12-31', '2027-01-01', '2027-01-05', '2027-01-06'].map((day) => dayInShort(day, TODAY)))
+    .toEqual(['Dec 29', 'Today', 'Tomorrow', 'Fri', 'Tue', 'Jan 6']);
 });
 
 test('tasks are put into groups by their day, also over the end of a month and of a year', () => {
@@ -92,4 +99,50 @@ test('a changed task takes the place of the one from before, and a removed one g
   const all = [task('1'), task('2')];
   expect(withTask(all, task('2', { text: 'Other' })).map(({ text }) => text)).toEqual(['Task 1', 'Other']);
   expect(withTask(all, task('1', { state: 'removed' })).map(({ id }) => id)).toEqual(['2']);
+});
+
+describe('the open tasks in a text that leaves the app', () => {
+  const tasks = [
+    task('1', { owner: anna, due_on: '2027-01-08', text: 'Send the contract' }), task('2', { text: 'Call the bank', due_words: 'next week' }), task('3', { state: 'done' }),
+    task('4', { owner: null, text: 'Find a room' }), task('5', { text: 'Pay the invoice', due_on: '2027-01-04' }), task('6', { state: 'removed' }),
+  ];
+  const LIST = '- [ ] Pay the invoice (2027-01-04)\n- [ ] Call the bank (next week)\n- [ ] Anna: Send the contract (2027-01-08)\n- [ ] Find a room';
+
+  test('those of the user come first and have no name, and all are in the order of their days', () => {
+    expect(userFirst(tasks).map(({ id }) => id)).toEqual(['5', '2', '3', '6', '1', '4']);
+    expect(withOpenTasks('All is well.', tasks)).toBe(`All is well.\n\n${LIST}`);
+  });
+
+  test('they are where the page has them: after the first paragraph, or before everything', () => {
+    expect(withOpenTasks('It stays.\nAll agree.\n\n- One\n- Two\n', tasks)).toBe(`It stays.\nAll agree.\n\n${LIST}\n\n- One\n- Two`);
+    expect(withOpenTasks('It stays.\n- One', tasks)).toBe(`It stays.\n\n${LIST}\n\n- One`);
+    for (const summary of ['## Decisions\n\nIt stays.', '- One\n- Two', '**Decisions**\n\nIt stays.', '| a | b |\n| --- | --- |', '1. One']) {
+      expect(withOpenTasks(summary, tasks)).toBe(`${LIST}\n\n${summary}`);
+    }
+    // Bold words at the beginning are a paragraph
+    expect(withOpenTasks('**Anna** has won.\n\n- One', tasks)).toStartWith('**Anna** has won.\n\n- [ ]');
+  });
+
+  test('without open ones the text stays as it is', () => {
+    expect(withOpenTasks('It stays.\n', tasks.filter(({ state }) => state !== 'open'))).toBe('It stays.\n');
+  });
+
+  test('what was not said in the meeting stays with the user: it is from the notes, or typed', () => {
+    const own = [task('7', { text: 'Ask for more money', quote: null, said_at: null, line_id: null }), task('8', { text: 'Look for another supplier', owner: anna, quote: null })];
+    expect(withOpenTasks('All is well.', [...own, ...tasks])).toBe(`All is well.\n\n${LIST}`);
+    expect(withOpenTasks('All is well.\n', own)).toBe('All is well.\n');
+    // An imported text can have no times, but it has lines
+    expect(withOpenTasks('All is well.', [task('9', { said_at: null, line_id: null })])).toBe('All is well.\n\n- [ ] Task 9');
+  });
+
+  test('a letter to others has none', () => {
+    for (const subject of ['**Subject:** Launch on 5 April', '**Тема:** Запуск 5 апреля', '**Objet :** Lancement', '**件名：**開始', '**Subject**: Launch']) {
+      const letter = `${subject}\n\nHi everybody,\n\nit stays.\n\n- Anna sends the contract\n`;
+      expect(withOpenTasks(letter, tasks)).toBe(letter);
+    }
+    // These have a title with a colon, or only begin with bold words
+    for (const summary of ['**Decisions:**\n\nIt stays.', '**Anna** said: it stays.', 'It stays: **Subject:** is open.']) {
+      expect(withOpenTasks(summary, tasks)).toContain('- [ ] Call the bank');
+    }
+  });
 });

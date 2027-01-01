@@ -16,5 +16,11 @@ export async function dragOut(event: Pick<DragEvent, 'preventDefault'>, read: ()
   }
 }
 
-/** Its own file comes over the window of Tandem first, which has no use for it. The folder is that of `drag_meeting`. */
-export const isDraggedOut = (paths: string[] = []) => paths.some((path) => path.includes('/tandem-drag/'));
+/**
+ * The files of a drag that come from outside. Tauri tells of every drag over the window, also of text and of a picture of the
+ * page, which have no paths. On Linux a link has its address there. The file of `drag_meeting` comes over the window of Tandem
+ * first, which has no use for it: that is its folder.
+ */
+export const filesFromOutside = (paths: string[] = []) => (
+  paths.some((path) => path.includes('/tandem-drag/')) ? [] : paths.filter((path) => !/^[a-z][a-z\d+.-]+:\/\//i.test(path))
+);

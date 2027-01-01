@@ -1,51 +1,27 @@
 {
-  "name": "Project Sync / Status Update",
-  "description": "Weekly or bi-weekly project status meeting focusing on milestones and risks.",
+  "name": "Project status",
+  "description": "Where the project stands in one sentence, what is late and why, risks and decisions.",
+  "instruction": "Nobody reads a long text. They look at these notes for ten seconds. Begin with one sentence of at most 20 words, directly below the title and without a heading: where the project stands, and whether its day can be kept.\n\nThen at most 7 bullets in the whole text, whatever the number of sections and the length of the meeting. At most 14 words in a bullet: one fact, as a telegram would say it. Choose what matters most, and leave out what is on its way as planned.",
   "sections": [
     {
-      "title": "Meeting Date & Time",
-      "instruction": "Date, start/end time, facilitator name",
-      "format": "string"
-    },
-    {
-      "title": "Attendees",
-      "instruction": "List attendees and their roles",
+      "title": "Late",
+      "instruction": "What is behind the plan, why, and the new day if one was named",
       "format": "list"
     },
     {
-      "title": "Milestones & Status",
-      "instruction": "Current milestones with status and estimated completion date",
-      "format": "list",
-      "item_format": "| **Milestone** | **Status** | **ETA** |\n| --- | --- | --- |"
+      "title": "Risks",
+      "instruction": "What can still go wrong",
+      "format": "list"
     },
     {
-      "title": "Progress Summary",
-      "instruction": "Short paragraph summarizing progress since last sync meeting",
-      "format": "paragraph"
+      "title": "Decisions",
+      "instruction": "What was settled, with the reason",
+      "format": "list"
     },
     {
-      "title": "Top Risks & Mitigations",
-      "instruction": "List top risks with impact level, mitigation plan, and owner",
-      "format": "list",
-      "item_format": "| **Risk** | **Impact** | **Mitigation** | **Owner** |\n| --- | --- | --- | --- |"
-    },
-    {
-      "title": "Key Decisions",
-      "instruction": "Decisions made in this meeting with rationale and timestamp",
-      "format": "list",
-      "item_format": "| **Decision** | **Rationale** | **Timestamp** |\n| --- | --- | --- |"
-    },
-    {
-      "title": "Action Items",
-      "instruction": "Tasks with owners, due dates, priority, and status",
-      "format": "list",
-      "item_format": "| **Owner** | **Task** | **Due Date** | **Priority** | **Status** |\n| --- | --- | --- | --- | --- |"
-    },
-    {
-      "title": "Related Documents",
-      "instruction": "Links to relevant documents, tickets, or designs discussed",
-      "format": "list",
-      "item_format": "| **Document Title** | **URL** | **Type** |\n| --- | --- | --- |"
+      "title": "Done",
+      "instruction": "What was finished since the last time, only what others have waited for",
+      "format": "list"
     }
   ]
 }

@@ -135,7 +135,7 @@ If you see the recording when it stops, its words sink into the light. The light
 
 When everything is ready, the light fills the window for a moment, and the meeting comes out of it. If a summary was written, it is open beside the text.
 
-- **Show the text** ends the waiting: you see the text of the recording, and the meeting as soon as it is saved. The work goes on, and a thin strip of light at the lower edge stays until it is done. Every open meeting has this strip while its summary is written, or while the text or the speakers of a new recording are worked on.
+- **Show the text** ends the waiting: you see the text of the recording, and the meeting as soon as it is saved. The work goes on, and a thin strip of light at the lower edge stays until it is done. Every open meeting has this strip while the text or the speakers of a new recording are worked on, and while a summary is written that you do not [wait for](#the-page-of-a-meeting).
 - If a recording stops while another page is open or Tandem is hidden, the meeting opens with the text of the recording as soon as it is saved.
 - The light never hides that something has failed: the page or a message says why.
 - In Low Power Mode of the Mac the text and the speakers take several times as long, and need a small part of the energy. The same goes for imports and for [Retranscribe...](#retranscribe), but not for the text of a Whisper model. The work is fast again as soon as you switch the mode off.
@@ -161,11 +161,29 @@ If it is still wrong, [Retranscribe...](#retranscribe) can use another model or 
 
 A finished meeting opens with its transcript. Only when it comes [out of the light](#after-the-stop) with a new summary, that is open too. **Summary**, **Notes** and [**Tasks**](TASKS.md#in-a-meeting) at the top open the rest beside it, or in its place if the window is narrow. The same button or the cross closes it again. You can move the line between the two, and the next meeting keeps the width.
 
+**If a meeting has no summary yet, a click on Summary writes one.** The model of **Settings > Summary** gets the transcript and your notes then. Point at the button to read which one that is. The light says **Writing the summary**, as after a recording, and when it is ready the meeting comes out of the light with the summary open.
+
+- **Show the text** brings you back to the meeting while the summary is written. Another click on **Summary** shows how it goes, with **Stop**.
+- If it cannot be written, the summary opens with the reason and **Try again**. If you have not chosen a model yet, it leads to the settings.
+- If you go to another program meanwhile, the summary is open when you come back.
+- While something is recorded, and while [a company](#let-a-company-write-every-meeting) gets the sound of this meeting, the page stays, and the summary opens beside it at once.
+
 If a summary is written while it is not open, its button shows that, and a message says when it is ready. A dot on the button means that something needs you: changes that are not saved, a summary that could not be written, or one about the first part of a [continued meeting](#continue-a-meeting) only. Point at the button to read it.
 
-After a summary Tandem looks for the [tasks](TASKS.md) that people have agreed on: who does what until when. The summary does not wait for that, and nothing opens when it is done. **Tasks** shows the number of the open ones.
+After a summary Tandem looks for the [tasks](TASKS.md) that people have agreed on: who does what until when. The summary does not wait for that, and nothing opens when it is done. They appear in the summary, and **Tasks** shows the number of the open ones.
 
 If you quit Tandem while a summary is being written, it is not continued. The meeting says so at the next start, and you can have it written again. A summary from before is still there.
+
+### The summary
+
+It is one screen long: a sentence that says what came out of the meeting, then the tasks, a few facts, and what is still open. If you want more, choose another [template](#templates-of-summaries), for example **Detailed notes**.
+
+- **The time at the right of a fact** is that of the line where it was said. Click it to see this line in the transcript. If the meeting has got another text since then, it leads to the nearest line.
+- **The tasks** are the same as under **Tasks**: at most five that are still open, first yours and then those of the others, by day. You can tick them off, and click the text or the day to change it. **All**, with the number of the open ones, shows all of them. If nobody has looked for them yet, there is **Find tasks**, unless the search is turned off in the settings. They are not a part of the text, so they are always as they are now. In an e-mail they stand above it.
+- **To change the text**, click it and write. Nothing is saved before you select **Save**. While you write in a fact, its time stands behind it in brackets, and you can change it there or delete it.
+- **Copy summary** takes the text without the times of the facts, with the open tasks after its first paragraph. [Not every task](#share-and-save) is in it.
+
+Summaries from earlier versions of Tandem stay as they are, also with their tables. **Regenerate** writes a short one, and the old one is in the [earlier summaries](#earlier-summaries) then.
 
 ## Program of a call
 
@@ -256,11 +274,24 @@ This is done on your computer, unless you choose a model of Deepgram, ElevenLabs
 
 While something is recorded, there is room for your own notes [on the left](#while-something-is-recorded). The meeting gets them and the title above them when it is saved, also after a crash if the recording is recovered. Later they are behind the button **Notes** on the [page of the meeting](#the-page-of-a-meeting), where they are saved while you type.
 
-The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. The search for [tasks](TASKS.md) gets them too, and finds what you have noted as a task. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or with **Discuss in Claude**. But a summary and the tasks can mention them, and Claude can read both. If nothing was said, a summary can be written from the notes alone.
+The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. The search for [tasks](TASKS.md) gets them too, and finds what you have noted as a task. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or with **Discuss in Claude**. A task that is only in your notes, or that you have typed, is not there either. But a summary can mention your notes, and over the connection Claude can read the summaries and all tasks, if you allow it. If nothing was said, a summary can be written from the notes alone.
 
 ## Templates of summaries
 
-A template says what a summary looks like. **Settings > Summary > Template** is the one for new summaries, and a meeting can use another one. Besides notes for several kinds of meetings there are **Action Items** and **Follow-up E-mail**, a message to the other participants.
+A template says what a summary looks like. **Settings > Summary > Template** is the one for new summaries. Above a summary you can choose another one and write it again.
+
+| Template | What you get |
+| --- | --- |
+| **Short notes** | One sentence, at most five facts, and what is still open. It is used if you have not chosen another one |
+| **Detailed notes** | The decisions, then every topic under a heading of its own, and what is still open |
+| **Standup** | For each person one line, what is next or in the way, and what concerns everybody |
+| **Project status** | Where the project stands, what is late and why, risks, decisions, and what others have waited for |
+| **Retrospective** | What went well, what did not, and what will be tried |
+| **Client call** | What the client wants, terms and numbers, doubts, and the next contact |
+| **Follow-up e-mail** | A message to the other participants |
+| **Therapy session (SOAP)** | A note in four parts: subjective, objective, assessment and plan |
+
+What a template does not say is the same for all of them: the result and not the course of the talk, no tables, and at the end of each bullet the time when it was said. The [tasks](TASKS.md) are not in the text, unless the template asks for them as the e-mail does, because Tandem looks for them by itself. If Tandem does not look for them, because you have turned off **Settings > Summary > Find tasks** or because [very little was said](#very-short-recordings), they are at the end of the text. If a template of your own asks for the times elsewhere, for example at the beginning of each paragraph, they stay there as text. The template **Action Items** of earlier versions is gone: whoever had chosen it gets **Short notes**.
 
 **Settings > Summary > Templates** changes them and makes new ones:
 
@@ -273,7 +304,7 @@ The model reads the template, and writes in the language of the summary. The fil
 
 ## Very short recordings
 
-If fewer than about 25 words were said and there are no notes, no summary is written by itself. **Generate summary** still works.
+If fewer than about 25 words were said and there are no notes, no summary is written by itself. A click on [**Summary**](#the-page-of-a-meeting) still writes one. Only a meeting without any text and notes has nothing to summarize.
 
 ## Earlier summaries
 
@@ -300,7 +331,9 @@ There is no sound, so only times and names that are in the file are known, and t
 
 ## Share and save
 
-**Share...** (macOS) opens the system menu with AirDrop, Mail, Messages, Notes and the other programs that take a file. **Save as Markdown...** asks for a place on the disk. The file has the title, the date, the summary as it is on the page, and the transcript with times and names of speakers. Nothing leaves the Mac before you choose a program.
+**Share...** (macOS) opens the system menu with AirDrop, Mail, Messages, Notes and the other programs that take a file. **Save as Markdown...** asks for a place on the disk. The file has the title, the date, the summary as it is on the page with its times, and the transcript with times and names of speakers. After the first paragraph of the summary come the [tasks](TASKS.md) that are still open, such as `- [ ] Anna: Send the contract (2027-01-08)`. One without a name is yours, or nobody has taken it yet. Nothing leaves the Mac before you choose a program.
+
+**Only tasks that were said in the meeting** are in a file, in **Copy summary** and in **Discuss in Claude**: those that have a line in the transcript. What is only in your notes, or what you have typed yourself, stays in Tandem. If the summary is an e-mail to others, as with the template **Follow-up e-mail**, no tasks are added to it. Tandem recognizes it by its first line, such as `**Subject:** The launch`.
 
 **Open in** (macOS) has the programs that open Markdown files, the usual one first. The program gets a copy that cannot be changed, because it does not stay: to write in it, save it somewhere else.
 
@@ -339,6 +372,7 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Notes | [meeting_notes.rs](../frontend/src-tauri/src/meeting_notes.rs), [NotesPanel.tsx](../frontend/src/components/MeetingDetails/NotesPanel.tsx), [recordingNotes.ts](../frontend/src/lib/recordingNotes.ts) |
 | Templates | [templates/](../frontend/src-tauri/src/summary/templates/), [SummaryTemplates.tsx](../frontend/src/components/SummaryTemplates.tsx), [SummaryTemplateEditor.tsx](../frontend/src/components/SummaryTemplateEditor.tsx) |
 | Automatic summaries: too short, or of a continued meeting | [page.tsx](../frontend/src/app/meeting-details/page.tsx), [summaryInput.ts](../frontend/src/lib/summaryInput.ts), `mark_first_part_only` in [summary.rs](../frontend/src-tauri/src/database/repositories/summary.rs) |
+| The summary on the page: the editor, and the times and the place for the tasks in it | [BlockNoteSummaryView.tsx](../frontend/src/components/AISummary/BlockNoteSummaryView.tsx), [summaryParts.ts](../frontend/src/components/AISummary/summaryParts.ts), [summaryTimes.ts](../frontend/src/lib/summaryTimes.ts), [SummaryTasks.tsx](../frontend/src/components/MeetingDetails/SummaryTasks.tsx) |
 | Earlier summaries | [summary.rs](../frontend/src-tauri/src/database/repositories/summary.rs), [SummaryVersionsMenu.tsx](../frontend/src/components/MeetingDetails/SummaryVersionsMenu.tsx) |
 | Formats of sounds and videos | [constants.rs](../frontend/src-tauri/src/audio/constants.rs), [decoder.rs](../frontend/src-tauri/src/audio/decoder.rs) |
 | Import of a text | [text_import.rs](../frontend/src-tauri/src/text_import.rs) |

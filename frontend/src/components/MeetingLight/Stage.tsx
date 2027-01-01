@@ -26,15 +26,18 @@ function useVoices(isHeard: boolean) {
 }
 
 /**
- * The part of the window beside the sidebar: the light, above it the page, and while a new meeting is processed the veil in
- * place of the page. MeetingStageContext decides what is seen. The page is always mounted, because it saves the meeting
- * and starts its summary. Dialogs and messages are outside of this and above all of it.
+ * The part of the window beside the sidebar: the light, above it the page, and while a new meeting is processed, or somebody
+ * waits for a summary, the veil in place of the page. MeetingStageContext decides what is seen. The page is always mounted,
+ * because it saves the meeting and starts its summary. Dialogs and messages are outside of this and above all of it.
  */
 export function Stage({ children }: { children: React.ReactNode }) {
-  const { mood, progress, flash, veil } = useMeetingStage();
+  const { mood, progress, flash, veil, isSidebarHidden } = useMeetingStage();
   const levels = useVoices(mood === 'voice');
   const page = useRef<HTMLDivElement>(null);
   const isVeiled = veil !== null;
+  /** Until the veil came */
+  const hadSidebar = useRef(false);
+  if (!isVeiled) hadSidebar.current = !isSidebarHidden;
   // Only after a rise
   const isComingOut = mood === 'fade';
 
@@ -45,7 +48,7 @@ export function Stage({ children }: { children: React.ReactNode }) {
         <MeetingLight mood={mood} progress={progress} flash={flash} levels={levels} />
       </div>
       {/* Always there, because a screen reader only notices what changes in it */}
-      <p role="status" className="sr-only">{isComingOut ? 'The meeting is ready' : ''}</p>
+      <p role="status" className="sr-only">{isComingOut ? 'The meeting is ready' : veil?.caption ?? ''}</p>
       {/* Before the page, so that Tab goes on in the page when the button in it is gone */}
       <MeetingVeil />
       <div
@@ -55,6 +58,8 @@ export function Stage({ children }: { children: React.ReactNode }) {
           'relative z-[1] h-full overflow-hidden',
           // It fades out, but its words are gone at once: their copies sink from the same place
           isVeiled && 'invisible opacity-0 transition-[opacity,visibility] duration-500 [&_[data-live-text]]:invisible',
+          // As wide as the sidebar, which goes with the veil: the page fades out where it was, and finds its lines there again
+          isVeiled && hadSidebar.current && 'ml-[200px]',
           isComingOut && 'out-of-light',
         )}
       >

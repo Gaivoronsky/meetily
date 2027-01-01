@@ -1,7 +1,8 @@
 //! Read-only access to the meetings for the MCP server.
 
 use crate::database::repositories::speaker::{MeetingSpeaker, USER_NAME};
-use crate::database::repositories::task::{Task, TaskPerson, TasksRepository};
+use crate::database::repositories::task::{State, Task, TaskPerson, TasksRepository};
+use crate::summary::times::with_times_as;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
@@ -152,10 +153,44 @@ pub async fn summary(connection: &mut SqliteConnection, meeting_id: &str) -> Res
 
 /// Without those that are removed. Nothing if the app has not opened the database since there are tasks.
 pub async fn tasks(connection: &mut SqliteConnection) -> Result<Option<Vec<Task>>> {
-    match TasksRepository::all(connection).await {
+    if_there_are_any(TasksRepository::all(connection).await)
+}
+
+fn if_there_are_any(tasks: sqlx::Result<Vec<Task>>) -> Result<Option<Vec<Task>>> {
+    match tasks {
         Err(sqlx::Error::Database(e)) if e.message().starts_with("no such table") => Ok(None),
         tasks => Ok(Some(tasks?)),
     }
+}
+
+/// The summary and the open tasks of a meeting, each below its heading and with an empty line before it. Empty without both.
+/// First come the tasks of the user and then the others, both by day, as on the page of the meeting. A text that can be passed on
+/// (`is_for_others`) has only those that were said there: the others are from the notes, or the user has typed them.
+pub async fn outcome(connection: &mut SqliteConnection, meeting_id: &str, is_for_others: bool) -> Result<String> {
+    let mut text = String::new();
+    if let Some(summary) = summary(connection, meeting_id).await? {
+        // As the lines of the transcript have them here
+        text += &format!("\n## Summary\n\n{}\n", with_times_as(&summary, format_time));
+    }
+    let mut tasks = if_there_are_any(TasksRepository::of_meeting(connection, meeting_id).await)?.unwrap_or_default();
+    tasks.retain(|task| task.state == State::Open && (task.quote.is_some() || !is_for_others));
+    if !tasks.is_empty() {
+        tasks.sort_by_key(|task| (!is_users(task), task.due_on.is_none(), task.due_on.clone()));
+        text += &format!("\n## Open tasks\n\n{}\n", tasks.iter().map(task_line).collect::<Vec<_>>().join("\n"));
+    }
+    Ok(text)
+}
+
+fn is_users(task: &Task) -> bool {
+    task.owner.as_ref().is_some_and(|owner| owner.is_user)
+}
+
+/// "- [ ] Anna: Send the contract (2027-01-08)", with the words that were said if there is no day, and without a name if it is
+/// the user's. The page writes them into files and copies in the same form.
+pub fn task_line(task: &Task) -> String {
+    let owner = task.owner.as_ref().filter(|owner| !owner.is_user).map_or(String::new(), |owner| format!("{}: ", owner.name));
+    let due = task.due_on.as_ref().or(task.due_words.as_ref()).map_or(String::new(), |due| format!(" ({due})"));
+    format!("- [ ] {owner}{}{due}", task.text)
 }
 
 /// "2027-01-08 | Anna | Send the draft | for Boris | "Weekly" 2026-12-30 [05:12] | meeting id: ..."

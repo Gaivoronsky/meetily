@@ -111,6 +111,19 @@ fn load_custom_template(custom_dir: &Path, template_id: &str) -> Option<String> 
     }
 }
 
+/// There are Tasks now, so Tandem does not bring this one any more. The user can have a file with this ID.
+const GONE: &str = "action_items";
+
+/// The template that is used for this ID: whoever has chosen the one that is gone gets short notes.
+pub fn id_now(template_id: &str) -> &str {
+    find_id_now(get_custom_templates_dir().as_deref(), template_id)
+}
+
+fn find_id_now<'a>(custom_dir: Option<&Path>, template_id: &'a str) -> &'a str {
+    let is_own = || custom_dir.and_then(|dir| file_of(dir, template_id)).is_some_and(|file| file.exists());
+    if template_id == GONE && !is_own() { "standard_meeting" } else { template_id }
+}
+
 /// Load and parse a template by identifier
 ///
 /// This function implements a fallback strategy:
@@ -130,9 +143,12 @@ pub fn get_template(template_id: &str) -> Result<Template, String> {
 
 fn find_template(custom_dir: Option<&Path>, template_id: &str) -> Result<Template, String> {
     info!("Loading template: {}", template_id);
+    let template_id = find_id_now(custom_dir, template_id);
 
     // Try custom template first, then bundled, then built-in
-    let json_content = if let Some(custom_content) = custom_dir.and_then(|dir| load_custom_template(dir, template_id)) {
+    let own = custom_dir.and_then(|dir| load_custom_template(dir, template_id));
+    let is_own = own.is_some();
+    let json_content = if let Some(custom_content) = own {
         debug!("Using custom template for '{}'", template_id);
         custom_content
     } else if let Some(bundled_content) = load_bundled_template(template_id) {
@@ -150,7 +166,7 @@ fn find_template(custom_dir: Option<&Path>, template_id: &str) -> Result<Templat
     };
 
     // Parse and validate
-    validate_and_parse_template(&json_content)
+    Ok(Template { is_own, ..validate_and_parse_template(&json_content)? })
 }
 
 /// Validate and parse template JSON
@@ -291,8 +307,20 @@ fn free_id(dir: &Path, name: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// The files that come with the app, with their IDs
+    pub fn brought() -> Vec<(String, Template)> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        let mut ids = ids_in(&dir);
+        ids.sort();
+        let read = |id: String| {
+            let template = validate_and_parse_template(&std::fs::read_to_string(dir.join(format!("{id}.json"))).unwrap()).unwrap_or_else(|e| panic!("{id}: {e}"));
+            (id, template)
+        };
+        ids.into_iter().map(read).collect()
+    }
 
     #[test]
     fn test_get_builtin_template() {
@@ -300,7 +328,7 @@ mod tests {
         assert!(template.is_ok());
 
         let template = template.unwrap();
-        assert_eq!(template.name, "Daily Standup");
+        assert_eq!(template.name, "Standup");
         assert!(!template.sections.is_empty());
     }
 
@@ -324,7 +352,7 @@ mod tests {
     }
 
     fn template(name: &str, instruction: &str) -> Template {
-        Template { name: name.into(), description: String::new(), instruction: Some(instruction.into()), sections: Vec::new(), keep_empty_sections: false }
+        Template { name: name.into(), description: String::new(), instruction: Some(instruction.into()), sections: Vec::new(), keep_empty_sections: false, is_own: false }
     }
 
     #[test]
@@ -359,8 +387,11 @@ mod tests {
         assert_eq!(save_in(dir.path(), None, &template("Daily standup", "x")).unwrap(), "daily_standup_2");
         save_in(dir.path(), Some("daily_standup"), &template("Our standup", "x")).unwrap();
         assert!(standup().is_built_in && standup().is_own && standup().name == "Our standup");
+        // The model may put the times elsewhere then
+        let is_own = |id: &str| find_template(Some(dir.path()), id).unwrap().is_own;
+        assert!(is_own("daily_standup") && !is_own("standard_meeting"));
         delete_in(dir.path(), "daily_standup").unwrap();
-        assert_eq!(standup().name, "Daily Standup");
+        assert_eq!(standup().name, "Standup");
     }
 
     #[test]
@@ -397,13 +428,25 @@ mod tests {
     }
 
     #[test]
-    fn every_template_that_meetily_brings_is_valid() {
-        let ids = ids_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("templates"));
-        assert!(ids.contains(&"follow_up_email".to_string()) && ids.contains(&"action_items".to_string()));
-        for id in ids {
-            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates").join(format!("{id}.json"));
-            let template = validate_and_parse_template(&std::fs::read_to_string(file).unwrap()).unwrap_or_else(|e| panic!("{id}: {e}"));
-            assert!(!template.description.is_empty(), "{id}");
-        }
+    fn every_template_that_tandem_brings_is_valid_and_has_no_table() {
+        let names: Vec<_> = brought().into_iter().map(|(id, template)| {
+            assert!(!template.description.is_empty() && !serde_json::to_string(&template).unwrap().contains('|'), "{id}");
+            (id, template.name)
+        }).collect();
+        let expected = [
+            ("daily_standup", "Standup"), ("detailed_notes", "Detailed notes"), ("follow_up_email", "Follow-up e-mail"), ("project_sync", "Project status"),
+            ("psychatric_session", "Therapy session (SOAP)"), ("retrospective", "Retrospective"), ("sales_marketing_client_call", "Client call"), ("standard_meeting", "Short notes"),
+        ];
+        assert_eq!(names, expected.map(|(id, name)| (id.to_string(), name.to_string())));
+    }
+
+    #[test]
+    fn whoever_has_chosen_the_list_of_tasks_gets_short_notes_or_their_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = || find_template(Some(dir.path()), "action_items").unwrap().name;
+        assert_eq!((name().as_str(), id_now("action_items"), id_now("retrospective")), ("Short notes", "standard_meeting", "retrospective"));
+        assert!(!find_template_ids(Some(dir.path())).contains(&"action_items".to_string()));
+        save_in(dir.path(), Some("action_items"), &template("Our tasks", "x")).unwrap();
+        assert_eq!((name().as_str(), find_id_now(Some(dir.path()), "action_items")), ("Our tasks", "action_items"));
     }
 }

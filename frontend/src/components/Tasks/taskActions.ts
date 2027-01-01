@@ -5,6 +5,9 @@ import { asMessage } from '@/lib/messages';
 import { type Task, TasksAPI } from '@/lib/tasks';
 import { errorText } from '@/lib/utils';
 
+/** For what only begins something. If it does not begin, the user reads why */
+export const ask = (work: Promise<void>) => { work.catch((reason) => toast.error(...asMessage(errorText(reason)))); };
+
 /** Shows a task as it is after a change. False if that did not work: the user has read why then */
 export async function changeTask(changed: Promise<Task>, show: (task: Task) => void): Promise<boolean> {
   try {

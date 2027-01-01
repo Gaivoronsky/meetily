@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { RecordingStatus } from '../../src/contexts/RecordingStateContext';
-import { type PageWork, tell } from '../../src/lib/meetingStage';
+import { canVeil, type Facts, follow, type Followed, type PageWork, tell, waitsFor } from '../../src/lib/meetingStage';
 import { type SpeakerJobStatus, whatHappens } from '../../src/lib/speakerQueue';
 
 const { IDLE, STARTING, RECORDING, STOPPING, PROCESSING_TRANSCRIPTS, SAVING, COMPLETED, ERROR } = RecordingStatus;
@@ -52,6 +52,14 @@ describe('what is told about a meeting', () => {
     expect(say(IDLE, job({ stage: 'vad' }), page({ isSummarizing: true }))).toEqual(['voices', 'Telling the voices apart']);
   });
 
+  test('whoever has asked for a summary is told only that, from the first moment on', () => {
+    for (const its of [null, job({ stage: 'vad' }), job({ stage: 'recognizing', isRecognizing: true })]) {
+      for (const more of [{ isPreparing: true }, { isPreparing: true, isSummarizing: true }, { isSummarizing: true }]) {
+        expect(say(IDLE, its, page({ isAsked: true, ...more }))).toEqual(['summary', 'Writing the summary']);
+      }
+    }
+  });
+
   test('a page that is not ready has something left, and a ready one has not', () => {
     expect(say(IDLE, null, page({ isPreparing: true }))).toEqual(['write', 'Writing the text']);
     expect(say(IDLE, null, page())).toBeNull();
@@ -74,7 +82,76 @@ describe('how much is done', () => {
     expect(all).toEqual([...all].sort((a, b) => a - b));
   });
 
+  test('a summary that was asked for has the whole way for itself', () => {
+    const asked = [0, 25, 6000].map((seconds) => progress(IDLE, null, page({ isAsked: true }), seconds));
+    expect(asked).toEqual([0, expect.closeTo(0.95 * (1 - 1 / Math.E)), expect.closeTo(0.95)]);
+  });
+
   test('a job that waits has done nothing yet', () => {
     expect(progress(IDLE, job({ running: false, percent: 0 }), page(), 500)).toBe(0.25);
+  });
+});
+
+describe('a summary that the user has asked for', () => {
+  const facts = (work: Partial<PageWork> | null, more: Partial<Facts> = {}): Facts => ({
+    status: IDLE, isStopSeen: false, path: '/meeting-details', savedId: 'm', job: null, now: 0, work: work && page({ isFromRecording: false, ...work }), ...more,
+  });
+  const ASKED = { isAsked: true, isPreparing: true };
+  const veiled = follow(null, facts(ASKED))!;
+  const look = (followed: Followed | null) => followed && [followed.isVeiled, followed.caption];
+
+  test('veils the page at once, also if the text is still worked on, and begins anew then', () => {
+    expect(look(veiled)).toEqual([true, 'Writing the summary']);
+    const listening = job({ stage: 'speakers' });
+    const before = follow(null, facts({}, { job: listening }))!;
+    expect(look(before)).toEqual([false, 'Telling the voices apart']);
+    const asked = follow(before, facts(ASKED, { job: listening, now: 9 }))!;
+    expect([look(asked), asked.progress, asked.since]).toEqual([[true, 'Writing the summary'], 0, 9]);
+  });
+
+  test('is the only thing that is waited for', () => {
+    const working = { job: job({ stage: 'recognizing', isRecognizing: true }) };
+    const written = follow(veiled, facts({ isAsked: true, isSummarizing: true }, working))!;
+    expect(written).toMatchObject({ caption: 'Writing the summary', wasCompared: false, hasSummary: true });
+    expect(waitsFor(written, facts({ isAsked: true, isSummarizing: true }, working))).toBeNull();
+    const done = facts({ isPreparing: true }, working);
+    expect([look(follow(written, done)), waitsFor(written, done)]).toEqual([[true, 'Writing the summary'], 'end']);
+  });
+
+  test('has no time limit while its model is looked at, as the page of a new recording has', () => {
+    expect(waitsFor(veiled, facts(ASKED))).toBeNull();
+    expect(waitsFor(follow(null, facts({ isSummarizing: true }))!, facts({ isPreparing: true }))).toBe('answer');
+  });
+
+  test('is veiled once: not again after the text was shown, but after the next click', () => {
+    const shown = { ...veiled, isVeiled: false };
+    const goesOn = follow(shown, facts({ isAsked: true, isSummarizing: true }))!;
+    expect(goesOn.isVeiled).toBe(false);
+    // The page does not wait any more, and the user stops it there
+    const stopped = follow(goesOn, facts({ isSummarizing: true }))!;
+    expect(stopped.isAsked).toBe(false);
+    expect(look(follow(stopped, facts(ASKED)))).toEqual([true, 'Writing the summary']);
+  });
+
+  test('takes the veil away at once if it fails, and if another recording begins', () => {
+    expect(follow(veiled, facts({ hasFailed: true }))).toBeNull();
+    for (const status of [STARTING, RECORDING]) {
+      const next = facts({ isAsked: true, isSummarizing: true }, { status });
+      const left = follow(veiled, next);
+      expect(look(left)).toEqual([false, 'Writing the summary']);
+      expect(follow(left, next)).toBe(left);
+      // Not when that is over either
+      expect(follow(left, facts({ isAsked: true, isSummarizing: true }))!.isVeiled).toBe(false);
+    }
+  });
+
+  test('has no veil where something else has to be seen: a recording, or a company that gets the sound', () => {
+    const can = (more: Partial<Facts>) => [canVeil(facts(null, more)), follow(null, facts(ASKED, more))!.isVeiled];
+    for (const status of [STARTING, RECORDING]) expect(can({ status })).toEqual([false, false]);
+    expect(can({ job: job({ company: 'Deepgram', running: false }) })).toEqual([false, false]);
+    // A recording that could not begin was told on Home, and the meeting of the one before is being saved
+    for (const status of [IDLE, ERROR, STOPPING, SAVING]) expect(can({ status })).toEqual([true, true]);
+    expect(can({ job: job() })).toEqual([true, true]);
+    expect(canVeil(facts(null, { path: '/' }))).toBe(false);
   });
 });

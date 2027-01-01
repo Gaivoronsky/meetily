@@ -14,6 +14,8 @@ export interface PageWork {
   /** Loading, or it is not decided yet whether a summary is written */
   isPreparing: boolean;
   isSummarizing: boolean;
+  /** The user has asked for the first summary and waits for it, from the click until it is written */
+  isAsked?: boolean;
   /** The last summary could not be written, and the page says why */
   hasFailed?: boolean;
   /** The meeting could not be loaded, and the page shows only the error */
@@ -25,9 +27,10 @@ export interface SummaryWork {
   /** The model and the text are looked at, before the summary has a status */
   isStarting: boolean;
   isSummarizing: boolean;
+  isAsked: boolean;
   hasFailed: boolean;
 }
-export const NO_SUMMARY_WORK: SummaryWork = { isStarting: false, isSummarizing: false, hasFailed: false };
+export const NO_SUMMARY_WORK: SummaryWork = { isStarting: false, isSummarizing: false, isAsked: false, hasFailed: false };
 
 export interface Told { part: Part; caption: string; progress: number }
 
@@ -49,6 +52,8 @@ const byTime = (seconds: number) => 1 - Math.exp(-seconds / 25);
 /** What is done with a meeting now, `seconds` after this part has begun. Null: nothing is left to do */
 export function tell(status: RecordingStatus, job: SpeakerJobStatus | null, work: PageWork | null, seconds: number): Told | null {
   const writing: Told = { part: 'write', caption: 'Writing the text', progress: 0.25 * byTime(seconds) };
+  // Nothing else is waited for, so the whole way is that of the summary
+  if (work?.isAsked) return { part: 'summary', caption: 'Writing the summary', progress: 0.95 * byTime(seconds) };
   if (job) {
     const progress = 0.25 + 0.4 * (job.percent / 100);
     if (job.isRecognizing) return { part: 'voices', caption: 'Recognizing people', progress };
@@ -69,6 +74,8 @@ export interface Followed extends Told {
   /** Null until the recording is saved */
   meetingId: string | null;
   isVeiled: boolean;
+  /** It is about a summary that the user has asked for, and about nothing else as long as it is veiled */
+  isAsked: boolean;
   /** Everything is done, and the light fills the window */
   isRising: boolean;
   /** From now on its page can open */
@@ -98,32 +105,47 @@ export interface Facts {
 
 const BEGINNING: Followed = {
   part: 'write', caption: 'Writing the text', progress: 0, since: 0,
-  meetingId: null, isVeiled: false, isRising: false, isSaved: false, isOpen: false, wasCompared: false, hasSummary: false,
+  meetingId: null, isVeiled: false, isAsked: false, isRising: false, isSaved: false, isOpen: false, wasCompared: false, hasSummary: false,
 };
 
 /** The recording that Home shows is not about the meeting that is open */
 const tellOf = ({ status, job, work }: Facts, seconds: number) => tell(work ? RecordingStatus.IDLE : status, job, work, seconds);
 
+/**
+ * Whether the page is veiled if the user asks for a summary now. Not during a recording, and not while a company gets the
+ * sound of this meeting: the page says that, and has the button that refuses it.
+ */
+export const canVeil = ({ status, path, job }: Facts) => (
+  path === MEETING_PAGE && (status === RecordingStatus.IDLE || status === RecordingStatus.ERROR || isFinishing(status)) && !job?.company
+);
+
+/** What is waited for. Work on the text goes on without the veil if the user waits for a summary */
+const awaited = ({ isAsked, isVeiled }: Followed, facts: Facts): Facts => (
+  isAsked && isVeiled && facts.work ? { ...facts, job: null, work: { ...facts.work, isPreparing: false } } : facts
+);
+
 /** Whether this is still about the same meeting. If not, the veil goes at once: something else has to be seen */
-function goesOn(last: Followed, { status, path, work }: Facts): boolean {
+function goesOn(last: Followed, facts: Facts): boolean {
+  const { status, path, work } = facts;
   const isIdle = status === RecordingStatus.IDLE;
   // Idle without a saved meeting: the recording was discarded, or nothing of it could be saved
   if (path === HOME) return !last.isOpen && (isFinishing(status) || (isIdle && last.isSaved));
   if (path !== MEETING_PAGE) return false;
   // Another recording begins, or could not begin
-  if (last.isVeiled && !isIdle && !isFinishing(status)) return false;
+  if (last.isVeiled && !(last.isAsked ? canVeil(facts) : isIdle || isFinishing(status))) return false;
   if (!work) return true;
   // Also while a job goes on: that can take minutes
-  if (last.isVeiled && work.isBroken) return false;
+  if (last.isVeiled && (work.isBroken || (last.isAsked && work.hasFailed))) return false;
   return work.meetingId === last.meetingId || (!last.isOpen && work.isFromRecording);
 }
 
 function begin(facts: Facts): Followed | null {
   const { status, isStopSeen, path, job, work, now } = facts;
   if (path === HOME && isFinishing(status)) return { ...BEGINNING, isVeiled: isStopSeen, since: now };
+  if (path !== MEETING_PAGE || !work) return null;
+  if (work.isAsked) return { ...BEGINNING, isAsked: true, isVeiled: canVeil(facts), since: now };
   // That a page loads is no work
-  if (path === MEETING_PAGE && work && (job || work.isSummarizing)) return { ...BEGINNING, since: now };
-  return null;
+  return job || work.isSummarizing ? { ...BEGINNING, since: now } : null;
 }
 
 /** What is told next. Between two kinds of work the last words stay, and nothing that was done is taken back */
@@ -131,7 +153,7 @@ function toldNow(last: Followed, facts: Facts): Pick<Followed, 'part' | 'caption
   const { job, work, now } = facts;
   const { part, caption, progress } = last;
   const next = tellOf(facts, 0);
-  const isBetween = job ? LAST_STAGES.includes(job.stage ?? '') : work !== null && !work.isSummarizing;
+  const isBetween = job ? LAST_STAGES.includes(job.stage ?? '') : work !== null && !work.isSummarizing && !work.isAsked;
   if (!next || isBetween) return { part, caption, progress, since: last.since };
   const since = next.part === part ? last.since : now;
   const told = tellOf(facts, now - since) ?? next;
@@ -140,13 +162,17 @@ function toldNow(last: Followed, facts: Facts): Pick<Followed, 'part' | 'caption
 
 /** The next state. The same object if nothing has changed, so it can be asked while React renders */
 export function follow(last: Followed | null, facts: Facts): Followed | null {
-  const before = last && goesOn(last, facts) ? last : begin(facts);
+  // Whatever has gone on until then: what was told about it is over
+  const isAskedNow = !!facts.work?.isAsked && !last?.isAsked;
+  const before = last && !isAskedNow && goesOn(last, facts) ? last : begin(facts);
   // The last words stay while the light rises
   if (!before || before.isRising) return before;
-  const { status, savedId, job, work } = facts;
+  const its = awaited(before, facts);
+  const { status, savedId, job, work } = its;
   const next: Followed = {
     ...before,
-    ...toldNow(before, facts),
+    ...toldNow(before, its),
+    isAsked: !!work?.isAsked || (before.isAsked && before.isVeiled),
     meetingId: work?.meetingId ?? savedId ?? before.meetingId,
     isSaved: before.isSaved || status === RecordingStatus.COMPLETED || work !== null,
     isOpen: before.isOpen || work !== null,
@@ -170,9 +196,10 @@ export const WAITS = {
 
 /** Null: something is done, and it ends by itself */
 export function waitsFor(followed: Followed, facts: Facts): keyof typeof WAITS | null {
-  const { status, job, work } = facts;
+  const its = awaited(followed, facts);
+  const { status, job, work } = its;
   if (followed.isRising) return 'rise';
   if (!work) return status === RecordingStatus.IDLE ? 'page' : null;
-  if (!tellOf(facts, 0)) return 'end';
-  return job || work.isSummarizing ? null : 'answer';
+  if (!tellOf(its, 0)) return 'end';
+  return job || work.isSummarizing || work.isAsked ? null : 'answer';
 }

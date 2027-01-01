@@ -18,15 +18,17 @@ interface MeetingPlayerProps {
   sound: MeetingSound;
   /** A new object plays from this second */
   from: { second: number } | null;
+  /** The page can be seen. Otherwise nobody could stop it */
+  isOpen?: boolean;
   /** Called many times a second while it plays, after a jump, and with null at the end */
   onPosition: (second: number | null) => void;
 }
 
 /** The recording of a meeting. It floats over the lower end of the page, which leaves room for it with `--player`. */
-export function MeetingPlayer({ meetingId, sound: { seconds, peaks }, from, onPosition }: MeetingPlayerProps) {
+export function MeetingPlayer({ meetingId, sound: { seconds, peaks }, from, isOpen, onPosition }: MeetingPlayerProps) {
   const [speed, setSpeed] = useState(readStoredSpeed);
   // The bytes come from src-tauri/src/audio/player.rs, some at a time
-  const player = usePlayer({ load: async () => convertFileSrc(meetingId, 'recording'), seconds, from, speed, onPosition });
+  const player = usePlayer({ load: async () => convertFileSrc(meetingId, 'recording'), seconds, from, isOpen, speed, onPosition });
   const changeSpeed = () => {
     const next = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
     localStorage.setItem(SPEED_KEY, String(next));

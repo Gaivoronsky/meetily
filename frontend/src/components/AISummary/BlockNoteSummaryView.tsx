@@ -1,23 +1,23 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef, forwardRef, useImperativeHandle } from 'react';
-import dynamic from 'next/dynamic';
+import React, { useState, useEffect, useCallback, useLayoutEffect, useRef, forwardRef, useImperativeHandle } from 'react';
 import { Summary, SummaryDataResponse, SummaryFormat, BlockNoteBlock } from '@/types';
+import Editor from '../BlockNoteEditor/Editor';
 import { AISummary } from './index';
 import { Block } from '@blocknote/core';
 import { useCreateBlockNote } from '@blocknote/react';
-import { BlockNoteView } from '@blocknote/shadcn';
-import { useTheme } from '@/lib/theme';
 import { blocksToMarkdownSafely, boldLinesToHeadings } from '@/lib/blocknote-markdown';
-import "@blocknote/shadcn/style.css";
-
-// Dynamically import BlockNote Editor to avoid SSR issues
-const Editor = dynamic(() => import('../BlockNoteEditor/Editor'), { ssr: false });
+import { SummaryEditor } from './SummaryEditor';
+import { SummaryParts } from './summaryParts';
 
 interface BlockNoteSummaryViewProps {
   summaryData: SummaryDataResponse | Summary | null;
   /** False while another summary is being written */
   editable?: boolean;
+  /** Of the meeting. They stand after the first paragraph, and are no part of the text */
+  tasks?: React.ReactNode;
+  /** Goes to a second of the transcript */
+  onShowTime?: (second: number) => void;
   onSave?: (data: { markdown?: string; summary_json?: BlockNoteBlock[] }) => Promise<void>;
   onSummaryChange?: (summary: Summary) => void;
   onDirtyChange?: (isDirty: boolean) => void;
@@ -44,6 +44,8 @@ function detectSummaryFormat(data: any): { format: SummaryFormat; data: any } {
 }
 
 const CONTROL_KEYS = ['Shift', 'Control', 'Alt', 'Meta', 'Escape'];
+/** A time is a button, and whoever uses it does not write */
+const isInText = ({ target }: React.SyntheticEvent) => !(target as Element).closest('.summary-time');
 
 /**
  * Tab moves on through the page until somebody really edits the summary. The editor takes every Tab
@@ -53,12 +55,13 @@ function PassTabs({ children }: { children: React.ReactNode }) {
   const isEditing = useRef(false);
   return (
     <div
-      onPointerDownCapture={() => { isEditing.current = true; }}
+      className="selectable"
+      onPointerDownCapture={(event) => { if (isInText(event)) isEditing.current = true; }}
       onBlurCapture={() => { isEditing.current = false; }}
       onKeyDownCapture={(event) => {
         if (event.key === 'Tab') {
           if (!isEditing.current) event.stopPropagation();
-        } else if (!CONTROL_KEYS.includes(event.key)) {
+        } else if (isInText(event) && !CONTROL_KEYS.includes(event.key)) {
           isEditing.current = true;
         }
       }}
@@ -68,24 +71,57 @@ function PassTabs({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * The tasks, over the place that the editor leaves for them. They are not inside of it: there they would get its styles, and
+ * it would get their keys.
+ */
+function TasksInPlace({ parts, children }: { parts: SummaryParts; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const tasks = ref.current!;
+    const align = () => {
+      const { place } = parts;
+      tasks.style.visibility = place.isConnected ? '' : 'hidden';
+      place.style.height = `${tasks.offsetHeight}px`;
+      tasks.style.top = `${place.getBoundingClientRect().top - tasks.parentElement!.getBoundingClientRect().top}px`;
+    };
+    align();
+    // They are as wide as the text, so this also tells when its lines break elsewhere
+    const observer = new ResizeObserver(align);
+    observer.observe(tasks);
+    parts.onDrawn = align;
+    return () => {
+      observer.disconnect();
+      parts.onDrawn = undefined;
+    };
+  }, [parts]);
+  return <div ref={ref} className="absolute inset-x-5 z-10">{children}</div>;
+}
+
 export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNoteSummaryViewProps>(({
   summaryData,
   editable = true,
+  tasks,
+  onShowTime,
   onSave,
   onSummaryChange,
   onDirtyChange
 }, ref) => {
-  const theme = useTheme();
   const { format, data } = detectSummaryFormat(summaryData);
   const [isDirty, setIsDirty] = useState(false);
   const [currentBlocks, setCurrentBlocks] = useState<Block[]>([]);
   const isContentLoaded = useRef(false);
   const editCount = useRef(0);
 
+  // Of the editor that is in the page
+  const [parts] = useState(() => new SummaryParts());
+  parts.onShowTime = onShowTime;
+
   // Create BlockNote editor for markdown parsing
   const editor = useCreateBlockNote({
     initialContent: undefined,
     domAttributes: { editor: { 'aria-label': 'Summary' } },
+    extensions: [parts],
   });
 
   // Parse markdown to blocks when format is markdown
@@ -94,7 +130,11 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
       const loadMarkdown = async () => {
         try {
           const blocks = await editor.tryParseMarkdownToBlocks(boldLinesToHeadings(data.markdown));
-          editor.replaceBlocks(editor.document, blocks);
+          editor.transact((change) => {
+            // Undo would go back to an empty summary
+            change.setMeta('addToHistory', false);
+            editor.replaceBlocks(editor.document, blocks);
+          });
 
           // Delay to ensure editor has finished rendering before allowing onChange
           setTimeout(() => {
@@ -163,6 +203,8 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
       try {
         // For markdown format - use the main editor
         if (format === 'markdown' && editor) {
+          // As it was written: the editor would put an empty line after every bullet
+          if (editCount.current === 0) return boldLinesToHeadings(data.markdown);
           const markdownResult = await blocksToMarkdownSafely(editor, editor.document, {
             source: 'BlockNoteSummaryView.getMarkdown.markdown',
             fallbackMarkdown: data?.markdown,
@@ -201,31 +243,24 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
 
   if (format === 'legacy') {
     return (
-      <fieldset disabled={!editable} className="min-w-0">
-        <AISummary summary={summaryData as Summary} onSummaryChange={onSummaryChange || (() => { })} />
-      </fieldset>
+      <>
+        <div className="px-5">{tasks}</div>
+        <fieldset disabled={!editable} className="selectable min-w-0">
+          <AISummary summary={summaryData as Summary} onSummaryChange={onSummaryChange || (() => { })} />
+        </fieldset>
+      </>
     );
   }
 
-  // Render BlockNote format (has summary_json)
-  if (format === 'blocknote') {
-    return <PassTabs><Editor initialContent={data.summary_json} onChange={handleEditorChange} editable={editable} /></PassTabs>;
-  }
-
-  // Render Markdown format (parse and display in BlockNote)
   return (
-    <PassTabs>
-      <BlockNoteView
-        editor={editor}
-        editable={editable}
-        onChange={() => {
-          if (isContentLoaded.current) {
-            handleEditorChange(editor.document);
-          }
-        }}
-        theme={theme}
-      />
-    </PassTabs>
+    <div className="relative">
+      <TasksInPlace parts={parts}>{tasks}</TasksInPlace>
+      <PassTabs>
+        {format === 'blocknote'
+          ? <Editor initialContent={data.summary_json} parts={parts} onChange={handleEditorChange} editable={editable} />
+          : <SummaryEditor editor={editor} editable={editable} onChange={() => handleEditorChange(editor.document)} />}
+      </PassTabs>
+    </div>
   );
 });
 

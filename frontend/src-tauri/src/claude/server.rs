@@ -183,9 +183,10 @@ impl MeetilyServer {
     }
 
     #[tool(
-        description = "Read one meeting: its summary, if there is one, and the transcript with times and speakers. Long \
-            meetings come in parts. The summary was written by a language model, so read the whole transcript when \
-            details matter, for example for a list of decisions and tasks.",
+        description = "Read one meeting: its summary and its open tasks, if there are any, and the transcript with times and \
+            speakers. A time in the summary is that of the line where it was said. A task without a name is the user's, or nobody \
+            has taken it on yet: list_tasks tells which. Long meetings come in parts. The summary is short and was written by a \
+            language model, so read the whole transcript when details matter, for example for a list of decisions and tasks.",
         annotations(title = "Read a meeting", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_meeting(&self, Parameters(request): Parameters<GetMeeting>) -> CallToolResult {
@@ -348,8 +349,9 @@ impl MeetilyServer {
         let offset = request.offset.unwrap_or(0);
 
         let mut text = format!("{}\n", meeting.describe());
-        if let Some(summary) = meetings::summary(&mut db, &meeting.id).await?.filter(|_| offset == 0) {
-            write!(text, "\n## Summary\n\n{}\n\n## Transcript\n\n", summary)?;
+        let outcome = if offset == 0 { meetings::outcome(&mut db, &meeting.id, false).await? } else { String::new() };
+        if !outcome.is_empty() {
+            write!(text, "{outcome}\n## Transcript\n\n")?;
         }
         if lines.is_empty() {
             text.push_str("The meeting has no transcript.");
@@ -686,6 +688,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_meeting_has_its_open_tasks_after_the_summary() {
+        let (dir, server) = server().await;
+        let pool = pool(&dir).await;
+        let get = |offset| server.get(GetMeeting { meeting_id: "old".into(), offset });
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, result) VALUES ('old', 'completed', '', '', ?)")
+            .bind(r#"{"markdown":"Релиз в понедельник.\n\n- Про отпуска потом [61:40]"}"#).execute(&pool).await.unwrap();
+        put_task(&pool, "tests", "old", "spk_1").await;
+        sqlx::query("UPDATE tasks SET text = 'Write the tests', due_words = 'next week'").execute(&pool).await.unwrap();
+        for (text, owner, due) in [
+            ("Move the release", Some(Whose::Name { name: "Анна".into() }), Some("2026-11-09")), ("Ask the office", None, None),
+            ("Buy a cake", Some(Whose::User), None), ("Call the client", Some(Whose::User), Some("2026-11-03")), ("Send the plan", None, None),
+        ] {
+            let id = TasksRepository::add(&pool, text, Some("old"), owner.as_ref(), due.map(|day| day.parse().unwrap())).await.unwrap().id;
+            if text == "Send the plan" {
+                TasksRepository::set_state(&pool, &id, State::Done).await.unwrap();
+            }
+        }
+        let first = get(None).await.unwrap();
+        let expected = "\n## Summary\n\nРелиз в понедельник.\n\n- Про отпуска потом [1:01:40]\n\n## Open tasks\n\n\
+            - [ ] Call the client (2026-11-03)\n- [ ] Buy a cake\n- [ ] Анна: Move the release (2026-11-09)\n\
+            - [ ] Speaker 2: Write the tests (next week)\n- [ ] Ask the office\n\n## Transcript\n\n[00:05] Анна: Давайте";
+        assert!(first.contains(expected), "{first}");
+        assert!(first.contains("\n[1:01:40] Всем спасибо") && !get(Some(1)).await.unwrap().contains("- [ ]"));
+    }
+
+    #[tokio::test]
     async fn meetings_are_listed_in_pages_and_by_speaker() {
         let (_dir, server) = server().await;
         let first = server.list(list(None, None, Some(1))).await.unwrap();
@@ -788,6 +816,7 @@ mod tests {
             sqlx::query(&format!("DROP TABLE {table}")).execute(&pool).await.unwrap();
         }
         assert_eq!(server.tasks(ListTasks::default()).await.unwrap(), "There are no tasks yet.");
+        assert!(server.get(GetMeeting { meeting_id: "old".into(), offset: None }).await.unwrap().contains("Анна: Давайте"));
     }
 
     #[tokio::test]

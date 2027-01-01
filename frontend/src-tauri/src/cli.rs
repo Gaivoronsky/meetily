@@ -156,14 +156,13 @@ async fn meeting(data_dir: &Path, which: &str) -> Result<String> {
     let found = meetings::list(&mut db, Period::default()).await?;
     let is_wanted = |index: usize, meeting: &Meeting| meeting.id == which || which.parse() == Ok(index + 1);
     let (_, meeting) = found.iter().enumerate().find(|(index, meeting)| is_wanted(*index, meeting)).context("There is no such meeting")?;
-    whole_meeting(&mut db, meeting).await
+    whole_meeting(&mut db, meeting, false).await
 }
 
-async fn whole_meeting(db: &mut SqliteConnection, meeting: &Meeting) -> Result<String> {
+/// `is_for_others`: see `meetings::outcome`
+async fn whole_meeting(db: &mut SqliteConnection, meeting: &Meeting, is_for_others: bool) -> Result<String> {
     let mut text = format!("# {}\n\n{}\n", one_line(&meeting.title), meeting.describe());
-    if let Some(summary) = meetings::summary(db, &meeting.id).await? {
-        text += &format!("\n## Summary\n\n{summary}\n");
-    }
+    text += &meetings::outcome(db, &meeting.id, is_for_others).await?;
     text += "\n## Transcript\n";
     for line in meetings::lines(db, &meeting.id).await? {
         text += &format!("\n{}\n", meeting.format_line(&line));
@@ -223,7 +222,7 @@ async fn write_meetings(data_dir: &Path, folder: &Path) -> Result<usize> {
         if file.exists() {
             file = folder.join(file_name(&format!("{day}{}", meeting.id)));
         }
-        std::fs::write(file, whole_meeting(&mut db, meeting).await? + "\n")?;
+        std::fs::write(file, whole_meeting(&mut db, meeting, true).await? + "\n")?;
     }
     Ok(found.len())
 }
@@ -492,6 +491,7 @@ pub fn repair(place: &crate::moved::Place, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::repositories::task::{made_up::put_task, TasksRepository};
     use crate::voices::promise;
 
     const OLD_SCRIPT: &str = "#!/bin/sh\n# Made by Meetily\nexec '/Applications/It'\\''s old.app/Contents/MacOS/meetily' --cli \"$@\"\n";
@@ -674,6 +674,22 @@ mod tests {
         assert!(!String::from_utf8_lossy(&meetings).contains("person"));
         let meetings = read(meetings);
         assert_eq!((meetings[1]["id"].as_str(), meetings[1]["lines"][0]["speaker"].as_str()), (Some("old"), Some("Анна")));
+    }
+
+    #[tokio::test]
+    async fn the_file_of_a_meeting_has_only_the_tasks_that_were_said_in_it() {
+        let dir = meetings::tests::sample().await;
+        let pool = sqlx::SqlitePool::connect(dir.path().join("meeting_minutes.sqlite").to_str().unwrap()).await.unwrap();
+        TasksRepository::add(&pool, "Ask for more money", Some("old"), None, None).await.unwrap();
+        put_task(&pool, "said", "old", "spk_1").await;
+        sqlx::query("UPDATE tasks SET quote = 'I will do it' WHERE id = 'said'").execute(&pool).await.unwrap();
+        // The user alone reads the first one
+        let all = meeting(dir.path(), "old").await.unwrap();
+        assert!(all.contains("\n## Open tasks\n\n") && all.contains("\n- [ ] Ask for more money\n") && all.contains("\n- [ ] Speaker 2: Task said\n"), "{all}");
+        let folder = dir.path().join("out");
+        write_meetings(dir.path(), &folder).await.unwrap();
+        let files: String = std::fs::read_dir(&folder).unwrap().map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect();
+        assert!(files.contains("\n## Open tasks\n\n- [ ] Speaker 2: Task said\n") && !files.contains("more money"), "{files}");
     }
 
     #[tokio::test]

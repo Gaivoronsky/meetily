@@ -4,6 +4,7 @@ use crate::claude::meetings::{self, Period};
 use crate::database::repositories::speaker::MeetingSpeaker;
 use crate::meeting_program::{self, Program};
 use crate::state::AppState;
+use crate::summary::times::without_times;
 use serde::Serialize;
 use sqlx::SqliteConnection;
 use std::collections::HashMap;
@@ -29,13 +30,13 @@ pub struct MeetingCard {
     program: Option<Program>,
 }
 
-/// The first sentence or two of a summary, without headings and Markdown marks.
+/// The first sentence or two of a summary, without headings, times and Markdown marks.
 pub(crate) fn excerpt(markdown: &str) -> Option<String> {
     let line = markdown.lines().map(str::trim).find(|line| {
         let is_heading = line.starts_with('#') || (line.starts_with("**") && line.ends_with("**"));
         !is_heading && line.chars().any(char::is_alphanumeric) && !line.starts_with('|')
     })?;
-    let text = line.trim_start_matches(['-', '*', '>', ' ']).replace("**", "").replace('`', "");
+    let text = without_times(line.trim_start_matches(['-', '*', '>', ' '])).replace("**", "").replace('`', "");
     if text.chars().count() <= EXCERPT_CHARS {
         return Some(text);
     }
@@ -94,6 +95,7 @@ mod tests {
     fn an_excerpt_is_the_first_text_of_the_summary() {
         assert_eq!(excerpt("**Резюме**\n\nКоманда **решила** перенести релиз.\n\nЕщё").unwrap(), "Команда решила перенести релиз.");
         assert_eq!(excerpt("# Title\n## Decisions\n- Ship on `Thursday`").unwrap(), "Ship on Thursday");
+        assert_eq!(excerpt("## Done\n- Anna has sent the draft [75:12]").unwrap(), "Anna has sent the draft");
         assert_eq!(excerpt("# Title\n\n| a | b |\n---\n"), None);
         let long = excerpt(&"слово ".repeat(100)).unwrap();
         assert!(long.ends_with("слово…") && long.chars().count() <= EXCERPT_CHARS + 1);

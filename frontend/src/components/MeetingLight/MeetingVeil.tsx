@@ -1,20 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { RefuseCompany } from '@/components/MeetingDetails/SpeakerProgress';
 import { Button } from '@/components/ui/button';
-import { type Recognized, useMeetingStage } from '@/contexts/MeetingStageContext';
+import { type MeetingStage, type Recognized, useMeetingStage } from '@/contexts/MeetingStageContext';
 import { speakerColor } from '@/lib/speakers';
 import { cn } from '@/lib/utils';
 
 /** Opaque: the light can be behind it, and leans to the pointer */
 const FLOATING = 'rounded-full border border-line-strong bg-popover shadow-float hover:bg-popover';
 
-/** What goes on, in large letters. The words before stay until they are out of sight */
+/** What goes on, in large letters. The words before stay until they are out of sight. Stage tells it to a screen reader */
 function Caption({ text }: { text: string }) {
   const [told, setTold] = useState([{ number: 0, text }]);
   const newest = told[told.length - 1];
   if (newest.text !== text) setTold([newest, { number: newest.number + 1, text }]);
   return (
-    <p role="status" className="grid min-h-[34px] text-balance text-[24px] font-[550] leading-[34px] tracking-[-0.01em]">
+    <p className="grid min-h-[34px] text-balance text-[24px] font-[550] leading-[34px] tracking-[-0.01em]">
       {told.map(({ number, text: words }) => {
         const isOver = number !== newest.number;
         return (
@@ -43,16 +43,19 @@ function People({ people }: { people: Recognized[] }) {
   );
 }
 
-/**
- * Stands over the light in place of the page while a new meeting is processed. It covers nothing: Stage hides the page.
- * The buttons keep their places, whatever is told above them.
- */
-export function MeetingVeil() {
-  const { veil, isRising, showText } = useMeetingStage();
-  if (!veil) return null;
+/** Until something of it is seen, see the delay below */
+const UNSEEN_MS = 750;
+
+function Veil({ veil, isRising, showText }: Pick<MeetingStage, 'isRising' | 'showText'> & { veil: NonNullable<MeetingStage['veil']> }) {
   const { caption, names, meetingId, job } = veil;
+  const [isSeen, setIsSeen] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setIsSeen(true), UNSEEN_MS);
+    return () => clearTimeout(timer);
+  }, []);
   return (
-    <div className="absolute inset-0 z-[2]">
+    // The second click of two was meant for a button of the page. In the strip at the top it would zoom the window
+    <div className={cn('absolute inset-0 z-[2]', !isSeen && 'pointer-events-none')}>
       {/* The header, which moves the window, is hidden with the page */}
       <div data-tauri-drag-region className="h-[50px]" />
       <div
@@ -73,4 +76,13 @@ export function MeetingVeil() {
       </div>
     </div>
   );
+}
+
+/**
+ * Stands over the light in place of the page while a new meeting is processed, or a summary is written that somebody waits
+ * for. It covers nothing: Stage hides the page. The buttons keep their places, whatever is told above them.
+ */
+export function MeetingVeil() {
+  const { veil, isRising, showText } = useMeetingStage();
+  return veil && <Veil veil={veil} isRising={isRising} showText={showText} />;
 }

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import React, { useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import type { SummaryWork } from '../../src/lib/meetingStage';
 import type { SummaryProcessResponse } from '../../src/types';
 
 const originalCore = { ...await import('@tauri-apps/api/core') };
@@ -80,6 +81,7 @@ const { useMeetingData } = await import('../../src/hooks/meeting-details/useMeet
 let summaryState: ReturnType<typeof useSummaryGeneration>;
 let data: ReturnType<typeof useMeetingData>;
 let refresh: () => Promise<void>;
+let isUnread: boolean;
 let mounts = 0;
 let page: { transcript: string; autoSummary: boolean };
 let shownId: string | null;
@@ -87,8 +89,9 @@ let showLine: (lineId: string) => void;
 let shownTimes: number;
 let goesBack: boolean;
 let program: unknown;
+let readSummary: () => Promise<void>;
 /** What the content tells about its summary, and that it has begun one by itself */
-let tellWork: (work: { isStarting: boolean; isSummarizing: boolean; hasFailed: boolean }) => void;
+let tellWork: (work: SummaryWork) => void;
 let autoSummaryBegins: () => void;
 const showText = (text: string) => {
   readTranscripts = async () => ({ ...transcriptPage, transcripts: [{ ...transcriptPage.transcripts[0], text }] });
@@ -102,6 +105,8 @@ function SummaryView(props: any) {
     selectedTemplate: 'daily_standup', setAiSummary: data.setAiSummary, updateMeetingTitle: data.updateMeetingTitle,
   });
   refresh = props.onRefetchTranscripts;
+  readSummary = props.onReadSummary;
+  isUnread = props.initialSummary === null;
   transcriptError = props.transcriptError;
   page = { transcript: props.segments[0]?.text, autoSummary: props.shouldAutoGenerate };
   program = props.meeting.program;
@@ -112,6 +117,7 @@ function SummaryView(props: any) {
 }
 mock.module('../../src/app/meeting-details/page-content', () => ({ default: SummaryView }));
 const { default: MeetingDetails } = await import('../../src/app/meeting-details/page');
+const { NO_SUMMARY_WORK } = await import('../../src/lib/meetingStage');
 const { SpeakerQueueContext } = await import('../../src/contexts/SpeakerQueueContext');
 const { SpeakerQueue } = await import('../../src/lib/speakerQueue');
 const { MeetingStageContext } = await import('../../src/contexts/MeetingStageContext');
@@ -500,8 +506,27 @@ test('the open meeting knows whether another page than the list of meetings has 
   expect(found).toEqual([true, true, true, false]);
 });
 
+test('a summary that cannot be read is not taken for none, and can be read again', async () => {
+  [source, isAutoSummary] = ['recording', true];
+  showText(LONG);
+  savedSummary = { ...savedSummary, status: 'completed', start: null, data: { markdown: 'Summary' } };
+  const usual = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'api_get_summary') throw new Error('Database is locked');
+    return usual(command, args);
+  });
+  await show();
+  expect([isUnread, page.autoSummary]).toEqual([true, false]);
+  await act(async () => { await readSummary(); });
+  expect(isUnread).toBe(true);
+  invoke.mockImplementation(usual);
+  await act(async () => { await readSummary(); });
+  expect([isUnread, page.autoSummary]).toEqual([false, false]);
+  expect(text()).toContain('markdown');
+});
+
 describe('the page tells whether it has something left to do', () => {
-  const work = (more: object = {}) => ({ meetingId: 'meeting-a', isFromRecording: true, isPreparing: false, isSummarizing: false, hasFailed: false, isBroken: false, ...more });
+  const work = (more: object = {}) => ({ meetingId: 'meeting-a', isFromRecording: true, isPreparing: false, isSummarizing: false, isAsked: false, hasFailed: false, isBroken: false, ...more });
   const told = () => report.mock.calls.at(-1)![0];
   beforeEach(() => {
     source = 'recording';
@@ -535,21 +560,29 @@ describe('the page tells whether it has something left to do', () => {
     invoke.mockImplementation(usual);
     await act(async () => { answer(); });
     expect(page.autoSummary).toBe(true);
-    await act(async () => { autoSummaryBegins(); tellWork({ isStarting: true, isSummarizing: false, hasFailed: false }); });
+    await act(async () => { autoSummaryBegins(); tellWork({ ...NO_SUMMARY_WORK, isStarting: true }); });
     expect(page.autoSummary).toBe(false);
     expect(report.mock.calls.map(([told]) => told)).toEqual([work({ isPreparing: true })]);
     expect(unfinished.meeting).toBe(true);
-    await act(async () => { tellWork({ isStarting: true, isSummarizing: true, hasFailed: false }); });
+    await act(async () => { tellWork({ ...NO_SUMMARY_WORK, isStarting: true, isSummarizing: true }); });
     expect(told()).toEqual(work({ isPreparing: true, isSummarizing: true }));
-    await act(async () => { tellWork({ isStarting: false, isSummarizing: true, hasFailed: false }); });
+    await act(async () => { tellWork({ ...NO_SUMMARY_WORK, isSummarizing: true }); });
     expect(told()).toEqual(work({ isSummarizing: true }));
     // Rust knows that a summary is written
     expect(unfinished.meeting).toBe(false);
-    await act(async () => { tellWork({ isStarting: false, isSummarizing: false, hasFailed: true }); });
+    await act(async () => { tellWork({ ...NO_SUMMARY_WORK, hasFailed: true }); });
     expect(told()).toEqual(work({ hasFailed: true }));
     await act(async () => renderer!.unmount());
     renderer = undefined;
     expect(told()).toBeNull();
+  });
+
+  test('a summary that the user has asked for, also before its model was looked at', async () => {
+    source = null;
+    await show();
+    await act(async () => { tellWork({ ...NO_SUMMARY_WORK, isStarting: true, isAsked: true }); });
+    expect(told()).toEqual(work({ isFromRecording: false, isPreparing: true, isAsked: true }));
+    expect(unfinished.meeting).toBe(true);
   });
 
   test.each(['automatic summaries are off', 'there are only a few words', 'it has its summary'])('nothing is left if %s', async (reason) => {
@@ -585,10 +618,14 @@ describe('the page tells whether it has something left to do', () => {
     source = null;
     await show();
     expect(told()).toEqual(work({ isFromRecording: false }));
+    await act(async () => { tellWork({ ...NO_SUMMARY_WORK, isSummarizing: true, isAsked: true }); });
     selectedMeeting = 'meeting-b';
     readTranscripts = () => new Promise(() => {});
     await show();
-    expect(told()).toEqual(work({ meetingId: 'meeting-b', isFromRecording: false, isPreparing: true }));
+    // Nobody has asked for the summary of this one
+    expect(report.mock.calls.map(([told]) => told).filter((told: any) => told?.meetingId === 'meeting-b')).toEqual([
+      work({ meetingId: 'meeting-b', isFromRecording: false, isPreparing: true }),
+    ]);
     expect(report.mock.calls).not.toContainEqual([null]);
   });
 });

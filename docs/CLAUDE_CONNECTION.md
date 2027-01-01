@@ -29,7 +29,7 @@ If there are two Tandems with their own meetings on a Mac, Claude Desktop has on
 | --- | --- | --- |
 | `list_meetings` | Meetings of a period or a person: date, title, length, speakers | meetings |
 | `search_meetings` | Passages from all transcripts with the lines around them | meetings |
-| `get_meeting` | The summary of a meeting and its transcript with times and speaker names, in parts if it is long | meetings |
+| `get_meeting` | The summary of a meeting, its open tasks, and its transcript with times and speaker names, in parts if it is long | meetings |
 | `list_tasks` | [Tasks](TASKS.md) from the meetings, and those that you have written yourself without one: until when, who, what, for whom, and where it was said. All of them, yours, those of the others or of one person, until a day, from the meetings of a period, and open or done in the last 90 days | meetings |
 | `search_dictations` | Dictations with these words or of a period, newest first: time, program, mode, text | dictations |
 | `get_dictation` | One dictation as a whole, also as it was spoken | dictations |

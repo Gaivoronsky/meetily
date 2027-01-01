@@ -5,8 +5,9 @@ import { toast } from 'sonner';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { discussInClaude } from '@/lib/discussInClaude';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
-import { loadAllTranscripts, meetingFile, summaryMarkdown } from '@/lib/meetingFile';
+import { loadAllTranscripts, meetingFile, summaryMarkdown, withTasksOf } from '@/lib/meetingFile';
 import { speakersOf, transcriptLine } from '@/lib/speakers';
+import { withoutTimes } from '@/lib/summaryTimes';
 import { errorText } from '@/lib/utils';
 
 /** Only the last one needs a program, by its bundle identifier */
@@ -77,7 +78,7 @@ export function useCopyOperations({
       return;
     }
     try {
-      const summaryMarkdown = await readSummary();
+      const summaryMarkdown = await withTasksOf(meeting.id, withoutTimes(await readSummary()));
 
       // If still no summary content, show message
       if (!summaryMarkdown.trim()) {

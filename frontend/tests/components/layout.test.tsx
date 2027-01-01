@@ -9,6 +9,9 @@ const { RecordingStatus } = { ...await import('../../src/contexts/RecordingState
 const { IDLE, RECORDING, STOPPING } = RecordingStatus;
 let recording: { status: string; isRecording: boolean; isPaused: boolean };
 const handlers = new Map<string, (event: { payload: unknown }) => void>();
+/** A setting */
+let canImport = true;
+const showMessage = mock((_title: string) => {});
 const contexts = '../../src/contexts';
 const parts = '../../src/components';
 /** Only the named export, and it does nothing */
@@ -22,8 +25,8 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   } }),
   'next/navigation': () => ({ usePathname: () => '/' }),
   'next/link': () => ({ default: ({ children, ...props }: any) => <a {...props}>{children}</a> }),
-  sonner: () => ({ Toaster: Nothing }),
-  '../../src/types/betaFeatures': () => ({ loadBetaFeatures: () => ({ importAndRetranscribe: true }) }),
+  sonner: () => ({ Toaster: Nothing, toast: { error: showMessage, info: showMessage } }),
+  '../../src/types/betaFeatures': () => ({ loadBetaFeatures: () => ({ importAndRetranscribe: canImport }) }),
   '../../src/lib/theme': () => ({ useTheme: () => 'dark', followTheme() {} }),
   ...around(`${contexts}/RecordingStateContext`, 'RecordingStateProvider', { useRecordingState: () => recording }),
   ...around(`${contexts}/TranscriptContext`, 'TranscriptProvider'),
@@ -118,4 +121,21 @@ test('the settings and the import of a file open over the veil', async () => {
   // What is hidden with the page could not be used
   expect(['settings', 'drop', 'import'].map((name) => isInPage(over(name)))).toEqual([false, false, false]);
   expect(page().props.inert).toBe('true');
+});
+
+test('a drag without files is none of its business: of selected text, of a link, or of its own meeting', async () => {
+  const drags = [{ paths: [] }, {}, { paths: ['https://example.com/talk.mp3'] }, { paths: ['/T/tandem-drag/meeting-1/Weekly.md'] }];
+  for (const isOn of [true, false]) {
+    canImport = isOn;
+    for (const drag of drags) {
+      await tell('tauri://drag-enter', { ...drag, position: { x: 9, y: 9 } });
+      expect(over('drop').props['data-open']).toBe(false);
+      await tell('tauri://drag-drop', { ...drag, position: { x: 9, y: 9 } });
+      expect(over('import').props['data-open']).toBe(false);
+    }
+  }
+  canImport = true;
+  expect(showMessage).not.toHaveBeenCalled();
+  await tell('tauri://drag-drop', { paths: ['/letter.txt'] });
+  expect(showMessage.mock.calls.map(([title]) => title)).toEqual(['This cannot be imported']);
 });

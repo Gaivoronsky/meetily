@@ -117,7 +117,7 @@ export function SummaryTemplateEditor({ id, template, onClose }: SummaryTemplate
             rows={5} value={texts.instruction} onChange={(event) => change({ instruction: event.target.value })}
             placeholder="For example: write a short letter to the client about what was agreed."
           />
-          <span className="block text-xs text-ink-muted">What the model should write as a whole. Without sections this is the only thing it is told. It writes in the language of the summary.</span>
+          <span className="block text-xs text-ink-muted">What the model should write as a whole. What you do not say here is the same for all templates: short, without tables, with the time after each bullet, and without the tasks if Tandem looks for them. It writes in the language of the summary.</span>
         </label>
         <div className="space-y-2">
           <div className="flex items-center justify-between">

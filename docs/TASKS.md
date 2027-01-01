@@ -8,12 +8,12 @@ After each summary Tandem looks for the tasks of the meeting by itself. The mode
 
 - **Tasks** in the sidebar has the tasks of all meetings. The number beside it tells how many of your own are for today or overdue.
 - **Home** shows the first three of these under **Due**, and nothing if there are none.
-- **Tasks** at the top of a meeting opens those of this meeting, see [below](#in-a-meeting).
+- **The summary of a meeting** has up to five of its open tasks right after the first sentence, and **Tasks** at the top opens all of them, see [below](#in-a-meeting).
 - The name of the meeting below a task opens it at the line where the task was agreed on.
 
 With a model on your computer the search waits until nothing is recorded, so that it does not slow down the live text. If you start it with a click, it begins at once. While it waits, the meeting says “Looking for tasks...” too: to begin at once, select **Stop** and then **Find tasks**. It also makes room for a summary and for a dictation that need such a model, and goes on afterwards.
 
-To switch the search off, turn off **Settings > Summary > Find tasks**. You can still look for the tasks of one meeting with a click, and write tasks yourself.
+To switch the search off, turn off **Settings > Summary > Find tasks**. New summaries have the tasks in their text then. You can still look for the tasks of one meeting with a click, and write tasks yourself.
 
 ## What is found
 
@@ -27,7 +27,7 @@ Each task has
 - **a day**: “by Friday” is the next Friday after the meeting. If the words do not lead to one day, you see the words, for example “next week”
 - **the line** in the transcript. Your own notes are read too, and a task that is only in them has no line
 
-At most 50 tasks are found in a meeting. If fewer than about 25 words were said and there are no notes, Tandem does not look by itself. **Find tasks** still works.
+At most 50 tasks are found in a meeting. If fewer than about 25 words were said and there are no notes, Tandem does not look by itself, and the summary has the tasks in its text. **Find tasks** still works.
 
 **A model makes mistakes.** It can miss a task, take a remark for one, or give it to the wrong person. So look at the line if something seems wrong, and correct the task.
 
@@ -67,8 +67,9 @@ A task that you have written, changed, marked as done, removed or put into [Remi
 
 - **Find tasks** looks for them in a meeting where nobody has looked yet, for example an old or an imported one. Tandem does not go through your old meetings by itself.
 - **Look again** makes a [new search](#when-tandem-looks-again).
-- While it searches, the button shows that, and **Stop** ends it. Nothing opens by itself when tasks are found. If you quit Tandem, the search is not continued.
-- A dot on the button means that the search has failed. The list says why, and has **Try again**.
+- **The [summary](MEETINGS.md#the-summary)** has the first five of the open ones: yours and then those of the others, by day, each in one line. There you can tick them off and change the text and the day. **All** leads to this list. **Find tasks** is there too if nobody has looked yet, unless the search is turned off in the settings.
+- While it searches, the button and the summary show that, and **Stop** in the list ends it. Nothing opens by itself when tasks are found. If you quit Tandem, the search is not continued.
+- A dot on the button means that the search has failed. The list and the summary say why, and have **Try again**.
 
 ## When Tandem looks again
 
@@ -115,7 +116,15 @@ The model gets
 
 It gets nothing else of your other meetings or of [**People**](SPEAKERS.md#people). See the [privacy policy](../PRIVACY_POLICY.md#llm-providers-optional).
 
-The tasks are in the database on this computer. They are not in the files of [**Share...**, **Open in** and **Save as Markdown...**](MEETINGS.md#share-and-save). Tandem shows no notification and plays no sound about a task.
+The tasks are in the database on this computer. Open ones that were said in the meeting also go with its summary:
+
+- into what **Copy summary** copies, and into the files of [**Share...**, **Open in** and **Save as Markdown...**](MEETINGS.md#share-and-save)
+- into the message of [**Discuss in Claude**](CLAUDE_SUMMARIES.md#discuss-a-meeting-in-the-claude-app)
+- into the files of [`tandem export meetings`](DICTATION.md#command-line), below a heading of their own
+
+Each has its text as it is now, the name of whoever does it unless that is you, and the day. **A task without a line in the transcript is not there**, because it is only in your private notes, or you have typed it. What is done or removed is not there either. A summary that is an [e-mail to others](MEETINGS.md#share-and-save) goes without tasks. Only the files of `tandem export meetings` have them then too, apart from it.
+
+Tandem shows no notification and plays no sound about a task.
 
 ## When something is deleted
 
@@ -140,6 +149,7 @@ The tasks are in the database on this computer. They are not in the files of [**
 | Looking for tasks: when, what the model is told, and reading its answer | [find.rs](../frontend/src-tauri/src/tasks/find.rs), [request.rs](../frontend/src-tauri/src/tasks/request.rs), [answer.rs](../frontend/src-tauri/src/tasks/answer.rs) |
 | Whether two tasks are the same one | [same.rs](../frontend/src-tauri/src/tasks/same.rs) |
 | Commands, the setting and the event `tasks-changed` | [commands.rs](../frontend/src-tauri/src/tasks/commands.rs), [mod.rs](../frontend/src-tauri/src/tasks/mod.rs), [tasks.ts](../frontend/src/lib/tasks.ts) |
+| Tasks in a summary, and in copies and files | [SummaryTasks.tsx](../frontend/src/components/MeetingDetails/SummaryTasks.tsx), `withOpenTasks` in [tasks.ts](../frontend/src/lib/tasks.ts) |
 | Reminders | [reminders.rs](../frontend/src-tauri/src/tasks/reminders.rs), [Reminders.swift](../frontend/src-tauri/recording-window/Reminders.swift) |
 | The list for Claude | `list_tasks` in [server.rs](../frontend/src-tauri/src/claude/server.rs) |
 

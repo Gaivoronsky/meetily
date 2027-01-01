@@ -84,6 +84,19 @@ test('a continued meeting keeps the template of its summary, unless that is gone
   expect(templates.selectedTemplate).toBe('daily_standup');
 });
 
+test('whoever has chosen the template for tasks gets the standard one, unless it is a file of their own', async () => {
+  preferred = 'action_items';
+  await open();
+  expect(templates.selectedTemplate).toBe('standard_meeting');
+  preferred = null;
+  context = { settings: { template: 'action_items' }, error: null };
+  await open();
+  expect(templates.selectedTemplate).toBe('standard_meeting');
+  list = async () => [...TEMPLATES, { id: 'action_items', name: 'Our tasks', description: '' }];
+  await open();
+  expect(templates.selectedTemplate).toBe('action_items');
+});
+
 test('a template that was written or deleted in the settings changes the open meeting', async () => {
   await open();
   await act(async () => { templates.handleTemplateSelection('retrospective', 'Retrospective'); });

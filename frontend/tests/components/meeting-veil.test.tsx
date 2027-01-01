@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect } from 'react';
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import type { MeetingStage } from '../../src/contexts/MeetingStageContext';
 import type { Levels } from '../../src/lib/meetingLight';
@@ -24,7 +24,7 @@ const { SpeakerQueue, whatHappens, withCompany } = await import('../../src/lib/s
 
 const showText = mock(() => {});
 const NOTHING: MeetingStage = {
-  mood: 'off', progress: 0, flash: 0, veil: null, isRising: false, isSidebarHidden: false,
+  mood: 'off', progress: 0, flash: 0, veil: null, isRising: false, isSidebarHidden: false, canVeil: true,
   showSidebar() {}, showText, report() {}, takeSummaryShown: () => false,
 };
 const veil = (parts: Partial<NonNullable<MeetingStage['veil']>> = {}) => ({ caption: 'Writing the text', names: [], meetingId: 'new', job: null, ...parts });
@@ -104,7 +104,7 @@ const said = (element: ReactTestInstance | string): string => (
   typeof element === 'string' ? element : element.props['aria-hidden'] ? '' : element.children.map(said).join('')
 );
 /** What the veil tells */
-const status = () => view!.root.findAllByProps({ role: 'status' }).filter((element) => !classes(element).includes('sr-only'))[0];
+const status = () => view!.root.findAll(({ type, props }) => type === 'p' && String(props.className).startsWith('grid '))[0];
 /** What only a screen reader gets */
 const ready = () => view!.root.findByProps({ role: 'status', className: 'sr-only' });
 
@@ -125,6 +125,34 @@ test('the window can be moved below the veil too', async () => {
   const strip = view!.root.findAll(({ type, props }) => typeof type === 'string' && props['data-tauri-drag-region'] !== undefined);
   expect(strip).toHaveLength(1);
   expect(classes(strip[0])).toContain('h-[50px]');
+});
+
+test('the second click of two hits nothing of the veil, which would zoom the window', async () => {
+  jest.useFakeTimers();
+  try {
+    await become(WRITING);
+    const isThrough = () => classes(view!.root.findByProps({ 'data-tauri-drag-region': true }).parent!).includes('pointer-events-none');
+    expect(isThrough()).toBe(true);
+    await act(async () => { jest.advanceTimersByTime(749); });
+    expect(isThrough()).toBe(true);
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(isThrough()).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('the page fades out where it was if the sidebar goes with the veil', async () => {
+  const margin = () => classes(page()).includes('ml-[200px]');
+  await become({});
+  await become(WRITING);
+  expect(margin()).toBe(true);
+  await become({ mood: 'fade', isSidebarHidden: false, veil: null });
+  expect(margin()).toBe(false);
+  // Most recordings have no sidebar
+  await become({ mood: 'voice', isSidebarHidden: true });
+  await become(WRITING);
+  expect(margin()).toBe(false);
 });
 
 test('the light is below the page and the veil above it, and all of it below a dialog', async () => {
@@ -175,7 +203,6 @@ test('only the newest words are read out, and the ones before go away', async ()
   const before = status();
   await become({ veil: veil({ caption: 'Telling the voices apart' }) });
   expect(said(status())).toBe('Telling the voices apart');
-  // The same place, or a screen reader would not notice
   expect(status()).toBe(before);
   expect(view!.root.findAllByProps({ className: '[grid-area:1/1] out-of-focus' }).map(({ children }) => children)).toEqual([['Writing the text']]);
   await become({ veil: veil({ caption: 'Writing the summary' }) });
@@ -191,13 +218,15 @@ test('people have the colors that they have in the meeting', async () => {
   expect(dots.map(({ props }) => props.style.backgroundColor)).toEqual(['var(--speaker-3)', 'var(--speaker-0)']);
 });
 
-test('a screen reader is told when the meeting is ready', async () => {
+test('a screen reader is told once what goes on, and when the meeting is ready', async () => {
   await become({});
   const place = ready();
   expect(said(place)).toBe('');
   await become(WRITING);
+  expect(said(place)).toBe('Writing the text');
+  expect(view!.root.findAllByProps({ role: 'status' })).toEqual([place]);
   await become({ mood: 'rise', isRising: true });
-  expect(said(place)).toBe('');
+  expect(said(place)).toBe('Writing the text');
   await become({ mood: 'fade', isRising: false, veil: null });
   expect(said(place)).toBe('The meeting is ready');
   // The same place all the time, or it would not be noticed, and not in the page, which cannot be read out until then
