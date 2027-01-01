@@ -31,3 +31,9 @@ export function lineNear(lines: Transcript[], second: number): string | null {
   const nearest = lines.reduce<Transcript | null>((best, line) => (distance(line) < (best ? distance(best) : Infinity) ? line : best), null);
   return nearest?.id ?? null;
 }
+
+/** The last line that began then or before. What was noted then is about it. The first one if there is none, null without any times */
+export function lineBefore(lines: Transcript[], second: number): string | null {
+  const timed = lines.filter(({ audio_start_time: start }) => start != null);
+  return (timed.findLast(({ audio_start_time: start }) => Math.floor(start!) <= second) ?? timed[0])?.id ?? null;
+}

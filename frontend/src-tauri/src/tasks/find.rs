@@ -321,6 +321,8 @@ fn add(tasks: &mut Vec<Found>, found: Vec<Found>, material: &Material) {
                 }
                 task.owner = task.owner.take().or(new.owner);
                 task.for_whom = task.for_whom.take().or(new.for_whom);
+                // The notes are in the first part, and what was said about them can be in any
+                task.line = task.line.or(new.line);
             }
             // A small model can write the same again and again
             None if tasks[before..].iter().any(|task| (&task.text, &task.owner) == (&new.text, &new.owner)) => {}
@@ -478,6 +480,10 @@ mod tests {
         let mut tasks = vec![Found { owner: None, ..found("Book a room", "", 3) }];
         add(&mut tasks, vec![found("Book the room", "Anna", 3)], &material);
         assert_eq!(tasks, [found("Book a room", "Anna", 3)]);
+        // First it was only in the notes, and a later part has the line
+        let mut tasks = vec![Found { line: None, ..found("Order the chairs", "You", 0) }];
+        add(&mut tasks, vec![found("Order the chairs", "You", 6)], &material);
+        assert_eq!(tasks, [found("Order the chairs", "You", 6)]);
         // Almost the same words are not enough: both stay, each with its own day
         let on = |text: &str, line, due| Found { due_on: day(due), ..found(text, "You", line) };
         let (anna, boris) = (on("Send the invoice to Anna", 2, "2027-01-08"), on("Send the invoice to Boris", 9, "2027-02-20"));

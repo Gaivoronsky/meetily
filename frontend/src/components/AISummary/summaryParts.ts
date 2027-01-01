@@ -2,9 +2,9 @@ import { BlockNoteExtension } from '@blocknote/core';
 import type { Node } from '@tiptap/pm/model';
 import { type EditorState, Plugin, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
+import { lineTime } from '@/components/shared/lineTime';
 import { timeAtEnd } from '@/lib/summaryTimes';
 import { isLetter } from '@/lib/tasks';
-import { formatDuration } from '@/lib/time';
 
 /** In the editor, but not in its text: the editor gets none of its clicks and keys */
 const APART = { side: -1, stopEvent: () => true, ignoreSelection: true };
@@ -67,21 +67,10 @@ export class SummaryParts extends BlockNoteExtension {
       const isWrittenIn = $from.parent === node && $to.parent === node;
       drawn.push(
         Decoration.inline(pos + 1 + time.index, end - 1, { class: isWrittenIn ? 'summary-time-text is-written-in' : 'summary-time-text' }),
-        Decoration.widget(end, () => this.button(time.second), { ...APART, key: `time ${time.second}` }),
+        Decoration.widget(end, () => lineTime(time.second, () => this.onShowTime?.(time.second)), { ...APART, key: `time ${time.second}` }),
       );
       return false;
     });
     return DecorationSet.create(doc, drawn);
-  }
-
-  private button(second: number): HTMLElement {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'summary-time';
-    button.textContent = formatDuration(second);
-    button.title = 'Show in the transcript';
-    button.addEventListener('mousedown', (event) => event.preventDefault());
-    button.addEventListener('click', () => this.onShowTime?.(second));
-    return button;
   }
 }

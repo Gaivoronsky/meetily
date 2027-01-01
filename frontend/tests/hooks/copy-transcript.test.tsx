@@ -70,6 +70,12 @@ test('copied text says who is speaking', async () => {
   expect(await copiedLines()).toEqual(['[00:01] Anna: Shall we begin?', '[01:02] Speaker 2: Yes.']);
 });
 
+test('copied notes have no times', async () => {
+  const { handleCopyNotes } = await open();
+  await act(async () => { await handleCopyNotes('- Ask Anna [04:06]\n  - and Boris [75:12]\nAt 14:30'); });
+  expect(writeText.mock.calls).toEqual([['- Ask Anna\n  - and Boris\nAt 14:30']]);
+});
+
 test('a program and the mouse get the same file as the sharing menu', async () => {
   transcripts = [{ text: 'Shall we begin?', timestamp: '', audio_start_time: 1, speaker: 'spk_0' }];
   const { handleExport } = await open();

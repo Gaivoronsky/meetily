@@ -1,12 +1,12 @@
-import React, { useEffect } from 'react';
-import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import React, { memo, useEffect } from 'react';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import type { Levels } from '../../src/lib/meetingLight';
 
 // The home page while something is recorded and saved. Only what has nothing to do with that is left out
 const Nothing = () => null;
 const { RecordingStatus } = { ...await import('../../src/contexts/RecordingStateContext') };
-const { IDLE, RECORDING, STOPPING, PROCESSING_TRANSCRIPTS, SAVING, COMPLETED } = RecordingStatus;
+const { IDLE, STARTING, RECORDING, STOPPING, PROCESSING_TRANSCRIPTS, SAVING, COMPLETED } = RecordingStatus;
 let recording: { status: string; isRecording: boolean; isPaused: boolean; activeDuration: number | null };
 let transcripts: unknown[];
 let provider: string;
@@ -18,6 +18,17 @@ let fallSilent: () => void;
 /** Whether Rust says that the microphone is silent, when it is asked, and later */
 let isSilent: boolean;
 let tellSilence: (isSilent: boolean) => void;
+/** What the editor of the notes gets, and how often it was drawn. Without `hasEditor` its file is not there yet */
+let editor: any;
+let drawn: number;
+let hasEditor: boolean;
+let bringEditor: () => void;
+const Editor = memo((props: any) => {
+  editor = props;
+  drawn += 1;
+  return <textarea aria-label="Your notes" readOnly={props.isReadOnly} value={props.text} onChange={(event) => props.onChange(event.target.value)} />;
+});
+const loadNotesEditor = mock(() => new Promise((done) => { bringEditor = () => done(Editor); }));
 /** How often the recorder was put into the page, and what it knows */
 let recorders = 0;
 const [copyTranscript, showModal, showSidebar] = [mock(() => {}), mock((_name: string) => {}), mock(() => {})];
@@ -53,6 +64,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
     SelectTrigger: Nothing, SelectValue: Nothing, SelectContent: ({ children }: any) => children,
     SelectItem: (props: any) => <option {...props} />,
   }),
+  '../../src/components/Notes/loadNotesEditor': () => ({ loadNotesEditor, loadedNotesEditor: () => (hasEditor ? Editor : null) }),
   '../../src/components/PermissionWarning': () => ({ PermissionWarning: Nothing }),
   '../../src/components/TranscriptRecovery': () => ({ TranscriptRecovery: Nothing }),
   '../../src/components/Dictation/Dictations': () => ({ Dictations: Nothing }),
@@ -82,7 +94,7 @@ const globals = ['window', 'document', 'localStorage', 'sessionStorage'].map((na
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 const { default: Home } = await import('../../src/app/page');
 const { MeetingStageContext } = await import('../../src/contexts/MeetingStageContext');
-const { readRecordingNotes } = await import('../../src/lib/recordingNotes');
+const { keepRecordingNotes, readRecordingNotes } = await import('../../src/lib/recordingNotes');
 const { readRecordingTitle } = await import('../../src/lib/recordingTitle');
 const { recordingHasStarted, wantToContinue } = await import('../../src/lib/continueMeeting');
 
@@ -114,10 +126,11 @@ beforeEach(async () => {
   [transcripts, provider, settings, isSidebarHidden, tellLevels, recorders] = [[], 'parakeet', { template: 'retro' }, true, null, 0];
   templates = [{ id: 'standard_meeting', name: 'Standard meeting' }, { id: 'retro', name: 'Retrospective' }];
   veil = null;
+  [editor, drawn, hasEditor] = [undefined, 0, true];
   [isSilent, tellSilence] = [false, () => {}];
   const values = { window: new EventTarget(), document: { visibilityState: 'visible' }, localStorage: storage(), sessionStorage: storage() };
   for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-  for (const fake of [copyTranscript, showModal, showSidebar, change, minimize, stopLevels]) fake.mockClear();
+  for (const fake of [copyTranscript, showModal, showSidebar, change, minimize, stopLevels, loadNotesEditor]) fake.mockClear();
   await act(async () => { view = create(draw()); });
 });
 afterEach(async () => {
@@ -240,6 +253,79 @@ test('the title and the notes are kept while they are typed, and stay as they ar
     await become({ status });
     expect(shown()).toEqual([['New office', true], ['Budget is approved', true]]);
   }
+});
+
+test('the editor of the notes is not drawn again while the time goes on, and knows the second', async () => {
+  await record();
+  for (let second = 761; second < 765; second++) await become({ activeDuration: second });
+  expect([drawn, editor.now()]).toEqual([1, 764]);
+  await become({ isPaused: true });
+  expect(editor.now()).toBe(764);
+  // The first answer of Rust is not there yet
+  await become({ isPaused: false, activeDuration: null });
+  expect(editor.now()).toBe(0);
+  await become({ status: STOPPING });
+  expect(editor.now()).toBeNull();
+  await become({ status: PROCESSING_TRANSCRIPTS, isRecording: false });
+  expect([drawn, editor.now()]).toEqual([1, null]);
+});
+
+test('Home opens without the editor, and asks for it when a recording begins', async () => {
+  expect(loadNotesEditor).not.toHaveBeenCalled();
+  await become({ status: STARTING });
+  expect(loadNotesEditor).toHaveBeenCalledTimes(1);
+});
+
+describe('until the editor is there', () => {
+  /** The plain field, and what the page has of it */
+  let plain: { value: string; selectionEnd: number };
+  const open = async () => {
+    await act(async () => { view.unmount(); });
+    hasEditor = false;
+    plain = { value: '', selectionEnd: 0 };
+    await act(async () => { view = create(draw(), { createNodeMock: ({ type }) => (type === 'textarea' ? plain : null) }); });
+  };
+  const typeIn = async (value: string) => { await type('Your notes', value); Object.assign(plain, { value, selectionEnd: value.length }); };
+  const bring = () => act(async () => { bringEditor(); });
+
+  test('a plain field takes what is typed, and hands it over with the cursor and the time', async () => {
+    await open();
+    await record();
+    await typeIn('- Budget\nAsk Anna');
+    expect(readRecordingNotes()).toBe('- Budget\nAsk Anna');
+    plain.selectionEnd = 12;
+    (document as any).activeElement = plain;
+    await bring();
+    expect([editor.text, editor.caret]).toEqual(['- Budget [12:40]\nAsk Anna [12:40]', [1, 5]]);
+    expect(readRecordingNotes()).toBe(editor.text);
+  });
+
+  test('the cursor does not go to the notes if it was elsewhere, and lines from before get no time', async () => {
+    await open();
+    keepRecordingNotes('From before');
+    await record();
+    await typeIn('From before, and more');
+    await bring();
+    expect([editor.text, editor.caret]).toEqual(['From before, and more', null]);
+  });
+
+  test('the word of an input method is finished in the plain field', async () => {
+    jest.useFakeTimers();
+    try {
+      await open();
+      await record();
+      await act(async () => { field('Your notes').props.onCompositionStart(); });
+      await typeIn('ka');
+      await bring();
+      expect(editor).toBeUndefined();
+      await typeIn('\u6f22');
+      await act(async () => { field('Your notes').props.onCompositionEnd(); });
+      await act(async () => { jest.advanceTimersByTime(200); });
+      expect(editor.text).toBe('\u6f22 [12:40]');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 test('a continued meeting shows its title, which cannot be changed', async () => {

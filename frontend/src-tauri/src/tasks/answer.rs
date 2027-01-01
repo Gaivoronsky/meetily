@@ -2,6 +2,7 @@
 
 use crate::database::repositories::task::{text_of, Found};
 use crate::summary::processor::{contains_reasoning_marker, without_reasoning};
+use crate::summary::times::without_times;
 use chrono::{Months, NaiveDate};
 use serde_json::{Map, Value};
 use std::ops::Range;
@@ -43,17 +44,19 @@ fn objects(text: &str) -> Vec<Map<String, Value>> {
     found
 }
 
-/// Nothing without a usable text. Everything else can be missing or wrong.
+/// Nothing without a usable text. Everything else can be missing or wrong. The lines and the notes have their times in brackets,
+/// and a small model copies them.
 fn found(task: &Map<String, Value>, numbers: &Range<usize>, day: NaiveDate) -> Option<Found> {
     let words = |field: &str| {
-        let words = task.get(field)?.as_str()?.trim();
+        let words = without_times(task.get(field)?.as_str()?);
+        let words = words.trim();
         let is_something = !words.is_empty() && words.chars().count() <= LONGEST && !NOTHING.contains(&words.to_lowercase().as_str());
         is_something.then(|| words.to_string())
     };
     let due_on = words("due").and_then(|due| due.get(..10)?.parse().ok()).filter(|due| (day..=day + Months::new(24)).contains(due));
     let owner = words("owner");
     Some(Found {
-        text: text_of(task["task"].as_str()?).ok()?,
+        text: text_of(&without_times(task["task"].as_str()?)).ok()?,
         // What somebody does for themselves is for nobody
         for_whom: words("for").filter(|name| owner.as_ref() != Some(name)),
         owner,
@@ -63,11 +66,14 @@ fn found(task: &Map<String, Value>, numbers: &Range<usize>, day: NaiveDate) -> O
     })
 }
 
-/// 12, 12.0, "12" or "line 12"
+/// 12, 12.0, "12", "line 12" or "12 [05:12]". A time alone is no line, also without brackets
 fn number(value: &Value) -> Option<usize> {
     match value {
         Value::Number(number) => number.as_f64().map(|number| number as usize),
-        Value::String(text) => text.split(|letter: char| !letter.is_ascii_digit()).find(|part| !part.is_empty())?.parse().ok(),
+        Value::String(text) => {
+            let parts = text.split(|letter: char| !letter.is_ascii_digit() && letter != ':').map(|part| part.trim_matches(':'));
+            parts.filter(|part| !part.contains(':')).find(|part| !part.is_empty())?.parse().ok()
+        }
         _ => None,
     }
 }
@@ -154,10 +160,10 @@ mod tests {
     #[test]
     fn what_has_another_type_is_left_out_or_understood() {
         let line = |value: &str| one(&format!(r#"[{{"task": "Call", "line": {value}}}]"#)).line;
-        for value in ["12", "12.0", r#""12""#, r#""line 12""#, r#""12 [05:12]""#] {
+        for value in ["12", "12.0", r#""12""#, r#""line 12""#, r#""line 12: [05:12]""#, r#""12 [05:12]""#, r#""(05:12) 12""#, r#""1:05:12, 12""#] {
             assert_eq!(line(value), Some(12), "{value}");
         }
-        for value in ["null", "0", "-1", "21", "1e30", r#""the last""#, "[12]", "true"] {
+        for value in ["null", "0", "-1", "21", "1e30", r#""the last""#, r#""05:12""#, r#""at [05:12]""#, "[12]", "true"] {
             assert_eq!(line(value), None, "{value}");
         }
         assert_eq!(one(r#"[{"task": " Call\n Anna ", "owner": 3, "for": ["Anna"], "due": 2027, "due_words": {}}]"#), Found { text: "Call Anna".into(), ..Default::default() });
@@ -166,6 +172,20 @@ mod tests {
         }
         let anna = one(r#"[{"task": "Call", "owner": " Anna (Sales) ", "for": "Anna (Sales)"}]"#);
         assert_eq!((anna.owner.as_deref(), anna.for_whom), (Some("Anna (Sales)"), None));
+    }
+
+    #[test]
+    fn a_time_that_a_model_has_copied_is_in_no_task() {
+        let clean = Found { text: "Call Anna at 14:30".into(), owner: Some("Boris".into()), for_whom: Some("Clara".into()), due_on: Some(day("2027-01-08")), due_words: Some("by Friday".into()), line: Some(12) };
+        for answer in [
+            r#"{"task": "Call Anna at 14:30 [05:12]", "owner": "Boris [05:12]", "for": "[05:12] Clara", "due": "2027-01-08 [05:12]", "due_words": "by Friday [05:12]", "line": "[05:12] 12"}"#,
+            r#"{"task": "[1:05:12] Call Anna **[05:12]** at 14:30", "owner": "Boris", "for": "Clara", "due": "2027-01-08", "due_words": "[05:12] by Friday", "line": "12 [05:12]"}"#,
+        ] {
+            assert_eq!(one(answer), clean, "{answer}");
+        }
+        // Nothing else was said, and it is not the line 5
+        let only_times = r#"[{"task": "Call Anna", "owner": "[05:12]", "due": "[05:12]", "due_words": "[05:12]", "line": "[05:12]"}, {"task": "[05:12]"}]"#;
+        assert_eq!(one(only_times), Found { text: "Call Anna".into(), ..Default::default() });
     }
 
     #[test]

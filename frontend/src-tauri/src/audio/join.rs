@@ -278,12 +278,12 @@ async fn move_text(pool: &SqlitePool, meeting: &str, added: &str, offset: f64) -
     }
     VoicesRepository::move_to_meeting(&mut transaction, added, meeting).await?;
     TasksRepository::move_to_meeting(&mut transaction, added, meeting, offset).await?;
+    crate::meeting_notes::join(&mut transaction, meeting, added, offset).await?;
     let moved = sqlx::query("UPDATE transcripts SET meeting_id = ?, audio_start_time = audio_start_time + ?, audio_end_time = audio_end_time + ? WHERE meeting_id = ?")
         .bind(meeting).bind(offset).bind(offset).bind(added).execute(&mut *transaction).await?;
     if moved.rows_affected() > 0 {
         SummaryProcessesRepository::mark_first_part_only(&mut transaction, meeting).await?;
     }
-    crate::meeting_notes::join(&mut transaction, meeting, added).await?;
     crate::meeting_events::join(&mut transaction, meeting, added).await?;
     crate::meeting_program::join(&mut transaction, meeting, added).await?;
     for table in ["transcript_chunks", "summary_processes", "meeting_speakers"] {
@@ -416,6 +416,24 @@ mod tests {
         let places: Vec<_> = tasks.iter().map(|task| (task.id.as_str(), task.said_at, task.line_id.as_deref())).collect();
         assert_eq!(places, [("a", Some(1.0), Some("a")), ("b", Some(5.0), Some("b")), ("c", Some(8.0), Some("c")), ("d", Some(10.0), Some("d"))]);
         assert_eq!(sqlx::query_scalar::<_, String>("SELECT error FROM task_searches").fetch_all(&mut *connection).await.unwrap(), ["old"]);
+    }
+
+    #[tokio::test]
+    async fn the_notes_lead_to_the_same_lines_after_joining() {
+        let pool = database().await;
+        sqlx::query("INSERT INTO meeting_notes (meeting_id, notes_markdown, created_at, updated_at) VALUES ('old', 'Two [00:05]', '', ''), ('new', 'Three [00:02]\nLater', '', '')")
+            .execute(&pool).await.unwrap();
+        join(&pool, "old", "new").await.unwrap();
+        assert_eq!(crate::meeting_notes::read(&pool, "old").await.unwrap(), "Two [00:05]\n\nThree [00:08]\nLater");
+        assert_eq!(lines(&pool).await[2].1, 8.0);
+
+        // Also if the second part does not begin at a whole second
+        let pool = database().await;
+        sqlx::query("UPDATE transcripts SET audio_end_time = 6.8 WHERE id = 'b'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE transcripts SET audio_start_time = 2.3 WHERE id = 'c'").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO meeting_notes (meeting_id, notes_markdown, created_at, updated_at) VALUES ('new', 'Three [00:02]', '', '')").execute(&pool).await.unwrap();
+        join(&pool, "old", "new").await.unwrap();
+        assert_eq!((crate::meeting_notes::read(&pool, "old").await.unwrap().as_str(), lines(&pool).await[2].1.floor()), ("Three [00:09]", 9.0));
     }
 
     /// A name of the first part whose speaker has no line any more, and the names in the whole meeting after it goes on

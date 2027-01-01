@@ -23,7 +23,7 @@ An open list, and the large window while nothing is recorded, close with a click
 
 If there is no voice model, the window says so while you dictate, and a button downloads the usual one, with its size on it. If the settings want another kind of model, the button opens them. The pill has this in its menu.
 
-The window also chooses the template of the next summaries. It is the same setting as **Template** in **Settings > Summary**, and it exists on every system. A template that you choose on the page of a meeting is only for that meeting. If the default template is deleted, new summaries use the standard one. [Own templates](MEETINGS.md#templates-of-summaries) are in the list as soon as they are saved.
+The window also chooses the template of the next summaries. It is the same setting as **Template** in **Settings > Summary**, and it exists on every system. A template that you choose on the page of a meeting is only for that meeting. If the default template is deleted, new summaries use **Short notes**. [Own templates](MEETINGS.md#templates-of-summaries) are in the list as soon as they are saved.
 
 If the microphone stays silent for 10 seconds, the window says so, for a [dictation](DICTATION.md#microphones) with the microphone of a closed Mac at once, and also if the sound cannot be [saved as usual](MEETINGS.md#folder-of-the-recordings). The wave leaves out the noise of the room: what is not much louder than the quietest moment of the last 3 seconds is drawn as silence. Only the picture changes, not the recording.
 

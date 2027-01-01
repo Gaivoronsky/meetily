@@ -45,6 +45,10 @@ interface MeetingDetailsSplitViewProps {
   /** Above the summary */
   summaryToolbar: ReactNode;
   notes: ReactNode;
+  /** Beside the title of the notes */
+  notesReaders: ReactNode;
+  /** Above the notes */
+  notesToolbar: ReactNode;
   tasks: ReactNode;
   /** Above the tasks */
   tasksToolbar: ReactNode;
@@ -56,7 +60,7 @@ interface MeetingDetailsSplitViewProps {
   onClose: () => void;
 }
 
-export function MeetingDetailsSplitView({ transcript, transcriptToolbar, summary, summaryToolbar, notes, tasks, tasksToolbar, player, width, side, onClose }: MeetingDetailsSplitViewProps) {
+export function MeetingDetailsSplitView({ transcript, transcriptToolbar, summary, summaryToolbar, notes, notesReaders, notesToolbar, tasks, tasksToolbar, player, width, side, onClose }: MeetingDetailsSplitViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [chosenRatio, setChosenRatio] = useState<number | null>(null);
   const isWide = width >= WIDE_PAGE;
@@ -153,9 +157,13 @@ export function MeetingDetailsSplitView({ transcript, transcriptToolbar, summary
       >
         <div className="shrink-0 @container">
           <div className="flex h-12 items-center gap-2 pl-5 pr-3">
-            <h2 className="flex-1 text-sm font-medium">{title}</h2>
+            <div className="flex flex-1 items-center">
+              <h2 className="text-sm font-medium">{title}</h2>
+              {side === 'notes' && notesReaders}
+            </div>
             {/* Mounted also without a summary to see: it has the dialog for the model */}
             <div className={cn('min-w-0', side !== 'summary' && 'hidden')}>{summaryToolbar}</div>
+            {side === 'notes' && notesToolbar}
             {side === 'tasks' && tasksToolbar}
             <Button variant="ghost" size="icon" title="Close" aria-label={`Close the ${title.toLowerCase()}`} onClick={onClose}><X /></Button>
           </div>

@@ -6,6 +6,7 @@ import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { discussInClaude } from '@/lib/discussInClaude';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 import { loadAllTranscripts, meetingFile, summaryMarkdown, withTasksOf } from '@/lib/meetingFile';
+import { notesWithoutTimes } from '@/lib/notesText';
 import { speakersOf, transcriptLine } from '@/lib/speakers';
 import { withoutTimes } from '@/lib/summaryTimes';
 import { errorText } from '@/lib/utils';
@@ -114,6 +115,15 @@ export function useCopyOperations({
     }
   }, [aiSummary, meetingTitle, meeting, readSummary]);
 
+  const handleCopyNotes = useCallback(async (notes: string) => {
+    try {
+      await navigator.clipboard.writeText(notesWithoutTimes(notes));
+      toast.success('Notes copied');
+    } catch (error) {
+      toast.error('Could not copy the notes', { description: errorText(error), duration: 10_000 });
+    }
+  }, []);
+
   /** Summary and transcript in a file: for a dialog of the system, for its menu of programs to share with, for the mouse, or for a program */
   const handleExport = useCallback(async (command: ExportCommand, program?: string) => {
     try {
@@ -135,5 +145,6 @@ export function useCopyOperations({
     handleDiscuss,
     handleCopyTranscript,
     handleCopySummary,
+    handleCopyNotes,
   };
 }

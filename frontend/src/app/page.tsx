@@ -19,6 +19,7 @@ import { RecentMeetings } from './_components/RecentMeetings';
 import { RecordingHeader } from './_components/RecordingHeader';
 import { RecordingNotes } from './_components/RecordingNotes';
 import { SavingProgress } from './_components/SavingProgress';
+import { loadNotesEditor } from '@/components/Notes/loadNotesEditor';
 import { Dictations } from '@/components/Dictation/Dictations';
 import { PermissionCard } from '@/components/Dictation/PermissionCard';
 import { SlowConnection } from '@/components/Dictation/SlowConnection';
@@ -134,6 +135,11 @@ export default function Home() {
       }
     }
   }, [recoverableMeetings]);
+
+  // It is there then when the recording is
+  useEffect(() => {
+    if (status === RecordingStatus.STARTING) void loadNotesEditor().catch(() => {});
+  }, [status]);
 
   /** After a recording has stopped, until its meeting opens */
   const isEnding = isFinishing(status);

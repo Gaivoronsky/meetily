@@ -14,7 +14,7 @@ Home asks once whether Tandem may look for a new version: **Look once a day** or
 
 **Update...** shows what is new and what will happen. **Update and restart** begins. Tandem downloads the new version, checks that it was made by those who make Tandem, copies its database, and opens again. Your meetings and settings stay, and so do your folder for the data and opening at login.
 
-- **Nothing is interrupted.** While something is recorded, dictated, transcribed, imported, summarized or downloaded, or while you have changes in a summary that are not saved, the button waits and says for what. You click it when that is done. If something begins during the download, the update stops before it changes anything, and the next click goes on without a second download as long as the window is open.
+- **Nothing is interrupted.** While something is recorded, dictated, transcribed, imported, summarized or downloaded, while Tandem looks for tasks, or while you have changes in a summary that are not saved, the button waits and says for what. You click it when that is done. If something begins during the download, the update stops before it changes anything, and the next click goes on without a second download as long as the window is open.
 - If something begins in the last moment, when the new version has its place already, Tandem does not restart by itself. The new version comes when you click again, or the next time that you open Tandem.
 - **Cancel** stops the download.
 - The new version says on Home that it is there, until you close that or open Tandem the next time.

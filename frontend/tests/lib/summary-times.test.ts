@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { lineNear, timeAtEnd, withoutTimes } from '../../src/lib/summaryTimes';
+import { lineBefore, lineNear, timeAtEnd, withoutTimes } from '../../src/lib/summaryTimes';
 import type { Transcript } from '../../src/types';
 
 test('the time of a bullet is at its end, in brackets', () => {
@@ -22,9 +22,15 @@ test('a time that somebody has typed outside of a list stays in the text', () =>
   expect(withoutTimes('1. One [04:06]\n* Two \\\n  and more [04:53]\n\n  At [14:30]\nAt [14:30]')).toBe('1. One\n* Two \\\n  and more\n\n  At [14:30]\nAt [14:30]');
 });
 
+const lines = ([['a', 4.9], ['none', null], ['b', 246.4], ['also b', 246.9], ['c', 300]] as const)
+  .map(([id, audio_start_time]) => ({ id, text: '', timestamp: '', audio_start_time: audio_start_time ?? undefined }) as Transcript);
+
 test('a time leads to its line, or to the nearest one of another text', () => {
-  const lines = ([['a', 4.9], ['none', null], ['b', 246.4], ['also b', 246.9], ['c', 300]] as const)
-    .map(([id, audio_start_time]) => ({ id, text: '', timestamp: '', audio_start_time: audio_start_time ?? undefined }) as Transcript);
   expect([4, 246, 250, 290, 9000].map((second) => lineNear(lines, second))).toEqual(['a', 'b', 'b', 'c', 'c']);
   expect([lineNear([], 4), lineNear([lines[1]], 4)]).toEqual([null, null]);
+});
+
+test('a note leads to what was said before it was begun, or to the first line', () => {
+  expect([0, 4, 245, 246, 299, 9000].map((second) => lineBefore(lines, second))).toEqual(['a', 'a', 'a', 'also b', 'also b', 'c']);
+  expect([lineBefore([], 4), lineBefore([lines[1]], 4)]).toEqual([null, null]);
 });

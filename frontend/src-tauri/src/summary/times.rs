@@ -16,6 +16,11 @@ fn seconds(time: &Captures) -> u32 {
     (3..6).fold(0, |sum, part| sum * 60 + time.get(part).map_or(0, |part| part.as_str().parse().unwrap_or(0)))
 }
 
+/// "[05:12]", and "[75:12]" after more than an hour
+pub fn in_minutes(seconds: u32) -> String {
+    format!("[{:02}:{:02}]", seconds / 60, seconds % 60)
+}
+
 /// When the lines of a transcript begin, in seconds. The page writes them, see `transcriptLine` in speakers.ts.
 pub fn times_of(transcript: &str) -> Vec<u32> {
     let begins = |line: &str| TIME.captures(line).filter(|time| time.get(0).is_some_and(|all| all.start() == 0)).map(|time| seconds(&time));
@@ -28,7 +33,7 @@ pub fn with_right_times(markdown: &str, times: &[u32], in_place: bool) -> String
     let right = |time: &Captures| {
         let said = seconds(time);
         let nearest = times.iter().min_by_key(|time| time.abs_diff(said)).filter(|time| time.abs_diff(said) <= NEAR)?;
-        Some(format!("[{:02}:{:02}]", nearest / 60, nearest % 60))
+        Some(in_minutes(*nearest))
     };
     let clean = |line: &str| {
         if !TIME.is_match(line) {
@@ -61,6 +66,11 @@ fn rest(time: &Captures) -> String {
     }
 }
 
+/// Times as words: "14:30" in place of "[14:30]", where they lead to no line
+pub fn as_words(text: &str) -> String {
+    TIME.replace_all(text, |time: &Captures| time[0].replace(['[', ']'], "")).into_owned()
+}
+
 pub fn without_times(line: &str) -> String {
     TIME.replace_all(line, rest).trim_end().to_string()
 }
@@ -77,6 +87,7 @@ mod tests {
 
     #[test]
     fn a_time_is_one_at_which_a_line_begins() {
+        assert_eq!([4, 312, 4512].map(in_minutes), ["[00:04]", "[05:12]", "[75:12]"]);
         assert_eq!(times_of(TRANSCRIPT), [4, 312, 315, 4512]);
         assert!(times_of("14:30:05 Anna: An old transcript\nBoris: An imported one").is_empty());
     }
@@ -125,6 +136,7 @@ mod tests {
         // Those of other words stay
         assert_eq!([cleaned("- **The price stays [05:12]**"), cleaned("- The price **stays**[05:12]")], ["- **The price stays** [05:12]", "- The price **stays** [05:12]"]);
         assert_eq!(with_times_as("- The price stays **[75:12]**", |_| "1:15:12".into()), "- The price stays **[1:15:12]**");
+        assert_eq!(as_words("[10:00] Plan, then **[1:15:12]** and [x]"), "10:00 Plan, then **1:15:12** and [x]");
     }
 
     #[test]

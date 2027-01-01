@@ -7,6 +7,7 @@ import { AISummary } from './index';
 import { Block } from '@blocknote/core';
 import { useCreateBlockNote } from '@blocknote/react';
 import { blocksToMarkdownSafely, boldLinesToHeadings } from '@/lib/blocknote-markdown';
+import { PassTabs } from '../shared/PassTabs';
 import { SummaryEditor } from './SummaryEditor';
 import { SummaryParts } from './summaryParts';
 
@@ -41,34 +42,6 @@ function detectSummaryFormat(data: any): { format: SummaryFormat; data: any } {
   }
   // Sections of old versions
   return { format: 'legacy', data };
-}
-
-const CONTROL_KEYS = ['Shift', 'Control', 'Alt', 'Meta', 'Escape'];
-/** A time is a button, and whoever uses it does not write */
-const isInText = ({ target }: React.SyntheticEvent) => !(target as Element).closest('.summary-time');
-
-/**
- * Tab moves on through the page until somebody really edits the summary. The editor takes every Tab
- * to indent, which would change the text of everyone who only passes by.
- */
-function PassTabs({ children }: { children: React.ReactNode }) {
-  const isEditing = useRef(false);
-  return (
-    <div
-      className="selectable"
-      onPointerDownCapture={(event) => { if (isInText(event)) isEditing.current = true; }}
-      onBlurCapture={() => { isEditing.current = false; }}
-      onKeyDownCapture={(event) => {
-        if (event.key === 'Tab') {
-          if (!isEditing.current) event.stopPropagation();
-        } else if (isInText(event) && !CONTROL_KEYS.includes(event.key)) {
-          isEditing.current = true;
-        }
-      }}
-    >
-      {children}
-    </div>
-  );
 }
 
 /**

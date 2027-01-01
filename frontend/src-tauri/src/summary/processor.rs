@@ -441,7 +441,8 @@ pub fn extract_meeting_name_from_markdown(markdown: &str) -> Option<String> {
     markdown
         .lines()
         .find(|line| line.starts_with("# "))
-        .map(|line| line.trim_start_matches("# ").trim().to_string())
+        // A template of the user can have times everywhere, but they are not in the name of a meeting or of its file
+        .map(|line| without_times(line.trim_start_matches("# ")).trim().to_string())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -904,6 +905,13 @@ mod tests {
         // A template of the user can want the times elsewhere
         let (own, _) = written([russian, ""], false, &Template { is_own: true, ..report() }).await;
         assert_eq!(own.final_markdown, expected.replace("остаётся", "остаётся [05:12]"));
+    }
+
+    #[test]
+    fn the_name_of_a_meeting_has_no_time() {
+        for title in ["# Price for schools", "# Price for schools [05:12]", "# [05:12] Price for schools"] {
+            assert_eq!(extract_meeting_name_from_markdown(&format!("{title}\n\nIt stays [05:12].")).as_deref(), Some("Price for schools"));
+        }
     }
 
     /// For trying the instructions without the app, after a change of them. Each goes with a message of a made-up meeting.

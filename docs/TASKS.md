@@ -110,7 +110,7 @@ After a summary the search asks the model that has written it, and after a click
 
 The model gets
 
-- the day and the title of the meeting, the transcript with its times, and your notes
+- the day and the title of the meeting, the transcript with its times, and your notes. A note that you have begun during the recording has its time too, which helps to find the line that it is about. The time is never in the text of a task
 - the names of the speakers, and which of them is you
 - the tasks of this meeting that [you have touched](#what-you-have-touched-stays), so that it does not find them again. They come with the names of those who do them, also of somebody who was not in the meeting
 

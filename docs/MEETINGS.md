@@ -112,7 +112,7 @@ Your voice gets the usual loudness in the recording, also if you speak quietly o
 **Home** shows the recording in the whole window, and the sidebar is hidden.
 
 - **At the top** are **Minimize**, the template of the next summary, the time with a wave of the voices, and the buttons that discard, pause and stop the recording. The last button brings the sidebar back until this recording is over. The template is the one of **Settings > Summary > Template**, so a choice here also counts for later meetings.
-- **On the left** you type the title and your [notes](#your-notes). A title that you type stays: neither the [calendar](CALLS.md#calendar) nor a summary replaces it. If the recording [continues a meeting](#continue-a-meeting), the title of that meeting is there and cannot be changed. Below the notes is the name of the microphone, or **Microphone silent** if it has sent nothing for 10 seconds (macOS).
+- **On the left** you type the title and your [notes](#your-notes). Each line of the notes shows when you began it. A title that you type stays: neither the [calendar](CALLS.md#calendar) nor a summary replaces it. If the recording [continues a meeting](#continue-a-meeting), the title of that meeting is there and cannot be changed. Below the notes is the name of the microphone, or **Microphone silent** if it has sent nothing for 10 seconds (macOS).
 - **On the right** is the live text. The buttons above it copy the text and show the chosen language, which can only be changed after the recording. The second one is missing if the model decides about the language itself.
 - **At the lower edge** is a thin strip of light, blue while you speak and green while the others do. The wave has these colors too. In a pause the light goes out.
 
@@ -234,7 +234,7 @@ If Tandem is ended in another way, it still puts the end of the sound into the f
 - First the new part is saved as a meeting of its own, and only then the two are joined. If that fails, for example because the old meeting was deleted meanwhile, both stay as they are, and a message says so.
 - The sound of the first part from before, and the folder of the new part, go to the Trash of macOS. On other systems they stay in their folders.
 - If **Identify speakers after recording** is on, the speakers of the whole meeting are found again. A name that you have given is kept where the same speaker [is found again](SPEAKERS.md#what-a-new-transcript-keeps). The model on your computer writes the whole text then, also of a part that [a company](#let-a-company-write-every-meeting) has written. If it is off, only the text of the new part is [written once more](#the-text-of-a-recording).
-- Your notes of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar) and the [tasks](TASKS.md).
+- [Your notes](#your-notes) of both parts are put together, and so are the people from the [calendar](CALLS.md#calendar) and the [tasks](TASKS.md). The times of the notes go on too, so each line still leads to what was said then. You can type into the open notes of the first part meanwhile: nothing of either part is lost.
 - If summaries are written by themselves, a new one covers both parts, with the template of the old one, which stays in the [earlier summaries](#earlier-summaries). The title of the meeting stays. Without automatic summaries, **Settings > Summary > Write it again after a meeting is continued** does this only for meetings that have a summary. It is off by default: a model on the internet gets the whole meeting then without a click.
 - A summary that you have changed by hand is never replaced without a question. The button **Summary** gets a dot, the summary says that it is about the first part only, and **Write it again** makes a new one. This is the same if both settings are off, or if the first summary was still being written.
 - One part with sound and one without cannot be joined.
@@ -274,7 +274,24 @@ This is done on your computer, unless you choose a model of Deepgram, ElevenLabs
 
 While something is recorded, there is room for your own notes [on the left](#while-something-is-recorded). The meeting gets them and the title above them when it is saved, also after a crash if the recording is recovered. Later they are behind the button **Notes** on the [page of the meeting](#the-page-of-a-meeting), where they are saved while you type.
 
-The model that writes the summary gets the notes together with the transcript. They tell it what matters to you and how names are written; what was said still comes from the transcript. The search for [tasks](TASKS.md) gets them too, and finds what you have noted as a task. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or with **Discuss in Claude**. A task that is only in your notes, or that you have typed, is not there either. But a summary can mention your notes, and over the connection Claude can read the summaries and all tasks, if you allow it. If nothing was said, a summary can be written from the notes alone.
+At the beginning of a line you can type what it is to be:
+
+| You type | The line becomes |
+| --- | --- |
+| `- ` | An item of a list |
+| `1. ` | An item with a number |
+| `[] ` | A box to tick |
+| `# ` | A small title |
+
+**Tab** puts an item inside of the one above it, and **Shift+Tab** takes it out again. Enter begins the next item, and in an empty one it ends the list. If you type `- ` in front of each line by habit, it is not there twice. **Esc** leaves the text. There is nothing else to learn: no bold text, no colors, no pictures and no menus. What you paste comes in without its look, and lines in it that begin like those in the table become items and titles. A number that does not go on from the one above stays the text that you have typed or pasted.
+
+**At the right edge of a line is the time of the recording when you began to write it**, without the pauses, as at the top of the page. In a finished meeting a click on it shows what was said then in the transcript, unless that has no times. In a narrow window the transcript takes the place of the notes for that. The time goes with its line wherever you move it, also if you cut it out and paste it in again. Only in the notes of another meeting it would lead to nothing, so a line that you copy there leaves it behind. If you divide a line, both parts have it. If you put two together, that of the upper one stays. A title has no time, and neither has what you write after the stop.
+
+The two sheets above the notes copy them as text, without the times. Other programs also get them without the times if you copy a part by hand. The **i** beside the title says who gets your notes.
+
+Notes from earlier versions are not changed when you open them. Lines that begin like those in the table are shown as items and titles, and everything else is the text that you have typed. If a line ends with a time in brackets, such as `[05:12]`, this is shown at the right edge.
+
+The model that writes the summary gets the notes with the times of their lines, together with the transcript, so it knows what each of them is about. They tell it what matters to you and how names are written; what was said still comes from the transcript. The search for [tasks](TASKS.md) gets them too, and finds what you have noted as a task. They are not in the files of **Share...**, **Open in** and **Save as Markdown...**, and Claude does not get them over the [connection](CLAUDE_CONNECTION.md) or with **Discuss in Claude**. A task that is only in your notes, or that you have typed, is not there either. But a summary can mention your notes, and over the connection Claude can read the summaries and all tasks, if you allow it. If nothing was said, a summary can be written from the notes alone.
 
 ## Templates of summaries
 
@@ -333,7 +350,7 @@ There is no sound, so only times and names that are in the file are known, and t
 
 **Share...** (macOS) opens the system menu with AirDrop, Mail, Messages, Notes and the other programs that take a file. **Save as Markdown...** asks for a place on the disk. The file has the title, the date, the summary as it is on the page with its times, and the transcript with times and names of speakers. After the first paragraph of the summary come the [tasks](TASKS.md) that are still open, such as `- [ ] Anna: Send the contract (2027-01-08)`. One without a name is yours, or nobody has taken it yet. Nothing leaves the Mac before you choose a program.
 
-**Only tasks that were said in the meeting** are in a file, in **Copy summary** and in **Discuss in Claude**: those that have a line in the transcript. What is only in your notes, or what you have typed yourself, stays in Tandem. If the summary is an e-mail to others, as with the template **Follow-up e-mail**, no tasks are added to it. Tandem recognizes it by its first line, such as `**Subject:** The launch`.
+**Only tasks that were said in the meeting** are in a file, in **Copy summary** and in **Discuss in Claude**: those that have a line in the transcript. What is only in your notes, or what you have typed yourself, stays in Tandem. The model that finds the tasks tells what was said from what you have noted, and it can be wrong, so look through the text before you pass it on. If the summary is an e-mail to others, as with the template **Follow-up e-mail**, no tasks are added to it. Tandem recognizes it by its first line, such as `**Subject:** The launch`.
 
 **Open in** (macOS) has the programs that open Markdown files, the usual one first. The program gets a copy that cannot be changed, because it does not stay: to write in it, save it somewhere else.
 
@@ -369,7 +386,8 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | Joining the sound, the text and the speakers | [join.rs](../frontend/src-tauri/src/audio/join.rs) |
 | Which meeting a recording continues | [continueMeeting.ts](../frontend/src/lib/continueMeeting.ts), [useRecordingStop.ts](../frontend/src/hooks/useRecordingStop.ts) |
 | Program of a call | [meeting_program.rs](../frontend/src-tauri/src/meeting_program.rs), `RecordedCalls` in [detector.rs](../frontend/src-tauri/src/call_detection/detector.rs), [MeetingProgram.tsx](../frontend/src/components/Meetings/MeetingProgram.tsx) |
-| Notes | [meeting_notes.rs](../frontend/src-tauri/src/meeting_notes.rs), [NotesPanel.tsx](../frontend/src/components/MeetingDetails/NotesPanel.tsx), [recordingNotes.ts](../frontend/src/lib/recordingNotes.ts) |
+| Notes: their editor with the times, and the text that is saved | [NotesEditor.tsx](../frontend/src/components/Notes/NotesEditor.tsx), [noteLines.ts](../frontend/src/components/Notes/noteLines.ts), [notesText.ts](../frontend/src/lib/notesText.ts), [meeting_notes.rs](../frontend/src-tauri/src/meeting_notes.rs) |
+| Notes of a finished meeting, and while something is recorded | [NotesPanel.tsx](../frontend/src/components/MeetingDetails/NotesPanel.tsx), [NotesField.tsx](../frontend/src/app/_components/NotesField.tsx), [recordingNotes.ts](../frontend/src/lib/recordingNotes.ts) |
 | Templates | [templates/](../frontend/src-tauri/src/summary/templates/), [SummaryTemplates.tsx](../frontend/src/components/SummaryTemplates.tsx), [SummaryTemplateEditor.tsx](../frontend/src/components/SummaryTemplateEditor.tsx) |
 | Automatic summaries: too short, or of a continued meeting | [page.tsx](../frontend/src/app/meeting-details/page.tsx), [summaryInput.ts](../frontend/src/lib/summaryInput.ts), `mark_first_part_only` in [summary.rs](../frontend/src-tauri/src/database/repositories/summary.rs) |
 | The summary on the page: the editor, and the times and the place for the tasks in it | [BlockNoteSummaryView.tsx](../frontend/src/components/AISummary/BlockNoteSummaryView.tsx), [summaryParts.ts](../frontend/src/components/AISummary/summaryParts.ts), [summaryTimes.ts](../frontend/src/lib/summaryTimes.ts), [SummaryTasks.tsx](../frontend/src/components/MeetingDetails/SummaryTasks.tsx) |

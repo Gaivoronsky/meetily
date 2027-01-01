@@ -73,6 +73,18 @@ A [summary](MEETINGS.md#the-summary) is read at a glance: on the first screen of
 - **Nothing stands beside a block**, and nothing in it is dragged to another place. Only a table has its handles, for the menus of its rows and columns. Tauri takes every drop in the window, for files that are imported, so the page never gets one.
 - **Tables** come only from older versions and from templates that ask for them. They have 12 px, thin lines between the rows and none between the columns, and scroll in their own box if they do not fit.
 
+## Notes
+
+[Notes](MEETINGS.md#your-notes) are a page to write on, without a frame, also while something is recorded. They share their look with a summary, and the file with it.
+
+- **Every line has 13 px**, also the first one, and all headings are the small ones.
+- **The time of a line** stands at the right edge, as in a summary. Where it leads nowhere, it is plain text: while something is recorded, and if the transcript has no times.
+- **The time is no text.** It is an attribute of its line, so it goes wherever the line goes in these notes, and is not in the way while one writes. [noteLines.ts](../frontend/src/components/Notes/noteLines.ts) gives it to the line and draws it, and [notesText.ts](../frontend/src/lib/notesText.ts) writes it at the end of the line when the notes are saved.
+- **Nothing opens over the text.** There is no menu, no handle and no button over selected text. A mark at the beginning of a line does everything.
+- **Notes are as high as the room that they have.** A click anywhere below the text goes to its end. To open them does not take the focus.
+- **Who gets them** stands in small letters below the placeholder, and later behind the `Info` button beside the title.
+- **The editor rests while nobody types.** The page of a recording is drawn again every second, so [NotesField.tsx](../frontend/src/app/_components/NotesField.tsx) gives the editor only what stays the same.
+
 ## Light
 
 A light at the lower edge of the window belongs to one thing only: a meeting that is recorded or processed. Do not use it for a download, a dictation or an empty page. It has no setting, and Claude has no color of its own in it.

@@ -1,13 +1,10 @@
 import { useState } from 'react';
 import { MicOff } from 'lucide-react';
 import { continuedMeeting } from '@/lib/continueMeeting';
-import { keepRecordingNotes, readRecordingNotes } from '@/lib/recordingNotes';
 import { keepRecordingTitle, readRecordingTitle } from '@/lib/recordingTitle';
 import { cn } from '@/lib/utils';
+import { NotesField } from './NotesField';
 import { useMicrophoneSilence } from './useMicrophoneSilence';
-
-// They have no frame, and the caret shows where one types
-const FIELD = 'w-full bg-transparent placeholder:text-ink-muted focus-visible:outline-none';
 
 interface RecordingNotesProps {
   /** Name of the microphone, as long as it records */
@@ -32,7 +29,6 @@ export function RecordingNotes({ microphone, isReadOnly }: RecordingNotesProps) 
   // Read once: it is forgotten when the parts are joined, and the page can still be there
   const [continued] = useState(continuedMeeting);
   const [title, setTitle] = useState(() => continued?.title ?? readRecordingTitle());
-  const [notes, setNotes] = useState(readRecordingNotes);
   return (
     <section aria-label="Title and notes" className="flex min-w-0 flex-1 flex-col">
       {/* The light of the voices is below the name of the microphone */}
@@ -40,19 +36,14 @@ export function RecordingNotes({ microphone, isReadOnly }: RecordingNotesProps) 
         <input
           aria-label="Meeting title"
           placeholder={isReadOnly ? undefined : 'Meeting title'}
-          className={cn(FIELD, 'shrink-0 truncate text-xl font-semibold')}
+          // It has no frame, and the caret shows where one types
+          className="w-full shrink-0 truncate bg-transparent text-xl font-semibold placeholder:text-ink-muted focus-visible:outline-none"
           readOnly={isReadOnly || continued !== null}
           value={title}
           onChange={(event) => { setTitle(event.target.value); keepRecordingTitle(event.target.value); }}
         />
-        <textarea
-          aria-label="Your notes"
-          placeholder={isReadOnly ? undefined : 'Your notes. The summary takes them into account.'}
-          className={cn(FIELD, 'min-h-0 flex-1 resize-none text-sm leading-5 text-ink-soft')}
-          readOnly={isReadOnly}
-          value={notes}
-          onChange={(event) => { setNotes(event.target.value); keepRecordingNotes(event.target.value); }}
-        />
+        {/* The scroll bar is beside the text, which is as wide as the title */}
+        <div className="-mr-7 min-h-0 flex-1 overflow-y-scroll pr-[18px] [--notes-side:0px]"><NotesField isReadOnly={isReadOnly} /></div>
         {microphone && <Microphone name={microphone} />}
       </div>
     </section>

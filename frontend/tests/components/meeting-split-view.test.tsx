@@ -41,6 +41,7 @@ const element = (width: number, side: MeetingSide | null) => (
   <MeetingDetailsSplitView
     width={width} side={side} onClose={onClose}
     summary={<Part name="summary" />} summaryToolbar={<Part name="toolbar" />} notes={<Part name="notes" />}
+    notesReaders={<Part name="readers" />} notesToolbar={<Part name="copy" />}
     tasks={<Part name="tasks" />} tasksToolbar={<Part name="find" />}
     transcript={<Part name="transcript" />} transcriptToolbar={null} player={<Player />}
   />
@@ -65,18 +66,18 @@ test('a wide page opens the summary, the notes or the tasks beside the transcrip
   await show(900, 'summary');
   expect(shown()).toEqual(['transcript', 'toolbar', 'summary']);
   await show(900, 'notes');
-  expect(shown()).toEqual(['transcript', 'notes']);
+  expect(shown()).toEqual(['transcript', 'readers', 'copy', 'notes']);
   await show(660, 'notes');
-  expect(shown()).toEqual(['notes']);
+  expect(shown()).toEqual(['readers', 'copy', 'notes']);
   await show(660, 'summary');
   expect(shown()).toEqual(['toolbar', 'summary']);
   await show(660, null);
   expect(shown()).toEqual(['transcript']);
-  // The button for the tasks holds nothing, so it comes and goes
-  expect(mounts).toBe(5);
+  // The buttons of the notes and of the tasks hold nothing, so they come and go
+  expect(mounts).toBe(7);
   await show(900, 'tasks');
   expect(shown()).toEqual(['transcript', 'find', 'tasks']);
-  expect(mounts).toBe(6);
+  expect(mounts).toBe(8);
 });
 
 test('what is open says how it is called and can be closed there', async () => {

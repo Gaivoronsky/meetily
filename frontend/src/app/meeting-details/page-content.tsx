@@ -14,7 +14,7 @@ import { MeetingPlayer } from '@/components/MeetingDetails/MeetingPlayer';
 import { TranscriptPanel } from '@/components/MeetingDetails/TranscriptPanel';
 import { SummaryToolbar } from '@/components/MeetingDetails/SummaryToolbar';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
-import { NotesPanel } from '@/components/MeetingDetails/NotesPanel';
+import { NotesPanel, NotesReaders, NotesToolbar } from '@/components/MeetingDetails/NotesPanel';
 import { SummaryTasks } from '@/components/MeetingDetails/SummaryTasks';
 import { TasksPanel, TasksToolbar } from '@/components/MeetingDetails/TasksPanel';
 import { MeetingDetailsSplitView, WIDE_PAGE, type MeetingSide } from '@/components/MeetingDetails/MeetingDetailsSplitView';
@@ -24,7 +24,7 @@ import { loadAllTranscripts } from '@/lib/meetingFile';
 import { hasTypedTitle } from '@/lib/recordingTitle';
 import { hasVisibleSummaryContent, parseSummaryContent } from '@/lib/summary-content';
 import { isTooShort } from '@/lib/summaryInput';
-import { lineNear } from '@/lib/summaryTimes';
+import { lineBefore, lineNear } from '@/lib/summaryTimes';
 
 // Custom hooks
 import { useMeetingData } from '@/hooks/meeting-details/useMeetingData';
@@ -349,10 +349,10 @@ export default function PageContent({
     if (width < WIDE_PAGE) closeSide();
     onShowLine(lineId);
   };
-  const showTime = async (second: number) => {
+  const showTime = async (second: number, find = lineNear) => {
     try {
       // Not only the lines that are on the page already
-      const lineId = lineNear(await loadAllTranscripts(meeting.id), second);
+      const lineId = find(await loadAllTranscripts(meeting.id), second);
       if (lineId) showLine(lineId);
     } catch (error) {
       toast.error('Could not open the transcript there', { description: errorText(error) });
@@ -491,7 +491,15 @@ export default function PageContent({
             onDirtyChange={meetingData.setIsSummaryDirty}
           />
         }
-        notes={<NotesPanel meetingId={meeting.id} onChange={setNotes} />}
+        notes={
+          <NotesPanel
+            meetingId={meeting.id}
+            onChange={setNotes}
+            onShowTime={segments.some(({ hasNoTime }) => !hasNoTime) ? (second) => void showTime(second, lineBefore) : undefined}
+          />
+        }
+        notesReaders={<NotesReaders />}
+        notesToolbar={<NotesToolbar hasNotes={hasNotes} onCopy={() => void copyOperations.handleCopyNotes(notes)} />}
         tasksToolbar={<TasksToolbar {...tasksProps} />}
         tasks={<TasksPanel {...tasksProps} isOpen={side === 'tasks'} onShowLine={showLine} />}
         transcriptToolbar={

@@ -19,6 +19,9 @@ let isDirty = false;
 /** What is known of the tasks, and what the page gives their panel */
 let meetingTasks: { tasks: Array<{ state: string }>; search: { state: string } } | null = null;
 let tasksPanel: any;
+let notesPanel: any;
+/** All lines of the transcript, as they are saved */
+let saved: Array<{ id: string; audio_start_time?: number }> = [];
 const showLine = mock((_id: string) => {});
 /** Of the page. 0 is a narrow one too */
 let width = 0;
@@ -39,6 +42,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
       asked.push([command, args]);
       if (command === 'find_meeting_sound') { await looksFor; return seconds; }
       if (command === 'get_meeting_peaks') return peaks();
+      if (command === 'api_get_meeting_transcripts') return { transcripts: saved, total_count: saved.length };
       if (command === 'get_dictation_peaks') return [1];
       if (command === 'get_dictation_audio') return new ArrayBuffer(44);
       return null;
@@ -56,10 +60,10 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   [`${details}/TranscriptPanel`]: () => ({ TranscriptPanel: (props: any) => { transcript = props; return null; } }),
   [`${details}/SummaryToolbar`]: () => ({ SummaryToolbar: Nothing }),
   [`${details}/SummaryPanel`]: () => ({ SummaryPanel: Nothing }),
-  [`${details}/NotesPanel`]: () => ({ NotesPanel: Nothing }),
+  [`${details}/NotesPanel`]: () => ({ NotesPanel: (props: any) => { notesPanel = props; return null; } }),
   [`${details}/TasksPanel`]: () => ({ TasksPanel: (props: any) => { tasksPanel = props; return null; }, TasksToolbar: Nothing }),
   '../../src/contexts/TasksContext': () => ({ useMeetingTasks: () => ({ found: meetingTasks }) }),
-  [`${details}/MeetingDetailsSplitView`]: () => ({ WIDE_PAGE: 760, MeetingDetailsSplitView: (props: any) => { parts = props; return <>{props.transcript}{props.player}{props.tasks}</>; } }),
+  [`${details}/MeetingDetailsSplitView`]: () => ({ WIDE_PAGE: 760, MeetingDetailsSplitView: (props: any) => { parts = props; return <>{props.transcript}{props.player}{props.notes}{props.tasks}</>; } }),
   [`${hooks}/useMeetingData`]: () => ({ useMeetingData: ({ meeting, summaryData }: any) => ({ aiSummary: summaryData, isSummaryDirty: isDirty, transcripts: meeting.transcripts }) }),
   [`${hooks}/useSummaryGeneration`]: () => ({ useSummaryGeneration: (options: typeof summaryOptions) => { summaryOptions = options; return { summaryStatus: 'idle', tellEnd, ...generation }; } }),
   [`${hooks}/useTemplates`]: () => ({ useTemplates: () => ({ isLoading: false }) }),
@@ -302,6 +306,18 @@ test('a task leads to its line, and the panel goes only if it stands in the plac
   await act(async () => { tasksPanel.onShowLine('l2'); });
   expect([parts.side, showLine.mock.calls]).toEqual(['tasks', [['l1'], ['l2']]]);
   width = 0;
+});
+
+test('the time of a note leads to what was said then, also if that is not on the page yet, and is plain text without such times', async () => {
+  showLine.mockClear();
+  saved = [{ id: 'a', audio_start_time: 0 }, { id: 'b', audio_start_time: 10.4 }, { id: 'far', audio_start_time: 700 }];
+  await show();
+  await press('Notes');
+  await act(async () => { notesPanel.onShowTime(699); });
+  // In a narrow window the notes stand in the place of the transcript
+  expect([parts.side, showLine.mock.calls]).toEqual([null, [['b']]]);
+  await show(page({ segments: lines.map((each) => ({ ...each, hasNoTime: true })) }));
+  expect(notesPanel.onShowTime).toBeUndefined();
 });
 
 test('a meeting without a recording has no player, and its times are no buttons', async () => {

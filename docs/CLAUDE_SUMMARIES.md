@@ -39,6 +39,8 @@ Claude writes the summary directly in the chosen language, and so do the models 
 
 Every model is told the same: rules for all summaries, and then what the [template](MEETINGS.md#templates-of-summaries) asks for. If Tandem looks for the tasks after the summary, the model leaves them out of the text. At the end of each bullet it writes the time of the line where that was said, such as `[05:12]`. Tandem keeps only times at which a line of the transcript begins, and corrects one that is wrong by a second or two. With a template of your own they can also stand elsewhere, see [its description](../frontend/src-tauri/templates/README.md#times).
 
+Your notes have times too: when you began to write each line. The model gets each note with the time of the line of the transcript that a click on it shows, and is told not to copy it. So it knows what the note is about, and if it copies the time nevertheless, that leads to the same line. Times that you have typed stay as they are. If the transcript has no times, the model gets the notes without theirs. If there is no transcript, the summary is written from the notes and has no times.
+
 | Part | Location |
 | --- | --- |
 | Running Claude Code | [claude_code.rs](../frontend/src-tauri/src/summary/claude_code.rs) |

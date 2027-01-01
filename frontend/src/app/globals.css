@@ -321,7 +321,7 @@
   overflow: visible !important;
 }
 
-/* A summary is read at a glance: one sentence, small titles, bullets with their times */
+/* A summary and notes are read at a glance: small titles, and bullets with their times */
 .bn-container .bn-editor {
   padding-inline: 20px;
 }
@@ -342,7 +342,8 @@
   transition: none;
 }
 
-.bn-container .bn-editor > .bn-block-group > .bn-block-outer:first-child > .bn-block > [data-content-type='paragraph'] {
+/* The sentence at the beginning of a summary */
+.bn-container .bn-editor:not(.is-notes) > .bn-block-group > .bn-block-outer:first-child > .bn-block > [data-content-type='paragraph'] {
   font-size: 15px;
   line-height: 1.45;
   margin-bottom: 8px;
@@ -353,12 +354,14 @@
   --level: 15px;
 }
 
-.bn-container.bn-shadcn .bn-editor [data-content-type='heading']:is([data-level='2'], [data-level='3']) {
+.bn-container.bn-shadcn .bn-editor [data-content-type='heading']:is([data-level='2'], [data-level='3']),
+.bn-container.bn-shadcn .is-notes [data-content-type='heading'] {
   --level: 11px;
   color: var(--ink-muted);
 }
 
-.bn-container.bn-shadcn .bn-editor [data-content-type='heading']:is([data-level='2'], [data-level='3']) :is(h2, h3) {
+.bn-container.bn-shadcn .bn-editor [data-content-type='heading']:is([data-level='2'], [data-level='3']) :is(h2, h3),
+.bn-container.bn-shadcn .is-notes [data-content-type='heading'] :is(h1, h2, h3) {
   font-weight: 500;
 }
 
@@ -381,7 +384,7 @@
 
 /* The time of a bullet is a button at the right edge, and its text is not seen until somebody writes there. See
    components/AISummary/summaryParts.ts */
-.bn-container .bn-block:has(> .summary-time) {
+.bn-container .bn-block:has(> .line-time) {
   position: relative;
 }
 
@@ -389,7 +392,7 @@
   padding-right: 48px;
 }
 
-.bn-container .summary-time {
+.bn-container .line-time {
   position: absolute;
   top: 2px;
   right: 0;
@@ -402,12 +405,12 @@
   -webkit-user-select: none;
 }
 
-.bn-container .summary-time:hover {
+.bn-container button.line-time:hover {
   color: var(--ink);
   text-decoration: underline;
 }
 
-.bn-container .summary-time:focus-visible {
+.bn-container .line-time:focus-visible {
   outline: 2px solid hsl(var(--ring));
 }
 
@@ -415,12 +418,38 @@
   display: none;
 }
 
+/* Notes have their times outside of the text, see components/Notes/noteLines.ts. They are as high as the room that they
+   have, so that one can click anywhere in it */
+.bn-container:has(> .is-notes) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.bn-container .is-notes {
+  padding-inline: var(--notes-side, 20px);
+  padding-bottom: 20px;
+}
+
+/* A long address is broken, as in a text field */
+.is-notes .bn-inline-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.is-notes .bn-block-outer:has(> div > .line-time) {
+  position: relative;
+}
+
+.is-notes .bn-block-outer:has(> div > .line-time) > .bn-block > .bn-block-content {
+  padding-right: 48px;
+}
+
 .ProseMirror-focused[contenteditable='true'] .is-written-in {
   display: inline;
   color: var(--ink-muted);
 }
 
-.ProseMirror-focused[contenteditable='true'] .bn-block:has(> .bn-block-content .is-written-in) > .summary-time {
+.ProseMirror-focused[contenteditable='true'] .bn-block:has(> .bn-block-content .is-written-in) > .line-time {
   display: none;
 }
 
@@ -429,6 +458,12 @@
   min-width: 20px;
   padding-right: 0;
   justify-content: flex-start;
+}
+
+/* In the middle of the first line. WebKit would put it at the top */
+.bn-container .bn-editor [data-content-type='checkListItem'] > div > div {
+  height: 20px;
+  align-items: center;
 }
 
 /* As wide as the text */
