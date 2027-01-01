@@ -823,7 +823,7 @@ impl AudioStreamManager {
                         );
                         if self.microphone_stream.is_some() && !cancelled && !already_reported {
                             self.state.report_error(super::recording_state::AudioError::LinuxCapture(format!(
-                                "System audio could not start ({}). Recording continues with the microphone only.",
+                                "System audio could not start. The recording goes on with the microphone only. {}",
                                 message
                             )));
                         }

@@ -61,6 +61,12 @@ pub(crate) fn log_snippet(value: &str, max_chars: usize) -> String {
     snippet.finish()
 }
 
+/// What a server has answered, for a message in the window. A web page tells the user nothing.
+pub(crate) fn answer_snippet(answer: &str) -> Option<String> {
+    let answer = answer.trim();
+    (!answer.is_empty() && !answer.starts_with('<')).then(|| log_snippet(answer, 200))
+}
+
 pub(crate) fn url_origin_for_log(raw: &str) -> String {
     let Ok(url) = url::Url::parse(raw) else {
         return "<invalid-url>".to_string();
@@ -77,7 +83,17 @@ pub(crate) fn url_origin_for_log(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{bounded_log_line, log_snippet, url_origin_for_log, MAX_LOG_RECORD_CHARS};
+    use super::{answer_snippet, bounded_log_line, log_snippet, url_origin_for_log, MAX_LOG_RECORD_CHARS};
+
+    #[test]
+    fn an_answer_does_not_fill_the_window() {
+        assert_eq!(answer_snippet(" Model not found\n").as_deref(), Some("Model not found"));
+        let long = answer_snippet(&"é".repeat(5000)).unwrap();
+        assert_eq!(long, format!("{}…", "é".repeat(200)));
+        for nothing in ["", "\r\n", "\n<!DOCTYPE html><html><body>Not found</body></html>"] {
+            assert_eq!(answer_snippet(nothing), None);
+        }
+    }
 
     #[test]
     fn logging_helpers_bound_content_and_strip_url_secrets() {

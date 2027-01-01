@@ -164,7 +164,7 @@ export function DictationCard({ dictation, isOpen, onToggle, onDelete, onChanged
       onChanged(await invoke<Dictation>('process_dictation_again', { id, modeId }));
       setView('result');
     } catch (reason) {
-      toast.error('Could not process the dictation again', { description: String(reason) });
+      toast.error('Could not process the dictation again', { description: String(reason), duration: 10_000 });
     } finally {
       setIsBusy(false);
     }

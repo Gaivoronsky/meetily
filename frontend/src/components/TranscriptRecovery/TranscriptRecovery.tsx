@@ -21,7 +21,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { MeetingMetadata, StoredTranscript } from '@/services/indexedDBService';
 import { dayLabel, formatDuration, timeOfDay } from '@/lib/time';
-import { cn } from '@/lib/utils';
+import { cn, errorText } from '@/lib/utils';
 
 interface TranscriptRecoveryProps {
   isOpen: boolean;
@@ -135,7 +135,7 @@ export function TranscriptRecovery({
       setPreviewTranscripts([]);
     } catch (error) {
       console.error('Delete failed:', error);
-      toast.error('Failed to delete meeting', { description: 'Please try again.' });
+      toast.error('Could not delete the meeting', { description: errorText(error) });
     } finally {
       setIsDeleting(false);
     }

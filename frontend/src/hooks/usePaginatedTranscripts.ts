@@ -154,7 +154,7 @@ export function usePaginatedTranscripts({
             if (!isCurrentRequest(requestId)) return [];
             console.error('Failed to load transcripts:', err);
             if (append) setLoadMoreFailed(true);
-            else setError('Failed to load transcripts');
+            else setError('Could not load the transcript');
             return [];
         }
     }, [meetingId, isCurrentRequest]);

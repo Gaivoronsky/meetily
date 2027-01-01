@@ -298,8 +298,9 @@ export function useRecordingStop(
             shouldDetectSummaryLanguage = !(await applyPinnedSummaryLanguageToMeeting(meetingId));
           } catch (error) {
             console.warn('Failed to apply pinned summary language preference for new meeting:', error);
-            toast.warning('Could not apply default summary language', {
-              description: 'The meeting was saved, but the default summary language was not applied.',
+            toast.warning('Could not set the language of the summary', {
+              description: 'The meeting is saved. Its summary will be in the main language of the meeting.',
+              duration: 10_000,
             });
           }
 
@@ -311,8 +312,9 @@ export function useRecordingStop(
               );
             } catch (error) {
               console.warn('Failed to detect summary language for new meeting:', error);
-              toast.warning('Could not detect summary language', {
-                description: 'The meeting was saved, but Auto could not detect the summary language.',
+              toast.warning('Could not detect the language of the meeting', {
+                description: 'If its summary is in the wrong language, choose another one above it.',
+                duration: 10_000,
               });
             }
           }
@@ -327,7 +329,7 @@ export function useRecordingStop(
           try {
             await saveRecordingNotes(meetingId);
           } catch (error) {
-            toast.warning('Your notes are not in the meeting', { description: `They are kept until the next recording. ${errorText(error)}` });
+            toast.warning('Your notes are not in the meeting', { description: `They are kept until the next recording. ${errorText(error)}`, duration: Infinity });
           }
 
           let title = savedMeetingName || meetingTitle || 'New Meeting';
@@ -340,10 +342,10 @@ export function useRecordingStop(
             // After the calendar: what the user has typed wins
             title = await saveRecordingTitle(meetingId) ?? title;
           } catch (error) {
-            toast.warning('The meeting does not have your title', { description: `“${readRecordingTitle()}” could not be saved. ${errorText(error)}` });
+            toast.warning('The meeting does not have your title', { description: `“${readRecordingTitle()}” could not be saved. ${errorText(error)}`, duration: 15_000 });
           }
           let folder = folderPath;
-          let note = `${freshTranscripts.length} transcript ${freshTranscripts.length === 1 ? 'segment' : 'segments'}`;
+          let note = freshTranscripts.length > 0 ? title : 'It has no text.';
           let isJoined = false;
           /** Where this recording begins in its meeting */
           let from = 0;
@@ -361,7 +363,7 @@ export function useRecordingStop(
               from = joined.begins_at;
               note = `Added to “${title}”`;
             } catch (error) {
-              toast.warning('The new part is a meeting of its own', { description: errorText(error) });
+              toast.warning('The new part is a meeting of its own', { description: errorText(error), duration: 15_000 });
             }
           }
 
@@ -404,6 +406,8 @@ export function useRecordingStop(
 
           // Show success toast with navigation option
           const tellSaved = () => toast.success('Recording saved', {
+            // Only the last one: a hidden window keeps them all until it is seen
+            id: 'recording-saved',
             description: note,
             action: {
               label: 'View meeting',
@@ -437,9 +441,8 @@ export function useRecordingStop(
         } catch (saveError) {
           console.error('Failed to save meeting to database:', saveError);
           setStatus(RecordingStatus.ERROR, errorText(saveError));
-          toast.error('Failed to save meeting', {
-            description: errorText(saveError)
-          });
+          // The user can be in another program now
+          toast.error('Could not save the meeting', { description: errorText(saveError), duration: Infinity });
           throw saveError;
         }
       } else {

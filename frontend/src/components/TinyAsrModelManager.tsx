@@ -78,7 +78,7 @@ export function TinyAsrModelManager({
           apiKey: null,
         });
       } catch (err) {
-        toast.error('Failed to save the transcription model', { description: errorText(err) });
+        toast.error('Could not change the transcription model', { description: errorText(err), duration: 10_000 });
         return;
       }
     }
@@ -87,7 +87,7 @@ export function TinyAsrModelManager({
     const languageSupported = supportsLanguage(model.languages, selectedLanguage);
     if (!languageSupported) setSelectedLanguage('auto');
     if (!languageSupported) {
-      toast.info('The language is now Auto-detect', { description: `This model does not support the one you had chosen.${engine === TINYASR ? '' : ' Speech in it would be written down wrongly.'}` });
+      toast.info('The language is now Auto-detect', { description: `This model does not support the one you had chosen.${engine === TINYASR ? '' : ' Speech in it would be written down wrongly.'}`, duration: 10_000 });
     }
     onModelSelect?.(model.name);
   };
@@ -101,9 +101,6 @@ export function TinyAsrModelManager({
   useEffect(() => {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
-    const titleOf = (name: string) => (
-      latest.current.models.find((model) => model.name === name)?.title ?? name
-    );
 
     const setup = async () => {
       try {
@@ -123,10 +120,6 @@ export function TinyAsrModelManager({
           }),
           await listen<{ modelName: string; error: string }>(`${engine.provider}-model-download-error`, ({ payload }) => {
             setStatus(payload.modelName, { Error: payload.error });
-            toast.error(`Failed to download ${engine.name}: ${titleOf(payload.modelName)}`, {
-              description: payload.error,
-              duration: 6000,
-            });
           })
         );
         const available = await engine.api.getAvailableModels();
@@ -157,7 +150,6 @@ export function TinyAsrModelManager({
     try {
       await engine.api.downloadModel(model.name);
     } catch (err) {
-      // The error event has already told the user what went wrong.
       console.error(`${engine.name} download failed:`, err);
       setStatus(model.name, { Error: errorText(err) });
     }
@@ -168,7 +160,7 @@ export function TinyAsrModelManager({
       await engine.api.deleteModel(model.name);
       setStatus(model.name, 'Missing');
     } catch (err) {
-      toast.error('Failed to delete the model', { description: errorText(err) });
+      toast.error('Could not delete the model', { description: errorText(err), duration: 10_000 });
     }
   };
 

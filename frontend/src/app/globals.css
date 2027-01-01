@@ -114,6 +114,7 @@
     --warn-ink: #ffc45c;
     --sky: #66c6fb;
     --floating: #282725;
+    --message: #3b3a37;
     --avatar: #262522;
     --switch-off: rgba(255, 255, 255, 0.35);
     --switch-track: var(--control);
@@ -168,6 +169,7 @@
     --warn-ink: #8a4d00;
     --sky: #2b97d8;
     --floating: #ffffff;
+    --message: #ffffff;
     --avatar: #ffffff;
     --switch-off: transparent;
     --switch-track: rgba(0, 0, 0, 0.42);

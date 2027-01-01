@@ -118,12 +118,6 @@ export function ModelManager({
           });
           setModels(modelList);
           progressThrottleRef.current.delete(modelName);
-          toast.info(
-            model.status === 'Available'
-              ? `${getDisplayName(modelName)} download completed before cancellation`
-              : `${getDisplayName(modelName)} download cancelled`,
-            { duration: 3000 }
-          );
           return;
         }
       } catch (err) {
@@ -255,7 +249,6 @@ export function ModelManager({
         'model-download-error',
         (event) => {
           const { modelName, error } = event.payload;
-          const displayName = getDisplayName(modelName);
 
           clearCancellationReconciliation(modelName);
 
@@ -275,15 +268,6 @@ export function ModelManager({
 
           // Clean up throttle data
           progressThrottleRef.current.delete(modelName);
-
-          toast.error(`Failed to download ${displayName}`, {
-            description: error,
-            duration: 6000,
-            action: {
-              label: 'Retry',
-              onClick: () => downloadModel(modelName)
-            }
-          });
         }
       ));
 
@@ -330,10 +314,7 @@ export function ModelManager({
       reconcileCancellation(modelName);
     } catch (err) {
       console.error('Failed to cancel download:', err);
-      toast.error('Failed to cancel download', {
-        description: errorText(err),
-        duration: 4000
-      });
+      toast.error('Could not cancel the download', { description: errorText(err), duration: 10_000 });
     }
   };
 
@@ -385,8 +366,6 @@ export function ModelManager({
   };
 
   const deleteModel = async (modelName: string) => {
-    const displayName = getDisplayName(modelName);
-
     try {
       await WhisperAPI.deleteCorruptedModel(modelName);
 
@@ -401,10 +380,7 @@ export function ModelManager({
       }
     } catch (err) {
       console.error('Failed to delete model:', err);
-      toast.error(`Failed to delete ${displayName}`, {
-        description: errorText(err),
-        duration: 4000
-      });
+      toast.error('Could not delete the model', { description: errorText(err), duration: 10_000 });
     }
   };
 

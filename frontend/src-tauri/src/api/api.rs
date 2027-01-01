@@ -1,5 +1,5 @@
 use log::{debug as log_debug, error as log_error, info as log_info, warn as log_warn};
-use crate::utils::url_origin_for_log;
+use crate::utils::{answer_snippet, url_origin_for_log};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tauri::{AppHandle, Runtime};
@@ -1362,7 +1362,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                         );
                         Ok(serde_json::json!({
                             "status": "success",
-                            "message": "Connection successful and response validated",
+                            "message": "The connection works",
                             "http_status": status.as_u16()
                         }))
                     }
@@ -1372,7 +1372,7 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                             endpoint_origin,
                             status
                         );
-                        Err("Endpoint is reachable but doesn't appear to be OpenAI-compatible. Response is missing 'choices' array or 'message.content' / 'message.reasoning_content' field.".to_string())
+                        Err("The server answers, but not in the way of OpenAI: its answer has no text.".to_string())
                     }
                     Err(error) => {
                         log_warn!(
@@ -1380,7 +1380,8 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                             endpoint_origin,
                             status
                         );
-                        Err(format!("Endpoint is reachable but returned invalid JSON: {}. Response: {}", error, response_text))
+                        let answer = answer_snippet(&response_text).map(|answer| format!(" Its answer: {answer}")).unwrap_or_default();
+                        Err(format!("The server answers, but not in the way of OpenAI: {error}.{answer}"))
                     }
                 }
             } else {
@@ -1389,7 +1390,8 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                     endpoint_origin,
                     status
                 );
-                Err(format!("Connection failed with status {}: {}", status, response_text))
+                let answer = answer_snippet(&response_text).map(|answer| format!(": {answer}")).unwrap_or_default();
+                Err(format!("The server answers with the error {status}{answer}"))
             }
         }
         Err(error) => {
@@ -1399,11 +1401,11 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                 reqwest_error_class(&error)
             );
             if error.is_timeout() {
-                Err("Connection timed out. Please check the endpoint URL.".to_string())
+                Err("The server does not answer. Check the endpoint.".to_string())
             } else if error.is_connect() {
-                Err("Could not connect to endpoint. Please verify the URL is correct and the server is running.".to_string())
+                Err("The server cannot be reached. Check the endpoint, and whether the server is running.".to_string())
             } else {
-                Err(format!("Connection failed: {}", error))
+                Err(error.to_string())
             }
         }
     }

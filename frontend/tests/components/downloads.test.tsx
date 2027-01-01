@@ -23,9 +23,10 @@ mock.module('@tauri-apps/api/event', () => ({
     return () => { listeners.delete(event); };
   },
 }));
-const error = mock((_message: string, _options?: { description?: string }) => {});
+const error = mock((_message: string, _options?: { description?: string; action?: { label: string } }) => {});
 mock.module('sonner', () => ({ ...originalSonner, toast: { ...originalSonner.toast, error } }));
 const { DownloadProgressToastProvider } = await import('../../src/components/shared/DownloadProgressToast');
+const { OllamaDownloadProvider } = await import('../../src/contexts/OllamaDownloadContext');
 
 let view: ReactTestRenderer;
 const text = () => {
@@ -98,7 +99,7 @@ test('a failed summary model is told in a message, because its list is over the 
   await emit('builtin-ai-download-progress', { model: 'gemma3:1b', progress: 5, status: 'downloading' });
   await emit('builtin-ai-download-progress', { model: 'gemma3:1b', progress: 0, status: 'error', error: 'disk full' });
   expect(view.toJSON()).toBeNull();
-  expect(error.mock.calls[0]).toMatchObject(['Could not download gemma3:1b', { description: 'Storage error - Check available disk space' }]);
+  expect(error.mock.calls[0]).toMatchObject(['Could not download gemma3:1b', { description: 'The file could not be saved. Is the disk full?' }]);
 });
 
 test('a wrong checksum is told as the backend says it', async () => {
@@ -123,6 +124,20 @@ test('a summary model is downloaded only after its check, and can be cancelled u
 test('Ollama cannot cancel', async () => {
   await emit('ollama-model-download-progress', { modelName: 'llama', progress: 5 });
   expect(view.root.findAll((node) => node.type === 'button').map(({ props }) => props.children)).toEqual(['Hide']);
+});
+
+test('a model that Ollama could not get is told once, and if Ollama is away, what to do', async () => {
+  await act(async () => { view.update(<OllamaDownloadProvider>{null}</OllamaDownloadProvider>); });
+  const told = async (reason: string) => {
+    error.mockClear();
+    await emit('ollama-model-download-error', { modelName: 'llama', error: reason });
+    return error.mock.calls.map(([title, options]) => [title, options?.description, options?.action?.label]);
+  };
+  // As src-tauri/src/ollama/ollama.rs says it
+  expect(await told('Cannot connect to http://localhost:11434. Check whether Ollama is running.')).toEqual([
+    ['Could not reach Ollama', 'Open it, or install it if you do not have it.', 'Download'],
+  ]);
+  expect(await told('It was not ready after 10 minutes.')).toEqual([['Could not download llama', 'It was not ready after 10 minutes.', undefined]]);
 });
 
 test('a refused second request does not end a running download', async () => {

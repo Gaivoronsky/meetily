@@ -12,24 +12,23 @@ afterAll(() => {
   if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow); else Reflect.deleteProperty(globalThis, 'window');
 });
 
-interface Settings { sound: boolean; notification_preferences: Record<string, unknown> }
-let saved: Settings | null;
+let shown: { enabled: boolean; denied: boolean };
 let failToSave: boolean;
-const update = mock(async (_settings: Settings) => { if (failToSave) throw 'Disk is full'; });
+/** What the user answers to macOS, and until then it waits */
+let answer: Promise<boolean>;
+const switchNotifications = mock(async (enabled: boolean) => {
+  if (failToSave) throw 'Disk is full';
+  shown.enabled = enabled;
+  if (enabled) shown.denied = !await answer;
+});
 const closeSettings = mock(() => {});
 const showError = mock((_title: string, _options?: unknown) => {});
 
-// Loads as the real one: nothing is known at first
-function useConfig() {
-  const [settings, setSettings] = React.useState<Settings | null>(null);
-  const loadPreferences = React.useCallback(async () => { await null; setSettings(saved); }, []);
-  const updateNotificationSettings = React.useCallback(async (next: Settings) => { await update(next); setSettings(next); }, []);
-  return {
-    notificationSettings: settings, storageLocations: { recordings: '/rec', database: '/data', models: '/data/models' },
-    isLoadingPreferences: false, loadPreferences, updateNotificationSettings, setSelectedDevices: () => {},
-  };
-}
-mock.module('../../src/contexts/ConfigContext', () => ({ useConfig }));
+const config = {
+  storageLocations: { recordings: '/rec', database: '/data', models: '/data/models' },
+  isLoadingPreferences: false, loadPreferences: async () => {}, setSelectedDevices: () => {},
+};
+mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => config }));
 mock.module('../../src/contexts/SettingsContext', () => ({ useSettings: () => ({ closeSettings }) }));
 mock.module('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }));
 mock.module('sonner', () => ({ toast: { error: showError } }));
@@ -42,6 +41,8 @@ mock.module('@tauri-apps/api/core', () => ({
     if (command === 'get_updates') return null;
     if (command === 'get_call_settings') return { open_at_login: opensAtLogin };
     if (command === 'set_open_at_login') opensAtLogin = args.enabled;
+    if (command === 'get_notification_settings') return { ...shown };
+    if (command === 'set_notification_settings') return switchNotifications(args.enabled);
     if (command === 'get_recording_preferences') return structuredClone(recording);
     if (command === 'set_recording_preferences') recording = args.preferences;
   },
@@ -55,54 +56,64 @@ const { ApplicationSettings } = await import('../../src/components/Settings/Appl
 const { DictationContext } = await import('../../src/contexts/DictationContext');
 
 let view: ReactTestRenderer;
-const notifications = () => view.root.findByProps({ id: 'notifications', role: 'switch' }).props;
-const turn = (enabled: boolean) => act(async () => { view.root.findByProps({ id: 'notifications' }).props.onCheckedChange(enabled); });
+const text = () => JSON.stringify(view.toJSON());
 const checked = (id: string) => view.root.findByProps({ id, role: 'switch' }).props['aria-checked'];
 const switchTo = (id: string, enabled: boolean) => act(async () => { view.root.findByProps({ id }).props.onCheckedChange(enabled); });
 const show = (dictation: object | null = null) => act(async () => {
   view = create(<DictationContext.Provider value={dictation as any}><ApplicationSettings /></DictationContext.Provider>);
 });
 beforeEach(() => {
-  saved = { sound: true, notification_preferences: { show_recording_started: false, show_recording_stopped: false, meeting_reminder_minutes: [15] } };
+  shown = { enabled: false, denied: false };
+  answer = Promise.resolve(true);
   failToSave = false;
   failure = null;
   opensAtLogin = false;
   recording = { auto_save: true, preferred_mic_device: 'USB Mic', preferred_system_device: null };
   platform = 'macos';
   Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), { setTimeout, clearTimeout }) });
-  for (const call of [update, closeSettings, showError]) call.mockClear();
+  for (const call of [switchNotifications, closeSettings, showError]) call.mockClear();
 });
 afterEach(async () => { await act(async () => { view.unmount(); }); });
 
-test('opening the settings shows what is saved and saves nothing', async () => {
+test('notifications are off at first, and opening the settings neither saves nor asks', async () => {
   await show();
-  expect(notifications()['aria-checked']).toBe(false);
-  expect(update).not.toHaveBeenCalled();
+  expect(checked('notifications')).toBe(false);
+  expect(text()).toContain('When a recording starts and when it ends.');
+  expect(switchNotifications).not.toHaveBeenCalled();
+  await switchTo('notifications', true);
+  await switchTo('notifications', false);
+  expect(switchNotifications.mock.calls).toEqual([[true], [false]]);
+  expect([shown.enabled, checked('notifications')]).toEqual([false, false]);
 });
 
-test('notifications change both messages and keep the other settings', async () => {
+test('the switch does not wait for the answer to macOS, and a refusal says where to allow them', async () => {
+  let reply = (_isAllowed: boolean) => {};
+  answer = new Promise((resolve) => { reply = resolve; });
   await show();
-  await turn(true);
-  expect(update).toHaveBeenCalledTimes(1);
-  expect(update).toHaveBeenLastCalledWith({
-    sound: true,
-    notification_preferences: { show_recording_started: true, show_recording_stopped: true, meeting_reminder_minutes: [15] },
-  });
-  expect(notifications()['aria-checked']).toBe(true);
+  await switchTo('notifications', true);
+  expect(checked('notifications')).toBe(true);
+  expect(text()).not.toContain('System Settings');
+  await act(async () => { reply(false); });
+  expect(checked('notifications')).toBe(true);
+  expect(text()).toContain('Allow Tandem in System Settings, Notifications.');
+  // The user comes back from there
+  shown.denied = false;
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(text()).not.toContain('System Settings');
 });
 
-test('the switch does not move if the choice cannot be saved', async () => {
+test('nobody has to allow what is switched off', async () => {
+  shown.denied = true;
+  await show();
+  expect(text()).not.toContain('System Settings');
+});
+
+test('the switch goes back if the choice cannot be saved', async () => {
   await show();
   failToSave = true;
-  await turn(true);
-  expect(notifications()['aria-checked']).toBe(false);
-  expect(showError).toHaveBeenCalledTimes(1);
-});
-
-test('notifications that could not be loaded cannot be changed', async () => {
-  saved = null;
-  await show();
-  expect(notifications().disabled).toBe(true);
+  await switchTo('notifications', true);
+  expect(checked('notifications')).toBe(false);
+  expect(showError.mock.calls).toEqual([['Could not change the setting', { description: 'Disk is full' }]]);
 });
 
 test('Tandem opens at login only if the user wants it', async () => {
@@ -124,7 +135,10 @@ test('the screen stays on only if the user wants it, and only macOS can do that'
 });
 
 test('what cannot be loaded says so, and the rest still works', async () => {
-  for (const [command, id, other] of [['get_call_settings', 'open-at-login', 'keep-screen-on'], ['get_recording_preferences', 'keep-screen-on', 'open-at-login']]) {
+  for (const [command, id, other] of [
+    ['get_call_settings', 'open-at-login', 'keep-screen-on'], ['get_recording_preferences', 'keep-screen-on', 'open-at-login'],
+    ['get_notification_settings', 'notifications', 'open-at-login'],
+  ]) {
     failure = command;
     await show();
     expect(JSON.stringify(view.toJSON())).toContain('Disk is gone');

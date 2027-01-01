@@ -8,7 +8,7 @@ afterAll(() => { for (const [path, exports] of originals) mock.module(path, () =
 
 let outcome = 'stopped';
 let globalStopping = false;
-let recording = { isPaused: false, activeDuration: 0 };
+let recording: { isPaused: boolean; activeDuration: number; isActive?: boolean } = { isPaused: false, activeDuration: 0 };
 type Listener = (event: { payload: unknown }) => void;
 const listeners = new Map<Listener, string>();
 const showError = mock((_title: string, _options?: unknown) => {});
@@ -108,14 +108,19 @@ for (const message of [
 }
 
 test('an unknown error of Start is shown with its reason', async () => {
-  await act(async () => {
-    renderer = create(<RecordingControls isRecording={false} onRecordingStop={() => {}}
-      onRecordingStart={() => { throw 'Stream configuration is not supported'; }}
-      isRecordingDisabled={false} />);
-  });
-  await act(async () => { renderer!.root.findAllByType('button')[0].props.onClick(); });
-  const shown = JSON.stringify(renderer!.toJSON());
-  for (const text of ['The recording did not start', 'Stream configuration is not supported']) expect(shown).toContain(text);
+  const error = 'Failed to start recording: Stream configuration is not supported';
+  const look = async (onStart: () => void, known?: string) => {
+    await act(async () => {
+      renderer = create(<RecordingControls isRecording={false} onRecordingStop={() => {}} onRecordingStart={onStart} error={known} isRecordingDisabled={false} />);
+    });
+    await act(async () => { renderer!.root.findAllByType('button')[0].props.onClick(); });
+    return JSON.stringify(renderer!.toJSON());
+  };
+  // By the button, and from the menu bar
+  for (const shown of [await look(() => { throw error; }), await look(() => {}, error)]) {
+    for (const text of ['Could not start the recording', 'Stream configuration is not supported.']) expect(shown).toContain(text);
+    expect(shown).not.toContain('Failed to');
+  }
 });
 
 test('nothing is left to press while the recording ends, also after a losing Stop', async () => {
@@ -209,12 +214,27 @@ test('a phrase that cannot be transcribed is told, and the recording goes on', a
     useModalState();
     return <RecordingControls isRecording onRecordingStop={stop} onRecordingStart={() => {}} isRecordingDisabled={false} />;
   }
+  const fail = async () => {
+    showError.mockClear();
+    const payload = { error: 'x', userMessage: 'Not enough memory', actionable: false, phase: 'active' };
+    await act(async () => { listeners.forEach((event, listener) => { if (event === 'transcription-error') listener({ payload }); }); });
+    return showError.mock.calls;
+  };
+  const told = (description: string): [string, unknown][] => [['Could not transcribe a phrase', expect.objectContaining({ description })]];
+  recording = { isPaused: false, activeDuration: 40, isActive: true };
   await act(async () => { renderer = create(<Page />); });
-  showError.mockClear();
-  const payload = { error: 'x', userMessage: 'Not enough memory', actionable: false, phase: 'active' };
-  await act(async () => { listeners.forEach((event, listener) => { if (event === 'transcription-error') listener({ payload }); }); });
-  expect(showError.mock.calls).toEqual([['Transcription problem', expect.objectContaining({ description: 'Not enough memory' })]]);
+  expect(await fail()).toEqual(told('Not enough memory. The recording goes on.'));
   // Rust still records. Told that it has stopped, the window would show the veil and no way to stop it
   expect(stop).not.toHaveBeenCalled();
   expect(button('Stop recording').props.disabled).toBe(false);
+
+  // Phrases are still waiting when the user has paused or stopped it
+  for (const [isActive, isStopping] of [[false, false], [true, true]]) {
+    recording = { ...recording, isActive };
+    globalStopping = isStopping;
+    await act(async () => { renderer!.update(<Page />); });
+    expect(await fail()).toEqual(told('Not enough memory.'));
+  }
+  globalStopping = false;
+  recording = { isPaused: false, activeDuration: 0 };
 });

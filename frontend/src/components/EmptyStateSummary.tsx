@@ -41,7 +41,7 @@ export function EmptyStateSummary({
 
       {error && (
         <p role="alert" className="selectable mt-4 max-w-sm break-words rounded-lg bg-danger-soft px-3 py-2 text-left text-sm text-danger-ink">
-          {error}
+          Could not write the summary. {error}
         </p>
       )}
 
@@ -52,7 +52,7 @@ export function EmptyStateSummary({
             {isModelLoading ? <Loader2 className="animate-spin" /> : <Sparkles />}
             {error ? 'Retry summary' : 'Generate summary'}
           </Button>
-          {!hasModel && <p className="mt-3 text-xs text-warn-ink">Please select a model in Settings first</p>}
+          {!hasModel && <p className="mt-3 text-xs text-warn-ink">Choose a model in Settings &gt; Summary first.</p>}
         </>
       )}
     </div>

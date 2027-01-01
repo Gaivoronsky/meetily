@@ -20,6 +20,11 @@ const TRANSCRIPTION_RUNTIME_USER_MESSAGE = 'Speech recognition could not initial
 const isTranscriptionRuntimeStartError = (error: unknown) =>
   String(error) === TRANSCRIPTION_RUNTIME_START_ERROR_CODE;
 
+function refuseDuringDownload() {
+  void recordingService.reportRefusedStart('The transcription model is still being downloaded.');
+  toast.info('The transcription model is still being downloaded', { description: 'You can record when it is ready.', duration: 8000 });
+}
+
 interface UseRecordingStartReturn {
   handleRecordingStart: () => Promise<void>;
   isAutoStarting: boolean;
@@ -130,11 +135,7 @@ export function useRecordingStart(
       if (!modelReady) {
         const isDownloading = await checkIfModelDownloading();
         if (isDownloading) {
-          void recordingService.reportRefusedStart('The transcription model is still being downloaded.');
-          toast.info('Model download in progress', {
-            description: 'Please wait for the transcription model to finish downloading before recording.',
-            duration: 5000,
-          });
+          refuseDuringDownload();
         } else {
           showModal?.('modelSelector', 'Transcription model setup required');
           void recordingService.reportRefusedStart('Choose a transcription model in Tandem.');
@@ -185,10 +186,6 @@ export function useRecordingStart(
       }
 
       const isRuntimeError = isTranscriptionRuntimeStartError(error);
-      if (errorMsg.includes('Recording start timed out')) {
-        toast.error('Recording start timed out — please try again');
-      }
-
       setStatus(RecordingStatus.ERROR, isRuntimeError
         ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
         : errorMsg);
@@ -216,11 +213,7 @@ export function useRecordingStart(
           if (!modelReady) {
             const isDownloading = await checkIfModelDownloading();
             if (isDownloading) {
-              void recordingService.reportRefusedStart('The transcription model is still being downloaded.');
-              toast.info('Model download in progress', {
-                description: 'Please wait for the transcription model to finish downloading before recording.',
-                duration: 5000,
-              });
+              refuseDuringDownload();
             } else {
               showModal?.('modelSelector', 'Transcription model setup required');
               void recordingService.reportRefusedStart('Choose a transcription model in Tandem.');
@@ -308,11 +301,7 @@ export function useRecordingStart(
       if (!modelReady) {
         const isDownloading = await checkIfModelDownloading();
         if (isDownloading) {
-          void recordingService.reportRefusedStart('The transcription model is still being downloaded.');
-          toast.info('Model download in progress', {
-            description: 'Please wait for the transcription model to finish downloading before recording.',
-            duration: 5000,
-          });
+          refuseDuringDownload();
         } else {
           showModal?.('modelSelector', 'Transcription model setup required');
           void recordingService.reportRefusedStart('Choose a transcription model in Tandem.');

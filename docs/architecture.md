@@ -295,7 +295,8 @@ The original app and Tandem, or two Tandems with different identifiers, can be o
 | Links with `tandem://` | macOS chooses the app |
 | The folder of the recordings | Every meeting gets a new folder, also in the same minute with the same name |
 | The microphone | What another Tandem records is never taken for a call, see [macos.rs](../frontend/src-tauri/src/call_detection/macos.rs) |
-| Templates of summaries, settings of the notifications | Shared |
+| Templates of summaries | Shared |
+| Settings of the notifications (`notifications.json`) | Shared. Tandem uses only whether a start and an end are told. It leaves the other fields as they are, and writes those that are missing with their former defaults: the original app cannot read the file without them. See [settings.rs](../frontend/src-tauri/src/notifications/settings.rs) |
 | An update | It takes the place of the app that has asked for it, and only if it has the same identifier |
 | Data | The folder of another app is refused, see [target.rs](../frontend/src-tauri/src/data_place/target.rs). Its database could not be read by that app any more. [A copy](MEETINGS.md#meetings-of-another-app) is taken |
 

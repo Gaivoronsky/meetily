@@ -25,7 +25,9 @@ const TOO_SHORT = 'The voice cannot be remembered from less than 10 seconds of s
 const YES_REMEMBERS = 'Yes also remembers this voice, on this computer. Ask Anna first.';
 const OLDEST_GOES = 'The oldest sample goes when you add another.';
 const NO_WAY_BACK = 'Both become one speaker, and this cannot be undone.';
-const staysInSummary = (name: string): [string, string] => ['info', `A summary that is written already keeps the name ${name}.`];
+const staysInSummary = (name: string): [string, string, unknown] => ['info', `The summary still says ${name}`, expect.objectContaining({ description: 'Write it again to change the name there.' })];
+/** `CHANGED_MEANWHILE` as a message */
+const CHANGED = ['error', 'This was changed meanwhile', { description: 'Look at the speakers again.' }];
 const NEEDS_NAME = 'Give a name and ask the person first. The voice stays on this computer.';
 const NEEDS_PERSON = 'A voice needs the name of a person, for example your own.';
 const MAKES_ONE = 'is in this meeting already. Both become one speaker, and this cannot be undone.';
@@ -314,7 +316,7 @@ describe('what Tandem says in the window of a speaker', () => {
       ['answer_voice', { meetingId: 'm', lineId: 'a', speakerKey: 'spk_1', personId: 'anna', answer: 'yes' }], ['remember_voice', { meetingId: 'm', personId: 'anna' }],
     ]);
     expect([isOpen(), labels()[1]]).toEqual([false, 'Anna00:30']);
-    expect(messages).toEqual([['success', 'Tandem knows the voice of Anna now.']]);
+    expect(messages).toEqual([['success', 'Tandem knows the voice of Anna now']]);
     // It keeps its content while it fades away, and takes nothing more
     expect(shown()).toContain(`Yes, it is AnnaNo${YES_REMEMBERS}`);
     await press('No');
@@ -349,7 +351,7 @@ describe('what Tandem says in the window of a speaker', () => {
     ]);
     // Their lines belong together now
     expect([labels(), reloads]).toEqual([['Anna01:00'], 1]);
-    expect(messages).toEqual([['success', 'Tandem knows the voice of Anna now.']]);
+    expect(messages).toEqual([['success', 'Tandem knows the voice of Anna now']]);
   });
 
   test('is a name that can be taken back or confirmed', async () => {
@@ -447,14 +449,14 @@ describe('what Tandem says in the window of a speaker', () => {
     does.answer_voice = () => { throw 'The answer could not be saved.'; };
     await open([boris, anna], [about('named', 'spk_1')]);
     await press('Not Anna');
-    expect(messages).toEqual([['error', 'The answer could not be saved.']]);
+    expect(messages).toEqual([['error', 'The answer could not be saved', {}]]);
   });
 
   test('an answer that does not fit any more is told, and the page looks again', async () => {
     await open([boris, second], [about('ask', 'spk_1')]);
     does.answer_voice = () => { rust.answers = []; throw 'This was changed meanwhile. Look at the speakers again.'; };
     await press('Yes, it is Anna');
-    expect(messages).toEqual([['error', 'This was changed meanwhile. Look at the speakers again.']]);
+    expect(messages).toEqual([['error', 'This was changed meanwhile', { description: 'Look at the speakers again.' }]]);
     expect([isOpen(), labels()[1], names(), remembered()]).toEqual([true, 'Speaker 200:30', ['Boris'], []]);
   });
 
@@ -486,7 +488,7 @@ describe('what Tandem says in the window of a speaker', () => {
     does.remember_voice = () => { throw 'There seems to be more than one voice here, so Tandem has not remembered it.'; };
     await press('Yes, it is Anna');
     expect([isOpen(), labels()[1]]).toEqual([false, 'Anna00:30']);
-    expect(messages.map(([kind, text]) => [kind, text])).toEqual([['error', 'There seems to be more than one voice here, so Tandem has not remembered it.']]);
+    expect(messages).toEqual([['error', 'Could not remember the voice of Anna', expect.objectContaining({ description: 'There seems to be more than one voice here, so Tandem has not remembered it.' })]] as any);
   });
 
   test('a new name for a name of Tandem corrects no person', async () => {
@@ -586,7 +588,7 @@ describe('Remember this voice', () => {
       type(typed);
       await give();
       expect(asked).toEqual([['name_meeting_speaker', { meetingId: 'm', lineId: 'a', speakerKey: 'spk_1', who }], ['remember_voice', { meetingId: 'm', personId: 'olga' }]]);
-      expect(messages).toEqual([['success', 'Tandem knows the voice of Olga now.']]);
+      expect(messages).toEqual([['success', 'Tandem knows the voice of Olga now']]);
     });
 
     test(`${way} without it remembers nothing`, async () => {
@@ -615,12 +617,12 @@ describe('Remember this voice', () => {
     does.rename_person = () => people;
     expect(await start('Rename everywhere')).toEqual([
       [['rename_person', { id: 'hanna', name: 'Hanka' }], ['remember_voice', { meetingId: 'm', personId: 'hanna' }]],
-      [['success', 'Tandem knows the voice of Hanka now.']],
+      [['success', 'Tandem knows the voice of Hanka now']],
     ]);
     does.name_meeting_speaker = () => [boris, named('spk_1', 'Hanka', 'new')];
     expect(await start('Somebody else')).toEqual([
       [['name_meeting_speaker', { meetingId: 'm', lineId: 'a', speakerKey: 'spk_1', who: { kind: 'new', name: 'Hanka' } }], ['remember_voice', { meetingId: 'm', personId: 'new' }]],
-      [['success', 'Tandem knows the voice of Hanka now.']],
+      [['success', 'Tandem knows the voice of Hanka now']],
     ]);
   });
 
@@ -629,7 +631,7 @@ describe('Remember this voice', () => {
     tick();
     await save();
     expect(asked).toEqual([['remember_voice', { meetingId: 'm', personId: 'anna' }]]);
-    expect([isOpen(), messages]).toEqual([false, [['success', 'Tandem knows the voice of Anna now.']]]);
+    expect([isOpen(), messages]).toEqual([false, [['success', 'Tandem knows the voice of Anna now']]]);
     // Once for each opening
     await save();
     expect(remembered()).toHaveLength(1);
@@ -678,7 +680,7 @@ describe('Remember this voice', () => {
     tick();
     await save();
     expect(remembered()).toEqual([{ meetingId: 'm', personId: 'anna' }]);
-    expect(messages).toEqual([['success', 'Tandem knows the voice of Anna now.']]);
+    expect(messages).toEqual([['success', 'Tandem knows the voice of Anna now']]);
   });
 
   test('cannot be chosen without a recording, or after too few words, and says why', async () => {
@@ -779,13 +781,13 @@ describe('a voice that is remembered', () => {
     await act(async () => view!.unmount());
     view = undefined;
     await act(async () => finish(false));
-    expect(messages).toEqual([['success', 'Tandem knows the voice of Olga now.']]);
+    expect(messages).toEqual([['success', 'Tandem knows the voice of Olga now']]);
   });
 
   test('or the reason is told', async () => {
     does.remember_voice = () => { throw 'Not while something is recorded.'; };
     expect(await rememberVoice('m', { id: 'anna', name: 'Anna' })).toBe(false);
-    expect(messages.map(([kind, text]) => [kind, text])).toEqual([['error', 'Not while something is recorded.']]);
+    expect(messages).toEqual([['error', 'Could not remember the voice of Anna', expect.objectContaining({ description: 'Not while something is recorded.' })]] as any);
     does.remember_voice = () => false;
     expect(await rememberVoice('m', { id: 'anna', name: 'Anna' })).toBe(true);
   });
@@ -802,7 +804,7 @@ describe('a voice that is remembered', () => {
   test('the first one of all offers to identify the speakers after every recording, and waits', async () => {
     const [[kind, text, more]] = await first();
     expect(messages).toHaveLength(1);
-    expect([kind, text]).toEqual(['success', 'Tandem knows the voice of Anna now.']);
+    expect([kind, text]).toEqual(['success', 'Tandem knows the voice of Anna now']);
     expect(more).toMatchObject({ description: NEEDS_SPEAKERS, duration: Infinity, action: { label: 'Turn on' } });
     expect(setIdentifySpeakersAfterRecording).not.toHaveBeenCalled();
     more.action.onClick();
@@ -818,7 +820,7 @@ describe('a voice that is remembered', () => {
 
   test('it is like the others if the speakers are identified already', async () => {
     identifySpeakersAfterRecording = true;
-    expect(await first()).toEqual([['success', 'Tandem knows the voice of Anna now.']]);
+    expect(await first()).toEqual([['success', 'Tandem knows the voice of Anna now']]);
     // The settings show it as off then
     messages.length = 0;
     rust.savesSound = false;
@@ -980,9 +982,9 @@ describe('the page of a meeting', () => {
     const search = (answers: VoiceAnswer[] = []) => { first = 'new'; Object.assign(rust, { speakers: [named('spk_0', 'Hanna', 'hanna'), second], answers }); };
 
     const says: Array<[string, () => Promise<unknown>, VoiceAnswer[], unknown[]]> = [
-      ['a name', async () => { type('Olga'); await save(); }, [], ['error', CHANGED_MEANWHILE]],
-      ['Yes', () => press('Yes, it is Anna'), [about('ask', 'spk_1')], ['error', CHANGED_MEANWHILE]],
-      ['Same person as', () => press('Boris'), [], ['error', 'Failed to merge the speakers', { description: CHANGED_MEANWHILE }]],
+      ['a name', async () => { type('Olga'); await save(); }, [], CHANGED],
+      ['Yes', () => press('Yes, it is Anna'), [about('ask', 'spk_1')], CHANGED],
+      ['Same person as', () => press('Boris'), [], ['error', 'Could not put the speakers together', { description: CHANGED_MEANWHILE }]],
     ];
     for (const [what, say, answers, message] of says) {
       test(`${what} does not go to whoever has the key now, and everything is read again`, async () => {
@@ -1012,7 +1014,7 @@ describe('the page of a meeting', () => {
       type('Olga');
       await save();
       expect(asked[0]).toEqual(['name_meeting_speaker', { meetingId: 'm', lineId: 'a', speakerKey: 'spk_1', who: { kind: 'name', name: 'Olga' } }]);
-      expect(messages).toEqual([['error', CHANGED_MEANWHILE]]);
+      expect(messages).toEqual([CHANGED] as any);
     });
 
     test('neither are old speakers above the new lines', async () => {
@@ -1027,7 +1029,7 @@ describe('the page of a meeting', () => {
       turn(1, true);
       type('Olga');
       await save();
-      expect(messages).toEqual([['error', CHANGED_MEANWHILE]]);
+      expect(messages).toEqual([CHANGED] as any);
       await settled(come);
       expect(labels()[0]).toBe('Hanna00:30');
     });
@@ -1061,7 +1063,7 @@ describe('the page of a meeting', () => {
     await open([boris, second]);
     does.merge_meeting_speakers = () => { rust.speakers = [boris, named('spk_1', 'Olga', 'olga')]; throw 'Database is locked'; };
     await press('Boris');
-    expect(messages).toEqual([['error', 'Failed to merge the speakers', { description: 'Database is locked' }]]);
+    expect(messages).toEqual([['error', 'Could not put the speakers together', { description: 'Database is locked' }]]);
     expect([isOpen(), labels()]).toEqual([true, ['Boris00:30', 'Olga00:30']]);
   });
 

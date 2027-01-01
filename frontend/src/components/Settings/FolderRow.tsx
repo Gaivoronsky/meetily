@@ -33,6 +33,6 @@ export async function changeRecordingsFolder() {
     await invoke('select_recording_folder');
   } catch (error) {
     console.error('Failed to change the recordings folder:', error);
-    toast.error('The folder was not changed', { description: String(error) });
+    toast.error('Could not change the folder', { description: String(error) });
   }
 }

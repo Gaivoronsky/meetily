@@ -6,6 +6,7 @@ import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-m
 import { Button } from '@/components/ui/button';
 import { useSingleAnswer } from '@/hooks/useSingleAnswer';
 import { useAboutVoices } from '@/hooks/useVoices';
+import { asMessage } from '@/lib/messages';
 import type { Person } from '@/lib/people';
 import { startInWords } from '@/lib/time';
 import { errorText } from '@/lib/utils';
@@ -49,7 +50,7 @@ function useDeleteSample(samples: VoiceSample[] | null, { name }: Person, onGone
         await VoicesAPI.remove(asked.sample.id);
         return true;
       } catch (reason) {
-        toast.error(errorText(reason));
+        toast.error(...asMessage(errorText(reason)));
         return false;
       }
     });

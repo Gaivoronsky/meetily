@@ -32,6 +32,7 @@ import { useRecordingStart } from '@/hooks/useRecordingStart';
 import { useRecordingStop } from '@/hooks/useRecordingStop';
 import { aboutRecovery, useTranscriptRecovery } from '@/hooks/useTranscriptRecovery';
 import { isFinishing } from '@/lib/meetingStage';
+import { errorText } from '@/lib/utils';
 import { TranscriptRecovery } from '@/components/TranscriptRecovery';
 import { indexedDBService } from '@/services/indexedDBService';
 import { toast } from 'sonner';
@@ -155,8 +156,7 @@ export default function Home() {
         }
         const { description, warning } = aboutRecovery(result);
         // It stays until the user has read it, also when the page of the meeting opens
-        if (warning) toast.warning(warning, { duration: Infinity });
-        const recoveredMessage = toast.success(result.wasSaved ? 'This recording was saved already' : 'Meeting recovered', {
+        const recoveredMessage = warning ? null : toast.success(result.wasSaved ? 'This recording was saved already' : 'Meeting recovered', {
           description,
           action: result.meetingId ? {
             label: 'View meeting',
@@ -166,6 +166,7 @@ export default function Home() {
           } : undefined,
           duration: 10000,
         });
+        if (warning) toast.warning('Meeting recovered', { description: warning, duration: Infinity });
 
         // Refresh sidebar to show the newly recovered meeting
         await refetchMeetings();
@@ -180,14 +181,12 @@ export default function Home() {
           setTimeout(() => {
             router.push(`/meeting-details?id=${result.meetingId}`);
             // It offers to open the meeting that is open now
-            toast.dismiss(recoveredMessage);
+            if (recoveredMessage !== null) toast.dismiss(recoveredMessage);
           }, 2000);
         }
       }
     } catch (error) {
-      toast.error('Failed to recover meeting', {
-        description: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      toast.error('Could not recover the meeting', { description: errorText(error), duration: 15_000 });
       throw error;
     }
   };

@@ -52,7 +52,7 @@ async fn list(pool: &SqlitePool) -> Result<Vec<Person>, String> {
 async fn rename(pool: &SqlitePool, id: &str, name: &str) -> Result<(Vec<Person>, JoinHandle<()>), String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Please type a name.".to_string());
+        return Err("Type a name.".to_string());
     }
     if !is_person(name) {
         return Err(format!("\"{name}\" cannot be the name of a person. Tandem uses it for speakers without a name."));
@@ -182,7 +182,7 @@ mod tests {
         assert_eq!(rename(&pool, "gone", "Maria").await.unwrap_err(), gone);
         assert_eq!(merge(&pool, Path::new(""), "gone", "p").await.unwrap_err(), gone);
         assert_eq!(merge(&pool, Path::new(""), "p", "gone").await.unwrap_err(), gone);
-        assert_eq!(rename(&pool, "p", " ").await.unwrap_err(), "Please type a name.");
+        assert_eq!(rename(&pool, "p", " ").await.unwrap_err(), "Type a name.");
         assert_eq!(rename(&pool, "p", " You ").await.unwrap_err(), "\"You\" cannot be the name of a person. Tandem uses it for speakers without a name.");
         assert_eq!(names(&list(&pool).await.unwrap()), ["Anna"]);
         // Nothing about the database

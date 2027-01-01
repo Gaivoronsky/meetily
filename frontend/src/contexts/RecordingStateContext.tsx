@@ -6,6 +6,7 @@ import { recordingService } from '@/services/recordingService';
 import { toast } from 'sonner';
 import { listen } from '@tauri-apps/api/event';
 import { resolveDeviceLabel } from '@/lib/audioDevices';
+import { asMessage } from '@/lib/messages';
 import { dismissRecordingNotification } from '@/lib/recordingNotification';
 
 /**
@@ -52,6 +53,8 @@ interface RecordingStateContextType extends RecordingState {
 }
 
 const STORAGE_MESSAGE = 'recording-storage';
+/** Only the last one is true: a microphone can be lost and come back */
+const MICROPHONE_MESSAGE = 'recording-microphone';
 
 /** How often the backend is asked during a recording: for the time that is shown, and in case an event got lost */
 const ASK_MS = 500;
@@ -211,6 +214,8 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
             };
           });
           stopPolling();
+          // A hidden window keeps its messages until it is seen
+          dismissRecordingNotification();
         });
         unsubscribers.push(unlistenStopped);
 
@@ -279,10 +284,10 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
   useEffect(() => {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
-    listen<{ error: boolean; message: string }>('linux-audio-notice', ({ payload }) => {
+    listen<{ error: boolean; title: string; description: string }>('linux-audio-notice', ({ payload: { error, title, description } }) => {
       if (cancelled) return;
-      if (payload.error) toast.error(payload.message, { duration: 8000 });
-      else toast.info(payload.message, { duration: 6000 });
+      if (error) toast.error(title, { description, duration: 10_000 });
+      else toast.info(title, { description, duration: 6000 });
     }).then(fn => { if (cancelled) fn(); else unlisten = fn; }).catch(console.error);
     return () => { cancelled = true; unlisten?.(); };
   }, []);
@@ -290,8 +295,12 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
   // It stays until the user has read it: a meeting without its sound cannot be recorded again
   useEffect(() => {
     const listening = recordingService.onStorageProblem((problem) => {
-      if (problem) toast.warning(problem, { id: STORAGE_MESSAGE, duration: Infinity });
-      else toast.dismiss(STORAGE_MESSAGE);
+      if (!problem) {
+        toast.dismiss(STORAGE_MESSAGE);
+        return;
+      }
+      const [title, more] = asMessage(problem);
+      toast.warning(title, { ...more, id: STORAGE_MESSAGE, duration: Infinity });
     });
     return () => { void listening.then((stop) => stop()); };
   }, []);
@@ -334,10 +343,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // Fires for both cases: a mic that disconnects mid-recording, and a
           // selected mic that wasn't available at start (backend fell back to
           // the default). Copy is worded to be accurate for both.
-          toast.info(
-            `Microphone switched to ${label} for this meeting.`,
-            { duration: 6000 }
-          );
+          toast.info(`Microphone switched to ${label}`, { id: MICROPHONE_MESSAGE, description: 'Only for this recording.', duration: 6000 });
         });
         if (cancelled) { fnSwitched(); return; }
         unlistenSwitched = fnSwitched;
@@ -349,10 +355,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // during a hot-swap race fails with "Recording manager not
           // available" — expected, not an error worth a toast.
           if (isRecordingRef.current) {
-            toast.error(
-              `Microphone fallback failed for ${label}: ${error}`,
-              { duration: 8000 }
-            );
+            toast.error('Could not switch the microphone', { id: MICROPHONE_MESSAGE, description: `${label}: ${error}`, duration: 10_000 });
           }
         });
         if (cancelled) { fnFailed(); return; }
@@ -362,10 +365,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           console.log('[RecordingStateContext] mic-unavailable');
           // Fires at recording start, before isRecording flips true, so this
           // is intentionally NOT gated by isRecordingRef.
-          toast.error(
-            'No microphone available — recording system audio only.',
-            { duration: 8000 }
-          );
+          toast.error('There is no microphone', { id: MICROPHONE_MESSAGE, description: 'Only the sound of the computer is recorded.', duration: 15_000 });
         });
         if (cancelled) { fnUnavailable(); return; }
         unlistenMicUnavailable = fnUnavailable;
@@ -376,10 +376,11 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           // Fires mid-recording only — gate on the recording ref like
           // mic-swap-failed so a stale event after Stop doesn't alarm the user.
           if (isRecordingRef.current) {
-            toast.error(
-              `Microphone '${label}' could not be recovered — recording continues without a microphone. Stop and restart to fix.`,
-              { duration: 10000 }
-            );
+            toast.error('The recording goes on without a microphone', {
+              id: MICROPHONE_MESSAGE,
+              description: `${label} does not work any more. To record with a microphone again, stop this recording and start a new one.`,
+              duration: 15_000,
+            });
           }
         });
         if (cancelled) { fnExhausted(); return; }

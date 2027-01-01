@@ -206,7 +206,7 @@ test('a file that is no mode says so', async () => {
   file = () => { throw 'This file is no mode of Tandem, or it was changed.'; };
   await open();
   await choose('From a file...');
-  expect(failed.mock.calls[0]).toEqual(['The mode was not added', { description: 'This file is no mode of Tandem, or it was changed.' }]);
+  expect(failed.mock.calls[0]).toMatchObject(['Could not add the mode', { description: 'This file is no mode of Tandem, or it was changed.' }]);
   expect(overview.modes.modes).toHaveLength(2);
 });
 

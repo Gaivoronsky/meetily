@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { usePeople } from '@/hooks/usePeople';
 import { useVoiceAnswers } from '@/hooks/useVoiceAnswers';
 import { useVoices } from '@/hooks/useVoices';
+import { asMessage } from '@/lib/messages';
 import { isSameName, PeopleAPI, type Who } from '@/lib/people';
 import { CHANGED_MEANWHILE, type MeetingSpeaker, type SeenMeeting, SpeakersAPI } from '@/lib/speakers';
 import { errorText } from '@/lib/utils';
@@ -70,12 +71,12 @@ export function useMeetingSpeakers(
       const changed = await ask({ meetingId, lineId: seenLine.current });
       show(changed);
       const keepsName = changed.some((one) => one.key === key && isSameName(one.name ?? '', guessed ?? ''));
-      if (hasSummary && guessed && !keepsName) toast.info(`A summary that is written already keeps the name ${guessed}.`);
+      if (hasSummary && guessed && !keepsName) toast.info(`The summary still says ${guessed}`, { description: 'Write it again to change the name there.', duration: 8000 });
       // This person was in the meeting already, and both are one speaker now
       if (changed.length < before.length) await onTranscriptsChanged?.();
       return true;
     } catch (error) {
-      toast.error(errorText(error));
+      toast.error(...asMessage(errorText(error)));
       await lookAgain(error);
       return false;
     } finally {
@@ -124,7 +125,7 @@ export function useMeetingSpeakers(
       await onTranscriptsChanged?.();
       return true;
     } catch (error) {
-      toast.error('Failed to merge the speakers', { description: String(error) });
+      toast.error('Could not put the speakers together', { description: errorText(error) });
       await lookAgain(error);
       return false;
     }

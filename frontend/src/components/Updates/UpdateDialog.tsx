@@ -5,7 +5,8 @@ import { JobError, JobProgress } from '@/components/shared/JobState';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { Release, Updates } from '@/hooks/useUpdates';
-import { openLink, ReleaseNotes } from './ReleaseNotes';
+import { openLink } from '@/lib/openLink';
+import { ReleaseNotes } from './ReleaseNotes';
 
 const RELEASES = 'https://github.com/Gaivoronsky/tandem/releases';
 /** The button waits for the end of something, and comes back soon after it */

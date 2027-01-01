@@ -6,6 +6,7 @@ import { SettingsRow } from '@/components/ui/settings-group';
 import { Switch } from '@/components/ui/switch';
 import { useSingleAnswer } from '@/hooks/useSingleAnswer';
 import { useVoices } from '@/hooks/useVoices';
+import { asMessage } from '@/lib/messages';
 import { errorText } from '@/lib/utils';
 import { VoicesAPI } from '@/lib/voices';
 
@@ -37,12 +38,12 @@ export function DeleteVoicesRow() {
         await VoicesAPI.removeAll();
         return true;
       } catch (error) {
-        toast.error(errorText(error));
+        toast.error(...asMessage(errorText(error)));
         return false;
       }
     });
     if (!isDone) return;
-    toast.success('All voices are deleted.');
+    toast.success('All voices are deleted');
     close();
   };
 

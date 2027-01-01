@@ -191,6 +191,14 @@ A click on the time of a line in the transcript plays from there, and the line t
 
 The Mac does not go to sleep by itself during a recording, except while it is paused. The screen can still turn off and lock itself; the recording goes on then. If you want to read along in a long meeting, turn on **Settings > Application > Keep the screen on**. It is off by default because it uses more battery, and it also works for a recording that runs already. Closing the lid or choosing **Sleep** still interrupts a recording.
 
+## Notifications
+
+**Settings > Application > Notifications** tells when a recording starts and when it ends, wherever you have started or stopped it. It is off by default. The end is told right after a stop, and the last words are written and the meeting is saved after that. If the sound ends because of a problem, the notification comes only when the recording is stopped.
+
+They do not remind you to tell the others. **Settings > Recording > Remind me to inform participants** does that in the window of Tandem.
+
+On a Mac the second notification takes the place of the first, and if you discard the recording, the first one goes. They make no sound. A click opens Tandem. macOS asks whether Tandem may show notifications when you switch this on, or at the next start of Tandem if it was on before. If you have refused that, or have turned off the banners of Tandem, the setting says so, and you can change it in **System Settings > Notifications**.
+
 ## Quit during a recording
 
 If you quit Tandem while a meeting is recorded, it asks first. **Save and Quit** stops the recording, waits until the meeting is saved and quits then. **Keep Recording** changes nothing. This is the same for **Quit** in the menu bar, Command+Q, the Dock and the end of your session; macOS says then that Tandem has interrupted the logout, so log out again after it has quit. While a meeting is being saved or a recording is discarded, there is no question, and Tandem quits when it is ready. If the meeting or its sound cannot be saved, Tandem stays open and says so.
@@ -320,6 +328,7 @@ For **Share...** the file is written to the temporary folder of the user and rep
 | A company that writes every meeting | [companyAfterRecording.ts](../frontend/src/lib/companyAfterRecording.ts), [speakerQueue.ts](../frontend/src/lib/speakerQueue.ts), [MeetingWriterRow.tsx](../frontend/src/components/Settings/MeetingWriterRow.tsx), [SpeakerProgress.tsx](../frontend/src/components/MeetingDetails/SpeakerProgress.tsx) |
 | Player, its wave and the bytes of a recording | [MeetingPlayer.tsx](../frontend/src/components/MeetingDetails/MeetingPlayer.tsx), [useMeetingSound.ts](../frontend/src/hooks/meeting-details/useMeetingSound.ts), [SoundBar.tsx](../frontend/src/components/shared/SoundBar.tsx), [usePlayer.ts](../frontend/src/hooks/usePlayer.ts), [player.rs](../frontend/src-tauri/src/audio/player.rs), see [architecture.md](architecture.md#playing-a-recording) |
 | Staying awake | [awake.rs](../frontend/src-tauri/src/audio/awake.rs), [recording_manager.rs](../frontend/src-tauri/src/audio/recording_manager.rs) |
+| Notifications about a recording | [notifications/](../frontend/src-tauri/src/notifications/), on a Mac with [Notices.swift](../frontend/src-tauri/recording-window/Notices.swift), and [useNotificationSettings.ts](../frontend/src/hooks/useNotificationSettings.ts) |
 | Quitting during a recording | [quit.rs](../frontend/src-tauri/src/quit.rs), [Quit.swift](../frontend/src-tauri/recording-window/Quit.swift), `keep_for_recovery` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs) |
 | Joining the sound, the text and the speakers | [join.rs](../frontend/src-tauri/src/audio/join.rs) |
 | Which meeting a recording continues | [continueMeeting.ts](../frontend/src/lib/continueMeeting.ts), [useRecordingStop.ts](../frontend/src/hooks/useRecordingStop.ts) |

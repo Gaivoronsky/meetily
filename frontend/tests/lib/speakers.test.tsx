@@ -689,7 +689,7 @@ describe('speakers and people', () => {
     let isDone: boolean | undefined;
     await act(async () => { isDone = await hook.name('spk_1', { kind: 'person', id: 'person-b' }); });
     expect(isDone).toBe(false);
-    expect(showError.mock.calls).toEqual([['This person is not in the catalogue any more.']]);
+    expect(showError.mock.calls).toEqual([['This person is not in the catalogue any more', {}]]);
     expect(hook.people).toEqual([]);
     expect(hook.speakers).toEqual([anna, second]);
   });
@@ -731,7 +731,7 @@ describe('speakers and people', () => {
     isBroken = true;
     expect(await results()).toEqual([false, false, false]);
     expect(showError.mock.calls).toEqual([
-      ['name_meeting_speaker does not work'], ['rename_person does not work'], ['Failed to merge the speakers', { description: 'merge_meeting_speakers does not work' }],
+      ['name_meeting_speaker does not work', {}], ['rename_person does not work', {}], ['Could not put the speakers together', { description: 'merge_meeting_speakers does not work' }],
     ]);
   });
 
@@ -760,7 +760,7 @@ describe('speakers and people', () => {
     load = async () => [boris];
     await act(async () => { isDone = await hook.change(Promise.reject('This person is not in the catalogue any more.')); });
     expect([isDone, hook.people, hook.error]).toEqual([false, [boris], null]);
-    expect(showError.mock.calls).toEqual([['This person is not in the catalogue any more.']]);
+    expect(showError.mock.calls).toEqual([['This person is not in the catalogue any more', {}]]);
   });
 
   test('the interface agrees with Rust on who is a person', () => {

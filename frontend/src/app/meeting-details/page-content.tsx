@@ -157,11 +157,9 @@ export default function PageContent({
       const { emit } = await import('@tauri-apps/api/event');
       await emit('model-config-updated', config);
       setClaudeModel(null);
-
-      toast.success('Model settings saved successfully');
     } catch (error) {
       console.error('Failed to save model config:', error);
-      toast.error('Failed to save model settings', { description: errorText(error) });
+      toast.error('Could not save the model settings', { description: errorText(error), duration: 10_000 });
     }
   };
 

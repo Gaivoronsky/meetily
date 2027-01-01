@@ -59,7 +59,7 @@ function Dictate() {
       const mode = await invoke<DictationMode | null>('open_dictation_mode');
       if (mode) setRead({ mode, isOpen: true });
     } catch (error) {
-      toast.error('The mode was not added', { description: String(error) });
+      toast.error('Could not add the mode', { description: String(error), duration: 10_000 });
     }
   };
   const saveFile = async (mode: DictationMode) => {
@@ -67,7 +67,7 @@ function Dictate() {
       const isSaved = await invoke<boolean>('save_dictation_mode', { id: mode.id });
       if (isSaved) toast.success('The file is saved', { description: 'It has no shortcut, no apps and no models: these belong to this Mac.' });
     } catch (error) {
-      toast.error('The file was not saved', { description: String(error) });
+      toast.error('Could not save the file', { description: String(error) });
     }
   };
   const remove = () => {

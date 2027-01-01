@@ -13,6 +13,7 @@ import {
   SummaryLanguageStorage,
 } from '@/lib/summary-language-preferences';
 import { labelForCode } from '@/lib/summary-languages';
+import { errorText } from '@/lib/utils';
 import { ToolbarLabel } from './ToolbarLabel';
 
 /** Chooses the language of the summaries of a meeting and saves it with the meeting. */
@@ -56,8 +57,9 @@ export function SummaryLanguageMenu({ meetingId }: { meetingId: string }) {
         }
       } catch (err) {
         console.error('Failed to load summary language:', err);
-        toast.warning('Could not load saved summary language', {
-          description: 'Using Auto until meeting metadata can be read.',
+        toast.warning('Could not load the language of the summary', {
+          description: 'New summaries will be in the main language of the meeting.',
+          duration: 8000,
         });
         if (!cancelled && languageLoadVersionRef.current === loadVersion) setSummaryLang(null);
       }
@@ -88,11 +90,6 @@ export function SummaryLanguageMenu({ meetingId }: { meetingId: string }) {
           ) {
             setSummaryLang(saved.language);
             setSummaryLangStorage(saved.storage);
-            if (saved.storage === 'local_fallback') {
-              toast.info('Summary language saved on this device', {
-                description: 'This meeting has no recording folder, so the preference cannot be written to meeting metadata.',
-              });
-            }
             if (request.language) {
               addRecent(request.language);
             }
@@ -107,7 +104,7 @@ export function SummaryLanguageMenu({ meetingId }: { meetingId: string }) {
             activeMeetingIdRef.current === request.meetingId
           ) {
             console.error('Failed to persist summary language:', err);
-            toast.error('Failed to save summary language');
+            toast.error('Could not save the language of the summary', { description: errorText(err), duration: 10_000 });
             setSummaryLang(request.rollback.language);
             setSummaryLangStorage(request.rollback.storage);
             return;

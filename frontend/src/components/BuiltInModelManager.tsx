@@ -70,6 +70,8 @@ export function BuiltInModelManager({
     selectedModelRef.current = selectedModel;
   }, [selectedModel]);
 
+  /** A ref, because the listener below keeps the first `fetchModels` */
+  const hasModels = useRef(false);
   const fetchModels = async () => {
     try {
       setIsLoading(true);
@@ -77,6 +79,7 @@ export function BuiltInModelManager({
       // The backend returns them in no fixed order
       const data = ((await invoke('builtin_ai_list_models')) as ModelInfo[]).sort((a, b) => a.size_mb - b.size_mb);
       setModels(data);
+      hasModels.current = data.length > 0;
 
       // If none is selected, take the one that was used last, or the first available
       if (!selectedModelRef.current && !isImmediate) {
@@ -88,7 +91,8 @@ export function BuiltInModelManager({
     } catch (error) {
       console.error('Failed to fetch built-in AI models:', error);
       setError(errorText(error));
-      toast.error('Failed to load models');
+      // Without any models the list says it
+      if (hasModels.current) toast.error('Could not load the models', { description: errorText(error), duration: 10_000 });
     } finally {
       setIsLoading(false);
     }
@@ -267,7 +271,7 @@ export function BuiltInModelManager({
       fetchModels();
     } catch (error) {
       console.error('Failed to delete model:', error);
-      toast.error(`Failed to delete ${modelName}`);
+      toast.error('Could not delete the model', { description: errorText(error), duration: 10_000 });
     }
   };
 

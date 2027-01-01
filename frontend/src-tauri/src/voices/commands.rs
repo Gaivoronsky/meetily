@@ -39,7 +39,7 @@ const IS_RECORDED: &str = "Not while something is recorded.";
 const IS_TRANSCRIBED: &str = "This meeting is being transcribed. Try again when it is done.";
 const HAS_CHANGED: &str = "Something was changed meanwhile, so the voice was not remembered.";
 const UNREADABLE: &str = "The recording of this meeting cannot be read.";
-const FAILED: &str = "The voice could not be remembered.";
+const FAILED: &str = "Something went wrong. Try again.";
 const NO_SOUND: &str = "The sound of this sample is not there any more.";
 const NO_SAMPLE: &str = "There is no such sample.";
 
@@ -880,7 +880,7 @@ mod tests {
         let place = Place::with(&BOTH, &NAMES).await;
         // No folder can take this name
         std::fs::write(place.dir.path().join("voices"), "").unwrap();
-        assert_eq!(place.remember(&MadeUp::default(), "m").await.unwrap_err(), "The voice could not be remembered.");
+        assert_eq!(place.remember(&MadeUp::default(), "m").await.unwrap_err(), FAILED);
         assert!(samples(&place.pool).await.is_empty());
     }
 

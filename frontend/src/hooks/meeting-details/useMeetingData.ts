@@ -79,7 +79,7 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
 
     } catch (error) {
       console.error('Failed to save changes:', error);
-      toast.error("Failed to save changes", { description: String(error) });
+      toast.error('Could not save the changes', { description: String(error), duration: 15_000 });
     } finally {
       setIsSaving(false);
     }
@@ -99,7 +99,7 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
     try {
       await invokeTauri('api_save_meeting_title', { meetingId: meeting.id, title });
     } catch (error) {
-      toast.error('Failed to rename the meeting', { description: String(error) });
+      toast.error('Could not rename the meeting', { description: String(error) });
       throw error;
     }
     updateMeetingTitle(title);

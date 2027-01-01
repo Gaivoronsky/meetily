@@ -1,285 +1,159 @@
+//! Whether the user wants the notifications. The file is older than Tandem, and the original app and every other Tandem on
+//! this computer use it too.
+
+use super::Event;
 use crate::settings_files;
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
-use anyhow::{Result, anyhow};
-use log::info as log_info;
-use std::path::PathBuf;
-use tauri::{AppHandle, Runtime};
-use dirs;
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct NotificationSettings {
-    /// Enable recording lifecycle notifications (start/stop/pause/resume)
-    pub recording_notifications: bool,
-
-    /// Enable time-based meeting reminders
-    pub time_based_reminders: bool,
-
-    /// Enable meeting reminders based on calendar events
-    pub meeting_reminders: bool,
-
-    /// Respect system Do Not Disturb settings
-    pub respect_do_not_disturb: bool,
-
-    /// Enable notification sounds
-    pub notification_sound: bool,
-
-    /// System notification permission has been granted
-    pub system_permission_granted: bool,
-
-    /// User has completed the initial notification setup
-    pub consent_given: bool,
-
-    /// Manual DND mode (user-controlled)
-    pub manual_dnd_mode: bool,
-
-    /// Notification preferences for different types
-    pub notification_preferences: NotificationPreferences,
+pub struct Settings {
+    notification_preferences: Preferences,
+    /// What Tandem does not use any more, such as a consent. See `complete`
+    #[serde(flatten)]
+    others: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct NotificationPreferences {
-    /// Show recording started notifications
-    pub show_recording_started: bool,
-
-    /// Show recording stopped notifications
-    pub show_recording_stopped: bool,
-
-    /// Show recording paused notifications
-    pub show_recording_paused: bool,
-
-    /// Show recording resumed notifications
-    pub show_recording_resumed: bool,
-
-    /// Show transcription complete notifications
-    pub show_transcription_complete: bool,
-
-    /// Show meeting reminder notifications
-    pub show_meeting_reminders: bool,
-
-    /// Show system error notifications
-    pub show_system_errors: bool,
-
-    /// Minutes before meeting to show reminder (0 = disabled)
-    pub meeting_reminder_minutes: Vec<u64>,
+struct Preferences {
+    show_recording_started: bool,
+    show_recording_stopped: bool,
+    /// As above: kinds of notifications that nothing sends
+    #[serde(flatten)]
+    others: Map<String, Value>,
 }
 
-impl Default for NotificationSettings {
-    fn default() -> Self {
-        Self {
-            recording_notifications: true,
-            time_based_reminders: true,
-            meeting_reminders: true,
-            respect_do_not_disturb: true,
-            notification_sound: true,
-            system_permission_granted: false,
-            consent_given: false,
-            manual_dnd_mode: false,
-            notification_preferences: NotificationPreferences::default(),
+fn path() -> Result<PathBuf> {
+    let mut path = dirs::config_dir().ok_or_else(|| anyhow!("There is no folder for settings"))?;
+    path.push("meetily");
+    path.push("notifications.json");
+    Ok(path)
+}
+
+impl Settings {
+    /// Off if nothing is saved.
+    pub fn load() -> Result<Self> {
+        settings_files::load(&path()?)
+    }
+
+    pub(super) fn wants(&self, event: Event) -> bool {
+        match event {
+            Event::Started => self.notification_preferences.show_recording_started,
+            Event::Ended => self.notification_preferences.show_recording_stopped,
         }
     }
-}
 
-impl Default for NotificationPreferences {
-    fn default() -> Self {
-        Self {
-            show_recording_started: false,
-            show_recording_stopped: false,
-            show_recording_paused: true,
-            show_recording_resumed: true,
-            show_transcription_complete: true,
-            show_meeting_reminders: true,
-            show_system_errors: true,
-            meeting_reminder_minutes: vec![15, 5], // 15 minutes and 5 minutes before
-        }
+    /// The user has one switch for both.
+    pub fn is_on(&self) -> bool {
+        self.wants(Event::Started) && self.wants(Event::Ended)
+    }
+
+    /// The first versions of the original app cannot read a file without all of these fields. They get their former defaults.
+    fn complete(&mut self) {
+        add_missing(&mut self.others, json!({
+            "recording_notifications": true, "time_based_reminders": true, "meeting_reminders": true, "respect_do_not_disturb": true,
+            "notification_sound": true, "system_permission_granted": false, "consent_given": false, "manual_dnd_mode": false
+        }));
+        add_missing(&mut self.notification_preferences.others, json!({
+            "show_recording_paused": true, "show_recording_resumed": true, "show_transcription_complete": true,
+            "show_meeting_reminders": true, "show_system_errors": true, "meeting_reminder_minutes": [15, 5]
+        }));
     }
 }
 
-/// Manages notification consent and user preferences
-pub struct ConsentManager<R: Runtime> {
-    #[allow(dead_code)] // Reserved for future functionality
-    app_handle: AppHandle<R>,
-    settings_path: PathBuf,
-}
-
-impl<R: Runtime> ConsentManager<R> {
-    pub fn new(app_handle: AppHandle<R>) -> Result<Self> {
-        let settings_path = Self::get_settings_path()?;
-
-        Ok(Self {
-            app_handle,
-            settings_path,
-        })
-    }
-
-    /// Get the path where notification settings are stored
-    fn get_settings_path() -> Result<PathBuf> {
-        let mut path = dirs::config_dir()
-            .ok_or_else(|| anyhow!("Could not find config directory"))?;
-
-        path.push("meetily");
-        path.push("notifications.json");
-
-        // Ensure parent directory exists
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        Ok(path)
-    }
-
-    /// Load notification settings from disk
-    pub async fn load_settings(&self) -> Result<NotificationSettings> {
-        settings_files::load(&self.settings_path)
-    }
-
-    /// Save notification settings to disk
-    pub async fn save_settings(&self, settings: &NotificationSettings) -> Result<()> {
-        settings_files::save(&self.settings_path, settings)?;
-
-        log_info!("Saved notification settings to disk");
-        Ok(())
-    }
-
-    /// Check if the user has given consent for notifications
-    pub async fn has_consent(&self) -> bool {
-        match self.load_settings().await {
-            Ok(settings) => settings.consent_given,
-            Err(_) => false,
-        }
-    }
-
-    /// Check if system notification permission has been granted
-    pub async fn has_system_permission(&self) -> bool {
-        match self.load_settings().await {
-            Ok(settings) => settings.system_permission_granted,
-            Err(_) => false,
-        }
-    }
-
-    /// Set user consent for notifications
-    pub async fn set_consent(&self, consent: bool) -> Result<()> {
-        let mut settings = self.load_settings().await?;
-        settings.consent_given = consent;
-        self.save_settings(&settings).await?;
-
-        log_info!("Updated notification consent: {}", consent);
-        Ok(())
-    }
-
-    /// Set system permission status
-    pub async fn set_system_permission(&self, granted: bool) -> Result<()> {
-        let mut settings = self.load_settings().await?;
-        settings.system_permission_granted = granted;
-        self.save_settings(&settings).await?;
-
-        log_info!("Updated system notification permission: {}", granted);
-        Ok(())
-    }
-
-    /// Update specific notification preferences
-    pub async fn update_preferences(&self, preferences: NotificationPreferences) -> Result<()> {
-        let mut settings = self.load_settings().await?;
-        settings.notification_preferences = preferences;
-        self.save_settings(&settings).await?;
-
-        log_info!("Updated notification preferences");
-        Ok(())
-    }
-
-    /// Enable or disable Do Not Disturb mode
-    pub async fn set_dnd_mode(&self, enabled: bool) -> Result<()> {
-        let mut settings = self.load_settings().await?;
-        settings.manual_dnd_mode = enabled;
-        self.save_settings(&settings).await?;
-
-        log_info!("Set manual DND mode: {}", enabled);
-        Ok(())
-    }
-
-    /// Check if notifications should be shown (considering consent, permissions, and DND)
-    pub async fn should_show_notifications(&self) -> bool {
-        match self.load_settings().await {
-            Ok(settings) => {
-                settings.consent_given
-                    && settings.system_permission_granted
-                    && !settings.manual_dnd_mode
-            }
-            Err(_) => false,
-        }
-    }
-
-    /// Initialize notification settings on first app launch
-    pub async fn initialize_on_first_launch(&self) -> Result<NotificationSettings> {
-        if self.settings_path.exists() {
-            return self.load_settings().await;
-        }
-
-        log_info!("First launch detected, initializing notification settings");
-        let default_settings = NotificationSettings::default();
-        self.save_settings(&default_settings).await?;
-
-        Ok(default_settings)
-    }
-
-    /// Get settings with migration if needed
-    pub async fn get_settings_with_migration(&self) -> Result<NotificationSettings> {
-        let settings = self.load_settings().await?;
-
-        // Perform any necessary migrations here
-        // For example, if we add new settings in the future
-
-        self.save_settings(&settings).await?;
-        Ok(settings)
+fn add_missing(fields: &mut Map<String, Value>, defaults: Value) {
+    let Value::Object(defaults) = defaults else { return };
+    for (name, value) in defaults {
+        fields.entry(name).or_insert(value);
     }
 }
 
-/// Get default notification settings
-pub fn get_default_settings() -> NotificationSettings {
-    NotificationSettings::default()
+pub fn switch(is_on: bool) -> Result<()> {
+    switch_in(&path()?, is_on)
 }
 
-/// Validate notification settings
-pub fn validate_settings(settings: &NotificationSettings) -> Result<()> {
-    // Validate meeting reminder minutes
-    for &minutes in &settings.notification_preferences.meeting_reminder_minutes {
-        if minutes > 1440 { // More than 24 hours
-            return Err(anyhow!("Meeting reminder cannot be more than 24 hours (1440 minutes)"));
-        }
+fn switch_in(path: &Path, is_on: bool) -> Result<()> {
+    let mut settings: Settings = settings_files::load(path)?;
+    settings.notification_preferences.show_recording_started = is_on;
+    settings.notification_preferences.show_recording_stopped = is_on;
+    settings.complete();
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
     }
-
-    Ok(())
-}
-
-/// Merge settings with defaults (for handling partial updates)
-pub fn merge_with_defaults(partial: NotificationSettings) -> NotificationSettings {
-    let _defaults = NotificationSettings::default();
-
-    NotificationSettings {
-        recording_notifications: partial.recording_notifications,
-        time_based_reminders: partial.time_based_reminders,
-        meeting_reminders: partial.meeting_reminders,
-        respect_do_not_disturb: partial.respect_do_not_disturb,
-        notification_sound: partial.notification_sound,
-        system_permission_granted: partial.system_permission_granted,
-        consent_given: partial.consent_given,
-        manual_dnd_mode: partial.manual_dnd_mode,
-        notification_preferences: partial.notification_preferences,
-    }
+    settings_files::save(path, &settings)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// As the versions before have written it
+    fn old_file(is_on: bool) -> Value {
+        json!({
+            "recording_notifications": true, "time_based_reminders": true, "meeting_reminders": true, "respect_do_not_disturb": true,
+            "notification_sound": true, "system_permission_granted": true, "consent_given": true, "manual_dnd_mode": false,
+            "notification_preferences": {
+                "show_recording_started": is_on, "show_recording_stopped": is_on, "show_recording_paused": true, "show_recording_resumed": true,
+                "show_transcription_complete": true, "show_meeting_reminders": true, "show_system_errors": true, "meeting_reminder_minutes": [15, 5]
+            }
+        })
+    }
+
     #[test]
-    fn a_file_without_a_newer_setting_is_not_damaged() {
+    fn an_old_file_keeps_its_switch_and_everything_else() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("notifications.json");
-        std::fs::write(&path, r#"{ "notification_sound": false, "notification_preferences": { "show_system_errors": false } }"#).unwrap();
-        let settings: NotificationSettings = settings_files::load(&path).unwrap();
-        assert!(path.exists() && !settings.notification_sound && settings.recording_notifications);
-        assert!(!settings.notification_preferences.show_system_errors && settings.notification_preferences.show_meeting_reminders);
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+        for is_on in [true, false] {
+            std::fs::write(&path, old_file(is_on).to_string()).unwrap();
+            assert_eq!(settings_files::load::<Settings>(&path).unwrap().is_on(), is_on);
+            assert_eq!(read(), old_file(is_on), "reading changes nothing");
+            switch_in(&path, !is_on).unwrap();
+            assert_eq!(settings_files::load::<Settings>(&path).unwrap().is_on(), !is_on);
+            assert_eq!(read(), old_file(!is_on));
+        }
+    }
+
+    #[test]
+    fn a_new_file_has_all_the_former_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notifications.json");
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+        // As in a file that was never changed: nobody has agreed to anything
+        let mut new = old_file(true);
+        new["system_permission_granted"] = json!(false);
+        new["consent_given"] = json!(false);
+        switch_in(&path, true).unwrap();
+        assert_eq!(read(), new);
+        // A damaged one is put aside
+        std::fs::write(&path, "{ damaged").unwrap();
+        switch_in(&path, true).unwrap();
+        assert_eq!(read(), new);
+        // What is there stays
+        std::fs::write(&path, r#"{ "manual_dnd_mode": true, "notification_preferences": { "meeting_reminder_minutes": [1] } }"#).unwrap();
+        switch_in(&path, true).unwrap();
+        new["manual_dnd_mode"] = json!(true);
+        new["notification_preferences"]["meeting_reminder_minutes"] = json!([1]);
+        assert_eq!(read(), new);
+    }
+
+    #[test]
+    fn nothing_is_shown_before_the_user_wants_it() {
+        let dir = tempfile::tempdir().unwrap();
+        // The folder is not there at first
+        let path = dir.path().join("meetily/notifications.json");
+        let load = || settings_files::load::<Settings>(&path).unwrap();
+        assert!(!load().wants(Event::Started) && !load().wants(Event::Ended));
+        switch_in(&path, true).unwrap();
+        assert!(load().is_on());
+        // Written by hand, or cut down by another version
+        std::fs::write(&path, r#"{ "notification_preferences": { "show_recording_stopped": true } }"#).unwrap();
+        assert!(!load().wants(Event::Started) && load().wants(Event::Ended) && !load().is_on());
+        std::fs::write(&path, "{}").unwrap();
+        assert!(!load().wants(Event::Ended) && path.exists());
     }
 }

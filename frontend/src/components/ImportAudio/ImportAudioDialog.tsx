@@ -73,9 +73,7 @@ export function ImportAudioDialog({
 
   const handleImportComplete = useCallback((result: ImportResult) => {
     if (result.segments_count === 0) {
-      toast.warning('No speech was found in this file', { description: 'The meeting was created without a transcript.' });
-    } else {
-      toast.success('Import complete', { description: `${result.segments_count} transcript ${result.segments_count === 1 ? 'segment' : 'segments'}` });
+      toast.warning('No speech was found in this file', { description: 'The meeting was created without a transcript.', duration: 8000 });
     }
 
     // Refresh meetings list then navigate to the imported meeting
@@ -181,10 +179,7 @@ export function ImportAudioDialog({
   };
 
   const handleCancel = async () => {
-    if (isProcessing) {
-      await cancelImport();
-      toast.info('Import cancelled');
-    }
+    if (isProcessing) await cancelImport();
     onOpenChange(false);
   };
 

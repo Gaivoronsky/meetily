@@ -127,13 +127,13 @@ test('the parts of the sound are deleted only if the recording was made of them'
   const kept = 'The sound of the recording could not be put together because the disk is full. Its parts are kept.';
   const answer = (status: string, message = '') => () => ({ status, message, chunk_count: 2, estimated_duration_seconds: 60 });
   const cases: Array<[() => unknown, boolean, { description?: string; warning?: string }]> = [
-    [answer('success'), true, { description: 'Transcripts and audio recovered' }],
-    [answer('failed', kept), false, { description: 'Transcripts recovered', warning: kept }],
-    [() => { throw 'The folder cannot be read'; }, false, { description: 'Transcripts recovered', warning: expect.stringContaining('Its parts are kept in the folder of the meeting') }],
+    [answer('success'), true, {}],
+    [answer('failed', kept), false, { warning: kept }],
+    [() => { throw 'The folder cannot be read'; }, false, { warning: expect.stringContaining('Its parts are kept in the folder of the meeting') }],
     // Its end was cut off, and nobody can play it
-    [answer('partial', 'The end is missing.'), true, { description: 'Transcripts and audio recovered', warning: 'The end is missing.' }],
-    [answer('something new', kept), false, { description: 'Transcripts recovered', warning: kept }],
-    [answer('none'), false, { description: 'Transcripts recovered (no audio available)' }],
+    [answer('partial', 'The end is missing.'), true, { warning: 'The end is missing.' }],
+    [answer('something new', kept), false, { warning: kept }],
+    [answer('none'), false, { description: 'Only its text: there is no sound.' }],
   ];
   await open();
   const error = spyOn(console, 'error').mockImplementation(() => {});

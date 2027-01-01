@@ -4,13 +4,12 @@ import React, { Suspense, useEffect } from 'react';
 import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { invoke } from '@tauri-apps/api/core';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { usePlatform } from '@/hooks/usePlatform';
 import { HELP_TOPICS } from '@/lib/help';
+import { openLink } from '@/lib/openLink';
 import { HelpDocument } from './HelpDocument';
 
 const REPORTS = [
@@ -25,15 +24,6 @@ const REPORTS = [
     link: { label: 'Open the issues of Meetily', url: 'https://github.com/Zackriya-Solutions/meetily/issues' },
   },
 ];
-
-async function openExternalLink(url: string) {
-  try {
-    await invoke('open_external_url', { url });
-  } catch (error) {
-    console.error('Failed to open feedback link:', error);
-    toast.error('Could not open this link. Please check your default browser and try again.');
-  }
-}
 
 function Topics() {
   const isMac = usePlatform() === 'macos';
@@ -83,7 +73,7 @@ function Help() {
       <div key={topic?.id ?? 'all'} className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-4">
         <div className="mx-auto max-w-[640px] space-y-7">
           {topic ? (
-            <HelpDocument topic={topic.id} part={params.get('part')} onLink={openExternalLink} />
+            <HelpDocument topic={topic.id} part={params.get('part')} onLink={openLink} />
           ) : (
             <>
               <Topics />
@@ -92,7 +82,7 @@ function Help() {
                   {REPORTS.map(({ title, description, link }) => (
                     <SettingsRow key={title} label={title} description={description}>
                       {link && (
-                        <Button variant="outline" onClick={() => void openExternalLink(link.url)}>
+                        <Button variant="outline" onClick={() => void openLink(link.url)}>
                           {link.label}
                           <ArrowUpRight aria-hidden="true" />
                         </Button>

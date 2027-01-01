@@ -7,6 +7,7 @@ import { discussInClaude } from '@/lib/discussInClaude';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 import { loadAllTranscripts, meetingFile, summaryMarkdown } from '@/lib/meetingFile';
 import { speakersOf, transcriptLine } from '@/lib/speakers';
+import { errorText } from '@/lib/utils';
 
 /** Only the last one needs a program, by its bundle identifier */
 export type ExportCommand = 'share_meeting' | 'save_meeting_file' | 'drag_meeting' | 'open_meeting_in';
@@ -28,13 +29,13 @@ export function useCopyOperations({
 }: UseCopyOperationsProps) {
 
   // Helper function to fetch ALL transcripts for copying (not just paginated data)
-  const fetchAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
+  const fetchAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[] | null> => {
     try {
       return await loadAllTranscripts(meetingId);
     } catch (error) {
       console.error('❌ Error fetching all transcripts:', error);
-      toast.error('Failed to fetch transcripts for copying');
-      return [];
+      toast.error('Could not copy the transcript', { description: errorText(error), duration: 10_000 });
+      return null;
     }
   }, []);
 
@@ -49,11 +50,10 @@ export function useCopyOperations({
     // CHANGE: Fetch ALL transcripts from database, not from pagination state
     console.log('📊 Fetching all transcripts for copying...');
     const allTranscripts = await fetchAllTranscripts(meeting.id);
+    if (!allTranscripts) return;
 
     if (!allTranscripts.length) {
-      const error_msg = 'No transcripts available to copy';
-      console.log(error_msg);
-      toast.error(error_msg);
+      toast.error('There is no transcript to copy');
       return;
     }
 
@@ -67,13 +67,13 @@ export function useCopyOperations({
       .join('\n');
 
     await navigator.clipboard.writeText(header + date + fullTranscript);
-    toast.success("Transcript copied to clipboard");
+    toast.success('Transcript copied');
   }, [meeting, meetingTitle, fetchAllTranscripts]);
 
   // Copy summary to clipboard
   const handleCopySummary = useCallback(async () => {
     if (!hasVisibleSummaryContent(aiSummary)) {
-      toast.error('No summary content available to copy');
+      toast.error('There is no summary to copy');
       return;
     }
     try {
@@ -82,7 +82,7 @@ export function useCopyOperations({
       // If still no summary content, show message
       if (!summaryMarkdown.trim()) {
         console.error('❌ No summary content available to copy');
-        toast.error('No summary content available to copy');
+        toast.error('There is no summary to copy');
         return;
       }
 
@@ -106,10 +106,10 @@ export function useCopyOperations({
       await navigator.clipboard.writeText(fullMarkdown);
 
       console.log('✅ Successfully copied to clipboard!');
-      toast.success("Summary copied to clipboard");
+      toast.success('Summary copied');
     } catch (error) {
       console.error('❌ Failed to copy summary:', error);
-      toast.error("Failed to copy summary");
+      toast.error('Could not copy the summary', { description: errorText(error), duration: 10_000 });
     }
   }, [aiSummary, meetingTitle, meeting, readSummary]);
 
@@ -120,7 +120,7 @@ export function useCopyOperations({
       const saved = await invokeTauri<string | null>(command, { ...file, ...(program && { program }) });
       if (saved) toast.success('Saved', { description: saved });
     } catch (error) {
-      toast.error('Could not export the meeting', { description: String(error) });
+      toast.error('Could not export the meeting', { description: String(error), duration: 10_000 });
     }
   }, [readSummary, meeting, meetingTitle]);
 

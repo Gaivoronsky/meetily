@@ -178,7 +178,7 @@ describe('Delete all voices', () => {
     await act(async () => { question.onConfirm(); question.onConfirm(); });
     expect(invoke.mock.calls.filter(([command]) => command === 'delete_all_voices')).toHaveLength(1);
     expect([question.isOpen, rows().length]).toEqual([false, 0]);
-    expect(showSuccess.mock.calls).toEqual([['All voices are deleted.']]);
+    expect(showSuccess.mock.calls).toEqual([['All voices are deleted']]);
   });
 
   test('is there also if the settings of the recording cannot be loaded', async () => {
@@ -208,7 +208,7 @@ describe('Delete all voices', () => {
     await open(<RecordingSettings />);
     await ask();
     await act(async () => { question.onConfirm(); });
-    expect(showError.mock.calls).toEqual([['The voices could not be deleted.']]);
+    expect(showError.mock.calls).toEqual([['The voices could not be deleted', {}]]);
     expect([question.isOpen, rows().length]).toEqual([true, 1]);
     failToDelete = false;
     await act(async () => { question.onConfirm(); });

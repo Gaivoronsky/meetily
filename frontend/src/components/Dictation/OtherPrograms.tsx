@@ -27,7 +27,7 @@ export function OtherPrograms() {
     try {
       setScript(await invoke<Script>(command));
     } catch (error) {
-      toast.error('The script was not changed', { description: String(error) });
+      toast.error('Could not change the script', { description: String(error) });
     }
   };
   const importing = async (step: () => Promise<void>) => {
@@ -36,7 +36,7 @@ export function OtherPrograms() {
       await step();
     } catch (error) {
       setIsAsking(false);
-      toast.error('Could not import the dictations', { description: String(error) });
+      toast.error('Could not import the dictations', { description: String(error), duration: 10_000 });
     } finally {
       setIsImporting(false);
     }

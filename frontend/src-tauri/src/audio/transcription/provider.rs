@@ -38,6 +38,16 @@ impl std::fmt::Display for TranscriptionError {
 
 impl std::error::Error for TranscriptionError {}
 
+impl TranscriptionError {
+    /// For the user, who already reads that something could not be transcribed
+    pub fn reason(&self) -> String {
+        match self {
+            Self::EngineFailed(reason) => reason.clone(),
+            other => other.to_string(),
+        }
+    }
+}
+
 /// Unified transcription result across all providers
 #[derive(Debug, Clone)]
 pub struct TranscriptResult {

@@ -11,6 +11,7 @@ import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-m
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { asSentence } from '@/lib/messages';
 
 interface RecordingControlsProps {
   isRecording: boolean;
@@ -37,31 +38,35 @@ interface Failure {
   message: string;
 }
 
-function describeStartError(message: string): Failure {
+/** How Rust begins most of them */
+const START_FAILED = /^(Failed to start recording: )+/;
+
+function describeStartError(error: string): Failure {
+  const message = error.replace(START_FAILED, '');
   if (message.startsWith('Your saved ') && message.includes('Choose a device in Settings > Sound.')) {
-    return { title: 'Update the audio device selection', message };
+    return { title: 'Could not find the saved audio device', message };
   }
   if (message.includes('microphone') || message.includes('mic') || message.includes('input')) {
     return {
-      title: 'Microphone not available',
-      message: 'Unable to access your microphone. Please check that:\n• Your microphone is connected\n• The app has microphone permissions\n• No other app is using the microphone',
+      title: 'Could not use the microphone',
+      message: 'Check that:\n• It is connected\n• Your system allows Tandem to use it\n• No other app has taken it over',
     };
   }
   if (message.includes('system audio') || message.includes('speaker') || message.includes('output')) {
     return {
-      title: 'System audio not available',
-      message: 'Unable to capture system audio. Please check that:\n• A virtual audio device (like BlackHole) is installed\n• The app has screen recording permissions (macOS)\n• System audio is properly configured',
+      title: 'Could not record the sound of the computer',
+      message: 'Check that:\n• On a Mac, Tandem is allowed in System Settings > Privacy & Security > Screen & System Audio Recording, or there is a virtual audio device such as BlackHole\n• The right devices are chosen in Settings > Sound',
     };
   }
   if (message.includes('permission')) {
     return {
-      title: 'Permission required',
-      message: 'Recording permissions are required. Please:\n• Grant microphone access in System Settings\n• Grant screen recording access for system audio (macOS)\n• Restart the app after granting permissions',
+      title: 'Could not record without permission',
+      message: 'In the settings of your system:\n• Allow Tandem to use the microphone\n• On a Mac, allow it also under Screen & System Audio Recording, for the sound of the computer\nThen start Tandem again.',
     };
   }
   return {
-    title: 'The recording did not start',
-    message: `Please check your audio device settings and try again.\n${message}`,
+    title: 'Could not start the recording',
+    message: `${asSentence(message)}\nYou can check your devices in Settings > Sound, and try again.`,
   };
 }
 
@@ -127,7 +132,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
     } catch (reason) {
       console.error('Failed to stop recording:', reason);
       if (String(reason).includes('No recording in progress')) return;
-      toast.error('The recording did not stop properly', { description: String(reason) });
+      toast.error('The recording did not stop properly', { description: String(reason), duration: 15_000 });
       onRecordingStop(false);
     } finally {
       setIsStopping(false);
@@ -161,7 +166,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       await invoke<StopOutcome>('cancel_recording');
     } catch (reason) {
       console.error('Failed to discard the recording:', reason);
-      toast.error('Could not discard the recording', { description: String(reason) });
+      toast.error('Could not discard the recording', { description: String(reason), duration: 10_000 });
     }
   };
 
@@ -197,7 +202,8 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
     );
   }
 
-  const failure = deviceError ?? (error ? { title: 'Recording problem', message: error } : null);
+  const failure = deviceError
+    ?? (!error ? null : START_FAILED.test(error) ? describeStartError(error) : { title: 'Recording problem', message: error });
   return (
     <div className="space-y-2">
       <div className="flex min-h-[60px] items-center gap-2 rounded-b-card rounded-t-sm border border-line bg-card px-4 py-3">

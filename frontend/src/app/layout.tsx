@@ -3,7 +3,8 @@
 import './globals.css'
 import Sidebar from '@/components/Sidebar'
 import { SidebarProvider } from '@/components/Sidebar/SidebarProvider'
-import { Toaster, toast } from 'sonner'
+import { toast } from 'sonner'
+import { Messages } from '@/components/Messages'
 import "sonner/dist/styles.css"
 import { usePathname } from 'next/navigation'
 import { useState, useEffect, useCallback } from 'react'
@@ -31,28 +32,18 @@ import { SpeakerQueueProvider } from '@/contexts/SpeakerQueueContext'
 import { MeetingStageProvider } from '@/contexts/MeetingStageContext'
 import { Stage } from '@/components/MeetingLight/Stage'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
-import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
+import { ImportDialogProvider, tellImportIsOff } from '@/contexts/ImportDialogContext'
 import { SettingsProvider } from '@/contexts/SettingsContext'
 import { DictationProvider } from '@/contexts/DictationContext'
 import { RecordingWindowProvider } from '@/contexts/RecordingWindowContext'
 import { isDraggedOut } from '@/lib/dragOut'
-import { followTheme, SET_THEME, useTheme } from '@/lib/theme'
+import { followTheme, SET_THEME } from '@/lib/theme'
 import { SettingsDialog } from '@/components/Settings/SettingsDialog'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
 
 
 // Runs before the first paint: the window has no title bar and is translucent only on macOS.
 const SET_PLATFORM = `document.documentElement.dataset.platform = /Mac/.test(navigator.userAgent) ? 'macos' : /Win/.test(navigator.userAgent) ? 'windows' : 'linux'`
-
-// Toasts look like other floating panels
-const TOAST_COLORS = {
-  '--normal-bg': 'var(--floating)', '--normal-border': 'var(--line-strong)', '--normal-text': 'var(--ink)',
-  '--success-bg': 'var(--floating)', '--success-border': 'var(--line-strong)', '--success-text': 'var(--ok-ink)',
-  '--error-bg': 'var(--floating)', '--error-border': 'var(--line-strong)', '--error-text': 'var(--danger-ink)',
-  '--warning-bg': 'var(--floating)', '--warning-border': 'var(--line-strong)', '--warning-text': 'var(--warn-ink)',
-  '--info-bg': 'var(--floating)', '--info-border': 'var(--line-strong)', '--info-text': 'var(--brand-ink)',
-  '--border-radius': '12px',
-} as React.CSSProperties
 
 // Module-level component — stable reference across RootLayout re-renders.
 // Defined here (not inside RootLayout) so React never sees a new function type
@@ -129,9 +120,7 @@ export default function RootLayout({
       console.log('[Layout] Received request-recording-toggle from tray');
 
       if (showOnboarding) {
-        toast.error("Please complete setup first", {
-          description: "You need to finish onboarding before you can start recording."
-        });
+        toast.error('Finish the setup first', { description: 'Then you can record.' });
       } else {
         // If in main app, forward to useRecordingStart via window event
         console.log('[Layout] Forwarding to start-recording-from-sidebar');
@@ -150,9 +139,7 @@ export default function RootLayout({
     const betaFeatures = loadBetaFeatures();
 
     if (!betaFeatures.importAndRetranscribe) {
-      toast.error('Beta feature disabled', {
-        description: 'Enable "Import Audio & Retranscribe" in Settings > Other to use this feature.'
-      });
+      tellImportIsOff();
       return;
     }
 
@@ -167,9 +154,7 @@ export default function RootLayout({
       setImportFile({ path: audioFile });
       setShowImportDialog(true);
     } else if (paths.length > 0) {
-      toast.error('Please drop an audio file', {
-        description: `Supported formats: ${getAudioFormatsDisplayList()}`
-      });
+      toast.error('This cannot be imported', { description: `Tandem can import ${getAudioFormatsDisplayList()}.`, duration: 8000 });
     }
   }, []);
 
@@ -239,7 +224,6 @@ export default function RootLayout({
     setShowImportDialog(true);
   }, []);
 
-  const theme = useTheme();
   useEffect(followTheme, []);
 
   const handleOnboardingComplete = () => {
@@ -313,8 +297,7 @@ export default function RootLayout({
         <DataPlaceNotice />
         {/* Below the header, and in a meeting below the toolbar too: a message under the pointer does not go away.
             At the bottom is the newest text of a recording */}
-        <Toaster theme={theme} position="top-center" offset={{ top: pathname === '/meeting-details' ? 106 : 58 }} richColors closeButton style={TOAST_COLORS}
-          toastOptions={{ actionButtonStyle: { background: 'var(--raised)', color: 'var(--ink)', height: 28, borderRadius: 8, padding: '0 12px', fontSize: 13, fontWeight: 400 } }} />
+        <Messages top={pathname === '/meeting-details' ? 106 : 58} />
       </body>
     </html>
   )

@@ -181,7 +181,7 @@ test('a setup that could not be completed stays where it is', async () => {
   microphone = 'authorized';
   fail = true;
   await click(await show(<PermissionsStep />), 'Continue');
-  expect(error.mock.calls[0][0]).toBe('Failed to complete setup');
+  expect(error.mock.calls[0][0]).toBe('Could not finish the setup');
   expect(goToStep).not.toHaveBeenCalled();
   expect(reload).not.toHaveBeenCalled();
 });

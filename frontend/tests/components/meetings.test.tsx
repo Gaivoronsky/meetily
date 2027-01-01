@@ -68,7 +68,7 @@ test('a new title is saved, shown in the lists and in the open meeting', async (
   await showActions();
   await act(async () => actions.startRename(meetings[0]));
   await rename('  ');
-  expect(toast.error).toHaveBeenCalledWith('Meeting title cannot be empty');
+  expect(toast.error).toHaveBeenCalledWith('A meeting needs a title');
   expect(invoke).not.toHaveBeenCalled();
 
   await rename(' Новое имя ');

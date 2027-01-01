@@ -162,7 +162,7 @@ export const yesRemembers = (name: string) => `Yes also remembers this voice, on
 /** After one of these two, if the person has `MOST_SAMPLES` */
 export const OLDEST_GOES = ' The oldest sample goes when you add another.';
 
-export const rememberedText = (name: string) => `Tandem knows the voice of ${name} now.`;
+export const rememberedText = (name: string) => `Tandem knows the voice of ${name} now`;
 
 const FIRST_VOICE = 'first-voice-remembered';
 
@@ -185,7 +185,7 @@ export async function rememberVoice(meetingId: string, { id, name }: Somebody): 
     return true;
   } catch (error) {
     // Some reasons are long, and the user can be busy with something else by now
-    toast.error(errorText(error), { duration: 15_000 });
+    toast.error(`Could not remember the voice of ${name}`, { description: errorText(error), duration: 15_000 });
     return false;
   }
 }

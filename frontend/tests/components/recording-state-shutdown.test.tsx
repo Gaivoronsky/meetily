@@ -9,6 +9,10 @@ afterAll(() => {
   mock.module('@tauri-apps/api/core', () => originalCore);
   mock.module('@tauri-apps/api/event', () => originalEvents);
 });
+const originalSonner = { ...await import('sonner') };
+afterAll(() => { mock.module('sonner', () => originalSonner); });
+const tell = mock((_title: string, _options?: object) => {});
+mock.module('sonner', () => ({ ...originalSonner, toast: Object.assign(() => {}, originalSonner.toast, { info: tell }) }));
 let backendActive = false;
 const handlers = new Map<string, (event: { payload: any }) => void>();
 mock.module('@tauri-apps/api/core', () => ({ invoke: async () => ({
@@ -48,3 +52,12 @@ test(`admitted shutdown preserves later processing, recovered=${recovered}`, asy
   expect(handlers.has('recording-shutdown-progress')).toBe(false);
 });
 }
+
+test('the name of a device stays whole in a message', async () => {
+  let view: ReturnType<typeof create>;
+  await act(async () => { view = create(<RecordingStateProvider>{null}</RecordingStateProvider>); });
+  const title = 'Microphone switched to Logitech Inc. Webcam';
+  await act(async () => { handlers.get('linux-audio-notice')!({ payload: { error: false, title, description: 'Only for this recording.' } }); });
+  expect(tell.mock.calls).toEqual([[title, { description: 'Only for this recording.', duration: 6000 }]]);
+  await act(async () => { view!.unmount(); });
+});

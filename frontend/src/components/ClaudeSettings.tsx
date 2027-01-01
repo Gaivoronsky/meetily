@@ -78,7 +78,7 @@ export function ClaudeSettings() {
       await invoke('connect_claude_desktop');
       setAccess((shown) => shown && { ...shown, is_claude_desktop_lost: false });
     } catch (error) {
-      toast.error('Could not connect Claude Desktop', { description: String(error) });
+      toast.error('Could not connect Claude Desktop', { description: String(error), duration: 10_000 });
     }
   };
 

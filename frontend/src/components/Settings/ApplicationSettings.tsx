@@ -13,53 +13,31 @@ import { Switch } from "@/components/ui/switch"
 import { useConfig } from "@/contexts/ConfigContext"
 import { DictationContext } from "@/contexts/DictationContext"
 import { useCallSettings } from "@/hooks/useCallSettings"
+import { useNotificationSettings } from "@/hooks/useNotificationSettings"
 import { usePlatform } from "@/hooks/usePlatform"
 import { useRecordingPreferences } from "@/hooks/useRecordingPreferences"
 import { useUpdates } from "@/hooks/useUpdates"
 
 /** How the app itself behaves, and where its files are */
 export function ApplicationSettings() {
-  const {
-    notificationSettings,
-    storageLocations,
-    isLoadingPreferences,
-    loadPreferences,
-    updateNotificationSettings
-  } = useConfig();
+  const { storageLocations, isLoadingPreferences, loadPreferences } = useConfig();
 
   // Its settings also say how the app shows itself on macOS
   const dictation = useContext(DictationContext);
   const calls = useCallSettings();
+  const notifications = useNotificationSettings();
   const recording = useRecordingPreferences();
   const updates = useUpdates();
   const isMac = usePlatform() === 'macos';
   const [isLoadRequested, setIsLoadRequested] = useState(false);
   // All at once, so that no row moves another one away
   const isLoading = !isLoadRequested || isLoadingPreferences || !(calls.settings || calls.error) || !(recording.preferences || recording.error)
-    || (updates.updates === undefined && !updates.error);
-  const notifications = notificationSettings?.notification_preferences;
+    || !(notifications.settings || notifications.error) || (updates.updates === undefined && !updates.error);
 
   // Lazy load preferences on mount (only loads if not already cached)
   useEffect(() => {
     loadPreferences().then(() => setIsLoadRequested(true));
   }, [loadPreferences]);
-
-  const handleNotificationsToggle = async (enabled: boolean) => {
-    if (!notificationSettings) return;
-    try {
-      await updateNotificationSettings({
-        ...notificationSettings,
-        notification_preferences: {
-          ...notificationSettings.notification_preferences,
-          show_recording_started: enabled,
-          show_recording_stopped: enabled,
-        }
-      });
-    } catch (error) {
-      console.error('Failed to update notification settings:', error);
-      toast.error('Could not change the notifications', { description: String(error) });
-    }
-  };
 
   const handleOpenFolder = async (folderType: 'database' | 'models' | 'recordings') => {
     try {
@@ -110,20 +88,22 @@ export function ApplicationSettings() {
             />
           </SettingsRow>
         )}
-        <SettingsRow
-          htmlFor="notifications"
-          label="Notifications"
-          description={notifications
-            ? 'When a recording starts and stops'
-            : <span className="text-warn-ink">This setting could not be loaded. Open the settings again to retry.</span>}
-        >
-          <Switch
-            id="notifications"
-            checked={!!notifications?.show_recording_started && notifications.show_recording_stopped}
-            onCheckedChange={handleNotificationsToggle}
-            disabled={!notifications}
-          />
-        </SettingsRow>
+        {notifications.settings ? (
+          <SettingsRow
+            htmlFor="notifications"
+            label="Notifications"
+            description={notifications.settings.enabled && notifications.settings.denied
+              ? <span className="text-warn-ink">macOS does not show them. Allow Tandem in System Settings, Notifications.</span>
+              : 'When a recording starts and when it ends.'}
+          >
+            <Switch
+              id="notifications" aria-describedby="notifications-about"
+              checked={notifications.settings.enabled} onCheckedChange={notifications.change}
+            />
+          </SettingsRow>
+        ) : (
+          <SettingsError message="Could not load the settings of the notifications" error={notifications.error ?? ''} onRetry={notifications.load} />
+        )}
         {isMac && (recording.preferences ? (
           <SettingsRow
             htmlFor="keep-screen-on"

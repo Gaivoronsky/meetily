@@ -235,8 +235,15 @@ test('a title that could not be saved is told, and stays', async () => {
   keepRecordingTitle('New office');
   titleFailure = 'locked';
   await stop();
-  expect(warning.mock.calls).toEqual([['The meeting does not have your title', { description: expect.stringMatching(/“New office”.*locked/) }]]);
+  expect(warning.mock.calls).toEqual([['The meeting does not have your title', expect.objectContaining({ description: expect.stringMatching(/“New office”.*locked/) })]]);
   expect(readRecordingTitle()).toBe('New office');
+});
+
+test('a recording without text is saved, and nothing is said about why', async () => {
+  lines = [];
+  await start();
+  await stop();
+  expect(success.mock.calls.map(([title, options]) => [title, options?.description])).toEqual([['Recording saved', 'It has no text.']]);
 });
 
 describe('that the recording is saved', () => {

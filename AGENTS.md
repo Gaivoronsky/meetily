@@ -73,6 +73,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 | Checks of downloaded Whisper and built-in language models | [model_files.rs](frontend/src-tauri/src/model_files.rs) |
 | Folder with all data, which can be moved (macOS) | [data_place/](frontend/src-tauri/src/data_place/), [MEETINGS.md](docs/MEETINGS.md#folder-with-all-data), [architecture.md](docs/architecture.md#folder-of-the-data) |
 | Damaged settings files | [settings_files.rs](frontend/src-tauri/src/settings_files.rs), [architecture.md](docs/architecture.md#settings-files) |
+| Notifications of the system about a recording. The name of a meeting must not get into the log | [notifications/](frontend/src-tauri/src/notifications/), on macOS with [Notices.swift](frontend/src-tauri/recording-window/Notices.swift), which also has those of dictations, [MEETINGS.md](docs/MEETINGS.md#notifications) |
 | Quitting during a recording | [quit.rs](frontend/src-tauri/src/quit.rs), [MEETINGS.md](docs/MEETINGS.md#quit-during-a-recording) |
 | Continuing, sharing, notes and earlier summaries of finished meetings | [join.rs](frontend/src-tauri/src/audio/join.rs), [export.rs](frontend/src-tauri/src/export.rs), [text_import.rs](frontend/src-tauri/src/text_import.rs), [MEETINGS.md](docs/MEETINGS.md) |
 | Offers to record calls (macOS) | [call_detection/](frontend/src-tauri/src/call_detection/), [CALLS.md](docs/CALLS.md) |

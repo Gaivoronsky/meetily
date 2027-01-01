@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { SettingsBlock, SettingsError, SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { useConfig } from '@/contexts/ConfigContext';
 import { keysPlace, keysProblem, WAITING_FOR_KEYS } from '@/lib/apiKeys';
+import { openOllamaDownload } from '@/lib/openLink';
 import {
   Select,
   SelectContent,
@@ -117,15 +118,6 @@ interface ModelSettingsModalProps {
   onSave: (config: ModelConfig) => void;
   skipInitialFetch?: boolean; // Optional: skip fetching config from backend if parent manages it
   layout?: 'inline' | 'dialog';
-}
-
-async function openOllamaDownload() {
-  try {
-    await invoke('open_external_url', { url: 'https://ollama.com/download' });
-  } catch (error) {
-    console.error('Failed to open Ollama download page:', error);
-    toast.error('Could not open this link. Please check your default browser and try again.');
-  }
 }
 
 export function ModelSettingsModal({
@@ -397,7 +389,7 @@ export function ModelSettingsModal({
 
     // Validate URL if provided
     if (trimmedEndpoint && !validateOllamaEndpoint(trimmedEndpoint)) {
-      const errorMsg = 'Invalid Ollama endpoint URL. Must start with http:// or https://';
+      const errorMsg = 'The endpoint must start with http:// or https://';
       setError(errorMsg);
       if (!silent) {
         toast.error(errorMsg);
@@ -430,8 +422,9 @@ export function ModelSettingsModal({
         setOllamaNotInstalled(false);
       }
 
-      if (!silent) {
-        toast.error(errorMsg);
+      // The list shows the error itself. For a new endpoint it only says that its models are missing
+      if (!silent && trimmedEndpoint !== lastFetchedEndpoint.trim()) {
+        toast.error('Could not load the models of Ollama', { description: errorMsg, duration: 10_000 });
       }
       console.error('Error loading models:', err);
     } finally {
@@ -542,7 +535,7 @@ export function ModelSettingsModal({
         });
       } catch (err) {
         console.error('Failed to save custom OpenAI config:', err);
-        toast.error('Failed to save custom OpenAI configuration', { description: errorText(err) });
+        toast.error('Could not save the model settings', { description: errorText(err), duration: 10_000 });
         return;
       }
     }
@@ -580,20 +573,20 @@ export function ModelSettingsModal({
   // Test custom OpenAI connection
   const testCustomOpenAIConnection = async () => {
     if (!customOpenAIEndpoint.trim() || !customOpenAIModel.trim()) {
-      toast.error('Please enter endpoint URL and model name first');
+      toast.error('Enter the endpoint and the model name first');
       return;
     }
 
     setIsTestingConnection(true);
     try {
-      const result = await invoke<{ status: string; message: string }>('api_test_custom_openai_connection', {
+      await invoke('api_test_custom_openai_connection', {
         endpoint: customOpenAIEndpoint.trim(),
         apiKey: customOpenAIApiKey.trim() || null,
         model: customOpenAIModel.trim(),
       });
-      toast.success(result.message || 'Connection successful!');
+      toast.success('The connection works');
     } catch (err) {
-      toast.error(errorText(err));
+      toast.error('The connection does not work', { description: errorText(err), duration: 15_000 });
     } finally {
       setIsTestingConnection(false);
     }
@@ -605,9 +598,7 @@ export function ModelSettingsModal({
 
     // Prevent duplicate downloads (defense in depth - backend also checks)
     if (isDownloading(recommendedModel)) {
-      toast.info(`${recommendedModel} is already downloading`, {
-        description: `Progress: ${Math.round(getProgress(recommendedModel) || 0)}%`
-      });
+      toast.info(`${recommendedModel} is already being downloaded`);
       return;
     }
 
@@ -630,20 +621,8 @@ export function ModelSettingsModal({
       const errorMsg = errorText(err);
       console.error('Error downloading model:', err);
 
-      // Check if Ollama is not installed and show appropriate error
-      if (isOllamaNotInstalledError(errorMsg)) {
-        toast.error('Ollama is not installed', {
-          description: 'Please download and install Ollama before downloading models.',
-          duration: 7000,
-          action: {
-            label: 'Download',
-            onClick: openOllamaDownload
-          }
-        });
-        // Update the installation status flag
-        setOllamaNotInstalled(true);
-      }
-      // Other errors are handled by the context
+      // OllamaDownloadContext tells it
+      if (isOllamaNotInstalledError(errorMsg)) setOllamaNotInstalled(true);
     }
   };
 

@@ -1,7 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
+import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { asSentence } from '@/lib/messages';
 import type { TranscriptionErrorPayload } from '@/services/transcriptService';
 
 export type ModalType = 'languageSettings' | 'modelSelector';
@@ -27,14 +29,23 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     setModals(prev => ({ ...prev, [name]: false }));
   }, []);
 
+  const { isActive, isStopping } = useRecordingState();
+  // After a stop the phrases that still wait are transcribed
+  const isListening = useRef(false);
+  isListening.current = isActive && !isStopping;
+
   // Only told: Rust goes on recording when a phrase, or all of them, cannot be transcribed
   useEffect(() => {
     const listening = listen<TranscriptionErrorPayload>('transcription-error', ({ payload }) => {
       if (payload.actionable) {
         // This is a model-related error that requires user action
         showModal('modelSelector');
-      } else {
-        toast.error('Transcription problem', { description: payload.userMessage, duration: 5000 });
+      } else if (payload.phase !== 'startup') {
+        // Home shows itself why a recording did not start. The same problem can come with every phrase
+        const reason = asSentence(payload.userMessage);
+        toast.error('Could not transcribe a phrase', {
+          id: 'transcription-problem', description: isListening.current ? `${reason} The recording goes on.` : reason, duration: 10_000,
+        });
       }
     });
     return () => { void listening.then((stop) => stop()); };
@@ -47,7 +58,6 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     if (!awaitedModel) return;
     const listening = listen<{ modelName: string }>('model-download-complete', ({ payload }) => {
       if (payload.modelName !== awaitedModel) return;
-      toast.success('Model ready! Closing window...', { duration: 1500 });
       setTimeout(() => hideModal('modelSelector'), 1500);
     });
     return () => { void listening.then((stop) => stop()); };

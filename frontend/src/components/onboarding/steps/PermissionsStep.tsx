@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { MicrophoneTest } from '@/components/MicrophoneTest';
 import { Switch } from '@/components/ui/switch';
 import { useOnboarding } from '@/contexts/OnboardingContext';
-import { cn } from '@/lib/utils';
+import { cn, errorText } from '@/lib/utils';
 import { MainButton, OnboardingContainer } from '../OnboardingContainer';
 import { OnboardingRow, PermissionRow } from '../shared';
 
@@ -94,7 +94,7 @@ export function PermissionsStep() {
       next();
     } catch (error) {
       console.error('Failed to complete onboarding:', error);
-      toast.error('Failed to complete setup', { description: 'Please try again.' });
+      toast.error('Could not finish the setup', { description: errorText(error), duration: 10_000 });
     }
   };
 

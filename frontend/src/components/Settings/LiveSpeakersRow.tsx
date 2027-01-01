@@ -25,7 +25,7 @@ export function LiveSpeakersRow({ isOn, onChange }: { isOn: boolean; onChange: (
       await invoke('download_speaker_models');
       setHasModels(true);
     } catch (error) {
-      toast.error('Could not download the models', { description: errorText(error) });
+      toast.error('Could not download the models', { description: errorText(error), duration: 10_000 });
     }
     setPercent(null);
   };

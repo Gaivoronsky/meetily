@@ -5,6 +5,7 @@ import { useIsDictating } from '@/components/Dictation/useLiveDictation';
 import { Button } from '@/components/ui/button';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import { usePlayer, wavAddress } from '@/hooks/usePlayer';
+import { asMessage } from '@/lib/messages';
 import { errorText } from '@/lib/utils';
 import { VoicesAPI } from '@/lib/voices';
 
@@ -71,7 +72,7 @@ export function useSamplePlayer(ids: string[], isWhole: boolean) {
 
   const fail = (reason: string) => {
     setChosen(null);
-    toast.error(reason);
+    toast.error(...asMessage(reason));
   };
   const heardId = useRef<string | null>(null);
   heardId.current = current && state !== 'quiet' ? current.id : null;

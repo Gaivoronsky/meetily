@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { usePathname, useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
+import { errorText } from '@/lib/utils';
 import type { SummaryProcessResponse } from '@/types';
 
 export interface CurrentMeeting {
@@ -187,7 +188,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
             start: processId,
             end: null,
             data: null,
-            error: 'Summary generation timed out after 15 minutes. Please try again or check your model configuration.',
+            error: 'It was not ready after 15 minutes. Try again, or choose another model in Settings > Summary.',
           });
           if (summaryPollsRef.current.get(meetingId) === entry) {
             stopSummaryPolling(meetingId, processId);
@@ -224,7 +225,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
             start: processId,
             end: null,
             data: null,
-            error: error instanceof Error ? error.message : 'Unknown error',
+            error: errorText(error),
           });
         } catch (callbackError) {
           console.error('Failed to handle summary polling error:', callbackError);

@@ -221,7 +221,6 @@ An app with [another identifier](#another-identifier) has that one as the name o
 
 - In a development build the tools of the web view show what the interface does.
 - For problems with sound, look in the log for the summaries of the pipeline and of the transcription: lost samples, the length of phrases, what waits, and errors.
-- The command `test_notification_with_auto_consent` shows a notification.
 - Take made-up speech for tests, and remove private things before you share a log.
 
 ## Updates

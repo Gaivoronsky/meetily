@@ -12,7 +12,7 @@ export async function dragOut(event: Pick<DragEvent, 'preventDefault'>, read: ()
   try {
     await invoke('drag_meeting', await read());
   } catch (error) {
-    toast.error('Could not export the meeting', { description: errorText(error) });
+    toast.error('Could not export the meeting', { description: errorText(error), duration: 10_000 });
   }
 }
 

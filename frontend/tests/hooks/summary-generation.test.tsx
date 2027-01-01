@@ -251,7 +251,7 @@ describe('a generation that ends below the light', () => {
     await show(response());
     getSummary = async () => response({ status: 'failed', error: 'Model unavailable' });
     await tick();
-    expect(notify.mock.calls as unknown[][]).toEqual([['Failed to generate summary', { description: 'Model unavailable' }]]);
+    expect(notify.mock.calls as unknown[][]).toEqual([['Could not write the summary', expect.objectContaining({ description: 'Model unavailable' })]]);
   });
 });
 

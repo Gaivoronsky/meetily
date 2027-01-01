@@ -115,9 +115,6 @@ export function ParakeetModelManager({
                     : model
                 )
               );
-              toast.info(`${getModelDisplayName(modelName)} download cancelled`, {
-                duration: 3000
-              });
               return;
             }
 
@@ -182,7 +179,6 @@ export function ParakeetModelManager({
           'parakeet-model-download-error',
           (event) => {
             const { modelName, error } = event.payload;
-            const displayName = getModelDisplayName(modelName);
             latestStatusByModelRef.current.set(modelName, { Error: error });
             clearCancellingModel(modelName);
 
@@ -202,15 +198,6 @@ export function ParakeetModelManager({
 
             // Clean up throttle data
             progressThrottleRef.current.delete(modelName);
-
-            toast.error(`Failed to download ${displayName}`, {
-              description: error,
-              duration: 6000,
-              action: {
-                label: 'Retry',
-                onClick: () => downloadModel(modelName)
-              }
-            });
           }
         )
       ]);
@@ -270,10 +257,7 @@ export function ParakeetModelManager({
     } catch (err) {
       clearCancellingModel(modelName);
       console.error('Failed to cancel download:', err);
-      toast.error('Failed to cancel download', {
-        description: errorText(err),
-        duration: 4000
-      });
+      toast.error('Could not cancel the download', { description: errorText(err), duration: 10_000 });
     }
   };
 
@@ -324,8 +308,6 @@ export function ParakeetModelManager({
   };
 
   const deleteModel = async (modelName: string) => {
-    const displayName = getModelDisplayName(modelName);
-
     try {
       await ParakeetAPI.deleteCorruptedModel(modelName);
 
@@ -340,10 +322,7 @@ export function ParakeetModelManager({
       }
     } catch (err) {
       console.error('Failed to delete model:', err);
-      toast.error(`Failed to delete ${displayName}`, {
-        description: errorText(err),
-        duration: 4000
-      });
+      toast.error('Could not delete the model', { description: errorText(err), duration: 10_000 });
     }
   };
 

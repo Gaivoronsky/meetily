@@ -3,6 +3,13 @@
 import { createContext, useContext, useCallback, ReactNode } from 'react';
 import { useConfig } from './ConfigContext';
 import { toast } from 'sonner';
+import { BETA_FEATURE_NAMES } from '@/types/betaFeatures';
+
+/** The setting is the one that hides the import */
+export const tellImportIsOff = () => toast.error('The import of audio files is off', {
+  description: `Turn on “${BETA_FEATURE_NAMES.importAndRetranscribe}” in Settings > Other.`,
+  duration: 8000,
+});
 
 interface ImportDialogContextType {
   openImportDialog: (filePath?: string | null) => void;
@@ -27,9 +34,7 @@ export function ImportDialogProvider({ children, onOpen }: ImportDialogProviderP
   const openImportDialog = useCallback((filePath?: string | null) => {
     // Gate: Check beta feature flag before opening dialog
     if (!betaFeatures.importAndRetranscribe) {
-      toast.error('Beta feature disabled', {
-        description: 'Enable "Import Audio & Retranscribe" in Settings > Other to use this feature.'
-      });
+      tellImportIsOff();
       return;
     }
 

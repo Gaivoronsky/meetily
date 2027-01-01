@@ -42,7 +42,7 @@ Some things it still shows then:
 
 With the style **None** nothing appears while you record or dictate. What a dictation has to tell afterwards, for example that the text was only copied, comes as a notification of macOS. A click on it opens the dictations, or the models if there is none. The notification never has the dictated text in it.
 
-- macOS asks whether Tandem may send notifications when you choose **None**, or with the first notice.
+- macOS asks whether Tandem may send notifications when you choose **None**, or with the first notice. The answer also counts for the [notifications about recordings](MEETINGS.md#notifications), which have a switch of their own.
 - If you do not allow them, or have switched their banners off, the large window tells the notices as with the other styles, so that you do not miss a text. Tandem cannot see whether a Focus of macOS holds a notification back. So a sound also tells that a text did not get to the cursor, if the sound effects are on.
 - The list of modes and the question before a long dictation is discarded still open the window, because they need an answer.
 - **Settings > Other > Keep the window open** has no effect.
@@ -71,7 +71,7 @@ Superwhisper uses Option+Space. If both programs run, choose different keys. If 
 | Part | Location |
 | --- | --- |
 | The window, in SwiftUI, linked into the app | [recording-window/](../frontend/src-tauri/recording-window/), compiled by [build/recording_window.rs](../frontend/src-tauri/build/recording_window.rs) |
-| Notifications instead of the window | [Notices.swift](../frontend/src-tauri/recording-window/Notices.swift) |
+| Notifications instead of the window, and those [about recordings](MEETINGS.md#notifications) | [Notices.swift](../frontend/src-tauri/recording-window/Notices.swift) |
 | What the window shows, its settings and the levels of the sound | [recording_window/](../frontend/src-tauri/src/recording_window/) |
 | Discarding a recording | `cancel_recording` in [recording_commands.rs](../frontend/src-tauri/src/audio/recording_commands.rs) |
 | Settings | [RecordingWindowSettings.tsx](../frontend/src/components/RecordingWindowSettings.tsx), [SummaryTemplateSettings.tsx](../frontend/src/components/SummaryTemplateSettings.tsx), [RecordingWindowContext.tsx](../frontend/src/contexts/RecordingWindowContext.tsx) |

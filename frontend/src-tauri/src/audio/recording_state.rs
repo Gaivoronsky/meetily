@@ -78,18 +78,18 @@ impl AudioError {
     /// Get user-friendly error message
     pub fn user_message(&self) -> &str {
         match self {
-            AudioError::DeviceDisconnected => "Audio device was disconnected",
-            AudioError::StreamFailed => "Audio stream encountered an error",
+            AudioError::DeviceDisconnected => "The audio device was disconnected",
+            AudioError::StreamFailed => "The audio device does not work any more",
             #[cfg(target_os = "linux")]
             AudioError::LinuxCapture(message) => message,
-            AudioError::ProcessingFailed => "Audio processing failed",
-            AudioError::TranscriptionFailed => "Speech transcription failed",
-            AudioError::ChannelClosed => "Audio channel was closed unexpectedly",
-            AudioError::InitializationFailed => "Failed to initialize audio system",
-            AudioError::ConfigurationError => "Audio configuration error",
-            AudioError::PermissionDenied => "Microphone permission denied",
-            AudioError::BufferOverflow => "Audio buffer overflow",
-            AudioError::SampleRateUnsupported => "Audio sample rate not supported",
+            AudioError::ProcessingFailed => "The sound could not be processed",
+            AudioError::TranscriptionFailed => "The speech could not be transcribed",
+            AudioError::ChannelClosed => "The sound does not reach the recording any more",
+            AudioError::InitializationFailed => "The audio devices could not be opened",
+            AudioError::ConfigurationError => "The audio device does not work with these settings",
+            AudioError::PermissionDenied => "Tandem may not use the microphone",
+            AudioError::BufferOverflow => "A moment of the sound is missing",
+            AudioError::SampleRateUnsupported => "The sound of the audio device cannot be used",
         }
     }
 }

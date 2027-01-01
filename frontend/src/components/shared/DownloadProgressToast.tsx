@@ -54,7 +54,7 @@ const ENGINES: Record<Engine, EngineInfo> = {
 /** How long a finished download stays in the panel */
 const SHOWN_FOR_MS = { completed: 3000, cancelled: 5000, error: 10000 };
 
-// Categorize error messages for better user experience
+/** What the user can do about it, if the error is a known one */
 function categorizeError(error: string): string {
   const lowerError = error.toLowerCase();
 
@@ -62,24 +62,23 @@ function categorizeError(error: string): string {
     lowerError.includes('connection') ||
     lowerError.includes('timeout') ||
     lowerError.includes('failed to start download')) {
-    return 'Network error - Check your internet connection';
+    return 'Check your internet connection.';
   }
 
   if (lowerError.includes('status:') || lowerError.includes('http')) {
-    return 'Server error - Download temporarily unavailable';
+    return 'The server does not give the file now. Try again later.';
   }
 
   if (lowerError.includes('disk') ||
     lowerError.includes('write') ||
     lowerError.includes('file')) {
-    return 'Storage error - Check available disk space';
+    return 'The file could not be saved. Is the disk full?';
   }
 
   if (lowerError.includes('invalid') || lowerError.includes('validation')) {
-    return 'File validation failed - Please retry download';
+    return 'The file is damaged. Download it again.';
   }
 
-  // Fallback to original error
   return error;
 }
 
@@ -197,7 +196,7 @@ function useDownloads() {
           if (isAlreadyRunning(error)) return;
           remove({ engine: 'builtin-ai', model });
           toast.error(`Could not download ${model}`, {
-            description: categorizeError(error || 'Download failed'),
+            description: error && categorizeError(error),
             duration: SHOWN_FOR_MS.error,
           });
           return;
@@ -226,7 +225,7 @@ function useDownloads() {
 }
 
 function stateText({ engine, status, error, isCancelling, downloadedMb, totalMb, speedMbps }: Download) {
-  if (status === 'error') return error || 'Download failed';
+  if (status === 'error') return error || 'The download failed';
   if (status === 'completed') return 'Downloaded';
   if (status === 'cancelled') return 'Cancelled';
   if (isCancelling) return 'Cancelling...';

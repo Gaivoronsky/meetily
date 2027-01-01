@@ -97,6 +97,6 @@ export async function discussInClaude(meeting: Meeting, readSummary: () => Promi
     // Longer than others: Claude is in front of it at first
     if (description) toast.info('The meeting is on the clipboard', { description, duration: 30_000 });
   } catch (error) {
-    toast.error('Could not open the meeting in Claude', { description: errorText(error) });
+    toast.error('Could not open the meeting in Claude', { description: errorText(error), duration: 10_000 });
   }
 }

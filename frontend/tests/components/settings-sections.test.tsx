@@ -41,6 +41,7 @@ const answers: Record<string, () => unknown> = {
   get_calendar_settings: () => ({ supported: isMac, denied: false, reminds: true, shows_next: true, names_recordings: true }),
   get_agent_status: () => (isMac ? [agent] : []),
   get_silent_projects: () => [],
+  get_notification_settings: () => ({ enabled: false, denied: false }),
   get_claude_access: () => ({ enabled: true, dictations: true, vocabulary: true, replacements: false, has_dictation: isMac, claude_code_command: 'claude mcp add tandem', claude_code_names: [], is_claude_code_lost: false, is_claude_desktop_lost: false }),
   get_audio_backend_info: () => (isMac ? ['a', 'b'].map((id) => ({ id, name: id, description: id })) : []),
   get_command_line_tool: () => [true, '/bin/tandem'],
@@ -64,7 +65,7 @@ replace('plugin-store', { Store: { load: async () => ({ get: async () => true })
 replace('api/app', { getVersion: async () => '1' });
 replace('navigation', { usePathname: () => '/', useRouter: () => ({ push() {} }) });
 const config = {
-  notificationSettings: null, storageLocations: null, isLoadingPreferences: false, loadPreferences: async () => {}, selectedDevices: {}, companyAfterRecording: null, identifySpeakersAfterRecording: true,
+  storageLocations: null, isLoadingPreferences: false, loadPreferences: async () => {}, selectedDevices: {}, companyAfterRecording: null, identifySpeakersAfterRecording: true,
   transcriptModelConfig: { provider: 'parakeet', model: 'parakeet-tdt-0.6b-v3-int8' }, setTranscriptModelConfig() {}, selectedLanguage: 'auto', apiKeysStatus: null, models: [], providerApiKeys: {},
   modelConfig: { provider: 'claude-code', model: 'opus', whisperModel: 'small' }, isModelConfigSaved: true, isModelsInSidebar: false, isAutoSummary: false, rewritesContinued: false,
   betaFeatures: { importAndRetranscribe: true }, modelOptions: { ollama: [], claude: [], groq: [], openai: [], openrouter: [], 'claude-code': [], 'builtin-ai': [], 'custom-openai': [] },

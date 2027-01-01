@@ -1,11 +1,10 @@
 import React, { useState, useEffect } from "react";
-import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
 import { SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 import { Button } from './ui/button';
 import { LargeMark } from './Mark';
 import { PrivacyPolicyLink } from './PrivacyPolicyLink';
-import { toast } from 'sonner';
+import { openLink } from '@/lib/openLink';
 
 const FEATURES = [
   { label: 'Private', text: 'Recorded and transcribed on this computer, unless you choose a company' },
@@ -22,15 +21,6 @@ export function About() {
     // Get current version on mount
     getVersion().then(setCurrentVersion).catch(console.error);
   }, []);
-
-  const openLink = async (url: string) => {
-    try {
-      await invoke('open_external_url', { url });
-    } catch (error) {
-      console.error('Failed to open link:', error);
-      toast.error('Could not open the link', { description: String(error) });
-    }
-  };
 
   return (
     <div className="space-y-5">
@@ -53,7 +43,7 @@ export function About() {
 
       <SettingsGroup footer={<PrivacyPolicyLink />}>
         <SettingsRow label="Made from Meetily" description="Tandem grew out of Meetily, the open-source meeting assistant of Zackriya Solutions. Thank you to everybody who has built it!">
-          <Button variant="outline" aria-label="Open the project Meetily on GitHub" onClick={() => openLink(ORIGINAL_PROJECT)}>Open</Button>
+          <Button variant="outline" aria-label="Open the project Meetily on GitHub" onClick={() => void openLink(ORIGINAL_PROJECT)}>Open</Button>
         </SettingsRow>
       </SettingsGroup>
     </div>

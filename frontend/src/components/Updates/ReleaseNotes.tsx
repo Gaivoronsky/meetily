@@ -1,13 +1,8 @@
 import React from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { toast } from 'sonner';
+import { openLink } from '@/lib/openLink';
 import { cn } from '@/lib/utils';
-
-/** In the browser */
-export const openLink = (url: string) =>
-  invoke('open_external_url', { url }).catch((error) => { toast.error('Could not open the link', { description: String(error) }); });
 
 /** What is new in a version. It comes from the internet, so there is no HTML in it and no picture, and only links to sites. */
 function Notes({ children }: { children: string }) {

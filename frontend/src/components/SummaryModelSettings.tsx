@@ -66,7 +66,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       }
     } catch (error) {
       console.error('Failed to fetch model config:', error);
-      toast.error('Failed to load model settings');
+      toast.error('Could not load the model settings', { description: errorText(error), duration: 10_000 });
     }
   }, []);
 
@@ -118,10 +118,10 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
       const { emit } = await import('@tauri-apps/api/event');
       await emit('model-config-updated', config);
 
-      toast.success('Model settings saved successfully');
+      toast.success('Model settings saved');
     } catch (error) {
       console.error('Error saving model config:', error);
-      toast.error('Failed to save model settings', { description: errorText(error) });
+      toast.error('Could not save the model settings', { description: errorText(error), duration: 10_000 });
     }
   };
 

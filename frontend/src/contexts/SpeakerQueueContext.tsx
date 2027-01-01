@@ -8,6 +8,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
 import { useUnfinished } from '@/hooks/useUnfinished';
 import { companyOf, type SpeakerJob, type SpeakerJobStatus, SpeakerQueue } from '@/lib/speakerQueue';
+import { asSentence } from '@/lib/messages';
 import { rememberedText, onFirstVoice } from '@/lib/voices';
 
 export const SpeakerQueueContext = createContext<SpeakerQueue | null>(null);
@@ -49,8 +50,7 @@ const NOBODY_SPEAKS = 'No speech detected in audio file';
 export function notifyFinished(job: SpeakerJob, error: string | null) {
   const { title } = job;
   const company = companyOf(job);
-  // Not every error is a sentence
-  const reason = error?.replace(/([^.!?])$/, '$1.');
+  const reason = error && asSentence(error);
   if (company && error === null) {
     toast.success(`${company} has written the transcript`, { description: title });
   } else if (company) {
@@ -64,8 +64,9 @@ export function notifyFinished(job: SpeakerJob, error: string | null) {
   } else if (error === null) {
     toast.success('Speakers identified', { description: title });
   } else {
-    toast.error('Could not identify speakers', {
+    toast.error('Could not identify the speakers', {
       description: `${title}: ${reason} The transcript was not changed.`,
+      duration: 15_000,
     });
   }
 }

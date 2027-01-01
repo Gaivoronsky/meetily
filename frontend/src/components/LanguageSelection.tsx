@@ -10,6 +10,7 @@ import {
   selectedLanguages,
   tinyAsrLanguageOptions,
 } from '@/lib/tinyasr';
+import { errorText } from '@/lib/utils';
 import { SearchSelect } from './SearchSelect';
 import { TinyAsrLanguagePicker } from './TinyAsrLanguagePicker';
 import { SettingsBlock, SettingsRow } from './ui/settings-group';
@@ -61,9 +62,7 @@ export function LanguageSelection({
       onLanguageChange?.(languageCode);
     } catch (error) {
       console.error('Failed to save language preference:', error);
-      toast.error("Failed to save language preference", {
-        description: error instanceof Error ? error.message : String(error)
-      });
+      toast.error('Could not save the language', { description: errorText(error) });
     }
   };
 

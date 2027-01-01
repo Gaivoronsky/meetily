@@ -41,10 +41,9 @@ const NOT_JOINED = 'The sound of the recording could not be put together. Its pa
 /** What the user is told. The warning has to be read: this sound cannot be recorded again. */
 export function aboutRecovery({ wasSaved, audioRecoveryStatus: sound }: Recovered): { description?: string; warning?: string } {
   if (wasSaved) return {};
-  if (sound?.status === 'success') return { description: 'Transcripts and audio recovered' };
-  if (sound?.status === 'partial') return { description: 'Transcripts and audio recovered', warning: sound.message };
-  if (!sound || sound.status === 'none') return { description: 'Transcripts recovered (no audio available)' };
-  return { description: 'Transcripts recovered', warning: sound.message };
+  if (sound?.status === 'success') return {};
+  if (!sound || sound.status === 'none') return { description: 'Only its text: there is no sound.' };
+  return { warning: sound.message };
 }
 
 export interface UseTranscriptRecoveryReturn {
@@ -233,8 +232,9 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         await applyPinnedSummaryLanguageToMeeting(savedMeetingId);
       } catch (error) {
         console.warn('Failed to apply pinned summary language to recovered meeting:', error);
-        toast.warning('Could not apply default summary language', {
-          description: 'The recovered meeting was saved, but the default summary language was not applied.',
+        toast.warning('Could not set the language of the summary', {
+          description: 'The meeting is saved. Its summary will be in the main language of the meeting.',
+          duration: 10_000,
         });
       }
 
@@ -251,7 +251,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
       try {
         await saveRecordingTitle(savedMeetingId, meetingId);
       } catch (error) {
-        toast.warning('The meeting does not have your title', { description: `“${readRecordingTitle()}” could not be saved. ${errorText(error)}` });
+        toast.warning('The meeting does not have your title', { description: `“${readRecordingTitle()}” could not be saved. ${errorText(error)}`, duration: 15_000 });
       }
 
       // 7. Mark as saved in IndexedDB

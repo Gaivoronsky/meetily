@@ -484,7 +484,7 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
                         "transcription-error",
                         &serde_json::json!({
                             "error": transcription_error.to_string(),
-                            "userMessage": format!("Transcription failed: {}", transcription_error),
+                            "userMessage": error.to_string(),
                             "actionable": false,
                             "phase": "active"
                         }),
@@ -502,7 +502,7 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
                         "transcription-error",
                         &serde_json::json!({
                             "error": transcription_error.to_string(),
-                            "userMessage": format!("Transcription failed: {}", transcription_error),
+                            "userMessage": error.to_string(),
                             "actionable": false,
                             "phase": "active"
                         }),
@@ -524,7 +524,7 @@ async fn transcribe_chunk_with_provider<R: Runtime>(
                         "transcription-error",
                         &serde_json::json!({
                             "error": error.to_string(),
-                            "userMessage": format!("Transcription failed: {}", error),
+                            "userMessage": error.reason(),
                             "actionable": false,
                             "phase": "active"
                         }),
@@ -577,6 +577,12 @@ fn format_recording_time(seconds: f64) -> String {
             drop(sender);
             queue.lock().await.recv().await.unwrap();
             assert_eq!(backlog(&queue), Backlog { waiting: 1, is_over: true });
+        }
+
+        #[test]
+        fn the_user_reads_only_why_the_engine_has_failed() {
+            assert_eq!(TranscriptionError::EngineFailed("Not enough memory".into()).reason(), "Not enough memory");
+            assert_eq!(TranscriptionError::ModelNotLoaded.reason(), "No transcription model is loaded");
         }
 
         #[test]

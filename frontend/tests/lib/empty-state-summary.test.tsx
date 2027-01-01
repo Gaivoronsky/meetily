@@ -13,7 +13,8 @@ describe('empty summary state', () => {
     );
 
     expect(html).toContain('role="alert"');
-    expect(html).toContain('Summary request failed');
+    // Nothing else there says what has failed
+    expect(html).toContain('Could not write the summary. Summary request failed');
     expect(html).toContain('Retry summary');
   });
 });

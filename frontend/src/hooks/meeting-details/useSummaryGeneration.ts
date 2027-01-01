@@ -17,7 +17,9 @@ import {
   readMeetingSummaryLanguage,
   readCachedDetectedSummaryLanguage,
 } from '@/lib/summary-language-preferences';
+import { asSentence } from '@/lib/messages';
 import { parseSummaryContent, readSummaryMetadata } from '@/lib/summary-content';
+import { errorText } from '@/lib/utils';
 
 async function resolveSummaryLanguage(
   meetingId: string,
@@ -28,8 +30,9 @@ async function resolveSummaryLanguage(
     if (perMeeting.language) return perMeeting.language;
   } catch (err) {
     console.warn('Failed to load meeting summary language:', err);
-    toast.warning('Could not load saved summary language', {
-      description: 'Using Auto for this generation.',
+    toast.warning('Could not load the language of the summary', {
+      description: 'This one will be in the main language of the meeting.',
+      duration: 8000,
     });
   }
 
@@ -43,8 +46,9 @@ async function resolveSummaryLanguage(
   try {
     const detection = await detectAndCacheSummaryLanguage(meetingId, transcriptTexts);
     if (detection.reason === 'tie') {
-      toast.warning('Bilingual transcript detected', {
-        description: 'Pick a summary language manually if Auto chooses the wrong fallback.',
+      toast.warning('This meeting has two languages', {
+        description: 'If the summary is in the wrong one, choose the other one above it.',
+        duration: 8000,
       });
     }
     return detection.language;
@@ -53,6 +57,8 @@ async function resolveSummaryLanguage(
     return null;
   }
 }
+
+const NO_REASON = 'The model has not said why.';
 
 type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
 
@@ -104,7 +110,7 @@ export function useSummaryGeneration({
   const [summaryStatus, setSummaryStatus] = useState<SummaryStatus>(() => restoredSummaryStatus(restored));
   const [summaryError, setSummaryError] = useState<string | null>(() =>
     restoredSummaryStatus(restored) === 'error'
-      ? restored?.error || 'Summary generation failed. Please retry.'
+      ? restored?.error || NO_REASON
       : null,
   );
   /** The meeting was continued after the summary was written */
@@ -143,7 +149,7 @@ export function useSummaryGeneration({
     setSummaryError(message);
     setSummaryStatus('error');
     if (!isSummaryShownRef.current) {
-      toast.error(`Failed to ${isRegeneration ? 'regenerate' : 'generate'} summary`, { description: message });
+      toast.error(`Could not write the summary${isRegeneration ? ' again' : ''}`, { description: message, duration: 15_000 });
     }
   }, [meeting.id]);
 
@@ -164,7 +170,7 @@ export function useSummaryGeneration({
       } catch (error) {
         console.error('Failed to reload summary after cancellation:', error);
         failGeneration(generationId, isRegeneration,
-          'Summary generation was cancelled, but the saved summary could not be reloaded. Please reopen this meeting.');
+          'It was stopped, but the old summary could not be loaded. Open the meeting again.');
         return;
       }
       if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
@@ -179,8 +185,7 @@ export function useSummaryGeneration({
     }
 
     if (pollingResult.status === 'error' || pollingResult.status === 'failed') {
-      const errorMessage = pollingResult.error
-        || `Summary ${isRegeneration ? 'regeneration' : 'generation'} failed`;
+      const errorMessage = pollingResult.error || NO_REASON;
       if (isRegeneration) {
         let existing: SummaryProcessResponse;
         try {
@@ -190,7 +195,7 @@ export function useSummaryGeneration({
         } catch (error) {
           console.error('Failed to reload previous summary after generation failure:', error);
           failGeneration(generationId, isRegeneration,
-            `${errorMessage}. The saved summary could not be reloaded. Please reopen this meeting.`);
+            `${asSentence(errorMessage)} The old summary could not be loaded. Open the meeting again.`);
           return;
         }
         if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
@@ -201,8 +206,9 @@ export function useSummaryGeneration({
           setAiSummary(restoredSummary);
           setSummaryStatus('completed');
           setSummaryError(null);
-          toast.error('Failed to regenerate summary', {
-            description: `${errorMessage}. Your previous summary has been restored.`,
+          toast.error('Could not write the summary again', {
+            description: `${asSentence(errorMessage)} The old one is still there.`,
+            duration: 15_000,
           });
           activeProcessIdRef.current = null;
           return;
@@ -216,7 +222,7 @@ export function useSummaryGeneration({
       const summary = parseSummaryContent(pollingResult.data);
       if (!summary) {
         failGeneration(generationId, isRegeneration,
-          'Summary generation completed without visible content. Please retry.',
+          'The model has not written anything. Try again.',
         );
         return;
       }
@@ -234,8 +240,8 @@ export function useSummaryGeneration({
       untoldRef.current = (isShown) => {
         const way = isShown ? {} : { action: { label: 'Show', onClick: () => showSummaryRef.current?.() } };
         if (metadata.normalizationFallback) {
-          messageRef.current = toast.warning('Summary generated with fallback', {
-            description: 'English normalization failed, so the original sanitized summary was kept.', ...way,
+          messageRef.current = toast.warning('A part of the summary may not be in English', {
+            description: 'Write it again if you want all of it in English.', duration: 10_000, ...way,
           });
         } else if (metadata.reasoningStripped) {
           messageRef.current = toast.info('The reasoning of the model was removed from the summary', way);
@@ -271,7 +277,7 @@ export function useSummaryGeneration({
     setIsFirstPartOnly(!!initialSummary.first_part_only);
     setSummaryStatus(status);
     setSummaryError(status === 'error'
-      ? initialSummary.error || 'Summary generation failed. Please retry.'
+      ? initialSummary.error || NO_REASON
       : null);
     if (status !== 'processing' || !initialSummary.start) return;
 
@@ -304,7 +310,7 @@ export function useSummaryGeneration({
 
     try {
       if (![transcriptText, ...transcriptTexts ?? []].some((text) => text.trim())) {
-        failGeneration(generationId, isRegeneration, 'No transcript text available. Please add some text first.');
+        failGeneration(generationId, isRegeneration, 'There is no text to summarize.');
         return;
       }
 
@@ -339,7 +345,7 @@ export function useSummaryGeneration({
       startSummaryPolling(meeting.id, processId, result =>
         pollingResultRef.current(result, generationId, isRegeneration));
     } catch (error) {
-      failGeneration(generationId, isRegeneration, error instanceof Error ? error.message : 'Summary generation failed.');
+      failGeneration(generationId, isRegeneration, errorText(error));
     }
   }, [
     failGeneration,
@@ -396,10 +402,11 @@ export function useSummaryGeneration({
     };
   }, [meeting.id]);
 
-  const showPreflightError = useCallback((message: string) => {
+  /** The summary shows it itself, unless the settings open over it */
+  const showPreflightError = useCallback((message: string, isCovered = false) => {
     setSummaryError(message);
     setSummaryStatus('error');
-    toast.error(message);
+    if (isCovered || !isSummaryShownRef.current) toast.error('Could not write the summary', { description: message, duration: 10_000 });
   }, []);
 
   /**
@@ -408,19 +415,19 @@ export function useSummaryGeneration({
    */
   const handleGenerateSummary = useCallback(async (customPrompt: string = '', keepsTitle = false, isWanted: () => boolean = () => true) => {
     if (isModelConfigLoading) {
-      toast.info('Loading model configuration, please wait...');
+      toast.info('The model settings are still loading', { description: 'Try again in a moment.' });
       return;
     }
     const allTranscripts = await fetchAllTranscripts(meeting.id);
     if (!allTranscripts) {
-      showPreflightError('The transcript could not be loaded');
+      showPreflightError('The transcript could not be loaded.');
       return;
     }
     let notes = '';
     if (!allTranscripts.length) {
       notes = await invokeTauri<string>('get_meeting_notes', { meetingId: meeting.id }).catch(() => '');
       if (!notes.trim()) {
-        showPreflightError('There is no transcript and there are no notes to summarize');
+        showPreflightError('There is no transcript and there are no notes to summarize.');
         return;
       }
     }
@@ -431,13 +438,13 @@ export function useSummaryGeneration({
           endpoint: modelConfig.ollamaEndpoint || null,
         });
         if (models.length === 0) {
-          showPreflightError('No Ollama models found. Please download gemma3:1b from Model Settings.');
+          showPreflightError('Ollama has no models. Download one in Settings > Summary.');
           return;
         }
       }
       if (modelConfig.provider === 'builtin-ai') {
         if (!modelConfig.model) {
-          showPreflightError('No built-in AI model selected. Please select a model in settings.');
+          showPreflightError('Choose a model first.', true);
           onOpenModelSettings?.();
           return;
         }
@@ -446,14 +453,14 @@ export function useSummaryGeneration({
           refresh: true,
         });
         if (!isReady) {
-          showPreflightError('Built-in AI model is not ready. Please check model settings.');
+          showPreflightError('The chosen model cannot be used. Download it, or choose another one.', true);
           onOpenModelSettings?.();
           return;
         }
       }
     } catch (error) {
       console.error('Failed to validate summary model:', error);
-      showPreflightError('Failed to validate summary model. Please check model settings.');
+      showPreflightError(`${asSentence(errorText(error))} You can choose another model in Settings > Summary.`);
       return;
     }
 
@@ -481,7 +488,7 @@ export function useSummaryGeneration({
 
     if (!allTranscripts?.length) {
       console.error('No transcripts available for regeneration');
-      toast.error('No transcripts available for summary regeneration');
+      toast.error('There is no transcript to summarize');
       return;
     }
 
@@ -518,9 +525,7 @@ export function useSummaryGeneration({
         setSummaryStatus('idle');
         setSummaryError(null);
       } else if (activeProcessIdRef.current === processId) {
-        toast.info('Summary is already finishing', {
-          description: 'Waiting for the latest result.',
-        });
+        toast.info('The summary cannot be stopped any more', { description: 'It is almost ready.' });
       }
     } catch (error) {
       console.error('Failed to cancel summary generation:', error);
@@ -528,9 +533,7 @@ export function useSummaryGeneration({
         generationId === generationIdRef.current
         && activeProcessIdRef.current === processId
       ) {
-        toast.error('Failed to stop summary generation', {
-          description: 'Generation is still running; waiting for its latest status.',
-        });
+        toast.error('Could not stop the summary', { description: 'It is still being written.' });
       }
     }
   }, [meeting.id, stopSummaryPolling]);

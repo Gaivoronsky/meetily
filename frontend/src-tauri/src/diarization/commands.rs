@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 /// The page then loads the lines anew too, see `CHANGED_MEANWHILE` in lib/speakers.ts.
 pub(crate) const DOES_NOT_FIT: &str = "This was changed meanwhile. Look at the speakers again.";
+const NOT_LOADED: &str = "The speakers could not be loaded.";
 
 #[command]
 pub async fn get_meeting_speakers(
@@ -24,7 +25,7 @@ pub async fn get_meeting_speakers(
 ) -> Result<Vec<MeetingSpeaker>, String> {
     SpeakersRepository::list(state.db_manager.pool(), &meeting_id)
         .await
-        .map_err(|e| format!("Failed to load speakers: {}", e))
+        .map_err(|e| explain(e, NOT_LOADED))
 }
 
 /// `line_id`: some line that the user sees, see `Seen`
@@ -84,7 +85,7 @@ async fn name_speaker(pool: &SqlitePool, data_dir: &Path, seen: Seen<'_>, key: &
 async fn merge_speakers(pool: &SqlitePool, data_dir: &Path, seen: Seen<'_>, from: &str, into: &str) -> Result<Vec<MeetingSpeaker>, String> {
     let gone = SpeakersRepository::merge(pool, seen, from, into)
         .await
-        .map_err(|e| format!("Failed to merge the speakers: {}", e))?;
+        .map_err(|e| explain(e, "The two speakers could not be put together."))?;
     voices::erased(pool, data_dir, gone.ok_or(DOES_NOT_FIT)?).await;
     updated_speakers(pool, seen.meeting_id).await
 }
@@ -93,7 +94,7 @@ async fn merge_speakers(pool: &SqlitePool, data_dir: &Path, seen: Seen<'_>, from
 pub(crate) async fn updated_speakers(pool: &SqlitePool, meeting_id: &str) -> Result<Vec<MeetingSpeaker>, String> {
     let speakers = SpeakersRepository::list(pool, meeting_id)
         .await
-        .map_err(|e| format!("Failed to load speakers: {}", e))?;
+        .map_err(|e| explain(e, NOT_LOADED))?;
     // The database is what the app uses; the file in the meeting folder is a copy for the user.
     if let Err(e) = update_transcripts_json(pool, meeting_id).await {
         log::warn!("Failed to update transcripts.json with speaker names: {}", e);

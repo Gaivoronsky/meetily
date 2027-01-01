@@ -57,8 +57,9 @@ replace(2, {
   useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => address).split('?')[1]),
 });
 replace(3, { default: ({ children, prefetch: _prefetch, ...props }: any) => <a {...props}>{children}</a> });
-const messages: Array<[string, string]> = [];
-const say = (kind: string) => (text: string) => { messages.push([kind, text]); };
+/** With the description, if there is one */
+const messages: string[][] = [];
+const say = (kind: string) => (text: string, more?: { description?: string }) => { messages.push([kind, text, ...more?.description ? [more.description] : []]); };
 replace(4, { toast: { success: say('success'), error: say('error'), info: say('info'), warning: say('warning'), dismiss() {} } });
 const Box = ({ children }: { children: React.ReactNode }) => <div>{children}</div>;
 const IsOpen = createContext(false);
@@ -352,7 +353,7 @@ describe('a sample', () => {
     does.get_voice_sound = () => { throw 'The sound of this sample is not there any more.'; };
     await open('/people?id=anna');
     await play('s0');
-    expect(messages).toEqual([['error', 'The sound of this sample is not there any more.']]);
+    expect(messages).toEqual([['error', 'The sound of this sample is not there any more']]);
     expect(players()).toEqual(['Play the sample from Meeting s0']);
     await play('s0');
     expect([calls('get_voice_sound').length, messages.length]).toEqual([2, 2]);
@@ -494,7 +495,7 @@ describe('a sample', () => {
     expect(textOf(dialog())).toContain('Tandem will not recognize Anna any more.');
     does.delete_voice = () => { throw 'The sample could not be deleted.'; };
     await answerWith('Delete');
-    expect(messages).toEqual([['error', 'The sample could not be deleted.']]);
+    expect(messages).toEqual([['error', 'The sample could not be deleted']]);
     // It can be tried again
     does = {};
     await answerWith('Delete');
@@ -558,7 +559,7 @@ describe('Add a sample', () => {
     await work.finish(false);
     expect(offered()).toEqual([]);
     expect(players()).toEqual(['Play the sample from Kickoff']);
-    expect(messages).toEqual([['success', 'Tandem knows the voice of Anna now.']]);
+    expect(messages).toEqual([['success', 'Tandem knows the voice of Anna now']]);
   });
 
   test('stays open with the reason if a meeting cannot give one', async () => {
@@ -569,7 +570,7 @@ describe('Add a sample', () => {
     await press('Add a sample');
     await choose(0);
     await works[0].fail('There seems to be more than one voice here, so Tandem has not remembered it.');
-    expect(messages).toEqual([['error', 'There seems to be more than one voice here, so Tandem has not remembered it.']]);
+    expect(messages).toEqual([['error', 'Could not remember the voice of Anna', 'There seems to be more than one voice here, so Tandem has not remembered it.']]);
     expect(offered().map(textOf)).toEqual([`Kickoff${inWords(day(5))}`, 'ReviewUnknown date']);
     // It can be tried again, and another one beside it
     works[0] = later<boolean>();

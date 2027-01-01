@@ -65,7 +65,7 @@ export default function MeetingsPage() {
       setCurrentMeeting({ id: imported.id, title: imported.title });
       router.push(`/meeting-details?id=${imported.id}`);
     } catch (error) {
-      toast.error('Could not import the transcript', { description: String(error) });
+      toast.error('Could not import the transcript', { description: String(error), duration: 10_000 });
     }
   };
 

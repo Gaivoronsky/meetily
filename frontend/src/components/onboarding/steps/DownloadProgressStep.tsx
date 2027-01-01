@@ -7,6 +7,7 @@ import { useOnboarding } from '@/contexts/OnboardingContext';
 import { usePlatform } from '@/hooks/usePlatform';
 import { toast } from 'sonner';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import { errorText } from '@/lib/utils';
 import { MainButton, OnboardingContainer } from '../OnboardingContainer';
 import { OnboardingRow, ProgressBar } from '../shared';
 
@@ -79,10 +80,6 @@ export function DownloadProgressStep() {
         status: 'error',
         error: error instanceof Error ? error.message : String(error),
       }));
-
-      toast.error('Download retry failed', {
-        description: 'Please check your connection and try again.',
-      });
     } finally {
       // Allow retry again after 2 seconds
       setTimeout(() => {
@@ -194,9 +191,7 @@ export function DownloadProgressStep() {
         !actuallyAvailable &&
         (parakeetState.status === 'error' || parakeetState.status === 'cancelled')
       ) {
-        toast.error('Transcription engine required', {
-          description: 'Please retry the download before continuing.',
-        });
+        toast.error('The transcription model is missing', { description: 'Try its download again.' });
         return;
       }
     } catch (error) {
@@ -208,10 +203,7 @@ export function DownloadProgressStep() {
 
     // Show toast if downloads still in progress
     if (!downloadsComplete) {
-      toast.info('Downloads will continue in the background', {
-        description: 'You can start using the app. Recording will be available once speech recognition is ready.',
-        duration: 5000,
-      });
+      toast.info('The download goes on', { description: 'You can record when the transcription model is ready.', duration: 8000 });
     }
 
     if (isMac) {
@@ -229,9 +221,7 @@ export function DownloadProgressStep() {
         window.location.reload();
       } catch (error) {
         console.error('Failed to complete onboarding:', error);
-        toast.error('Failed to complete setup', {
-          description: 'Please try again.',
-        });
+        toast.error('Could not finish the setup', { description: errorText(error), duration: 10_000 });
         setIsCompleting(false);
       }
     }

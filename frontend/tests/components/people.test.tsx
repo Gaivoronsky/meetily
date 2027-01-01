@@ -37,7 +37,7 @@ replace(1, {
   useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => address).split('?')[1]),
 });
 replace(2, { default: ({ children, prefetch: _prefetch, ...props }: any) => <a {...props}>{children}</a> });
-const showError = mock((_text: string) => {});
+const showError = mock((_text: string, _more?: unknown) => {});
 replace(3, { toast: { error: showError } });
 // What is closed stays in the page, as it does while it fades out
 const Dialog = ({ children }: { open: boolean; children: React.ReactNode }) => children;
@@ -256,7 +256,7 @@ describe('the menu of a person', () => {
     answer = (command) => { if (command === 'rename_person') throw 'The database is locked.'; return people; };
     await submit();
     expect([isOpen(), field('Name').value]).toEqual([true, 'Borys']);
-    expect(showError.mock.calls).toEqual([['The database is locked.']]);
+    expect(showError.mock.calls).toEqual([['The database is locked', {}]]);
     answer = () => people;
     await submit();
     expect(isOpen()).toBe(false);

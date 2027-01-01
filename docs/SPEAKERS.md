@@ -77,7 +77,7 @@ Every voice is saved by a click, and there are three:
 - **Yes, it is Anna** or **Yes, both are Anna**, if Tandem has recognized somebody or [asks](#who-is-recognized)
 - **Add a sample** on the [page of a person](#samples), for a voice from another meeting
 
-Tandem then listens to what this person says alone in the recording. That can take half a minute, and longer the first time, if the 36 MB of models are not there yet. You can do something else meanwhile. A message says “Tandem knows the voice of Anna now.”, or why it could not be remembered. The name is saved in any case.
+Tandem then listens to what this person says alone in the recording. That can take half a minute, and longer the first time, if the 36 MB of models are not there yet. You can do something else meanwhile. A message says “Tandem knows the voice of Anna now”, or why it could not be remembered. The name is saved in any case.
 
 If the search has taken two people for one speaker, Tandem mostly notices that and remembers nothing. But it can miss it, and then the voice of the other one is in the sample too. So [play a new sample](#samples) once on the page of the person, where you hear all of it, and delete it if you hear somebody else.
 

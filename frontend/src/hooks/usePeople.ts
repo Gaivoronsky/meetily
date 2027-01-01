@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { asMessage } from '@/lib/messages';
 import { PeopleAPI, type Person } from '@/lib/people';
 import { errorText } from '@/lib/utils';
 
@@ -33,7 +34,7 @@ export function usePeople() {
       setError(null);
       return true;
     } catch (reason) {
-      toast.error(errorText(reason));
+      toast.error(...asMessage(errorText(reason)));
       // Somebody can be gone meanwhile
       reload();
       return false;

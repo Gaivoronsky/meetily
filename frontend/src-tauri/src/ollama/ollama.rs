@@ -1,19 +1,37 @@
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use tauri::{command, AppHandle, Emitter, Runtime};
 use reqwest::Client;
 use tokio::time::{timeout, Duration, sleep};
-use tokio::sync::RwLock;
 use futures_util::StreamExt;
 use once_cell::sync::Lazy;
 use crate::ollama::metadata::ModelMetadataCache;
+use crate::utils::{answer_snippet, log_snippet, url_origin_for_log};
 
-// Global set to track models currently being downloaded
-static DOWNLOADING_MODELS: Lazy<Arc<RwLock<HashSet<String>>>> = Lazy::new(|| {
-    Arc::new(RwLock::new(HashSet::new()))
-});
+/// The models that are downloaded now
+static DOWNLOADING_MODELS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// A model is among them as long as this lives, so no way out of a download can forget to take it away.
+struct Downloading<'a>(&'a str);
+
+impl<'a> Downloading<'a> {
+    /// None if somebody downloads it already
+    fn begin(model: &'a str) -> Option<Self> {
+        Self::models().insert(model.to_string()).then(|| Self(model))
+    }
+
+    fn models() -> MutexGuard<'static, HashSet<String>> {
+        DOWNLOADING_MODELS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Drop for Downloading<'_> {
+    fn drop(&mut self) {
+        Self::models().remove(self.0);
+    }
+}
 
 // Global cache for model metadata (5 minute TTL)
 static METADATA_CACHE: Lazy<ModelMetadataCache> = Lazy::new(|| {
@@ -172,9 +190,9 @@ async fn get_models_via_http_async(endpoint: Option<&str>) -> Result<Vec<OllamaM
             if e.is_timeout() {
                 OllamaError::NetworkError("Connection timed out".to_string()).to_string()
             } else if e.is_connect() {
-                OllamaError::NetworkError(format!("Cannot connect to {}. Please check if the server is running.", base_url)).to_string()
+                OllamaError::NetworkError(format!("Cannot connect to {}. Please check if the server is running.", url_origin_for_log(base_url))).to_string()
             } else {
-                OllamaError::NetworkError(e.to_string()).to_string()
+                OllamaError::NetworkError(e.without_url().to_string()).to_string()
             }
         })?;
 
@@ -256,75 +274,69 @@ pub struct DownloadProgress {
     pub total: u64,
 }
 
+/// For a whole download
+const PULL_LIMIT: Duration = Duration::from_secs(600);
+
 #[command]
 pub async fn pull_ollama_model<R: Runtime>(
     app_handle: AppHandle<R>,
     model_name: String,
     endpoint: Option<String>,
 ) -> Result<(), String> {
+    download(&app_handle, &model_name, endpoint.as_deref(), PULL_LIMIT).await
+}
+
+/// The page learns the end from one event, whatever it is. Before that the mark goes, so that the user can try again at once.
+async fn download<R: Runtime>(app: &AppHandle<R>, model: &str, endpoint: Option<&str>, limit: Duration) -> Result<(), String> {
     // Ollama stops when nobody listens any more
     let _awake = crate::audio::awake::Awake::without_nap("Downloading a model");
-    // Check if model is already being downloaded
-    {
-        let downloading = DOWNLOADING_MODELS.read().await;
-        if downloading.contains(&model_name) {
-            log::warn!("Model {} is already being downloaded, ignoring duplicate request", model_name);
-            return Err(format!("Model {} is already being downloaded", model_name));
+    let Some(downloading) = Downloading::begin(model) else {
+        log::warn!("Model {} is already being downloaded, ignoring duplicate request", model);
+        // No event: it would end the other download in the page
+        return Err(format!("{model} is already being downloaded"));
+    };
+    log::info!("Downloading the Ollama model {}", model);
+    let result = pull(app, model, endpoint, limit).await;
+    drop(downloading);
+    let _ = match &result {
+        Ok(()) => {
+            log::info!("Ollama model {} downloaded successfully", model);
+            app.emit("ollama-model-download-complete", serde_json::json!({ "modelName": model }))
         }
-    }
+        Err(error) => {
+            log::warn!("Could not download the Ollama model {}: {}", model, log_snippet(error, 200));
+            app.emit("ollama-model-download-error", serde_json::json!({ "modelName": model, "error": error }))
+        }
+    };
+    result
+}
 
-    // Mark model as downloading
-    {
-        let mut downloading = DOWNLOADING_MODELS.write().await;
-        downloading.insert(model_name.clone());
-        log::info!("Started download tracking for model: {}", model_name);
-    }
+/// An error is the reason for the user.
+async fn pull<R: Runtime>(app: &AppHandle<R>, model: &str, endpoint: Option<&str>, limit: Duration) -> Result<(), String> {
+    let base_url = endpoint.unwrap_or("http://localhost:11434");
+    let reason = |e: reqwest::Error| {
+        if e.is_timeout() {
+            format!("It was not ready after {} minutes. You can download it in a terminal: ollama pull {model}", PULL_LIMIT.as_secs() / 60)
+        } else if e.is_connect() {
+            // The page looks for this beginning, see `isOllamaNotInstalledError`
+            format!("Cannot connect to {}. Check whether Ollama is running.", url_origin_for_log(base_url))
+        } else {
+            format!("The connection to Ollama has failed: {}", e.without_url())
+        }
+    };
 
-    let client = Client::new();
-    let base_url = endpoint.as_deref().unwrap_or("http://localhost:11434");
-    let url = format!("{}/api/pull", base_url);
-
-    let payload = serde_json::json!({
-        "name": model_name,
-        "stream": true
-    });
-
-    let response = client
-        .post(&url)
-        .json(&payload)
-        .timeout(Duration::from_secs(600)) // 10 minutes timeout for pulling
+    let response = Client::new()
+        .post(format!("{base_url}/api/pull"))
+        .json(&serde_json::json!({ "name": model, "stream": true }))
+        .timeout(limit)
         .send()
         .await
-        .map_err(|e| {
-            if e.is_timeout() {
-                format!("Download timed out. The model may be large, please try using the Ollama CLI: ollama pull {}", model_name)
-            } else if e.is_connect() {
-                format!("Cannot connect to {}. Please check if the Ollama server is running.", base_url)
-            } else {
-                format!("Failed to download model: {}", e)
-            }
-        })?;
+        .map_err(reason)?;
 
-    if !response.status().is_success() {
-        let status = response.status();
-        let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-
-        // Remove from downloading set on error
-        {
-            let mut downloading = DOWNLOADING_MODELS.write().await;
-            downloading.remove(&model_name);
-        }
-
-        // Emit error event
-        let _ = app_handle.emit(
-            "ollama-model-download-error",
-            serde_json::json!({
-                "modelName": model_name,
-                "error": format!("HTTP {}: {}", status, error_text)
-            }),
-        );
-
-        return Err(format!("Failed to pull model (HTTP {}): {}", status, error_text));
+    let status = response.status();
+    if !status.is_success() {
+        let answer = answer_snippet(&response.text().await.unwrap_or_default());
+        return Err(format!("Ollama answers with the error {status}{}", answer.map(|answer| format!(": {answer}")).unwrap_or_default()));
     }
 
     // Process streaming response (NDJSON format)
@@ -333,104 +345,33 @@ pub async fn pull_ollama_model<R: Runtime>(
     let mut last_progress = 0u8;
 
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| {
-            let error_msg = format!("Failed to read stream: {}", e);
-
-            // Remove from downloading set on stream error
-            let model_name_clone = model_name.clone();
-            tokio::spawn(async move {
-                let mut downloading = DOWNLOADING_MODELS.write().await;
-                downloading.remove(&model_name_clone);
-            });
-
-            let _ = app_handle.emit(
-                "ollama-model-download-error",
-                serde_json::json!({
-                    "modelName": model_name,
-                    "error": error_msg
-                }),
-            );
-            error_msg
-        })?;
-
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        buffer.push_str(&String::from_utf8_lossy(&chunk.map_err(reason)?));
 
         // Process complete lines
         while let Some(newline_pos) = buffer.find('\n') {
             let line = buffer[..newline_pos].trim().to_string();
             buffer = buffer[newline_pos + 1..].to_string();
 
-            if line.is_empty() {
+            let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            if let Some(error) = json.get("error").and_then(|v| v.as_str()) {
+                return Err(error.to_string());
+            }
+            let (Some(completed), Some(total)) = (
+                json.get("completed").and_then(|v| v.as_u64()),
+                json.get("total").and_then(|v| v.as_u64()),
+            ) else { continue };
+            if total == 0 {
                 continue;
             }
-
-            // Parse JSON line
-            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) {
-                // Extract progress if available
-                if let (Some(completed), Some(total)) = (
-                    json.get("completed").and_then(|v| v.as_u64()),
-                    json.get("total").and_then(|v| v.as_u64()),
-                ) {
-                    if total > 0 {
-                        let progress = ((completed as f64 / total as f64) * 100.0) as u8;
-
-                        // Only emit if progress changed significantly (reduces event spam)
-                        if progress != last_progress && (progress - last_progress >= 1 || progress == 100) {
-                            log::info!("Ollama download progress for {}: {}%", model_name, progress);
-
-                            let _ = app_handle.emit(
-                                "ollama-model-download-progress",
-                                serde_json::json!({
-                                    "modelName": model_name,
-                                    "progress": progress
-                                }),
-                            );
-
-                            last_progress = progress;
-                        }
-                    }
-                }
-
-                // Check for error status
-                if let Some(error) = json.get("error").and_then(|v| v.as_str()) {
-                    let error_msg = format!("Ollama error: {}", error);
-
-                    // Remove from downloading set on Ollama error
-                    {
-                        let mut downloading = DOWNLOADING_MODELS.write().await;
-                        downloading.remove(&model_name);
-                    }
-
-                    let _ = app_handle.emit(
-                        "ollama-model-download-error",
-                        serde_json::json!({
-                            "modelName": model_name,
-                            "error": error_msg
-                        }),
-                    );
-                    return Err(error_msg);
-                }
+            // Each part of a model begins with zero again. An event only for another percentage
+            let progress = ((completed as f64 / total as f64) * 100.0) as u8;
+            if progress != last_progress {
+                log::info!("Ollama download progress for {}: {}%", model, progress);
+                let _ = app.emit("ollama-model-download-progress", serde_json::json!({ "modelName": model, "progress": progress }));
+                last_progress = progress;
             }
         }
     }
-
-    // Remove from downloading set before emitting completion
-    {
-        let mut downloading = DOWNLOADING_MODELS.write().await;
-        downloading.remove(&model_name);
-        log::info!("Removed {} from downloading set", model_name);
-    }
-
-    // Emit completion event
-    let _ = app_handle.emit(
-        "ollama-model-download-complete",
-        serde_json::json!({
-            "modelName": model_name
-        }),
-    );
-
-    log::info!("Ollama model {} downloaded successfully", model_name);
-
     Ok(())
 }
 
@@ -459,9 +400,9 @@ pub async fn delete_ollama_model(
             if e.is_timeout() {
                 format!("Delete request timed out for model: {}", model_name)
             } else if e.is_connect() {
-                format!("Cannot connect to {}. Please check if the Ollama server is running.", base_url)
+                format!("Cannot connect to {}. Please check if the Ollama server is running.", url_origin_for_log(base_url))
             } else {
-                format!("Failed to delete model: {}", e)
+                format!("Failed to delete model: {}", e.without_url())
             }
         })?;
 
@@ -512,5 +453,92 @@ pub async fn get_ollama_model_context(
             // Return default instead of error for better UX
             Ok(4000)
         }
+    }
+}
+
+// The app of the tests is a part of tauri only there, see Cargo.toml
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tauri::Listener;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// What the page hears: the name of each event without "ollama-model-download-", and its reason
+    fn listen(app: &tauri::App<tauri::test::MockRuntime>) -> Arc<Mutex<Vec<(&'static str, String)>>> {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        for name in ["progress", "complete", "error"] {
+            let heard = heard.clone();
+            app.listen(format!("ollama-model-download-{name}"), move |event| {
+                let payload: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
+                heard.lock().unwrap().push((name, payload["error"].as_str().unwrap_or_default().to_string()));
+            });
+        }
+        heard
+    }
+
+    /// An Ollama that says this to one question and hangs up, or does not hang up
+    async fn ollama(answer: &'static str, hangs_up: bool) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let _ = connection.read(&mut [0; 4096]).await;
+            connection.write_all(answer.as_bytes()).await.unwrap();
+            if !hangs_up {
+                std::future::pending::<()>().await;
+            }
+        });
+        address
+    }
+
+    const FINE: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n";
+
+    #[tokio::test]
+    async fn every_way_out_of_a_download_is_told_once_and_lets_the_user_try_again() {
+        let app = tauri::test::mock_app();
+        let heard = listen(&app);
+        let (limit, short) = (Duration::from_secs(20), Duration::from_millis(300));
+        // Nobody listens there any more
+        let nobody = {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
+        let answer = |rest: &str| -> &'static str { Box::leak(format!("{FINE}{rest}").into_boxed_str()) };
+        let refused = "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n<html>A long page</html>";
+        for (address, limit, reason) in [
+            (nobody, limit, "Cannot connect to http://127.0.0.1:"),
+            (ollama("", false).await, short, "It was not ready after 10 minutes."),
+            (ollama(answer("\r\n{\"status\":\"pulling\"}\n"), false).await, short, "It was not ready after 10 minutes."),
+            (ollama(answer("Content-Length: 900\r\n\r\n{}\n"), true).await, limit, "The connection to Ollama has failed"),
+            (ollama(refused, true).await, limit, "Ollama answers with the error 502 Bad Gateway"),
+            (ollama(answer("\r\n{\"error\":\"pull model manifest: file does not exist\"}\n"), true).await, limit, "pull model manifest: file does not exist"),
+        ] {
+            let error = download(app.handle(), "ways-out", Some(&address), limit).await.unwrap_err();
+            assert!(error.starts_with(reason) && !error.contains('<'), "{error}");
+            assert_eq!(std::mem::take(&mut *heard.lock().unwrap()), [("error", error)]);
+            assert!(!Downloading::models().contains("ways-out"));
+        }
+
+        // The second part of the model begins with zero again
+        let parts = answer("\r\n{\"completed\":5,\"total\":10}\n{\"completed\":1,\"total\":10}\n\n{\"status\":\"success\"}\n");
+        download(app.handle(), "ways-out", Some(&ollama(parts, true).await), limit).await.unwrap();
+        let names = heard.lock().unwrap().iter().map(|(name, _)| *name).collect::<Vec<_>>();
+        assert_eq!(names, ["progress", "progress", "complete"]);
+        assert!(!Downloading::models().contains("ways-out"));
+    }
+
+    #[tokio::test]
+    async fn a_model_is_downloaded_only_once_at_a_time() {
+        let app = tauri::test::mock_app();
+        let heard = listen(&app);
+        let first = Downloading::begin("at-a-time").unwrap();
+        let error = download(app.handle(), "at-a-time", None, PULL_LIMIT).await.unwrap_err();
+        assert_eq!(error, "at-a-time is already being downloaded");
+        // The first one goes on
+        assert!(heard.lock().unwrap().is_empty() && Downloading::models().contains("at-a-time"));
+        drop(first);
+        assert!(Downloading::begin("at-a-time").is_some());
     }
 }

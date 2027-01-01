@@ -25,7 +25,7 @@ export function useMeetingActions() {
 
   const rename = async ({ id }: CurrentMeeting, title: string) => {
     if (!title) {
-      toast.error('Meeting title cannot be empty');
+      toast.error('A meeting needs a title');
       return;
     }
     try {
@@ -35,7 +35,7 @@ export function useMeetingActions() {
       setRenamed(null);
     } catch (error) {
       console.error('Failed to update meeting title:', error);
-      toast.error('Failed to update meeting title', { description: errorText(error) });
+      toast.error('Could not rename the meeting', { description: errorText(error) });
     }
   };
 
@@ -51,7 +51,7 @@ export function useMeetingActions() {
       if (pathname === '/meeting-details') router.push('/meetings');
     } catch (error) {
       console.error('Failed to delete meeting:', error);
-      toast.error('Failed to delete meeting', { description: errorText(error) });
+      toast.error('Could not delete the meeting', { description: errorText(error) });
     }
   };
 

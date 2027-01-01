@@ -250,7 +250,7 @@ test('a failed refresh leaves the page open, and only a meeting that was never l
   await show();
   readTranscripts = fail;
   await act(async () => { await refresh(); });
-  expect(transcriptError).toBe('Failed to load transcripts');
+  expect(transcriptError).toBe('Could not load the transcript');
   expect(mounts).toBe(1);
   readTranscripts = async () => transcriptPage;
   await act(async () => { await refresh(); });
@@ -262,7 +262,7 @@ test('a failed refresh leaves the page open, and only a meeting that was never l
   readTranscripts = fail;
   await show();
   expect(renderer!.root.findAllByType('output')).toHaveLength(0);
-  expect(text()).toContain('Failed to load transcripts');
+  expect(text()).toContain('Could not load the transcript');
 });
 
 test('an edit made while the summary is being saved is still unsaved', async () => {
