@@ -58,6 +58,7 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   '../../src/components/Dictation/Dictations': () => ({ Dictations: Nothing }),
   '../../src/components/Dictation/PermissionCard': () => ({ PermissionCard: Nothing }),
   '../../src/components/Dictation/SlowConnection': () => ({ SlowConnection: Nothing }),
+  '../../src/components/Updates/UpdateCard': () => ({ UpdateCard: () => <i data-updates /> }),
   [`${home}/HomeSummary`]: () => ({ HomeSummary: Nothing }),
   [`${home}/RecentMeetings`]: () => ({ RecentMeetings: Nothing }),
   [`${home}/SettingsModal`]: () => ({ SettingsModals: Nothing }),
@@ -136,6 +137,14 @@ test('the recorder stays the same one from the start until the recording is save
   expect([has('data-recorder'), recorders]).toEqual([true, 1]);
   await become({ status: PROCESSING_TRANSCRIPTS });
   expect(has('data-recorder')).toBe(false);
+});
+
+test('updates are on Home, and never beside a recording', async () => {
+  expect(has('data-updates')).toBe(true);
+  await record();
+  expect(has('data-updates')).toBe(false);
+  await become({ status: STOPPING });
+  expect(has('data-updates')).toBe(false);
 });
 
 test('without a veil the page tells from the first moment on that something is saved', async () => {

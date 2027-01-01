@@ -23,6 +23,7 @@ import { PermissionCard } from '@/components/Dictation/PermissionCard';
 import { SlowConnection } from '@/components/Dictation/SlowConnection';
 import { SettingsModals } from './_components/SettingsModal';
 import { LiveText } from './_components/TranscriptPanel';
+import { UpdateCard } from '@/components/Updates/UpdateCard';
 import { UnsavedTranscript } from './_components/UnsavedTranscript';
 import { useMicrophoneName } from './_components/useMicrophoneName';
 import { useMeetingCards } from '@/hooks/useMeetingCards';
@@ -281,6 +282,7 @@ export default function Home() {
               <UnsavedTranscript />
               <PermissionCard />
               <SlowConnection />
+              <UpdateCard />
               <RecentMeetings {...meetingCards} />
               <Dictations />
             </div>

@@ -7,6 +7,7 @@ import { DataFolderRow } from "@/components/Settings/DataFolderRow"
 import { changeRecordingsFolder, FolderRow } from "@/components/Settings/FolderRow"
 import { KeepDictationsRow } from "@/components/Settings/KeepDictationsRow"
 import { PrivacyPolicyLink } from "@/components/PrivacyPolicyLink"
+import { UpdateSettings } from "@/components/Updates/UpdateSettings"
 import { SettingsError, SettingsGroup, SettingsLoading, SettingsRow } from "@/components/ui/settings-group"
 import { Switch } from "@/components/ui/switch"
 import { useConfig } from "@/contexts/ConfigContext"
@@ -14,6 +15,7 @@ import { DictationContext } from "@/contexts/DictationContext"
 import { useCallSettings } from "@/hooks/useCallSettings"
 import { usePlatform } from "@/hooks/usePlatform"
 import { useRecordingPreferences } from "@/hooks/useRecordingPreferences"
+import { useUpdates } from "@/hooks/useUpdates"
 
 /** How the app itself behaves, and where its files are */
 export function ApplicationSettings() {
@@ -29,10 +31,12 @@ export function ApplicationSettings() {
   const dictation = useContext(DictationContext);
   const calls = useCallSettings();
   const recording = useRecordingPreferences();
+  const updates = useUpdates();
   const isMac = usePlatform() === 'macos';
   const [isLoadRequested, setIsLoadRequested] = useState(false);
   // All at once, so that no row moves another one away
-  const isLoading = !isLoadRequested || isLoadingPreferences || !(calls.settings || calls.error) || !(recording.preferences || recording.error);
+  const isLoading = !isLoadRequested || isLoadingPreferences || !(calls.settings || calls.error) || !(recording.preferences || recording.error)
+    || (updates.updates === undefined && !updates.error);
   const notifications = notificationSettings?.notification_preferences;
 
   // Lazy load preferences on mount (only loads if not already cached)
@@ -139,6 +143,8 @@ export function ApplicationSettings() {
         )}
         {dictation?.overview?.supported && <KeepDictationsRow settings={dictation.overview.settings} onChange={dictation.changeSettings} />}
       </SettingsGroup>
+
+      <UpdateSettings {...updates} />
 
       <SettingsGroup title="Files" footer={<PrivacyPolicyLink />}>
         <FolderRow

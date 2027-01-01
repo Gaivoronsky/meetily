@@ -401,6 +401,7 @@ pub async fn read_old_dictations<R: Runtime>(app: AppHandle<R>, state: State<'_,
 /// Adds what `read_old_dictations` has shown.
 #[command]
 pub async fn import_dictations<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>) -> Result<Imported, String> {
+    let _awake = crate::audio::awake::Awake::without_nap("Importing dictations");
     let found = keep_found(None).ok_or("Choose the file again")?;
     let imported = import(state.db_manager.pool(), &found, oldest(&app)?).await.map_err(|e| format!("{e:#}"))?;
     let _ = app.emit("dictations-changed", ());

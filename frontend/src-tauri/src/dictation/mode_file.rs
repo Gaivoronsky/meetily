@@ -191,6 +191,7 @@ pub async fn save_dictation_mode<R: Runtime>(app: AppHandle<R>, id: String) -> R
     // Everything else is left out where it does not fit
     read(&text).map_err(|_| "The instructions of this mode are too long for a file.")?;
     let name = std::path::PathBuf::from(crate::export::file_name(&mode.name)).with_extension("json");
+    let _awake = crate::audio::awake::Awake::without_nap("Saving a file");
     let (sender, chosen) = tokio::sync::oneshot::channel();
     app.dialog().file().set_file_name(name.to_string_lossy()).add_filter("Mode of Tandem", &["json"]).save_file(move |path| {
         let _ = sender.send(path);

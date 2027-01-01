@@ -4,7 +4,7 @@
 use tauri::command;
 
 /// By the names that they have in the links to each other. lib/help.ts has the same.
-const DOCUMENTS: [(&str, &str); 9] = [
+const DOCUMENTS: [(&str, &str); 10] = [
     ("DICTATION", include_str!("../../../docs/DICTATION.md")),
     ("RECORDING_WINDOW", include_str!("../../../docs/RECORDING_WINDOW.md")),
     ("MEETINGS", include_str!("../../../docs/MEETINGS.md")),
@@ -13,6 +13,7 @@ const DOCUMENTS: [(&str, &str); 9] = [
     ("AGENTS_BY_VOICE", include_str!("../../../docs/AGENTS_BY_VOICE.md")),
     ("CLAUDE_SUMMARIES", include_str!("../../../docs/CLAUDE_SUMMARIES.md")),
     ("CLAUDE_CONNECTION", include_str!("../../../docs/CLAUDE_CONNECTION.md")),
+    ("UPDATES", include_str!("../../../docs/UPDATES.md")),
     ("PRIVACY_POLICY", include_str!("../../../PRIVACY_POLICY.md")),
 ];
 

@@ -16,6 +16,7 @@ pub(crate) fn file_name(title: &str) -> String {
 #[command]
 pub async fn save_meeting_file<R: Runtime>(app: AppHandle<R>, title: String, text: String) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
+    let _awake = crate::audio::awake::Awake::without_nap("Saving a file");
     let (sender, chosen) = tokio::sync::oneshot::channel();
     app.dialog().file().set_file_name(file_name(&title)).add_filter("Markdown", &["md"]).save_file(move |path| {
         let _ = sender.send(path);

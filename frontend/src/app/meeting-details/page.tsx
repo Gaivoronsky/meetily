@@ -14,6 +14,7 @@ import { useConfig } from "@/contexts/ConfigContext";
 import { useMeetingStage } from "@/contexts/MeetingStageContext";
 import { useSpeakerJob, useSpeakerQueue } from "@/contexts/SpeakerQueueContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
+import { useUnfinished } from "@/hooks/useUnfinished";
 import { NO_SUMMARY_WORK } from "@/lib/meetingStage";
 import { parseSummaryContent } from "@/lib/summary-content";
 import { isWorthASummary } from "@/lib/summaryInput";
@@ -326,6 +327,8 @@ function MeetingDetailsContent() {
     report(meetingId ? { meetingId, isFromRecording, isPreparing, isSummarizing, hasFailed, isBroken } : null);
   }, [report, meetingId, isFromRecording, isPreparing, isSummarizing, hasFailed, isBroken]);
   useEffect(() => () => report(null), [report]);
+  // Otherwise nobody would write the summary of a new meeting
+  useUnfinished('meeting', isPreparing);
 
   if (isBroken) {
     return (

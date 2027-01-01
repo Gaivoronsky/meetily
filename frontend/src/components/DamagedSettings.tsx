@@ -23,6 +23,7 @@ const CONTENTS: Record<string, string> = {
   'notifications.json': 'Notifications',
   'onboarding-status.json': 'The first setup, which starts again',
   'preferences.json': 'Reminder to tell the participants',
+  'updates.json': 'Looking for new versions, which Tandem asks about again',
 };
 
 /** Tells once which settings are back to their defaults, or to an earlier state, because their file was damaged. */

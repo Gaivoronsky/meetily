@@ -147,6 +147,9 @@ export class SpeakerQueue {
     return this.statuses.get(meetingId) ?? null;
   }
 
+  /** Whether a job waits or runs. All of them are only in the memory of this page */
+  isBusy = (): boolean => this.jobs.length > 0;
+
   /** The newest recording goes first: its page is open. */
   add(newest: SpeakerJob): void {
     const job = withFirstPart(newest, this.jobs.find(({ meetingId }) => meetingId === newest.meetingId));

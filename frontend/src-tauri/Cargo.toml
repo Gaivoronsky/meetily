@@ -167,7 +167,6 @@ tauri-plugin-dialog = "2.3.0"
 tauri-plugin-store = "2.4.0"
 tauri-plugin-notification = "2.3.1"
 tauri-plugin-updater = "2.3.0"
-tauri-plugin-process = "2.3.0"
 tauri-plugin-autostart = "=2.5.1"   # Newer releases require a newer Tauri
 
 # Desktop-only single instance guard
@@ -232,6 +231,11 @@ criterion = { version = "0.5.1", features = ["async_tokio"] }
 memory-stats = "1.0"
 strsim = "0.10.0"
 futures = "0.3.31"
+
+# An app without a window, and made-up signatures for updates. Both are in the build already
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tauri = { version = "2.6.2", features = ["test"] }
+ring = "0.17"
 
 [patch.crates-io]
 cpal = { git = "https://github.com/RustAudio/cpal", rev = "51c3b43" }

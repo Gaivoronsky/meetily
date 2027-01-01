@@ -356,8 +356,13 @@ impl App {
 }
 
 pub fn identifier(about: &Path) -> Option<String> {
+    text_in(about, "CFBundleIdentifier")
+}
+
+/// A text in the `Info.plist` of an app
+pub fn text_in(about: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(about).ok()?;
-    let (_, rest) = text.split_once("<key>CFBundleIdentifier</key>")?;
+    let (_, rest) = text.split_once(&format!("<key>{key}</key>"))?;
     let (_, rest) = rest.split_once("<string>")?;
     Some(rest.split_once("</string>")?.0.to_string())
 }

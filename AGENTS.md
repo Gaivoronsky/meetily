@@ -43,6 +43,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 - Follow existing shared-state synchronization and async boundaries. Do not block async tasks or audio callbacks with expensive work.
 - Use `perf_debug!()` and `perf_trace!()` for hot-path logging that should disappear in release builds. Keep pipeline and worker diagnostics aggregated rather than adding per-chunk logs.
 - Reuse `AudioBufferPool` where applicable instead of adding avoidable audio-buffer allocations.
+- Work that takes long and must not be interrupted holds an `Awake` with a reason that people understand, see [awake.rs](frontend/src-tauri/src/audio/awake.rs): an update waits for it and shows it. For what only the page knows there is [useUnfinished](frontend/src/hooks/useUnfinished.ts).
 - Use Tauri path APIs for application files; do not hardcode platform-specific paths. Preserve platform permission handling.
 - Texts say Tandem. In small letters `meetily` is a name that installed apps depend on (files, keys, the program): keep it, see [Names from Before](docs/architecture.md#names-from-before).
 - Use "microphone" and "system" consistently for audio-device roles. Keep errors user-friendly and logs diagnostic without exposing private meeting content.
@@ -80,6 +81,7 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 | What the main window shows while a meeting is recorded and processed: the light, the veil, and how loud both sides are | [MeetingStageContext.tsx](frontend/src/contexts/MeetingStageContext.tsx), [meetingStage.ts](frontend/src/lib/meetingStage.ts), [MeetingLight/](frontend/src/components/MeetingLight/), [levels.rs](frontend/src-tauri/src/recording_window/levels.rs), [architecture.md](docs/architecture.md#the-light-over-a-meeting), [DESIGN.md](docs/DESIGN.md#light) |
 | Dictation into other programs (macOS) | [dictation/](frontend/src-tauri/src/dictation/), [DICTATION.md](docs/DICTATION.md) |
 | Command, hooks and opening at login after the app was moved or renamed, or with a second app (macOS) | [moved.rs](frontend/src-tauri/src/moved.rs), [architecture.md](docs/architecture.md#two-apps-on-one-mac) |
+| New versions of a downloaded app: the daily look, the copy of the database, the replacement (macOS) | [updates/](frontend/src-tauri/src/updates/), [components/Updates/](frontend/src/components/Updates/), [useUpdates.ts](frontend/src/hooks/useUpdates.ts), [update-files.sh](scripts/update-files.sh), [UPDATES.md](docs/UPDATES.md), [architecture.md](docs/architecture.md#updates), [BUILDING.md](docs/BUILDING.md#updates) |
 | Command line (macOS) | [cli.rs](frontend/src-tauri/src/cli.rs), [DICTATION.md](docs/DICTATION.md#command-line), commands for Raycast in [launchers/](scripts/launchers/) |
 | Meetings from the calendar (macOS) | [calendar/](frontend/src-tauri/src/calendar/), [meeting_events.rs](frontend/src-tauri/src/meeting_events.rs), [CALLS.md](docs/CALLS.md#calendar) |
 | Answers to coding agents by voice (macOS) | [agents/](frontend/src-tauri/src/agents/), [AGENTS_BY_VOICE.md](docs/AGENTS_BY_VOICE.md) |

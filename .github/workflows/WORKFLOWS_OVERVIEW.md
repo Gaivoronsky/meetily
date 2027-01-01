@@ -24,7 +24,7 @@ The results are in the page of the run, under **Artifacts**. Those of `build-dev
 `release.yml` stops at several places here:
 
 - It signs the apps for macOS and Windows, for which there are no secrets.
-- It wants signed files for automatic updates. The app does not make them: `createUpdaterArtifacts` is off in [tauri.conf.json](../../frontend/src-tauri/tauri.conf.json), and the public key there is that of Meetily. [Updates](../../docs/BUILDING.md#updates) tells what they need.
+- It wants signed files for automatic updates. The app does not make them here: `createUpdaterArtifacts` is off in [tauri.conf.json](../../frontend/src-tauri/tauri.conf.json), and the private key is not on GitHub. Those for macOS come from [release-macos.sh](../../scripts/release-macos.sh), see [Updates](../../docs/BUILDING.md#updates).
 - It begins with the draft of the release, which stays when the rest fails. Delete it then.
 
 It takes the version from `tauri.conf.json`, and stops if there is a tag for it already.

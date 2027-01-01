@@ -6,6 +6,7 @@ import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { RecordingStatus, useRecordingState } from '@/contexts/RecordingStateContext';
+import { useUnfinished } from '@/hooks/useUnfinished';
 import { companyOf, type SpeakerJob, type SpeakerJobStatus, SpeakerQueue } from '@/lib/speakerQueue';
 import { rememberedText, onFirstVoice } from '@/lib/voices';
 
@@ -121,6 +122,9 @@ export function SpeakerQueueProvider({ children }: { children: React.ReactNode }
   const paused = !listening || isRecording || RECORDING_STATUSES.includes(status);
   useEffect(() => { queue.setPaused(paused); }, [queue, paused]);
   useEffect(() => { queue.setCompany(companyAfterRecording); }, [queue, companyAfterRecording]);
+  // A meeting that is just saved gets its page a moment later, and its job can wait before it begins
+  const isBusy = useSyncExternalStore(queue.subscribe, queue.isBusy, () => false);
+  useUnfinished('meeting', isBusy || status === RecordingStatus.COMPLETED);
   useEffect(() => onFirstVoice((name) => {
     void tellFirstVoice(name, identifySpeakersAfterRecording, () => setIdentifySpeakersAfterRecording(true));
   }), [identifySpeakersAfterRecording, setIdentifySpeakersAfterRecording]);

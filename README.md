@@ -86,7 +86,7 @@ With a key of yours, Deepgram, ElevenLabs, OpenAI or Groq can write a dictation 
 
 ## What stays on your computer
 
-Recordings, transcripts, dictations and settings are files on your computer. Tandem collects no usage data and has no server of its own. It downloads the models from Hugging Face. Anything else is sent only if you choose a service for it: a company for speech gets the sound, and one for texts gets the transcript of a meeting with your notes, or what you have dictated and what the mode may see, such as the text around the cursor. If you let Claude read your meetings, what it reads goes to Anthropic. The [privacy policy](PRIVACY_POLICY.md) has the details.
+Recordings, transcripts, dictations and settings are files on your computer. Tandem collects no usage data and has no server of its own. It downloads the models from Hugging Face, and asks GitHub once a day for a new version if you allow that. Anything else is sent only if you choose a service for it: a company for speech gets the sound, and one for texts gets the transcript of a meeting with your notes, or what you have dictated and what the mode may see, such as the text around the cursor. If you let Claude read your meetings, what it reads goes to Anthropic. The [privacy policy](PRIVACY_POLICY.md) has the details.
 
 ## Install
 
@@ -119,9 +119,11 @@ At the first start macOS asks for these permissions, each after a click in the s
 
 #### Updates
 
-Tandem has no automatic updates and does not look for new versions. GitHub can tell you about them: choose **Watch > Custom > Releases** at the top of [this page](https://github.com/Gaivoronsky/tandem).
+Since version 0.8 Tandem can [look for a new version](docs/UPDATES.md) once a day, if you allow it, and replace itself after a click. It asks for that on Home, and **Settings > Application > Look for a new version once a day** changes it. An update is installed only if it is signed by the makers of Tandem.
 
-To update, quit Tandem and put the new one into Applications in place of the old one. Your meetings and settings stay. An older Tandem cannot open them any more after that, so copy the [folder with all data](docs/MEETINGS.md#folder-with-all-data) first if you may want to go back. Without the membership macOS takes every version for another app. So it can refuse the first start again, asks for the permissions again, and asks once whether Tandem may use its API keys in the keychain.
+An older version has to be replaced by hand: quit Tandem and put the new one into Applications in place of the old one. Your meetings and settings stay. That also works later if you like it better. GitHub can tell you about new versions then: choose **Watch > Custom > Releases** at the top of [this page](https://github.com/Gaivoronsky/tandem).
+
+An older Tandem cannot open the meetings any more after an update, so copy the [folder with all data](docs/MEETINGS.md#folder-with-all-data) first if you may want to go back. Without the membership macOS takes every version for another app. So it asks for the permissions again, and once whether Tandem may use its API keys in the keychain. After an update by hand it can refuse the first start again.
 
 ### Windows and Linux
 
@@ -129,7 +131,7 @@ There is no download for these. You build Tandem from the source code, see [Buil
 
 ## Documents
 
-The first nine are also in the help of the app.
+The first ten are also in the help of the app.
 
 | Document | What is in it |
 | --- | --- |
@@ -141,6 +143,7 @@ The first nine are also in the help of the app.
 | [Coding agents by voice](docs/AGENTS_BY_VOICE.md) | Which agents, what they can ask, and the rules |
 | [Claude in Tandem](docs/CLAUDE_SUMMARIES.md) | Summaries with Claude Code, a meeting in the Claude app |
 | [Meetings and dictations in Claude](docs/CLAUDE_CONNECTION.md) | What Claude can read and change |
+| [Updates](docs/UPDATES.md) | Looking for a new version, what an update does, what to allow again |
 | [Privacy policy](PRIVACY_POLICY.md) | What is sent, to whom and when |
 | [TinyASR](docs/TINYASR.md), [Cohere Transcribe](docs/COHERE.md) | Two of the engines: languages, accuracy, license |
 | [Building](docs/BUILDING.md), [Linux](docs/building_in_linux.md), [graphics cards](docs/GPU_ACCELERATION.md) | From the source code to the app |

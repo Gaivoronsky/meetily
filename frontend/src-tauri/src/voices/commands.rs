@@ -300,6 +300,7 @@ impl<R: Runtime> Surroundings for App<R> {
 /// had a voice before.
 #[command]
 pub async fn remember_voice<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, meeting_id: String, person_id: String) -> Result<bool, String> {
+    let _awake = crate::audio::awake::Awake::without_nap("Remembering a voice");
     let data_dir = data_dir(&app)?;
     remember(state.db_manager.pool(), &data_dir, &DESK, App(app), &meeting_id, &person_id).await
 }

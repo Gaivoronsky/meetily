@@ -47,7 +47,7 @@ async fn wait(has_more: bool, news: &Notify, changed: &Notify) -> bool {
         _ = news.notified() => true,
         _ = changed.notified() => {
             // The next meeting can begin in a minute, and macOS can delay a timer for longer
-            let _awake = Awake::without_nap("Reading the calendars");
+            let _awake = Awake::while_waiting("Reading the calendars");
             tokio::time::sleep(MORE_CHANGES).await;
             true
         }
@@ -120,7 +120,7 @@ pub fn start(app: &AppHandle) {
             let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
             show(&app, shown(&known.1, now).filter(|_| settings.shows_next), now, &mut label);
             if (settings.shows_next || settings.reminds) && is_time_near(&known.1, now) {
-                awake.get_or_insert_with(|| Awake::without_nap("Waiting for a meeting"));
+                awake.get_or_insert_with(|| Awake::while_waiting("Waiting for a meeting"));
             } else {
                 awake = None;
             }

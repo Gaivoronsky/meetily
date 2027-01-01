@@ -39,6 +39,7 @@ let recording: Record<string, unknown>;
 mock.module('@tauri-apps/api/core', () => ({
   invoke: async (command: string, args?: any) => {
     if (command === failure) throw 'Disk is gone';
+    if (command === 'get_updates') return null;
     if (command === 'get_call_settings') return { open_at_login: opensAtLogin };
     if (command === 'set_open_at_login') opensAtLogin = args.enabled;
     if (command === 'get_recording_preferences') return structuredClone(recording);

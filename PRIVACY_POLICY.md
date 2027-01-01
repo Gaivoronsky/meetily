@@ -1,6 +1,6 @@
 # Tandem Privacy Policy
 
-*Last updated: December 2026*
+*Last updated: January 2027*
 
 ## Our Privacy-First Commitment
 
@@ -65,6 +65,7 @@ A sample stays when its meeting is deleted, because it belongs to the person. Th
 If somebody asks you to forget their voice, delete all samples of this person, and the copies that are named below. Their voice is still in the recordings of the meetings. If two people were taken for one speaker, their voice can also be in a sample of somebody else.
 
 What is deleted is not in the files of Tandem any more: the numbers are overwritten in the database and cut off from its log, and the sound is deleted at once, not put into the Trash. If another program reads the database at that moment, Tandem can need until its next start for the log. But:
+- **For an update Tandem copies the database**, with the numbers and without the sounds, into the folder `before-update` in the data folder. It deletes this copy when the new version has opened the database and looked through it, and at once if you delete a sample before that. If the new version cannot open the database, or finds less in it or a fault, the copy stays, and Tandem tells you where it is
 - **Copies keep the voices.** That is true for Time Machine and other backups, for a folder with “old data” or “other data” in its name after you have moved the data, and for a copy that you have made yourself. If Tandem has once taken over a database of another installation, its copy `meeting_minutes.db` in the data folder stays as it was. If that database had voices, their numbers are still in it
 - **The place on the disk is not overwritten.** That is true for the sound, and for what is cut off from the log of the database, which had the numbers too. Until the disk uses this place for something else, special programs can perhaps restore it
 
@@ -81,7 +82,14 @@ Earlier versions could send usage analytics to the makers of Meetily. Since vers
 ### Downloads
 Tandem downloads models from Hugging Face: the one for the transcription in the first setup, and others when you choose them or use something that needs them, such as the identification of speakers or a voice that Tandem should remember. If FFmpeg is missing, which is normally a part of the app, Tandem downloads it from osxexperts.net or evermeet.cx (macOS), gyan.dev (Windows) or johnvansickle.com (Linux). These sites see your IP address and, for some models, the name and version of Tandem. They get nothing of your meetings.
 
-Tandem does not look for updates. Only a build that was made with the address of a seasonal picture for the sidebar asks for this picture once a day.
+Only a build that was made with the address of a seasonal picture for the sidebar asks for this picture once a day.
+
+### Updates
+On macOS, a Tandem that you have downloaded asks you once whether it may look for a new version. Before you answer, and if you say no, it asks nobody. If you allow it, it asks GitHub at most once a day for a small file that belongs to the latest release. **Check now** in the settings does the same when you click it, and so does the beginning of an update, which then downloads the new version from GitHub too. You can change your answer with **Settings > Application > Look for a new version once a day**.
+
+GitHub sees your IP address, and by the address of the file that somebody asks for Tandem. Tandem sends no version, no identifier, and nothing about your Mac, about you or about your meetings. What GitHub does with its logs is subject to its privacy statement. An app that was built from the source code does not look for updates at all.
+
+Just before an update Tandem copies its database on your Mac, see [How to Delete It](#how-to-delete-it) for what is in the copy and when it goes.
 
 ### LLM Providers (Optional)
 If you choose an external provider for summaries, it gets the transcript with the names of the speakers, your notes, the context that you add, and the names of the people who were invited, if recordings take them from your calendar. If a dictation mode has a language model of a provider, that gets what you have dictated, words of your vocabulary and what the mode may see, such as the program, the title of its window, the address of the page, your name, the text around the cursor, and what you have selected or copied. Providers with a key are also asked which models they have.

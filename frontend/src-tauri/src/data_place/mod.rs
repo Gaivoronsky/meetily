@@ -9,9 +9,9 @@
 #[cfg(target_os = "macos")]
 pub mod commands;
 #[cfg(target_os = "macos")]
-mod database;
+pub(crate) mod database;
 #[cfg(target_os = "macos")]
-mod files;
+pub(crate) mod files;
 #[cfg(target_os = "macos")]
 mod moving;
 #[cfg(target_os = "macos")]
@@ -23,7 +23,7 @@ mod target;
 
 use std::path::{Path, PathBuf};
 
-const DATABASE: &str = "meeting_minutes.sqlite";
+pub(crate) const DATABASE: &str = "meeting_minutes.sqlite";
 
 /// The usual folder of the data, which can be a link, and what Tandem keeps beside it
 #[derive(Debug, Clone)]

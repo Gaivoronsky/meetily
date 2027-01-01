@@ -45,6 +45,7 @@ const answers: Record<string, () => unknown> = {
   get_audio_backend_info: () => (isMac ? ['a', 'b'].map((id) => ({ id, name: id, description: id })) : []),
   get_command_line_tool: () => [true, '/bin/tandem'],
   get_dictation_script: () => ({ path: null, problem: null }),
+  get_updates: () => (isMac ? { version: '1.0.0', looks: false, last_look: null, found: { version: '1.1.0', notes: '' }, is_put_away: true, installed: null } : null),
   get_voices: () => [{ id: 'a', person_id: 'anna', meeting_id: null, seconds: 30 }],
   list_microphones: () => ['Mac'],
   get_audio_devices: () => [],
@@ -124,7 +125,10 @@ const ROWS: Partial<Record<SettingsSection, string[]>> = {
     'Dictate', 'Extra key', 'Extra key to start and stop', 'Mouse button', 'Next mode', 'Insert and send', 'Extra key to insert and send', 'Cancel',
     'Start and stop from any app', 'Speak an answer',
   ],
-  application: ['Open Tandem at login', 'Show in the Dock', 'Notifications', 'Keep the screen on', 'Keep dictations', 'Recordings', 'Meetings and transcripts', 'Models'],
+  application: [
+    'Open Tandem at login', 'Show in the Dock', 'Notifications', 'Keep the screen on', 'Keep dictations',
+    'Look for a new version once a day', 'Version 1.0.0', 'Tandem 1.1.0 is out', 'Recordings', 'Meetings and transcripts', 'Models',
+  ],
   recording: [
     'Save audio recordings', 'Recordings folder', 'File format', 'Identify speakers after recording', 'Recognize people by voice', 'Delete all voices',
     'After the recording, write it with', 'Tell the others apart while recording',

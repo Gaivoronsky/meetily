@@ -10,6 +10,7 @@ const originalRecordingState = { ...await import('../../src/contexts/RecordingSt
 const originalNavigation = { ...await import('next/navigation') };
 const originalConfig = { ...await import('../../src/contexts/ConfigContext') };
 const originalContent = { ...await import('../../src/app/meeting-details/page-content') };
+const originalUnfinished = { ...await import('../../src/hooks/useUnfinished') };
 afterAll(() => {
   mock.module('@tauri-apps/api/core', () => originalCore);
   mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
@@ -18,6 +19,7 @@ afterAll(() => {
   mock.module('next/navigation', () => originalNavigation);
   mock.module('../../src/contexts/ConfigContext', () => originalConfig);
   mock.module('../../src/app/meeting-details/page-content', () => originalContent);
+  mock.module('../../src/hooks/useUnfinished', () => originalUnfinished);
 });
 
 let selectedMeeting = 'meeting-a';
@@ -67,6 +69,9 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
+/** What an update would wait for */
+const unfinished = { meeting: false, summary: false };
+mock.module('../../src/hooks/useUnfinished', () => ({ useUnfinished: (what: keyof typeof unfinished, isGoingOn: boolean) => { unfinished[what] = isGoingOn; } }));
 const { SidebarProvider } = await import('../../src/components/Sidebar/SidebarProvider');
 const { useSummaryGeneration } = await import('../../src/hooks/meeting-details/useSummaryGeneration');
 const { useMeetingData } = await import('../../src/hooks/meeting-details/useMeetingData');
@@ -271,10 +276,10 @@ test('an edit made while the summary is being saved is still unsaved', async () 
   await act(async () => { void data.saveAllChanges(); });
   await act(async () => { data.handleSummaryChange(summary('Second')); });
   await act(async () => { finishSaving(); });
-  expect(data.isSummaryDirty).toBe(true);
+  expect([data.isSummaryDirty, unfinished.summary]).toEqual([true, true]);
   saveSummary = async () => {};
   await act(async () => { await data.saveAllChanges(); });
-  expect(data.isSummaryDirty).toBe(false);
+  expect([data.isSummaryDirty, unfinished.summary]).toEqual([false, false]);
 });
 
 describe('a new recording that waits for its speakers', () => {
@@ -508,10 +513,13 @@ describe('the page tells whether it has something left to do', () => {
     await act(async () => { autoSummaryBegins(); tellWork({ isStarting: true, isSummarizing: false, hasFailed: false }); });
     expect(page.autoSummary).toBe(false);
     expect(report.mock.calls.map(([told]) => told)).toEqual([work({ isPreparing: true })]);
+    expect(unfinished.meeting).toBe(true);
     await act(async () => { tellWork({ isStarting: true, isSummarizing: true, hasFailed: false }); });
     expect(told()).toEqual(work({ isPreparing: true, isSummarizing: true }));
     await act(async () => { tellWork({ isStarting: false, isSummarizing: true, hasFailed: false }); });
     expect(told()).toEqual(work({ isSummarizing: true }));
+    // Rust knows that a summary is written
+    expect(unfinished.meeting).toBe(false);
     await act(async () => { tellWork({ isStarting: false, isSummarizing: false, hasFailed: true }); });
     expect(told()).toEqual(work({ hasFailed: true }));
     await act(async () => renderer!.unmount());

@@ -30,7 +30,6 @@ const fakes: Record<string, () => Record<string, unknown>> = {
   ...around(`${contexts}/ConfigContext`, 'ConfigProvider', { useConfig: () => ({ betaFeatures: { importAndRetranscribe: true } }) }),
   ...around(`${contexts}/OllamaDownloadContext`, 'OllamaDownloadProvider'),
   ...around(`${contexts}/OnboardingContext`, 'OnboardingProvider'),
-  ...around(`${parts}/UpdateCheckProvider`, 'UpdateCheckProvider'),
   ...around(`${parts}/Sidebar/SidebarProvider`, 'SidebarProvider', { useSidebar: () => ({}) }),
   ...around(`${contexts}/SpeakerQueueContext`, 'SpeakerQueueProvider'),
   ...around(`${contexts}/RecordingPostProcessingProvider`, 'RecordingPostProcessingProvider'),

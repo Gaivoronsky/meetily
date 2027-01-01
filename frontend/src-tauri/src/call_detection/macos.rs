@@ -347,7 +347,7 @@ pub fn start(app: &AppHandle) {
                 next = Next::Soon;
             }
             if next == Next::Soon {
-                awake.get_or_insert_with(|| Awake::without_nap("Waiting for calls"));
+                awake.get_or_insert_with(|| Awake::while_waiting("Waiting for calls"));
             } else {
                 awake = None;
             }

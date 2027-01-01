@@ -17,7 +17,6 @@ import { ConfigProvider, useConfig } from '@/contexts/ConfigContext'
 import { OnboardingProvider } from '@/contexts/OnboardingContext'
 import { OnboardingFlow } from '@/components/onboarding'
 import { loadBetaFeatures } from '@/types/betaFeatures'
-import { UpdateCheckProvider } from '@/components/UpdateCheckProvider'
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider'
 import { RecordingAnnouncer } from '@/components/RecordingAnnouncer'
 import { RecordingInFront } from '@/components/RecordingInFront'
@@ -262,7 +261,6 @@ export default function RootLayout({
               <ConfigProvider>
                 <OllamaDownloadProvider>
                   <OnboardingProvider>
-                    <UpdateCheckProvider>
                       <SidebarProvider>
                         <SpeakerQueueProvider>
                         <MeetingStageProvider>
@@ -304,7 +302,6 @@ export default function RootLayout({
                         </MeetingStageProvider>
                         </SpeakerQueueProvider>
                       </SidebarProvider>
-                    </UpdateCheckProvider>
                   </OnboardingProvider>
 
                 </OllamaDownloadProvider>

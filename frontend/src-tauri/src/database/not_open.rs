@@ -90,7 +90,11 @@ fn text(error: &Error, folder: &Path) -> String {
     let trouble = Trouble::of(error, folder);
     // Who helps the user needs it. In the other cases it says nothing more.
     let details = if matches!(trouble, Trouble::Gone | Trouble::Full | Trouble::Newer) { String::new() } else { format!("\n\n{error}") };
-    format!("{}\n\nIt is in this folder:\n{}{details}", trouble.advice(), crate::agents::short_path(&folder.to_string_lossy()))
+    #[cfg(target_os = "macos")]
+    let copy = crate::updates::copy::advice(folder).map(|advice| format!("\n\n{advice}")).unwrap_or_default();
+    #[cfg(not(target_os = "macos"))]
+    let copy = "";
+    format!("{}\n\nIt is in this folder:\n{}{copy}{details}", trouble.advice(), crate::agents::short_path(&folder.to_string_lossy()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -224,6 +228,22 @@ mod tests {
         let (is, says) = trouble(dir.path()).await;
         assert_eq!(is, Trouble::Damaged);
         assert!(says.contains("not a database") && says.contains("Keep the renamed one"), "{says}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_message_names_the_copy_from_before_an_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("meeting_minutes.sqlite");
+        let before = DatabaseManager::new(file.to_str().unwrap(), "").await.unwrap();
+        crate::updates::copy::make(before.pool(), dir.path()).await.unwrap();
+        before.cleanup().await.unwrap();
+        // The new version has begun to change it, and was not ready
+        std::fs::write(&file, "This is no database, but long enough to look like one. ".repeat(100)).unwrap();
+        let (is, says) = trouble(dir.path()).await;
+        assert!(is == Trouble::Damaged && says.contains("The copy is in the folder “before-update” there."), "{says}");
+        crate::updates::copy::forget(dir.path());
+        assert!(!trouble(dir.path()).await.1.contains("before-update"));
     }
 
     #[cfg(unix)]

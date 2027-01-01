@@ -136,9 +136,10 @@ pub fn recording_started() {
 pub fn saving_started() -> Instant {
     let now = Instant::now();
     quitting().saving_since = Some(now);
-    // The page waits with timers, and only then it begins the work after a recording, which has an `Awake` of its own
+    // The page waits with timers, and only then it begins the work after a recording, which has an `Awake` of its own.
+    // This one can last longer than the saving, which `is_free` knows.
     tauri::async_runtime::spawn(async {
-        let _awake = Awake::without_nap("Saving a meeting");
+        let _awake = Awake::while_waiting("Saving a meeting");
         tokio::time::sleep(SAVING_LIMIT).await;
     });
     now

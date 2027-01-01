@@ -92,9 +92,19 @@ A part of the build uses `xcodebuild`, which the command line tools do not have.
 
 ```bash
 scripts/release-macos.sh ~/Desktop
+TAURI_SIGNING_PRIVATE_KEY_PATH=<the private key> scripts/update-files.sh ~/Desktop notes.md <SHA-256>
 ```
 
-Mark the release on GitHub as the latest one, and those with FFmpeg as pre-releases. The README links to the latest.
+[update-files.sh](../scripts/update-files.sh) takes the app out of the disk image and makes the files for the installed apps. `notes.md` says in Markdown what is new, and people read it in the app. The script asks for the password of the [key for updates](#updates). It is a step of its own, because a build runs the code of many others, and none of it may see the key. So it also downloads the program that signs anew, compares it with the lockfile, and wants the SHA-256 that the first script has printed: only that disk image is signed. Without this step the installed apps do not learn about the version. After it there are four files:
+
+| File | Use |
+| --- | --- |
+| `Tandem_<version>_aarch64.dmg` | The download |
+| `Tandem_<version>_aarch64.app.tar.gz` | The same app for an update |
+| `Tandem_<version>_aarch64.app.tar.gz.sig` | Its signature, which is also in the next one |
+| `latest.json` | The version, the notes, the signature, and where the archive is |
+
+Make a release on GitHub with the tag `v<version>`, put all of them into it under these names, and mark it as the latest one. Mark those with FFmpeg as pre-releases. The README links to the latest, and the installed apps ask for `latest.json` of the latest. If it has none, they say that there is nothing new.
 
 ### Signature and permissions
 
@@ -146,7 +156,7 @@ They end every program that uses the port 3118, look for a [graphics card](GPU_A
 The two files know Visual Studio 2022 and 2019. For the Build Tools of 2022 they have fixed versions in them, the compiler 14.44.35207 and the Windows SDK 10.0.22621.0. If yours are others, change the paths at their beginning.
 
 - `dev-gpu.ps1` and `build-gpu.ps1` always use Vulkan, and do not build the helper.
-- `build.bat`, `build.ps1` and `build_backup.bat` are older, and do not build it either. `build.ps1` wants a key for [updates](#updates), which Tandem does not have.
+- `build.bat`, `build.ps1` and `build_backup.bat` are older, and do not build it either. `build.ps1` wants a key for [updates](#updates), which Windows does not have.
 
 A Tandem that was built before version 0.6 had [another identifier](#another-identifier), so a new one does not see its meetings. They stay where they are. The `.msi` takes the place of that app, and also of the original [Meetily](https://github.com/Zackriya-Solutions/meetily) if that is installed.
 
@@ -216,6 +226,60 @@ An app with [another identifier](#another-identifier) has that one as the name o
 
 ## Updates
 
-Tandem has no automatic updates. The app has no update server, no permission to update itself, and no "Check for Updates" action.
+Only an app from [release-macos.sh](../scripts/release-macos.sh) has [updates](UPDATES.md). The script writes the address of `latest.json` into the configuration of its own copy of the source code. In [tauri.conf.json](../frontend/src-tauri/tauri.conf.json) there is none, so an app that you build yourself asks nobody, and the public one never takes its place. The updater of Tauri stays without a permission for the page. [architecture.md](architecture.md#updates) tells how it works.
 
-To publish updates, set your own `endpoints` and `pubkey` and restore the `updater:default` permission and `createUpdaterArtifacts` in [tauri.conf.json](../frontend/src-tauri/tauri.conf.json), then set `UPDATES_ENABLED` in [updateService.ts](../frontend/src/services/updateService.ts) and restore the tray item in [tray.rs](../frontend/src-tauri/src/tray.rs).
+### The key
+
+An installed app takes only an archive that is signed with one key. Its public half is the `pubkey` in `tauri.conf.json`. As long as `PUBLIC_KEY_OF_TANDEM` stands there, `release-macos.sh` refuses to work. To make a key, once, from `frontend/`:
+
+```bash
+pnpm tauri signer generate -w <a file outside of the repository>
+```
+
+It asks for a password, and writes the private key into this file and the public one beside it, with the ending `.pub`. Put the content of the second one into `tauri.conf.json`. The private one and its password belong in two safe places that do not burn down together, and never into the repository.
+
+- **If the key is lost**, no installed app can take an update any more. Everybody has to download the next version by hand, and that one has a new public key. The app says then that the file is not signed by the makers of Tandem, and has a link to the release.
+- **If somebody else has it**, they still need the right to change the releases on GitHub. Make a new one at once.
+- **To change it** without a download by hand, make one release that is signed with the old key and has the new public one in it. Whoever leaves out this release has to download by hand.
+
+### Try an update
+
+Everything can come from a server on your Mac. Nothing of it is in the source code: the address, a key for the test, and the plain HTTP are in a file for `--config`. An [identifier](#another-identifier) of its own keeps the test away from your meetings. From `frontend/`, with the [helper](#the-helper-for-the-built-in-model) in its place:
+
+1. Make a key for the test, without a password: `pnpm tauri signer generate --ci -w /tmp/update/key`
+2. Write `/tmp/update/old.json`, with the content of `/tmp/update/key.pub` as the `pubkey`:
+
+   ```json
+   {
+     "version": "0.0.1",
+     "identifier": "org.example.tandem-test",
+     "plugins": {
+       "updater": {
+         "pubkey": "<content of key.pub>",
+         "endpoints": ["http://127.0.0.1:8000/latest.json"],
+         "dangerousInsecureTransportProtocol": true
+       }
+     }
+   }
+   ```
+
+3. Build the old app, and move it to a folder where it can stay:
+
+   ```bash
+   pnpm tauri build --bundles app --config /tmp/update/old.json
+   mkdir -p ~/Applications/Test
+   mv ../target/release/bundle/macos/Tandem.app ~/Applications/Test/
+   ```
+
+4. Build the new one with `"version": "0.0.2"` in the same file. Pack it, sign it, and describe it:
+
+   ```bash
+   COPYFILE_DISABLE=1 tar -czf /tmp/update/Tandem.app.tar.gz -C ../target/release/bundle/macos Tandem.app
+   TAURI_SIGNING_PRIVATE_KEY_PASSWORD= pnpm tauri signer sign -f /tmp/update/key /tmp/update/Tandem.app.tar.gz
+   printf '{"version":"0.0.2","notes":"**A test**","platforms":{"darwin-aarch64":{"url":"http://127.0.0.1:8000/Tandem.app.tar.gz","signature":"%s"}}}' \
+     "$(cat /tmp/update/Tandem.app.tar.gz.sig)" > /tmp/update/latest.json
+   ```
+
+5. Start the server with `python3 -m http.server 8000 --bind 127.0.0.1 --directory /tmp/update`. Open the old app, finish its setup, and press **Check now** in **Settings > Application**.
+
+At the end delete the two folders, and the data in `~/Library/Application Support/org.example.tandem-test`.

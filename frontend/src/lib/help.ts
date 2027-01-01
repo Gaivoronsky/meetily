@@ -15,6 +15,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   { id: 'AGENTS_BY_VOICE', title: 'Coding agents', description: 'Answer Claude Code, Codex and others by voice.', isMacOnly: true },
   { id: 'CLAUDE_SUMMARIES', title: 'Summaries by Claude', description: 'Summaries with your Claude account, and talking about a meeting in the Claude app.' },
   { id: 'CLAUDE_CONNECTION', title: 'Meetings and dictations in Claude', description: 'What Claude can read and change, and how to connect it.' },
+  { id: 'UPDATES', title: 'Updates', description: 'Looking for a new version, what an update does, and what to allow again after it.', isMacOnly: true },
   { id: 'PRIVACY_POLICY', title: 'Privacy policy', description: 'What stays on this computer, and what is sent when you choose it.' },
 ];
 

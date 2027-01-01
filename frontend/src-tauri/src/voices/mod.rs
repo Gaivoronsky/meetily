@@ -71,13 +71,16 @@ async fn state(pool: &SqlitePool) -> sqlx::Result<Vec<(String, String, Option<St
     .await
 }
 
-/// After the commit that has taken these samples out of the database. When this is done, the clips are gone. The log of the
-/// database still has the rows: it is emptied in the background, and nobody waits for that.
+/// After the commit that has taken these samples out of the database. When this is done, the clips are gone, and so is a copy
+/// of the database for an update. The log of the database still has the rows: it is emptied in the background, and nobody
+/// waits for that.
 pub async fn erased(pool: &SqlitePool, data_dir: &Path, gone: Gone) {
     let Gone(ids) = gone;
     if ids.is_empty() {
         return;
     }
+    #[cfg(target_os = "macos")]
+    crate::updates::copy::forget(data_dir);
     let dir = data_dir.to_path_buf();
     if let Err(e) = tokio::task::spawn_blocking(move || files::remove(&dir, &ids)).await {
         log::error!("The clips of samples were not removed: {}", e);

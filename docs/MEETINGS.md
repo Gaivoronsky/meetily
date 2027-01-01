@@ -95,6 +95,8 @@ If the database with your meetings does not open when Tandem starts, a message s
 - **Another program is using it**, or its folder has other permissions now.
 - **It is damaged.** If you have a backup, quit Tandem, give the folder another name, and put the one from the backup in its place. Keep the renamed one: the sound of your dictations and everything newer than the backup is in it. Most recordings also have their sound and text in the [folder of the recordings](#folder-of-the-recordings).
 
+If that happens after an [update](UPDATES.md#the-copy-of-the-database), the message also names the copy that Tandem has made before it.
+
 **Try Again** opens it as soon as the reason is gone. **Show in Finder** shows the file. On Windows and Linux there is only **Quit**: open Tandem again then.
 
 ## Sound of a meeting

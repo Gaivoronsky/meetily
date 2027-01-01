@@ -262,6 +262,8 @@ pub async fn pull_ollama_model<R: Runtime>(
     model_name: String,
     endpoint: Option<String>,
 ) -> Result<(), String> {
+    // Ollama stops when nobody listens any more
+    let _awake = crate::audio::awake::Awake::without_nap("Downloading a model");
     // Check if model is already being downloaded
     {
         let downloading = DOWNLOADING_MODELS.read().await;

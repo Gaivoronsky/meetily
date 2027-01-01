@@ -4,6 +4,7 @@ import { BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummary
 import { CurrentMeeting, useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
+import { useUnfinished } from '@/hooks/useUnfinished';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 
 interface UseMeetingDataProps {
@@ -21,6 +22,7 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
   const [summaryVersion, setSummaryVersion] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const [isSummaryDirty, setIsSummaryDirty] = useState(false);
+  useUnfinished('summary', isSummaryDirty);
 
   const latestSummaryRef = useRef(aiSummary);
   latestSummaryRef.current = aiSummary;

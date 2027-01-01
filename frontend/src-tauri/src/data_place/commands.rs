@@ -150,6 +150,7 @@ pub async fn change_data_folder<R: Runtime>(app: AppHandle<R>, folder: Option<Pa
     if crate::dictation::is_busy() {
         return Err("A dictation is being written. Try it again when that is done.".into());
     }
+    let _awake = crate::audio::awake::Awake::without_nap("Changing the folder of the data");
     let usual = usual(&app)?;
     let env = app.env();
     let mut program = in_own_group(&tauri::process::current_binary(&env).map_err(message)?);
@@ -173,7 +174,7 @@ pub(super) fn begin_again(usual: &Usual, wanted: Note, mut program: std::process
 
 /// Not with `request_restart` of Tauri: if Tandem was opened at login, launchd ends all of its group together with it, also
 /// the new Tandem. See AbandonProcessGroup in `man launchd.plist`.
-fn in_own_group(program: &Path) -> std::process::Command {
+pub(crate) fn in_own_group(program: &Path) -> std::process::Command {
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(program);
     command.process_group(0);

@@ -80,6 +80,8 @@ pub mod settings_files;
 pub mod state;
 pub mod summary;
 pub mod tray;
+#[cfg(target_os = "macos")]
+pub mod updates;
 pub mod utils;
 pub mod voices;
 pub mod whisper_engine;
@@ -613,7 +615,6 @@ pub fn run() {
         .plugin(tauri_plugin_log::Builder::new().skip_logger().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .plugin(autostart.build())
         .manage(whisper_engine::parallel_commands::ParallelProcessorState::new())
         .manage(Arc::new(RwLock::new(
@@ -792,6 +793,8 @@ pub fn run() {
             agents::start(_app.handle());
             quit::start(_app.handle());
             #[cfg(target_os = "macos")]
+            updates::start(_app.handle());
+            #[cfg(target_os = "macos")]
             links::ready(_app.handle());
 
             Ok(())
@@ -801,12 +804,18 @@ pub fn run() {
             if webview.label() == "main" && page.event() == tauri::webview::PageLoadEvent::Started {
                 recording_window::levels::watch(webview.app_handle(), false);
                 recording_window::set_in_front(false);
+                #[cfg(target_os = "macos")]
+                updates::page_begins();
             }
         })
         .on_window_event(|window, event| {
             // Its page cannot say that either
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 recording_window::set_in_front(false);
+            }
+            #[cfg(target_os = "macos")]
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
+                updates::noticed();
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
@@ -1143,6 +1152,25 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             data_place::commands::show_former_data,
             whisper_engine::commands::open_models_folder,
+            // New versions. The page has no permission for the updater itself
+            #[cfg(target_os = "macos")]
+            updates::get_updates,
+            #[cfg(target_os = "macos")]
+            updates::set_daily_look,
+            #[cfg(target_os = "macos")]
+            updates::look_for_update,
+            #[cfg(target_os = "macos")]
+            updates::put_update_away,
+            #[cfg(target_os = "macos")]
+            updates::update_news_read,
+            #[cfg(target_os = "macos")]
+            updates::set_unfinished,
+            #[cfg(target_os = "macos")]
+            updates::get_update_readiness,
+            #[cfg(target_os = "macos")]
+            updates::install_update,
+            #[cfg(target_os = "macos")]
+            updates::cancel_update,
             // Onboarding commands
             onboarding::get_onboarding_status,
             onboarding::save_onboarding_status_cmd,
@@ -1205,6 +1233,8 @@ pub fn run() {
                         }
                     });
                     log::info!("Application cleanup complete");
+                    #[cfg(target_os = "macos")]
+                    updates::open_again();
                 }
                 _ => {}
             }

@@ -33,6 +33,7 @@ pub struct Joined {
 /// `added` becomes the end of `meeting` and does not exist after that.
 #[tauri::command]
 pub async fn join_meetings<R: Runtime>(app: AppHandle<R>, state: State<'_, AppState>, meeting: String, added: String) -> Result<Joined, String> {
+    let _awake = super::awake::Awake::without_nap("Putting two recordings together");
     // A new transcription of the old recording would replace the text without the new part
     let mut in_use = MeetingInUse::take(&meeting);
     let end = Instant::now() + LONGEST_WAIT;

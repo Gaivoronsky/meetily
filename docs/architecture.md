@@ -296,13 +296,44 @@ The original app and Tandem, or two Tandems with different identifiers, can be o
 | The folder of the recordings | Every meeting gets a new folder, also in the same minute with the same name |
 | The microphone | What another Tandem records is never taken for a call, see [macos.rs](../frontend/src-tauri/src/call_detection/macos.rs) |
 | Templates of summaries, settings of the notifications | Shared |
+| An update | It takes the place of the app that has asked for it, and only if it has the same identifier |
 | Data | The folder of another app is refused, see [target.rs](../frontend/src-tauri/src/data_place/target.rs). Its database could not be read by that app any more. [A copy](MEETINGS.md#meetings-of-another-app) is taken |
+
+## Updates
+
+An app that was made for a release can find a new version and put it into its place, see [UPDATES.md](UPDATES.md). The code is in [updates/](../frontend/src-tauri/src/updates/), and only for macOS. `is_there` asks the updater of Tauri whether the configuration has an address. Without one the commands answer nothing, and the page shows nothing. [release-macos.sh](../scripts/release-macos.sh) writes the address into what it builds.
+
+**The look.** `every_day` has one timer, until a day after the last look and some minutes more. It does not wake the app to see whether it is time. The timer stands still while the Mac sleeps, so it is compared with the clock again when the window comes to the front. The time of a look is written into `updates.json` before the request. So a failure counts too, and if nothing can be written, nobody is asked. The updater of Tauri sends its own name and version as `User-Agent`, and that would tell roughly which Tandem it is. So the header is only `Tandem`.
+
+An answer that is not 2xx is an error without a status for the updater (`ReleaseNotFound`). GitHub can have trouble then, or the latest release has no `latest.json`, as it was until 0.7.1. The daily look does not ask twice, and keeps what it has found before. If the user has clicked, a second request finds out which it is: a 404 means that there is no newer version, and anything else is an error that **Check now** shows. So is something that is no JSON, or other JSON.
+
+**What must not be interrupted.** Whatever takes long holds an `Awake`, so that macOS does not slow it down. [awake.rs](../frontend/src-tauri/src/audio/awake.rs) keeps the list of their reasons, and `obstacle` takes the first one, after the recording and the dictation, which know it themselves. The dialog shows it as it is, such as “Downloading a model”. `Awake::while_waiting` is for waits that are no work. Some things are only in the memory of the page: what comes after a recording and has not begun yet, and a summary with changes that are not saved. The page tells them with [useUnfinished](../frontend/src/hooks/useUnfinished.ts), and `obstacle` asks for them last.
+
+`install` asks for an obstacle before the download, after it, and again just before the exchange, because unpacking and the copy of the database take seconds. If there is one, everything stays as it was, and the archive waits for the next click. It asks once more after the exchange. If something has begun in that moment, the new version has its place already (`is_in_place`), and the old one goes on. It does not end by itself, perhaps an hour later. The next click only copies the database again and restarts. If the page goes, or is loaded again, the update is cancelled, as long as the apps have not changed their places.
+
+**The replacement.** The updater downloads the archive into the memory and checks its signature there. Its address is in `latest.json`, which nobody has signed, so it has to be on the same server as that file. The updater does not install it. Its own way moves the old app into a temporary folder and then the new one into its place. If Tandem or the Mac ends in between, there is no app, and if the second step fails, the old one is deleted together with that folder. In [replace.rs](../frontend/src-tauri/src/updates/replace.rs) it goes like this:
+
+1. The archive is unpacked into a hidden folder beside the app, on the same disk. The identifier, the version and the signature of the app have to be right: an old version has a good signature for its archive too, and `latest.json` itself has none. macOS has to be new enough for it (`LSMinimumSystemVersion`), or nobody could open it. Everything is written to the disk.
+2. The database is copied, see below.
+3. `renamex_np` with `RENAME_SWAP` exchanges both apps in one step. Only with the rights of the user: if they are not enough, Tandem has to be installed by hand. With the password of an administrator the files would be checked with the rights of the user, and any other program of this user could change them before they get the rights of the administrator.
+4. Tandem ends in the usual way: `app.exit`, the question of [quit.rs](../frontend/src-tauri/src/quit.rs) if a recording has just begun, the helpers, the log of the database. The last thing is a small program in a process group of its own. It waits until Tandem is gone and lets macOS open the app.
+5. The new version deletes the old app, which has been in the hidden folder until then.
+
+`request_restart` of Tauri is not used. It starts the new program as a child of the old one, with the same arguments: after a start at login that would be without a window, and launchd would end it together with the old one.
+
+**The copy of the database** is made by `VACUUM INTO`, which sees what is only in the log too, lets others go on writing, and leaves out what was deleted. It is in `before-update` in the data folder, which only this user can open. Until it is written and read as a whole it is called `before-update.part`, and only then it takes the place of an older one. Nothing that the user deletes may live on in it, above all no [voice](#voices):
+
+- `voices::erased` deletes the copy first. If that happens while it is being made, `make` begins again.
+- At every start `settle` looks for a copy, also if the update has not taken place. It deletes it when the database has no fault and not less in it. Otherwise the user is asked to look. Such a copy can be the only good one, so there is no update as long as it is there (`kept_copy`).
+- If the database does not open at all, [not_open.rs](../frontend/src-tauri/src/database/not_open.rs) names the copy.
+
+[tests.rs](../frontend/src-tauri/src/updates/tests.rs) runs a whole update from a server on the computer, with a key that is made up for the test.
 
 ## Settings Files
 
 Most settings are small JSON files in the data folder. Those that Rust writes itself go to a temporary file first, so a crash leaves the old one whole. `tauri-plugin-store` writes its files directly.
 
-A damaged file gets another name beside the new one, such as `calendar.json.damaged`, the defaults are used, and Tandem says once which settings that are and where the old file is. With the defaults Claude may read nothing, the calendar is not read, and no call is recorded by itself. The audio of recordings is saved again, also if that was switched off. If the disk does not give a file of Rust at the moment, it is left alone, and nothing is saved over it. What waits for calls and for meetings keeps to the settings that it has read before, and looks again. The files of the plugin are looked at before it reads them, because it begins empty and writes over a damaged file. If the disk does not give one of these at the moment, the plugin still writes over it. See [settings_files.rs](../frontend/src-tauri/src/settings_files.rs).
+A damaged file gets another name beside the new one, such as `calendar.json.damaged`, the defaults are used, and Tandem says once which settings that are and where the old file is. With the defaults Claude may read nothing, the calendar is not read, no call is recorded by itself, and Tandem does not look for updates before the user has answered again. The audio of recordings is saved again, also if that was switched off. If the disk does not give a file of Rust at the moment, it is left alone, and nothing is saved over it. What waits for calls and for meetings keeps to the settings that it has read before, and looks again. The files of the plugin are looked at before it reads them, because it begins empty and writes over a damaged file. If the disk does not give one of these at the moment, the plugin still writes over it. See [settings_files.rs](../frontend/src-tauri/src/settings_files.rs).
 
 The recording window allows nothing and has a style and a place that people get used to. So its last readable settings are kept as `recording-window.json.last`, and come back instead of the defaults if the file is damaged. The last change can be missing then, and Tandem says so.
 
