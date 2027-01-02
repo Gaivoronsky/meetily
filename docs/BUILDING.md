@@ -153,6 +153,8 @@ In `frontend\`:
 
 They end every program that uses the port 3118, look for a [graphics card](GPU_ACCELERATION.md), and build the helper and the app. The installers are in `target\release\bundle\msi` and `target\release\bundle\nsis`. They have no signature, so Windows warns before it opens them.
 
+With Vulkan the helper needs [Ninja](https://ninja-build.org), which comes with "C++ CMake tools for Windows" in the installer of Visual Studio. Without it Visual Studio can run the steps of llama.cpp in the wrong order, and the build stops with a message about `cmake_install.cmake`. The two files take Ninja if they find it.
+
 The two files know Visual Studio 2022 and 2019. For the Build Tools of 2022 they have fixed versions in them, the compiler 14.44.35207 and the Windows SDK 10.0.22621.0. If yours are others, change the paths at their beginning.
 
 A Tandem that was built before version 0.6 had [another identifier](#another-identifier), so a new one does not see its meetings. They stay where they are. The `.msi` takes the place of that app, and also of the original [Meetily](https://github.com/Zackriya-Solutions/meetily) if that is installed.

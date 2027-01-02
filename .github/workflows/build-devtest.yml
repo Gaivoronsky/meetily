@@ -32,7 +32,8 @@ jobs:
             platform-name: macOS
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
-          - platform: windows-latest
+          # Visual Studio 2022, as the scripts for Windows
+          - platform: windows-2022
             platform-name: Windows
             target: x86_64-pc-windows-msvc
             args: --target x86_64-pc-windows-msvc
@@ -206,6 +207,8 @@ jobs:
           elif [[ "${{ matrix.platform }}" == *"windows"* ]]; then
             LLAMA_FEATURES="--features vulkan"
             echo "Using Vulkan GPU acceleration for Windows"
+            # With Visual Studio the steps for the shaders of llama.cpp run at the same time: the first one is installed before it is built
+            export CMAKE_GENERATOR=Ninja
           else
             echo "Using CPU-only mode for Linux"
           fi

@@ -1,6 +1,6 @@
 # The workflow
 
-[build-devtest.yml](build-devtest.yml), in Actions **Build and Test - DevTest**, builds the app on the computers of GitHub for macOS, Windows, Ubuntu 22.04 and 24.04. It shows whether Tandem can still be built for systems that nobody here has. It was made for Meetily and **has not run in this repository yet**. Nothing starts it after a push or for a pull request.
+[build-devtest.yml](build-devtest.yml), in Actions **Build and Test - DevTest**, builds the app on the computers of GitHub for macOS, Windows, Ubuntu 22.04 and 24.04. It shows whether Tandem can still be built for systems that nobody here has. Nothing starts it after a push or for a pull request. On 2 January 2027 it has built all four. That says nothing about how the app works there: **nobody has tried the results**.
 
 To start it: **Actions**, the workflow at the left, **Run workflow**. That needs the right to write to the repository. In a fork you can do it yourself. It needs no secrets.
 

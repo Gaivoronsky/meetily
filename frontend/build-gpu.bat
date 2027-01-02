@@ -144,6 +144,8 @@ echo    Building in %HELPER_DIR% with features: %HELPER_FEATURES%
 pushd "%HELPER_DIR%"
 REM llama.cpp's bundled cpp-httplib does not compile against OpenSSL 4 (const X509_NAME); the helper never uses HTTPS, so build it without OpenSSL.
 set "CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE"
+REM With Visual Studio the steps for the Vulkan shaders of llama.cpp run at the same time: the first one is installed before it is built.
+where ninja >nul 2>nul && set "CMAKE_GENERATOR=Ninja"
 call cargo build --release %HELPER_FEATURES%
 if errorlevel 1 (
     echo ❌ Failed to build llama-helper
@@ -151,6 +153,7 @@ if errorlevel 1 (
     exit /b 1
 )
 set "CMAKE_DISABLE_FIND_PACKAGE_OpenSSL="
+set "CMAKE_GENERATOR="
 popd
 echo ✅ llama-helper built successfully
 
