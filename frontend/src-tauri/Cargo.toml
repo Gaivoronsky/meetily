@@ -201,9 +201,10 @@ libpulse-binding = "2.30.1"
 [dev-dependencies]
 memory-stats = "1.0"
 crossbeam = "0.8.4"
-
-# An app without a window, and made-up signatures for updates. Both are in the build already
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+# An app without a window. It is in the build already
 tauri = { version = "2.6.2", features = ["test"] }
+
+# Made-up signatures for updates. They are in the build already too
+[target.'cfg(target_os = "macos")'.dev-dependencies]
 futures-channel = "0.3.31"
 ring = "0.17"

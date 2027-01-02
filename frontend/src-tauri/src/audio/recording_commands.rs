@@ -2940,7 +2940,7 @@ mod linux_recovery_tests {
         let previous = RECORDING_MANAGER.lock().unwrap().replace(manager);
         let _reset = Reset { manager: previous, worker: abort };
         let result = tokio::time::timeout(std::time::Duration::from_millis(100),
-            do_mic_swap("default", "disconnected", &session)).await.unwrap().unwrap();
+            do_mic_swap("default", "disconnected", 0, &session)).await.unwrap().unwrap();
         assert!(!result);
         let guard = RECORDING_MANAGER.lock().unwrap();
         assert_eq!(guard.as_ref().unwrap().active_stream_count(), 1);

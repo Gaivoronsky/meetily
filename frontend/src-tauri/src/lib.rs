@@ -47,7 +47,7 @@ pub mod quit;
 pub mod anthropic;
 pub mod groq;
 pub mod meeting_cards;
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod links;
 pub mod moved;
 pub mod model_files;
