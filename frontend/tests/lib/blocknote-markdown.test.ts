@@ -17,7 +17,6 @@ describe("blocksToMarkdownSafely", () => {
 
     expect(result).toEqual({
       markdown: "# Summary",
-      ok: true,
     });
     expect(editor.blocksToMarkdownLossy).toHaveBeenCalledTimes(1);
   });
@@ -39,7 +38,6 @@ describe("blocksToMarkdownSafely", () => {
 
     expect(result).toEqual({
       markdown: "existing markdown",
-      ok: false,
     });
     expect(consoleError).toHaveBeenCalledTimes(1);
     expect(consoleError).toHaveBeenCalledWith(
@@ -66,7 +64,6 @@ describe("blocksToMarkdownSafely", () => {
 
     expect(result).toEqual({
       markdown: undefined,
-      ok: false,
     });
   });
 });

@@ -1,7 +1,7 @@
 use log::{error, info};
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use super::manager::DatabaseManager;
 use crate::state::AppState;
@@ -18,68 +18,6 @@ pub async fn check_first_launch(app: AppHandle) -> Result<bool, String> {
     DatabaseManager::is_first_launch(&app)
         .await
         .map_err(|e| format!("Failed to check first launch: {}", e))
-}
-
-/// Open a dialog to select a folder or file for legacy database import
-#[tauri::command]
-pub async fn select_legacy_database_path(app: AppHandle) -> Result<Option<String>, String> {
-    use tauri_plugin_dialog::DialogExt;
-
-    info!("Opening dialog to select legacy database location");
-
-    let file_path = app
-        .dialog()
-        .file()
-        .add_filter("Database Files", &["db"])
-        .blocking_pick_file();
-
-    if let Some(path) = file_path {
-        let path_str = path.to_string();
-        info!("User selected path: {}", path_str);
-        Ok(Some(path_str))
-    } else {
-        info!("User cancelled file selection");
-        Ok(None)
-    }
-}
-
-/// Detect legacy database from a selected path (root repo, backend folder, or db file)
-#[tauri::command]
-pub async fn detect_legacy_database(selected_path: String) -> Result<Option<String>, String> {
-    let path = PathBuf::from(&selected_path);
-
-    info!("Detecting legacy database from path: {}", selected_path);
-
-    // Case 1: User selected the .db file directly
-    if path.is_file() {
-        if let Some(extension) = path.extension() {
-            if extension == "db" {
-                info!("Direct .db file selected: {}", selected_path);
-                return Ok(Some(selected_path));
-            }
-        }
-    }
-
-    // Case 2: User selected directory containing meeting_minutes.db
-    if path.is_dir() {
-        let direct_db = path.join("meeting_minutes.db");
-        if direct_db.exists() && direct_db.is_file() {
-            let db_path = direct_db.to_string_lossy().to_string();
-            info!("Found database in selected directory: {}", db_path);
-            return Ok(Some(db_path));
-        }
-
-        // Case 3: User selected root repo (check backend subdirectory)
-        let backend_db = path.join("backend").join("meeting_minutes.db");
-        if backend_db.exists() && backend_db.is_file() {
-            let db_path = backend_db.to_string_lossy().to_string();
-            info!("Found database in backend subdirectory: {}", db_path);
-            return Ok(Some(db_path));
-        }
-    }
-
-    info!("No legacy database found at path: {}", selected_path);
-    Ok(None)
 }
 
 /// Check for legacy database in the default app data directory
@@ -165,10 +103,6 @@ pub async fn import_and_initialize_database(
 
     info!("Legacy database imported and initialized successfully");
 
-    // Emit event to notify frontend that database is ready
-    app.emit("database-initialized", ())
-        .map_err(|e| format!("Failed to emit database-initialized event: {}", e))?;
-
     Ok(())
 }
 
@@ -204,10 +138,6 @@ pub async fn initialize_fresh_database(app: AppHandle) -> Result<(), String> {
     }
 
     info!("Fresh database initialized successfully with default models");
-
-    // Emit event to notify frontend that database is ready
-    app.emit("database-initialized", ())
-        .map_err(|e| format!("Failed to emit database-initialized event: {}", e))?;
 
     Ok(())
 }

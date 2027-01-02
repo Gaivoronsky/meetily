@@ -153,11 +153,6 @@ pub async fn pause_dictation_shortcuts(paused: bool) {
     send(Message::PauseShortcuts(paused));
 }
 
-#[command]
-pub async fn toggle_dictation() {
-    send(Message::Toggle);
-}
-
 #[derive(Serialize)]
 pub struct VoiceModels {
     models: Vec<cloud::Model>,

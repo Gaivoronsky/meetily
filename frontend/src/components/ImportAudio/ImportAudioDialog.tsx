@@ -30,7 +30,6 @@ interface ImportAudioDialogProps {
   onOpenChange: (open: boolean) => void;
   /** An object, so that the same file dropped again is a new request */
   preselectedFile?: { path: string } | null;
-  onComplete?: () => void;
 }
 
 function formatFileSize(bytes: number): string {
@@ -44,7 +43,6 @@ export function ImportAudioDialog({
   open,
   onOpenChange,
   preselectedFile,
-  onComplete,
 }: ImportAudioDialogProps) {
   const router = useRouter();
   const { refetchMeetings } = useSidebar();
@@ -78,10 +76,9 @@ export function ImportAudioDialog({
 
     // Refresh meetings list then navigate to the imported meeting
     refetchMeetings();
-    onComplete?.();
     onOpenChange(false);
     router.push(`/meeting-details?id=${result.meeting_id}`);
-  }, [router, refetchMeetings, onComplete, onOpenChange]);
+  }, [router, refetchMeetings, onOpenChange]);
 
   const {
     status,

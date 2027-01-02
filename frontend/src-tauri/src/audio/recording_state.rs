@@ -5,7 +5,6 @@ use tokio::sync::mpsc;
 use anyhow::Result;
 
 use super::devices::AudioDevice;
-use super::buffer_pool::AudioBufferPool;
 use super::sources::Source;
 
 /// Device type for audio chunks
@@ -29,15 +28,6 @@ pub struct AudioChunk {
     pub apart: Option<Vec<f32>>,
 }
 
-/// Processed audio chunk (post-VAD) for recording
-#[derive(Debug, Clone)]
-pub struct ProcessedAudioChunk {
-    pub data: Vec<f32>,
-    pub sample_rate: u32,
-    pub timestamp: f64,
-    pub device_type: DeviceType,
-}
-
 /// Comprehensive error types for audio system
 #[derive(Debug, Clone)]
 pub enum AudioError {
@@ -46,13 +36,9 @@ pub enum AudioError {
     #[cfg(target_os = "linux")]
     LinuxCapture(String),
     ProcessingFailed,
-    TranscriptionFailed,
     ChannelClosed,
-    InitializationFailed,
-    ConfigurationError,
     PermissionDenied,
     BufferOverflow,
-    SampleRateUnsupported,
 }
 
 impl AudioError {
@@ -65,13 +51,9 @@ impl AudioError {
             #[cfg(target_os = "linux")]
             AudioError::LinuxCapture(_) => true,
             AudioError::ProcessingFailed => true,
-            AudioError::TranscriptionFailed => true,
             AudioError::ChannelClosed => false,
-            AudioError::InitializationFailed => false,
-            AudioError::ConfigurationError => false,
             AudioError::PermissionDenied => false,
             AudioError::BufferOverflow => true,
-            AudioError::SampleRateUnsupported => false,
         }
     }
 
@@ -83,23 +65,11 @@ impl AudioError {
             #[cfg(target_os = "linux")]
             AudioError::LinuxCapture(message) => message,
             AudioError::ProcessingFailed => "The sound could not be processed",
-            AudioError::TranscriptionFailed => "The speech could not be transcribed",
             AudioError::ChannelClosed => "The sound does not reach the recording any more",
-            AudioError::InitializationFailed => "The audio devices could not be opened",
-            AudioError::ConfigurationError => "The audio device does not work with these settings",
             AudioError::PermissionDenied => "Tandem may not use the microphone",
             AudioError::BufferOverflow => "A moment of the sound is missing",
-            AudioError::SampleRateUnsupported => "The sound of the audio device cannot be used",
         }
     }
-}
-
-/// Recording statistics
-#[derive(Debug, Default)]
-pub struct RecordingStats {
-    pub chunks_processed: u64,
-    pub total_duration: f64,
-    pub last_activity: Option<Instant>,
 }
 
 /// Unified state management for audio recording
@@ -122,17 +92,11 @@ pub struct RecordingState {
     // Audio pipeline
     audio_sender: Mutex<Option<mpsc::UnboundedSender<AudioChunk>>>,
 
-    // Memory optimization
-    buffer_pool: AudioBufferPool,
-
     // Error handling
     error_count: AtomicU32,
     recoverable_error_count: AtomicU32,
     last_error: Mutex<Option<AudioError>>,
     error_callback: Mutex<Option<Box<dyn Fn(&AudioError) + Send + Sync>>>,
-
-    // Statistics
-    stats: Mutex<RecordingStats>,
 
     // Recording start time for accurate timestamps
     recording_start: Mutex<Option<Instant>>,
@@ -157,12 +121,10 @@ impl RecordingState {
             system_device: Mutex::new(None),
             microphone_changes: AtomicU32::new(0),
             audio_sender: Mutex::new(None),
-            buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
             error_count: AtomicU32::new(0),
             recoverable_error_count: AtomicU32::new(0),
             last_error: Mutex::new(None),
             error_callback: Mutex::new(None),
-            stats: Mutex::new(RecordingStats::default()),
             recording_start: Mutex::new(None),
             pause_start: Mutex::new(None),
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
@@ -320,11 +282,6 @@ impl RecordingState {
 
         if let Some(sender) = self.audio_sender.lock().unwrap().as_ref() {
             sender.send(chunk).map_err(|_| anyhow::anyhow!("Failed to send audio chunk"))?;
-
-            // Update statistics
-            let mut stats = self.stats.lock().unwrap();
-            stats.chunks_processed += 1;
-            stats.last_activity = Some(Instant::now());
             Ok(())
         } else {
             // Return an error when no sender is available (pipeline not ready)
@@ -405,11 +362,6 @@ impl RecordingState {
         }
     }
 
-    // Statistics
-    pub fn get_stats(&self) -> RecordingStats {
-        self.stats.lock().unwrap().clone()
-    }
-
     pub fn get_recording_duration(&self) -> Option<f64> {
         self.recording_start
             .lock()
@@ -453,11 +405,6 @@ impl RecordingState {
         self.loudness.lock().unwrap().take().filter(|kept| kept.0 == microphone).map(|kept| kept.1)
     }
 
-    // Memory management
-    pub fn get_buffer_pool(&self) -> AudioBufferPool {
-        self.buffer_pool.clone()
-    }
-
     // Cleanup
     pub fn cleanup(&self) {
         self.stop_recording();
@@ -466,7 +413,6 @@ impl RecordingState {
         *self.audio_sender.lock().unwrap() = None;
         *self.last_error.lock().unwrap() = None;
         *self.error_callback.lock().unwrap() = None;
-        *self.stats.lock().unwrap() = RecordingStats::default();
         *self.recording_start.lock().unwrap() = None;
         *self.pause_start.lock().unwrap() = None;
         *self.total_pause_duration.lock().unwrap() = std::time::Duration::ZERO;
@@ -476,48 +422,6 @@ impl RecordingState {
         }
         self.error_count.store(0, Ordering::SeqCst);
         self.recoverable_error_count.store(0, Ordering::SeqCst);
-
-        // Clear buffer pool to free memory
-        self.buffer_pool.clear();
-    }
-}
-
-impl Default for RecordingState {
-    fn default() -> Self {
-        Self {
-            #[cfg(target_os = "linux")]
-            capture_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
-            is_recording: AtomicBool::new(false),
-            is_paused: AtomicBool::new(false),
-            #[cfg(target_os = "macos")]
-            rest: tokio::sync::Notify::new(),
-            microphone_device: Mutex::new(None),
-            system_device: Mutex::new(None),
-            microphone_changes: AtomicU32::new(0),
-            audio_sender: Mutex::new(None),
-            buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
-            error_count: AtomicU32::new(0),
-            recoverable_error_count: AtomicU32::new(0),
-            last_error: Mutex::new(None),
-            error_callback: Mutex::new(None),
-            stats: Mutex::new(RecordingStats::default()),
-            recording_start: Mutex::new(None),
-            pause_start: Mutex::new(None),
-            total_pause_duration: Mutex::new(std::time::Duration::ZERO),
-            #[cfg(target_os = "macos")]
-            loudness: Mutex::new(None),
-        }
-    }
-}
-
-// Thread-safe cloning for RecordingStats
-impl Clone for RecordingStats {
-    fn clone(&self) -> Self {
-        Self {
-            chunks_processed: self.chunks_processed,
-            total_duration: self.total_duration,
-            last_activity: self.last_activity,
-        }
     }
 }
 

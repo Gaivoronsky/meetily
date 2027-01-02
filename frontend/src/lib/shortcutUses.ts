@@ -20,7 +20,7 @@ const FIELDS = {
   dictation: 'shortcut', 'push-to-talk': 'push_to_talk', 'toggle-key': 'toggle_key', 'next-mode': 'change_mode',
   answer: 'answer', cancel: 'cancel', send: 'send', 'send-key': 'send_key',
 } as const satisfies Record<string, keyof DictationSettings>;
-export const RECORDING = 'recording';
+const RECORDING = 'recording';
 
 type Dictation = Pick<DictationOverview, 'settings' | 'modes'>;
 

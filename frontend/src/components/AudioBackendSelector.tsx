@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SettingsGroup, SettingsRow } from '@/components/ui/settings-group';
 
-export interface BackendInfo {
+interface BackendInfo {
   id: string;
   name: string;
   description: string;

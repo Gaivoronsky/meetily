@@ -25,7 +25,7 @@ const PERMISSIONS = {
 type Permission = keyof typeof PERMISSIONS;
 
 export function PermissionsStep() {
-  const { goToStep, setPermissionStatus, setPermissionsSkipped, permissions, completeOnboarding } = useOnboarding();
+  const { goToStep, setPermissionStatus, permissions, completeOnboarding } = useOnboarding();
   const [pending, setPending] = useState<Permission | null>(null);
   /** Allowed by a click on this page, which the test answers */
   const [isNew, setIsNew] = useState(false);
@@ -99,7 +99,6 @@ export function PermissionsStep() {
   };
 
   const handleSkip = async () => {
-    setPermissionsSkipped(true);
     await complete(() => window.location.reload());
   };
 

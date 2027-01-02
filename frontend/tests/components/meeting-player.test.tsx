@@ -250,7 +250,7 @@ test('the button says what the closed summary would say', async () => {
     return view!.root.findAll(({ type, props }) => type === 'button' && String(props['aria-label']).startsWith('Summary'))[0].props['aria-label'];
   };
   expect(await name({})).toBe('Summary');
-  expect(await name({ summaryStatus: 'summarizing' })).toBe('Summary, being written');
+  expect(await name({ summaryStatus: 'processing' })).toBe('Summary, being written');
   expect(await name({ summaryStatus: 'error', summaryError: 'No model' })).toBe('Summary, could not be written');
   expect(await name({ isFirstPartOnly: true })).toBe('Summary, about the first part only');
   expect(await name({ isFirstPartOnly: true }, true)).toBe('Summary, unsaved changes');

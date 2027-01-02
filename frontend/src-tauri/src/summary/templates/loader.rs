@@ -214,16 +214,6 @@ fn built_in_ids() -> Vec<String> {
     ids
 }
 
-/// List all available template identifiers
-///
-/// Returns a combined list of:
-/// - Built-in template IDs
-/// - Bundled template IDs (from app resources)
-/// - Custom template IDs (from user's data directory)
-pub fn list_template_ids() -> Vec<String> {
-    find_template_ids(get_custom_templates_dir().as_deref())
-}
-
 fn find_template_ids(custom_dir: Option<&Path>) -> Vec<String> {
     let mut ids = built_in_ids();
     ids.extend(custom_dir.map(ids_in).unwrap_or_default());
@@ -340,9 +330,13 @@ pub(super) mod tests {
 
     #[test]
     fn test_list_template_ids() {
-        let ids = list_template_ids();
+        let ids = find_template_ids(None);
         assert!(ids.contains(&"daily_standup".to_string()));
         assert!(ids.contains(&"standard_meeting".to_string()));
+        for id in ids {
+            let result = find_template(None, &id);
+            assert!(result.is_ok(), "Failed to load template '{}': {:?}", id, result.err());
+        }
     }
 
     #[test]

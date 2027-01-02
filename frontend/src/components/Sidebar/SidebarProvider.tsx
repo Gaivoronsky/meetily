@@ -22,17 +22,12 @@ interface SummaryPoll {
 interface SidebarContextType {
   currentMeeting: CurrentMeeting | null;
   setCurrentMeeting: (meeting: CurrentMeeting | null) => void;
-  doodlePath: string | null;
-  doodleDate: string | null;
   meetings: CurrentMeeting[];
   setMeetings: (meetings: CurrentMeeting[]) => void;
   /** Text of the search in the list of meetings, which stays while a found meeting is open. Null if the search is closed */
   meetingSearch: string | null;
   setMeetingSearch: (text: string | null) => void;
-  isMeetingActive: boolean;
-  setIsMeetingActive: (active: boolean) => void;
   handleRecordingToggle: () => void;
-  serverAddress: string;
   // Summary polling management
   startSummaryPolling: (
     meetingId: string,
@@ -64,12 +59,8 @@ export const useSidebar = () => {
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [currentMeeting, setCurrentMeeting] = useState<CurrentMeeting | null>({ id: 'intro-call', title: '+ New Call' });
-  const [doodlePath, setDoodlePath] = useState<string | null>(null);
-  const [doodleDate, setDoodleDate] = useState<string | null>(null);
   const [meetings, setMeetings] = useState<CurrentMeeting[]>([]);
   const [meetingSearch, setMeetingSearch] = useState<string | null>(null);
-  const [isMeetingActive, setIsMeetingActive] = useState(false);
-  const [serverAddress, setServerAddress] = useState('');
   const summaryPollsRef = React.useRef(new Map<string, SummaryPoll>());
 
   // Use recording state from RecordingStateContext (single source of truth)
@@ -80,43 +71,24 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
 
-  useEffect(() => {
-    const sync = () => {
-      invoke<string | null>('doodle_sync').then(path => {
-        setDoodlePath(path);
-        setDoodleDate(new Date().toISOString().slice(0, 10));
-      }).catch(() => setDoodlePath(null));
-    };
-    const onVisibility = () => { if (document.visibilityState === 'visible') sync(); };
-    sync();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, []);
-
   // Extract fetchMeetings as a reusable function
   const fetchMeetings = React.useCallback(async () => {
-    if (serverAddress) {
-      try {
-        const meetings = await invoke('api_get_meetings') as Array<{ id: string, title: string }>;
-        const transformedMeetings = meetings.map((meeting: any) => ({
-          id: meeting.id,
-          title: meeting.title
-        }));
-        setMeetings(transformedMeetings);
-      } catch (error) {
-        console.error('Error fetching meetings:', error);
-        setMeetings([]);
-      }
+    try {
+      const meetings = await invoke('api_get_meetings') as Array<{ id: string, title: string }>;
+      const transformedMeetings = meetings.map((meeting: any) => ({
+        id: meeting.id,
+        title: meeting.title
+      }));
+      setMeetings(transformedMeetings);
+    } catch (error) {
+      console.error('Error fetching meetings:', error);
+      setMeetings([]);
     }
-  }, [serverAddress]);
+  }, []);
 
   useEffect(() => {
     fetchMeetings();
-  }, [serverAddress, fetchMeetings]);
-
-  useEffect(() => {
-    setServerAddress('http://localhost:5167');
-  }, []);
+  }, [fetchMeetings]);
 
   // Update current meeting when on home page
   useEffect(() => {
@@ -255,16 +227,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     <SidebarContext.Provider value={{
       currentMeeting,
       setCurrentMeeting,
-      doodlePath,
-      doodleDate,
       meetings,
       setMeetings,
       meetingSearch,
       setMeetingSearch,
-      isMeetingActive,
-      setIsMeetingActive,
       handleRecordingToggle,
-      serverAddress,
       startSummaryPolling,
       stopSummaryPolling,
       refetchMeetings: fetchMeetings,

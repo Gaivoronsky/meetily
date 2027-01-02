@@ -1,6 +1,8 @@
 // macOS audio permissions handling
 use anyhow::Result;
-use log::{info, warn, error};
+use log::info;
+#[cfg(target_os = "macos")]
+use log::{warn, error};
 
 #[cfg(target_os = "macos")]
 use std::process::Command;
@@ -82,11 +84,6 @@ pub fn check_screen_recording_permission() -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn check_screen_recording_permission() -> bool {
-    true // Not required on other platforms
-}
-
 /// Request Audio Capture permission from the user
 /// This will open System Settings to the Privacy & Security page
 #[cfg(target_os = "macos")]
@@ -110,41 +107,6 @@ pub fn request_screen_recording_permission() -> Result<()> {
             Err(anyhow::anyhow!("Failed to open System Settings: {}", e))
         }
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn request_screen_recording_permission() -> Result<()> {
-    Ok(()) // Not required on other platforms
-}
-
-/// Check and request Audio Capture permission if not granted
-/// Returns true if permission is granted, false otherwise
-pub fn ensure_screen_recording_permission() -> bool {
-    if check_screen_recording_permission() {
-        return true;
-    }
-
-    warn!("Audio Capture permission not granted - requesting...");
-
-    if let Err(e) = request_screen_recording_permission() {
-        error!("Failed to request Audio Capture permission: {}", e);
-        return false;
-    }
-
-    false // Permission will be granted after restart
-}
-
-/// Tauri command to check Screen Recording permission
-#[tauri::command]
-pub async fn check_screen_recording_permission_command() -> bool {
-    check_screen_recording_permission()
-}
-
-/// Tauri command to request Screen Recording permission
-#[tauri::command]
-pub async fn request_screen_recording_permission_command() -> Result<(), String> {
-    request_screen_recording_permission()
-        .map_err(|e| e.to_string())
 }
 
 /// Trigger system audio permission request and verify it was granted
@@ -214,6 +176,7 @@ mod tests {
         assert_eq!(access, [NotAsked, Refused, Refused, Allowed, Allowed]);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn test_check_permission() {
         let has_permission = check_screen_recording_permission();

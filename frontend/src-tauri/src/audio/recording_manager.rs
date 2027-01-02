@@ -17,11 +17,6 @@ use super::stream::AudioStreamManager;
 use super::recording_saver::RecordingSaver;
 use super::device_monitor::{AudioDeviceMonitor, DeviceEvent};
 
-/// Stream manager type enumeration
-pub enum StreamManagerType {
-    Standard(AudioStreamManager),
-}
-
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RecordingStartError {
     #[error("Failed to initialize speech recognition: {0}")]
@@ -263,7 +258,7 @@ impl RecordingManager {
             ("No System Audio".to_string(), super::device_detection::InputDeviceKind::Unknown)
         };
 
-        // Start the audio processing pipeline with FFmpeg adaptive mixer
+        // Start the audio processing pipeline
         // Pipeline will: 1) Mix mic+system audio with adaptive buffering, 2) Send mixed to recording_sender,
         // 3) Apply VAD and send speech segments to transcription
         if let Err(error) = self.pipeline_manager.start(
@@ -323,36 +318,6 @@ impl RecordingManager {
 
     #[cfg(target_os = "linux")]
     pub(super) fn finish_role(&self, microphone: bool) -> bool { self.stream_manager.finish_role(microphone) }
-
-    /// Stop recording streams without saving (for use when waiting for transcription)
-    pub async fn stop_streams_only(&mut self) -> Result<()> {
-        info!("Stopping recording streams only");
-
-        // Stop device monitoring
-        if let Some(ref mut monitor) = self.device_monitor {
-            monitor.stop_monitoring().await;
-        }
-
-        // Stop recording state first
-        #[cfg(not(target_os = "linux"))]
-        self.state.stop_recording();
-
-        // Stop audio streams
-        let stream_result = self.stream_manager.stop_streams().await;
-        #[cfg(target_os = "linux")]
-        self.state.stop_recording();
-        if let Err(ref e) = stream_result {
-            error!("Error stopping audio streams: {}", e);
-        }
-
-        // Stop audio pipeline
-        if let Err(e) = self.pipeline_manager.stop().await {
-            error!("Error stopping audio pipeline: {}", e);
-        }
-
-        debug!("Recording streams stopped successfully");
-        Ok(())
-    }
 
     /// Stop streams and force immediate pipeline flush to process all accumulated audio
     pub async fn stop_streams_and_force_flush(&mut self) -> Result<()> {
@@ -436,54 +401,6 @@ impl RecordingManager {
         self.recording_saver.keep(limit)
     }
 
-    /// Stop recording and save audio (legacy method)
-    pub async fn stop_recording<R: tauri::Runtime>(&mut self, app: &tauri::AppHandle<R>) -> Result<()> {
-        info!("Stopping recording manager");
-
-        // Get recording duration BEFORE stopping (important!)
-        let recording_duration = self.state.get_active_recording_duration();
-        info!("Recording duration before stop: {:?}s", recording_duration);
-
-        // Stop recording state first
-        #[cfg(not(target_os = "linux"))]
-        self.state.stop_recording();
-
-        // Stop audio streams
-        let stream_result = self.stream_manager.stop_streams().await;
-        #[cfg(target_os = "linux")]
-        self.state.stop_recording();
-        if let Err(ref e) = stream_result {
-            error!("Error stopping audio streams: {}", e);
-        }
-
-        // Stop audio pipeline
-        if let Err(e) = self.pipeline_manager.stop().await {
-            error!("Error stopping audio pipeline: {}", e);
-        }
-
-        // Save the recording with actual duration
-        match self.recording_saver.stop_and_save(app, recording_duration).await {
-            Ok(Some(file_path)) => {
-                info!("Recording saved successfully to: {}", file_path);
-            }
-            Ok(None) => {
-                info!("Recording not saved (auto-save disabled or no audio data)");
-            }
-            Err(e) => {
-                error!("Failed to save recording: {}", e);
-                // Don't fail the stop operation if saving fails
-            }
-        }
-
-        info!("Recording manager stopped");
-        Ok(())
-    }
-
-    /// Get recording stats from the saver
-    pub fn get_recording_stats(&self) -> (usize, u32) {
-        self.recording_saver.get_stats()
-    }
-
     /// Check if currently recording
     pub fn is_recording(&self) -> bool {
         self.state.is_recording()
@@ -551,11 +468,6 @@ impl RecordingManager {
         self.state.is_active()
     }
 
-    /// Get recording statistics
-    pub fn get_stats(&self) -> super::recording_state::RecordingStats {
-        self.state.get_stats()
-    }
-
     /// Get recording duration
     pub fn get_recording_duration(&self) -> Option<f64> {
         self.state.get_recording_duration()
@@ -576,11 +488,6 @@ impl RecordingManager {
         self.state.get_current_pause_duration()
     }
 
-    /// Get error information
-    pub fn get_error_info(&self) -> (u32, Option<super::recording_state::AudioError>) {
-        (self.state.get_error_count(), self.state.get_last_error())
-    }
-
     /// Get active stream count
     pub fn active_stream_count(&self) -> usize {
         self.stream_manager.active_stream_count()
@@ -592,11 +499,6 @@ impl RecordingManager {
         F: Fn(&super::recording_state::AudioError) + Send + Sync + 'static,
     {
         self.state.set_error_callback(callback);
-    }
-
-    /// Check if there's a fatal error
-    pub fn has_fatal_error(&self) -> bool {
-        self.state.has_fatal_error()
     }
 
     /// Set the meeting name for this recording session
@@ -622,11 +524,6 @@ impl RecordingManager {
     /// Add a structured transcript segment to be saved later
     pub fn add_transcript_segment(&self, segment: super::recording_saver::TranscriptSegment) {
         self.recording_saver.add_transcript_segment(segment);
-    }
-
-    /// Add a transcript chunk to be saved later (legacy method)
-    pub fn add_transcript_chunk(&self, text: String) {
-        self.recording_saver.add_transcript_chunk(text);
     }
 
     /// Get accumulated transcript segments from current recording session
@@ -735,12 +632,6 @@ impl RecordingManager {
     /// Get reference to recording state for external access
     pub fn get_state(&self) -> &Arc<RecordingState> {
         &self.state
-    }
-}
-
-impl Default for RecordingManager {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

@@ -48,7 +48,3 @@ export function formatSummaryModelSizeLabelFromMb(sizeMb: number): string {
 
   return `~${sizeMb} MiB`;
 }
-
-export function getSummaryModelSizeLabel(model: string): string {
-  return formatSummaryModelSizeLabelFromMb(getSummaryModelSizeMb(model));
-}

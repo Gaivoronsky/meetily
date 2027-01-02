@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 
-export interface CallSettingsState {
+interface CallSettingsState {
   supported: boolean;
   enabled: boolean;
   /** Records without asking */

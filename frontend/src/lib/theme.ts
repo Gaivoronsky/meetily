@@ -21,12 +21,12 @@ export const SET_THEME = `(function () {
 const listeners = new Set<() => void>();
 const system = () => (typeof window === 'undefined' || !window.matchMedia ? null : window.matchMedia('(prefers-color-scheme: light)'));
 
-export function themeChoice(): ThemeChoice {
+function themeChoice(): ThemeChoice {
   const stored = typeof localStorage === 'undefined' ? null : localStorage.getItem(KEY);
   return stored === 'light' || stored === 'dark' ? stored : 'auto';
 }
 
-export function currentTheme(): Theme {
+function currentTheme(): Theme {
   const choice = themeChoice();
   if (choice !== 'auto') return choice;
   return system()?.matches ? 'light' : 'dark';

@@ -27,7 +27,7 @@ export function speakerColor(key: string): string {
   return `var(--speaker-${speakerIndex(key) % COLORS})`;
 }
 
-export function defaultSpeakerName(key: string): string {
+function defaultSpeakerName(key: string): string {
   return `Speaker ${speakerIndex(key) + 1}`;
 }
 

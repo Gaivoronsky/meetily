@@ -212,22 +212,6 @@ impl RecordingSaver {
         }
     }
 
-    /// Legacy method for backward compatibility - converts text to basic segment
-    pub fn add_transcript_chunk(&self, text: String) {
-        let segment = TranscriptSegment {
-            id: format!("seg_{}", chrono::Utc::now().timestamp_millis()),
-            text,
-            audio_start_time: 0.0,
-            audio_end_time: 0.0,
-            duration: 0.0,
-            display_time: "[00:00]".to_string(),
-            confidence: 1.0,
-            sequence_id: 0,
-            source: String::new(),
-        };
-        self.add_transcript_segment(segment);
-    }
-
     /// Start accumulation with optional incremental saving
     ///
     /// # Arguments
@@ -441,19 +425,6 @@ impl RecordingSaver {
         Ok(())
     }
 
-    // in frontend/src-tauri/src/audio/recording_saver.rs
-    pub fn get_stats(&self) -> (usize, u32) {
-        if let Some(ref saver) = self.incremental_saver {
-            if let Ok(guard) = saver.try_lock() {
-                (guard.get_checkpoint_count() as usize, 48000)
-            } else {
-                (0, 48000)
-            }
-        } else {
-            (0, 48000)
-        }
-    }
-
     /// Stop and save using incremental saving approach
     ///
     /// # Arguments
@@ -658,12 +629,6 @@ pub(super) fn move_to_trash(folder: &std::path::Path) -> Result<(), String> {
             // The description has the name of the folder
             .map_err(|e| format!("{} {}", e.domain(), e.code()))
     })
-}
-
-impl Default for RecordingSaver {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 #[cfg(test)]

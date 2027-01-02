@@ -40,9 +40,6 @@ import { indexedDBService } from '@/services/indexedDBService';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 
-// RecordingStateContext follows the backend, so the hooks below have nothing to report
-const ignore = () => {};
-
 function describeSources(hasMicrophone: boolean, hasSystemAudio: boolean): string {
   if (hasMicrophone) return hasSystemAudio ? 'Microphone and system audio' : 'Microphone only: system audio is not available';
   return hasSystemAudio ? 'System audio only: no microphone found' : 'No microphone and no system audio found';
@@ -66,10 +63,10 @@ export default function Home() {
   const meetingCards = useMeetingCards();
   const microphone = useMicrophoneName();
   const { modals, showModal, hideModal } = useModalState(transcriptModelConfig);
-  const { handleRecordingStart, isAutoStarting } = useRecordingStart(isRecording, ignore, showModal);
+  const { handleRecordingStart, isAutoStarting } = useRecordingStart(isRecording, showModal);
 
   // Get handleRecordingStop function and setIsStopping (state comes from global context)
-  const { handleRecordingStop, setIsStopping } = useRecordingStop(ignore, setIsRecordingDisabled);
+  const { handleRecordingStop, setIsStopping } = useRecordingStop(setIsRecordingDisabled);
 
   // Recovery hook
   const {

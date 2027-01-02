@@ -1,5 +1,5 @@
 /** The documents that src-tauri/src/help.rs gives, by the names of their files. All but the last one are in docs/ */
-export interface HelpTopic {
+interface HelpTopic {
   id: string;
   title: string;
   description: string;
@@ -28,7 +28,7 @@ export const anchorOf = (heading: string) =>
 export const partsOf = (text: string) =>
   text.replace(/^```[\s\S]*?^```/gm, '').split('\n').filter((line) => line.startsWith('## ')).map((line) => line.slice(3).trim());
 
-export type HelpLink = { topic: string; part: string | null } | { url: string };
+type HelpLink = { topic: string; part: string | null } | { url: string };
 
 /** Where a link in the document `from` leads. Null for the source code, which nobody has here. */
 export function helpLink(href: string, from: string): HelpLink | null {

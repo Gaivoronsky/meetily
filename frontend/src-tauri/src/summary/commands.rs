@@ -121,7 +121,6 @@ pub async fn api_save_meeting_summary<R: Runtime>(
     state: tauri::State<'_, AppState>,
     meeting_id: String,
     summary: serde_json::Value,
-    _auth_token: Option<String>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
         "api_save_meeting_summary (native) called for meeting_id: {}",
@@ -381,7 +380,6 @@ pub async fn api_get_summary<R: Runtime>(
     _app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
-    _auth_token: Option<String>,
 ) -> Result<SummaryResponse, String> {
     log_info!(
         "api_get_summary (native) called for meeting_id: {}",
@@ -499,7 +497,6 @@ pub async fn api_process_transcript<R: Runtime>(
     summary_language: Option<String>,
     // For a summary that nobody has asked for: the user may have named the meeting
     keep_title: Option<bool>,
-    _auth_token: Option<String>,
 ) -> Result<ProcessTranscriptResponse, String> {
     use uuid::Uuid;
 

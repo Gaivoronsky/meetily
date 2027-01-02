@@ -1,11 +1,12 @@
 import React, { useEffect } from 'react';
 import { afterAll, afterEach, expect, mock, test } from 'bun:test';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { Mark } from '../../src/components/Mark';
 import { dayOf } from '../../src/lib/tasks';
 
 const paths = [
   'next/navigation', 'next/link', '../../src/contexts/ConfigContext', '../../src/contexts/SettingsContext', '../../src/contexts/DictationContext', '../../src/components/Logo',
-  '../../src/components/Sidebar/RecordingIndicator', '../../src/components/Sidebar/SidebarProvider', '../../src/components/shared/DownloadProgressToast',
+  '../../src/components/Sidebar/RecordingIndicator', '../../src/components/shared/DownloadProgressToast',
   '../../src/contexts/TasksContext',
 ];
 const originals = await Promise.all(paths.map(async (path) => ({ ...await import(path) })));
@@ -25,15 +26,14 @@ let overview: { supported: boolean } | null = null;
 replace(4, { useDictation: () => ({ overview }) });
 replace(5, { default: Nothing });
 replace(6, { RecordingIndicator: Nothing });
-replace(7, { useSidebar: () => ({ doodlePath: null, doodleDate: null }) });
 let downloads = 0;
-replace(8, { DownloadProgressToastProvider: () => {
+replace(7, { DownloadProgressToastProvider: () => {
   useEffect(() => { downloads += 1; }, []);
   return null;
 } });
 const today = dayOf(new Date());
 let tasks: object[] | null = null;
-replace(9, { useTasks: () => ({ tasks, today }) });
+replace(8, { useTasks: () => ({ tasks, today }) });
 const { default: Sidebar } = await import('../../src/components/Sidebar');
 const { MeetingStageContext } = await import('../../src/contexts/MeetingStageContext');
 
@@ -106,4 +106,15 @@ test('a recording has the whole window, and what the sidebar knows about downloa
   expect(isShown()).toBe(false);
   await act(async () => { view.update(draw(false)); });
   expect([isShown(), downloads]).toEqual([true, 1]);
+});
+
+test('the logo is the small mark and the name of the app, and opens "About"', async () => {
+  const Logo = originals[5].default;
+  await act(async () => { view = create(<Logo />); });
+  expect(view.root.findAllByType(Mark)).toHaveLength(1);
+  const [button] = buttons();
+  expect(button.props['aria-label']).toBe('About Tandem');
+  expect(button.findByType('span').children).toEqual(['Tandem']);
+  await act(async () => { button.props.onClick(); });
+  expect(openSettings).toHaveBeenLastCalledWith('about');
 });

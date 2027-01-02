@@ -24,14 +24,13 @@ import { forgetRecordingTitle } from '@/lib/recordingTitle';
  * regardless of which page the user is currently on.
  */
 export function RecordingPostProcessingProvider({ children }: { children: React.ReactNode }) {
-  // No-op functions since the global RecordingStateContext already handles state updates
-  // These are only needed for the hook's local component state management
-  const setIsRecording = () => { };
+  // No-op function since the global RecordingStateContext already handles state updates
+  // This is only needed for the hook's local component state management
   const setIsRecordingDisabled = () => { };
 
   const {
     handleRecordingStop,
-  } = useRecordingStop(setIsRecording, setIsRecordingDisabled);
+  } = useRecordingStop(setIsRecordingDisabled);
 
   // A ref and one listener: the handler is a new one after every change of the text. A listener for each of them can stay
   // behind, and then the next recording is saved by a handler that knows only the one before.

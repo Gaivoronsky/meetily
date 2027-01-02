@@ -40,7 +40,7 @@ afterEach(() => {
 test('a meeting starts with the default template, and its own choice stays there', async () => {
   const update = await open();
   expect(templates).toMatchObject({ selectedTemplate: 'daily_standup', isLoading: false });
-  await act(async () => { templates.handleTemplateSelection('retrospective', 'Retrospective'); });
+  await act(async () => { templates.handleTemplateSelection('retrospective'); });
   context = { settings: { template: 'standard_meeting' }, error: null };
   await update();
   expect(templates.selectedTemplate).toBe('retrospective');
@@ -77,7 +77,7 @@ test('a continued meeting keeps the template of its summary, unless that is gone
   preferred = 'retrospective';
   await open();
   expect(templates.selectedTemplate).toBe('retrospective');
-  await act(async () => { templates.handleTemplateSelection('standard_meeting', 'Standard'); });
+  await act(async () => { templates.handleTemplateSelection('standard_meeting'); });
   expect(templates.selectedTemplate).toBe('standard_meeting');
   preferred = 'deleted';
   await open();
@@ -99,7 +99,7 @@ test('whoever has chosen the template for tasks gets the standard one, unless it
 
 test('a template that was written or deleted in the settings changes the open meeting', async () => {
   await open();
-  await act(async () => { templates.handleTemplateSelection('retrospective', 'Retrospective'); });
+  await act(async () => { templates.handleTemplateSelection('retrospective'); });
   list = async () => [...TEMPLATES.slice(0, 2), { id: 'mail', name: 'Mail', description: '' }];
   await act(async () => { tellTemplatesChanged(); });
   expect(templates.availableTemplates.map(({ id }) => id)).toEqual(['standard_meeting', 'daily_standup', 'mail']);

@@ -23,7 +23,7 @@ export function useTemplates(preferred: string | null = null) {
   const defaultTemplate = existing(preferred) ?? existing(settings?.template) ?? STANDARD;
 
   // Handle template selection
-  const handleTemplateSelection = useCallback((templateId: string, templateName: string) => {
+  const handleTemplateSelection = useCallback((templateId: string) => {
     setChosenTemplate(templateId);
   }, []);
 

@@ -49,15 +49,6 @@ impl TranscriptionEngine {
             Self::Provider(_) => BatchEngine::TinyAsr,
         }
     }
-
-    /// Get the provider name for logging
-    pub fn provider_name(&self) -> &str {
-        match self {
-            Self::Whisper(_) => "Whisper (direct)",
-            Self::Parakeet(_) => "Parakeet (direct)",
-            Self::Provider(provider) => provider.provider_name(),
-        }
-    }
 }
 
 // ============================================================================
@@ -71,7 +62,7 @@ pub async fn configured_model<R: Runtime>(app: &AppHandle<R>) -> crate::api::api
         model: crate::config::DEFAULT_PARAKEET_MODEL.to_string(),
         api_key: None,
     };
-    match crate::api::api::api_get_transcript_config(app.clone(), app.clone().state(), None).await {
+    match crate::api::api::api_get_transcript_config(app.clone(), app.clone().state()).await {
         Ok(Some(config)) => {
             info!("📝 Transcript config - provider: {}, model: {}", config.provider, config.model);
             config
@@ -445,7 +436,6 @@ pub async fn get_or_init_whisper<R: Runtime>(
             let configured_model = match crate::api::api::api_get_transcript_config(
                 app.clone(),
                 app.clone().state(),
-                None,
             )
             .await
             {
@@ -525,7 +515,7 @@ pub async fn get_or_init_whisper<R: Runtime>(
 
     // Get model configuration from API
     let model_to_load =
-        match crate::api::api::api_get_transcript_config(app.clone(), app.clone().state(), None)
+        match crate::api::api::api_get_transcript_config(app.clone(), app.clone().state())
             .await
         {
             Ok(Some(config)) => {

@@ -33,10 +33,9 @@ interface SummaryToolbarProps {
   onContextChange: (context: string) => void;
   templates: Array<{ id: string; name: string; description: string }>;
   selectedTemplate: string;
-  onTemplateSelect: (templateId: string, templateName: string) => void;
+  onTemplateSelect: (templateId: string) => void;
 
   modelConfig: ModelConfig;
-  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
   isModelConfigLoading: boolean;
   claudeModel: string | null;
@@ -67,7 +66,6 @@ export function SummaryToolbar({
   selectedTemplate,
   onTemplateSelect,
   modelConfig,
-  setModelConfig,
   onSaveModelConfig,
   isModelConfigLoading,
   claudeModel,
@@ -152,7 +150,7 @@ export function SummaryToolbar({
                     key={template.id}
                     role="menuitemradio"
                     aria-checked={selectedTemplate === template.id}
-                    onClick={() => onTemplateSelect(template.id, template.name)}
+                    onClick={() => onTemplateSelect(template.id)}
                     title={template.description}
                     className="justify-between gap-4"
                   >
@@ -181,8 +179,6 @@ export function SummaryToolbar({
                   setSettingsDialogOpen(false);
                 }}
                 modelConfig={modelConfig}
-                setModelConfig={setModelConfig}
-                skipInitialFetch={true}
                 layout="dialog"
               />
             </DialogContent>

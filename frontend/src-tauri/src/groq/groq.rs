@@ -15,8 +15,6 @@ pub struct GroqModel {
 struct GroqApiModel {
     id: String,
     owned_by: Option<String>,
-    #[allow(dead_code)]
-    object: String,
 }
 
 /// API response wrapper from Groq
@@ -156,10 +154,3 @@ pub async fn get_groq_models(api_key: Option<String>) -> Result<Vec<GroqModel>, 
     Ok(models)
 }
 
-/// Clear the models cache (useful when API key changes)
-pub fn clear_cache() {
-    if let Ok(mut cache) = MODELS_CACHE.write() {
-        *cache = None;
-        log::info!("Groq models cache cleared");
-    }
-}

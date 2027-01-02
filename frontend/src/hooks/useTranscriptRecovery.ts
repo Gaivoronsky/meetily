@@ -48,8 +48,6 @@ export function aboutRecovery({ wasSaved, audioRecoveryStatus: sound }: Recovere
 
 export interface UseTranscriptRecoveryReturn {
   recoverableMeetings: MeetingMetadata[];
-  isLoading: boolean;
-  isRecovering: boolean;
   checkForRecoverableTranscripts: () => Promise<void>;
   recoverMeeting: (meetingId: string) => Promise<Recovered>;
   loadMeetingTranscripts: (meetingId: string) => Promise<StoredTranscript[]>;
@@ -58,14 +56,11 @@ export interface UseTranscriptRecoveryReturn {
 
 export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
   const [recoverableMeetings, setRecoverableMeetings] = useState<MeetingMetadata[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isRecovering, setIsRecovering] = useState(false);
 
   /**
    * Check for recoverable meetings in IndexedDB
    */
   const checkForRecoverableTranscripts = useCallback(async () => {
-    setIsLoading(true);
     try {
       const meetings = await indexedDBService.getAllMeetings();
 
@@ -119,8 +114,6 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
     } catch (error) {
       console.error('Failed to check for recoverable transcripts:', error);
       setRecoverableMeetings([]);
-    } finally {
-      setIsLoading(false);
     }
   }, []);
 
@@ -143,7 +136,6 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
    * Recover a meeting from IndexedDB
    */
   const recoverMeeting = useCallback(async (meetingId: string): Promise<Recovered> => {
-    setIsRecovering(true);
     try {
       // 1. Load meeting metadata
       const metadata = await indexedDBService.getMeetingMetadata(meetingId);
@@ -279,8 +271,6 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
     } catch (error) {
       console.error('Failed to recover meeting:', error);
       throw error;
-    } finally {
-      setIsRecovering(false);
     }
   }, [loadMeetingTranscripts]);
 
@@ -299,8 +289,6 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
 
   return {
     recoverableMeetings,
-    isLoading,
-    isRecovering,
     checkForRecoverableTranscripts,
     recoverMeeting,
     loadMeetingTranscripts,

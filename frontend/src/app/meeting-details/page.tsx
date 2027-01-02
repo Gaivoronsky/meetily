@@ -222,17 +222,6 @@ function MeetingDetailsContent() {
     }
   }, [transcriptError]);
 
-  // Extract fetchMeetingDetails for use in child components (now refetches via hook)
-  const fetchMeetingDetails = useCallback(async () => {
-    if (!meetingId || meetingId === 'intro-call') {
-      return;
-    }
-
-    // The usePaginatedTranscripts hook automatically refetches when meetingId changes
-    // This function is kept for compatibility with onMeetingUpdated callback
-    console.log('fetchMeetingDetails called - pagination hook will handle refetch');
-  }, [meetingId]);
-
   // Reset states when meetingId changes (prevent race conditions)
   useEffect(() => {
     setMeetingDetails(null);
@@ -364,8 +353,6 @@ function MeetingDetailsContent() {
     onAutoGenerateComplete={() => setShouldAutoGenerate(false)}
     onSummaryWork={setSummaryWork}
     onMeetingUpdated={async () => {
-      // Refetch meeting details to get updated title from backend
-      await fetchMeetingDetails();
       // Refetch meetings list to update sidebar
       await refetchMeetings();
     }}

@@ -13,11 +13,7 @@ import { Switch } from './ui/switch';
 import { useConfig } from '@/contexts/ConfigContext';
 import { errorText } from '@/lib/utils';
 
-interface SummaryModelSettingsProps {
-  refetchTrigger?: number; // Change this to trigger refetch
-}
-
-export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsProps) {
+export function SummaryModelSettings() {
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
     provider: 'ollama',
     model: 'llama3.2:latest',
@@ -75,13 +71,6 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
   useEffect(() => {
     fetchModelConfig();
   }, [fetchModelConfig]);
-
-  // Refetch when trigger changes (optional external control)
-  useEffect(() => {
-    if (refetchTrigger !== undefined && refetchTrigger > 0) {
-      fetchModelConfig();
-    }
-  }, [refetchTrigger, fetchModelConfig]);
 
   // Listen for model config updates from other components
   useEffect(() => {
@@ -147,9 +136,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
 
       <ModelSettingsModal
         modelConfig={modelConfig}
-        setModelConfig={setModelConfig}
         onSave={handleSaveModelConfig}
-        skipInitialFetch={true}
       />
 
       <SummaryTemplates />

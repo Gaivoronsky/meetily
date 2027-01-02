@@ -55,13 +55,12 @@ mock.module('../../src/contexts/OnboardingContext', () => ({
     goToStep,
     goPrevious: () => {},
     parakeetDownloaded: false,
-    parakeetProgressInfo: { percent: 43, downloadedMb: 288, totalMb: 670, speedMbps: 12 },
+    parakeetProgressInfo: { percent: 43, downloadedMb: 288, totalMb: 670 },
     setParakeetDownloaded: () => {},
     startBackgroundDownloads: async () => {},
     completeOnboarding,
-    permissions: { microphone, systemAudio, screenRecording: 'not_determined' },
+    permissions: { microphone, systemAudio },
     setPermissionStatus,
-    setPermissionsSkipped: () => {},
   }),
 }));
 const { PermissionsStep } = await import('../../src/components/onboarding/steps/PermissionsStep');

@@ -18,7 +18,6 @@ pub enum GpuType {
     Metal,      // Apple Silicon
     Cuda,       // NVIDIA
     Vulkan,     // AMD/Intel
-    OpenCL,     // Generic GPU compute
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,16 +33,7 @@ pub enum PerformanceTier {
 pub struct AdaptiveWhisperConfig {
     pub beam_size: usize,
     pub temperature: f32,
-    pub use_gpu: bool,
     pub max_threads: Option<usize>,
-    pub chunk_size_preference: ChunkSizePreference,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum ChunkSizePreference {
-    Fast,       // Smaller chunks for responsiveness
-    Balanced,   // Medium chunks for balance
-    Quality,    // Larger chunks for accuracy
 }
 
 static HARDWARE_PROFILE: OnceLock<HardwareProfile> = OnceLock::new();
@@ -134,7 +124,7 @@ impl HardwareProfile {
                     PerformanceTier::High
                 }
             }
-            GpuType::Vulkan | GpuType::OpenCL => {
+            GpuType::Vulkan => {
                 if memory_gb >= 12 && cpu_cores >= 6 {
                     PerformanceTier::High
                 } else {
@@ -208,9 +198,7 @@ impl HardwareProfile {
             return AdaptiveWhisperConfig {
                 beam_size: 2,
                 temperature: 0.2,
-                use_gpu: self.has_gpu_acceleration,
                 max_threads: Some(self.cpu_cores.min(8) as usize),
-                chunk_size_preference: ChunkSizePreference::Balanced,
             };
         }
 
@@ -221,54 +209,24 @@ impl HardwareProfile {
                 PerformanceTier::Ultra => AdaptiveWhisperConfig {
                     beam_size: 5,  // Maximum quality
                     temperature: 0.1,
-                    use_gpu: self.has_gpu_acceleration,
                     max_threads: Some(self.cpu_cores.min(8) as usize),
-                    chunk_size_preference: ChunkSizePreference::Quality,
                 },
                 PerformanceTier::High => AdaptiveWhisperConfig {
                     beam_size: 3,  // High quality
                     temperature: 0.2,
-                    use_gpu: self.has_gpu_acceleration,
                     max_threads: Some(self.cpu_cores.min(6) as usize),
-                    chunk_size_preference: ChunkSizePreference::Balanced,
                 },
                 PerformanceTier::Medium => AdaptiveWhisperConfig {
                     beam_size: 2,  // Balanced
                     temperature: 0.3,
-                    use_gpu: self.has_gpu_acceleration,
                     max_threads: Some(self.cpu_cores.min(4) as usize),
-                    chunk_size_preference: ChunkSizePreference::Balanced,
                 },
                 PerformanceTier::Low => AdaptiveWhisperConfig {
                     beam_size: 1,  // Fast processing
                     temperature: 0.4,
-                    use_gpu: false, // Force CPU to avoid GPU overhead on weak hardware
                     max_threads: Some(2),
-                    chunk_size_preference: ChunkSizePreference::Fast,
                 },
             }
-        }
-    }
-
-    /// Get recommended chunk duration in milliseconds based on performance tier
-    pub fn get_recommended_chunk_duration_ms(&self) -> u32 {
-        match self.performance_tier {
-            PerformanceTier::Ultra => 25000,   // 25 seconds for maximum accuracy
-            PerformanceTier::High => 20000,    // 20 seconds for high quality
-            PerformanceTier::Medium => 15000,  // 15 seconds for balance
-            PerformanceTier::Low => 10000,     // 10 seconds for responsiveness
-        }
-    }
-
-    /// Check if hardware can handle real-time processing of given sample rate
-    pub fn can_handle_realtime(&self, sample_rate: u32, channels: u16) -> bool {
-        let data_rate = sample_rate * channels as u32;
-
-        match self.performance_tier {
-            PerformanceTier::Ultra => data_rate <= 192000, // Up to 192kHz stereo
-            PerformanceTier::High => data_rate <= 96000,   // Up to 96kHz stereo or 192kHz mono
-            PerformanceTier::Medium => data_rate <= 48000, // Up to 48kHz stereo
-            PerformanceTier::Low => data_rate <= 22050,    // Up to 22kHz stereo or 48kHz mono
         }
     }
 }

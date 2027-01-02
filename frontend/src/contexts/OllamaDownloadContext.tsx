@@ -15,12 +15,8 @@ import { isOllamaNotInstalledError } from '@/lib/utils';
  * 3. No feedback for background downloads
  */
 
-interface OllamaDownloadState {
-  downloadProgress: Map<string, number>;  // modelName -> progress (0-100)
+interface OllamaDownloadContextType {
   downloadingModels: Set<string>;         // Set of model names currently downloading
-}
-
-interface OllamaDownloadContextType extends OllamaDownloadState {
   isDownloading: (modelName: string) => boolean;
   getProgress: (modelName: string) => number | undefined;
 }
@@ -146,7 +142,6 @@ export function OllamaDownloadProvider({ children }: { children: React.ReactNode
   }, []);
 
   const contextValue: OllamaDownloadContextType = {
-    downloadProgress,
     downloadingModels,
     isDownloading: (modelName: string) => downloadingModels.has(modelName),
     getProgress: (modelName: string) => downloadProgress.get(modelName),

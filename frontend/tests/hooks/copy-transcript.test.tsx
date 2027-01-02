@@ -47,7 +47,7 @@ async function open(edited: string | null = null): Promise<ReturnType<typeof use
   let copy!: ReturnType<typeof useCopyOperations>;
   const Probe = () => {
     copy = useCopyOperations({
-      meeting: { id: 'm', created_at: '2026-12-28T00:00:00Z' }, transcripts: [],
+      meeting: { id: 'm', created_at: '2026-12-28T00:00:00Z' },
       meetingTitle: 'Planning', aiSummary: edited === null ? null : { markdown: edited }, blockNoteSummaryRef: { current: edited === null ? null : { getMarkdown: async () => edited } as any },
     });
     return null;

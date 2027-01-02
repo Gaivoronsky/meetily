@@ -27,7 +27,7 @@ export interface ModelConfig {
   topP?: number | null;
 }
 
-export interface CustomOpenAIConfig {
+interface CustomOpenAIConfig {
   endpoint: string;
   apiKey: string | null;
   model: string;
@@ -36,7 +36,7 @@ export interface CustomOpenAIConfig {
   topP: number | null;
 }
 
-export interface RecordingPreferences {
+interface RecordingPreferences {
   save_folder: string;
   device_selection_version: [number, number];
   preferred_mic_device: string | null;
@@ -47,7 +47,7 @@ export interface RecordingPreferences {
  * Configuration Service
  * Singleton service for managing app configuration
  */
-export class ConfigService {
+class ConfigService {
   /**
    * Get saved transcript model configuration
    * @returns Promise with { provider, model, apiKey }
@@ -78,41 +78,6 @@ export class ConfigService {
    */
   async getCustomOpenAIConfig(): Promise<CustomOpenAIConfig | null> {
     return invoke<CustomOpenAIConfig | null>('api_get_custom_openai_config');
-  }
-
-  /**
-   * Save custom OpenAI configuration
-   * @param config - CustomOpenAIConfig to save
-   * @returns Promise with result status
-   */
-  async saveCustomOpenAIConfig(config: CustomOpenAIConfig): Promise<{ status: string; message: string }> {
-    return invoke<{ status: string; message: string }>('api_save_custom_openai_config', {
-      endpoint: config.endpoint,
-      apiKey: config.apiKey,
-      model: config.model,
-      maxTokens: config.maxTokens,
-      temperature: config.temperature,
-      topP: config.topP,
-    });
-  }
-
-  /**
-   * Test custom OpenAI connection
-   * @param endpoint - API endpoint URL
-   * @param apiKey - Optional API key
-   * @param model - Model name
-   * @returns Promise with test result
-   */
-  async testCustomOpenAIConnection(
-    endpoint: string,
-    apiKey: string | null,
-    model: string
-  ): Promise<{ status: string; message: string; http_status?: number }> {
-    return invoke<{ status: string; message: string; http_status?: number }>('api_test_custom_openai_connection', {
-      endpoint,
-      apiKey,
-      model,
-    });
   }
 }
 

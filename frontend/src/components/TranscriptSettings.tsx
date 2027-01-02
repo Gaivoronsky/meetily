@@ -140,11 +140,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                     <Select
                         value={uiProvider}
                         onValueChange={(value) => {
-                            const provider = value as TranscriptModelProps['provider'];
-                            setUiProvider(provider);
-                            if (!isLocal(provider)) {
-                                fetchApiKey(provider);
-                            }
+                            setUiProvider(value as TranscriptModelProps['provider']);
                         }}
                     >
                         <SelectTrigger id="transcription-engine" className="w-56">

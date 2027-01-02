@@ -50,7 +50,7 @@ export function whatHappens({ running, company, isSent, isRecognizing, onlyText 
   return running ? 'Identifying speakers...' : 'Waiting to identify speakers';
 }
 
-export interface SpeakerQueueBackend {
+interface SpeakerQueueBackend {
   start: (job: SpeakerJob) => Promise<void>;
   cancel: () => Promise<void>;
   /** Whether a transcription that the queue did not start is in progress */

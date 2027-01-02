@@ -15,9 +15,7 @@ export function Mark({ className }: { className?: string }) {
 export function LargeMark({ className }: { className?: string }) {
   return (
     <>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/logo-3d.png" alt="" draggable={false} className={cn('hidden size-16 shrink-0 dark:block', className)} />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/logo-flat.svg" alt="" draggable={false} className={cn('size-16 shrink-0 dark:hidden', className)} />
     </>
   );

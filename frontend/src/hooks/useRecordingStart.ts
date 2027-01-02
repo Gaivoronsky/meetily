@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranscripts } from '@/contexts/TranscriptContext';
-import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingState, RecordingStatus } from '@/contexts/RecordingStateContext';
 import { recordingService } from '@/services/recordingService';
@@ -46,7 +45,6 @@ interface TranscriptConfig {
  */
 export function useRecordingStart(
   isRecording: boolean,
-  setIsRecording: (value: boolean) => void,
   showModal?: (name: 'modelSelector', message?: string) => void
 ): UseRecordingStartReturn {
   const [isAutoStarting, setIsAutoStarting] = useState(false);
@@ -56,7 +54,6 @@ export function useRecordingStart(
   const isStartingRef = useRef(false);
 
   const { clearTranscripts, setMeetingTitle } = useTranscripts();
-  const { setIsMeetingActive } = useSidebar();
   const { selectedDevices } = useConfig();
   const { status, setStatus } = useRecordingState();
   const canStart = status === RecordingStatus.IDLE || status === RecordingStatus.ERROR;
@@ -163,10 +160,7 @@ export function useRecordingStart(
 
       // Update state after successful backend start
       // Note: RECORDING status will be set by RecordingStateContext event listener
-      console.log('Setting isRecordingState to true');
-      setIsRecording(true); // This will also update the sidebar via the useEffect
       clearTranscripts(); // Clear previous transcripts when starting new recording
-      setIsMeetingActive(true);
 
       // Show recording notification if enabled
       await showRecordingNotification();
@@ -189,14 +183,13 @@ export function useRecordingStart(
       setStatus(RecordingStatus.ERROR, isRuntimeError
         ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
         : errorMsg);
-      setIsRecording(false); // Reset state on error
       if (isRuntimeError) return;
       // Re-throw so RecordingControls can handle device-specific errors
       throw error;
     } finally {
       isStartingRef.current = false;
     }
-  }, [generateMeetingTitle, setMeetingTitle, setIsRecording, clearTranscripts, setIsMeetingActive, checkModelReady, checkIfModelDownloading, selectedDevices, showModal, setStatus]);
+  }, [generateMeetingTitle, setMeetingTitle, clearTranscripts, checkModelReady, checkIfModelDownloading, selectedDevices, showModal, setStatus]);
 
   // Check for autoStartRecording flag and start recording automatically
   useEffect(() => {
@@ -242,9 +235,7 @@ export function useRecordingStart(
             // Update UI state after successful backend start
             // Note: RECORDING status will be set by RecordingStateContext event listener
             setMeetingTitle(generatedMeetingTitle);
-            setIsRecording(true);
             clearTranscripts();
-            setIsMeetingActive(true);
 
             // Show recording notification if enabled
             await showRecordingNotification();
@@ -276,9 +267,7 @@ export function useRecordingStart(
     selectedDevices,
     generateMeetingTitle,
     setMeetingTitle,
-    setIsRecording,
     clearTranscripts,
-    setIsMeetingActive,
     checkModelReady,
     checkIfModelDownloading,
     showModal,
@@ -329,9 +318,7 @@ export function useRecordingStart(
         // Update UI state after successful backend start
         // Note: RECORDING status will be set by RecordingStateContext event listener
         setMeetingTitle(generatedMeetingTitle);
-        setIsRecording(true);
         clearTranscripts();
-        setIsMeetingActive(true);
 
         // Show recording notification if enabled
         await showRecordingNotification();
@@ -364,9 +351,7 @@ export function useRecordingStart(
     selectedDevices,
     generateMeetingTitle,
     setMeetingTitle,
-    setIsRecording,
     clearTranscripts,
-    setIsMeetingActive,
     checkModelReady,
     checkIfModelDownloading,
     showModal,

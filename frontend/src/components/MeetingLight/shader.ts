@@ -61,7 +61,7 @@ void main(){
 const NUMBERS = ['T', 'P', 'left', 'right', 'split', 'rip', 'talk', 'alpha', 'day'] as const;
 
 /** What is seen in one frame */
-export interface Look extends LightState {
+interface Look extends LightState {
   /** The whole light in points of the canvas, which can be only the lower part of it */
   whole: { width: number; height: number };
   /** The way that the streams have gone */

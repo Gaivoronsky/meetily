@@ -12,14 +12,14 @@ import { keepCompanyChoice, readCompanyChoice } from '@/lib/companyAfterRecordin
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
 
-export interface OllamaModel {
+interface OllamaModel {
   name: string;
   id: string;
   size: string;
   modified: string;
 }
 
-export interface StorageLocations {
+interface StorageLocations {
   database: string;
   models: string;
   recordings: string;
@@ -28,7 +28,6 @@ export interface StorageLocations {
 interface ConfigContextType {
   // Model configuration
   modelConfig: ModelConfig;
-  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   isModelConfigLoading: boolean;
   /** Without it `modelConfig` is only a proposal */
   isModelConfigSaved: boolean;
@@ -45,18 +44,12 @@ interface ConfigContextType {
   selectedLanguage: string;
   setSelectedLanguage: (lang: string) => void;
 
-  // UI preferences
-  showConfidenceIndicator: boolean;
-  toggleConfidenceIndicator: (checked: boolean) => void;
-
   // Beta features
   betaFeatures: BetaFeatures;
   toggleBetaFeature: (featureKey: BetaFeatureKey, enabled: boolean) => void;
 
   // Ollama models
-  models: OllamaModel[];
   modelOptions: Record<ModelConfig['provider'], string[]>;
-  error: string;
 
   // Summary configuration
   isAutoSummary: boolean;
@@ -85,7 +78,6 @@ interface ConfigContextType {
     gemini: string | null;
     grok: string | null;
   };
-  updateProviderApiKey: (provider: string, apiKey: string | null) => void;
   /** Null while macOS has no answer yet, so that a key that is not known does not look like none */
   apiKeysStatus: ApiKeysStatus | null;
   /** Lets macOS ask for the keys again */
@@ -139,9 +131,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   });
   const [apiKeysStatus, setApiKeysStatus] = useState<ApiKeysStatus | null>(null);
 
-  // Ollama models list and error state
+  // Ollama models list
   const [models, setModels] = useState<OllamaModel[]>([]);
-  const [error, setError] = useState<string>('');
 
   // Device configuration state
   const [selectedDevices, setSelectedDevices] = useState<SelectedDevices>({
@@ -156,15 +147,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       return saved || 'auto';
     }
     return 'auto';
-  });
-
-  // UI preferences state
-  const [showConfidenceIndicator, setShowConfidenceIndicator] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('showConfidenceIndicator');
-      return saved !== null ? saved === 'true' : true;
-    }
-    return true;
   });
 
   // Summary configs
@@ -208,9 +190,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         const endpoint = modelConfig.ollamaEndpoint || null;
         const modelList = await invoke<OllamaModel[]>('get_ollama_models', { endpoint });
         setModels(modelList);
-        setError('');
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load Ollama models');
         console.error('Error loading models:', err);
       }
     };
@@ -418,16 +398,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     'custom-openai': [],
   };
 
-  // Toggle confidence indicator with localStorage persistence
-  const toggleConfidenceIndicator = useCallback((checked: boolean) => {
-    setShowConfidenceIndicator(checked);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('showConfidenceIndicator', checked.toString());
-    }
-    // Trigger a custom event to notify other components
-    window.dispatchEvent(new CustomEvent('confidenceIndicatorChanged', { detail: checked }));
-  }, []);
-
   const toggleIsAutoSummary = useCallback((checked: boolean) => {
     setisAutoSummary(checked);
     if (typeof window !== 'undefined') {
@@ -520,7 +490,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
 
   const value: ConfigContextType = useMemo(() => ({
     modelConfig,
-    setModelConfig,
     isModelConfigLoading,
     isModelConfigSaved,
     isAutoSummary,
@@ -534,7 +503,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     isModelsInSidebar,
     setIsModelsInSidebar,
     providerApiKeys,
-    updateProviderApiKey,
     apiKeysStatus,
     askForApiKeys,
     refreshApiKeys,
@@ -544,13 +512,9 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     setSelectedDevices,
     selectedLanguage,
     setSelectedLanguage: handleSetSelectedLanguage,
-    showConfidenceIndicator,
-    toggleConfidenceIndicator,
     betaFeatures,
     toggleBetaFeature,
-    models,
     modelOptions,
-    error,
     storageLocations,
     isLoadingPreferences,
     loadPreferences,
@@ -569,7 +533,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     isModelsInSidebar,
     setIsModelsInSidebar,
     providerApiKeys,
-    updateProviderApiKey,
     apiKeysStatus,
     askForApiKeys,
     refreshApiKeys,
@@ -577,13 +540,9 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     selectedDevices,
     selectedLanguage,
     handleSetSelectedLanguage,
-    showConfidenceIndicator,
-    toggleConfidenceIndicator,
     betaFeatures,
     toggleBetaFeature,
-    models,
     modelOptions,
-    error,
     storageLocations,
     isLoadingPreferences,
     loadPreferences,

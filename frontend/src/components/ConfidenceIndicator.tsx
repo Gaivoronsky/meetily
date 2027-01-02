@@ -5,7 +5,6 @@ import { cn } from '@/lib/utils';
 
 interface ConfidenceIndicatorProps {
   confidence: number;
-  showIndicator?: boolean;
 }
 
 const LEVELS = [
@@ -16,9 +15,7 @@ const LEVELS = [
 ];
 
 /** How sure the model is about a line of the transcript. */
-export const ConfidenceIndicator: React.FC<ConfidenceIndicatorProps> = ({ confidence, showIndicator = true }) => {
-  if (!showIndicator) return null;
-
+export const ConfidenceIndicator: React.FC<ConfidenceIndicatorProps> = ({ confidence }) => {
   const { label, color } = LEVELS.find(({ from }) => confidence >= from) ?? LEVELS[LEVELS.length - 1];
   return (
     <span className="flex items-center gap-1.5 whitespace-nowrap tabular-nums">

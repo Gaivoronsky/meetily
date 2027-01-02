@@ -9,7 +9,7 @@ use super::mode_file::without_hidden;
 use super::rows::{self, plain, Row, Rows};
 use super::{pictures, text};
 use crate::state::AppState;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;

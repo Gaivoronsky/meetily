@@ -3,10 +3,10 @@ import { chooseTheme, useThemeChoice, type Theme, type ThemeChoice } from '@/lib
 import { cn } from '@/lib/utils';
 
 /** A window with two lines of text, in the colors of the theme */
-function Picture({ theme, className }: { theme: Theme; className?: string }) {
+function Picture({ theme }: { theme: Theme }) {
   const isLight = theme === 'light';
   return (
-    <span className={cn('flex h-full flex-1 items-end overflow-hidden', className)} style={{ background: isLight ? '#b9c7d8' : '#34404f' }}>
+    <span className="flex h-full flex-1 items-end overflow-hidden" style={{ background: isLight ? '#b9c7d8' : '#34404f' }}>
       <span className="flex h-[26px] w-full flex-col gap-1 rounded-t-[5px] p-1.5" style={{ background: isLight ? '#fafaf9' : '#1b1a18', marginInline: 5 }}>
         <span className="h-1 w-3/4 rounded-full" style={{ background: isLight ? 'rgba(0,0,0,.6)' : 'rgba(255,255,255,.75)' }} />
         <span className="h-1 w-1/2 rounded-full" style={{ background: isLight ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.3)' }} />

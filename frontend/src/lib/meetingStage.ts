@@ -5,7 +5,7 @@ import { type SpeakerJobStatus, whatHappens } from '@/lib/speakerQueue';
 // How far the work on a new meeting is: what is told about it, and when it is over. contexts/MeetingStageContext knows the
 // facts and has the clock. Nothing here changes the work itself.
 
-export type Part = 'write' | 'voices' | 'summary';
+type Part = 'write' | 'voices' | 'summary';
 
 /** What the page of an open meeting says about itself. Null while no meeting is open */
 export interface PageWork {
@@ -32,7 +32,7 @@ export interface SummaryWork {
 }
 export const NO_SUMMARY_WORK: SummaryWork = { isStarting: false, isSummarizing: false, isAsked: false, hasFailed: false };
 
-export interface Told { part: Part; caption: string; progress: number }
+interface Told { part: Part; caption: string; progress: number }
 
 export const HOME = '/';
 const MEETING_PAGE = '/meeting-details';

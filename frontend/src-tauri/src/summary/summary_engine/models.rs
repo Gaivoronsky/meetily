@@ -3,7 +3,6 @@
 
 use crate::model_files::Published;
 use anyhow::{anyhow, Result};
-use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 // ============================================================================
@@ -11,7 +10,7 @@ use std::path::PathBuf;
 // ============================================================================
 
 /// Sampling parameters supported by the built-in AI -> llama-helper pipeline.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SamplingParams {
     /// Temperature - 0.0 triggers greedy decoding in llama-helper.
     pub temperature: f32,
@@ -39,20 +38,6 @@ pub struct SamplingParams {
 }
 
 impl SamplingParams {
-    /// Restrained near-greedy preset for fuller but still conservative output.
-    pub fn tight_structured(stop_tokens: Vec<String>) -> Self {
-        Self {
-            temperature: 0.1,
-            top_k: 20,
-            top_p: 0.88,
-            presence_penalty: 0.0,
-            frequency_penalty: 0.0,
-            repeat_penalty: 1.0,
-            penalty_last_n: 0,
-            stop_tokens,
-        }
-    }
-
     /// Summary-tuned Qwen 3.5 preset: non-greedy with mild repetition controls.
     pub fn qwen35_summary(stop_tokens: Vec<String>) -> Self {
         Self {
@@ -153,9 +138,6 @@ pub struct ModelDef {
     /// This is used for chunking in processor.rs
     pub context_size: u32,
 
-    /// Model layer count (for GPU offloading calculation)
-    pub layer_count: u32,
-
     /// Sampling parameters for this model
     pub sampling: SamplingParams,
 
@@ -177,7 +159,6 @@ pub fn get_available_models() -> Vec<ModelDef> {
             published: Published { bytes: 1_280_835_840, sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223" },
             size_mb: 1221,
             context_size: 32768,
-            layer_count: 24,
             sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
             description: "Balanced Qwen 3.5 model for built-in summaries. Higher quality with modest local requirements.".to_string(),
         },
@@ -191,7 +172,6 @@ pub fn get_available_models() -> Vec<ModelDef> {
             published: Published { bytes: 2_740_937_888, sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4" },
             size_mb: 2614,
             context_size: 32768,
-            layer_count: 32,
             sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
             description: "High-quality Qwen 3.5 model for built-in summaries. Best local Qwen option in the current lineup.".to_string(),
         },
@@ -205,7 +185,6 @@ pub fn get_available_models() -> Vec<ModelDef> {
             published: Published { bytes: 2_489_758_112, sha256: "4996030242583a40aa151ff93f49ed787ac8c25e4120c3ae4588b2e2a7d1ae94" },
             size_mb: 2374,
             context_size: 32768,
-            layer_count: 35,
             sampling: SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]),
             description: "Balanced model. Great quality/speed trade-off. Requires ~3.5GB RAM.".to_string(),
         },
@@ -219,7 +198,6 @@ pub fn get_available_models() -> Vec<ModelDef> {
             published: Published { bytes: 1_069_306_624, sha256: "375e12a4a18929a641f9744b060d4a7cf4e279530750555828ec0c117870bc96" },
             size_mb: 1019,
             context_size: 32768,
-            layer_count: 26,
             sampling: SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]),
             description: "Fastest model. Runs on any hardware with ~1GB RAM. Good for quick summaries.".to_string(),
         },
@@ -229,14 +207,6 @@ pub fn get_available_models() -> Vec<ModelDef> {
 /// Get a specific model by name
 pub fn get_model_by_name(name: &str) -> Option<ModelDef> {
     get_available_models().into_iter().find(|m| m.name == name)
-}
-
-/// Get the default model (first in list)
-pub fn get_default_model() -> ModelDef {
-    get_available_models()
-        .into_iter()
-        .next()
-        .expect("At least one model must be defined")
 }
 
 /// Resolve model name to full file path in the models directory
@@ -352,7 +322,6 @@ mod tests {
         );
         assert_eq!(qwen_2b.size_mb, 1221);
         assert_eq!(qwen_2b.context_size, 32768);
-        assert_eq!(qwen_2b.layer_count, 24);
         assert_eq!(qwen_2b.sampling, SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]));
 
         let qwen_4b = get_model_by_name("qwen3.5:4b").expect("qwen 4b model should exist");
@@ -365,7 +334,6 @@ mod tests {
         );
         assert_eq!(qwen_4b.size_mb, 2614);
         assert_eq!(qwen_4b.context_size, 32768);
-        assert_eq!(qwen_4b.layer_count, 32);
         assert_eq!(qwen_4b.sampling, SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]));
     }
 

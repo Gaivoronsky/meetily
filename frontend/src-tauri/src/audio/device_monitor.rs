@@ -89,16 +89,6 @@ impl MonitoredDevice {
             2 // 2 polling cycles (4-10 seconds)
         }
     }
-
-    /// Get appropriate reconnect check interval
-    #[allow(dead_code)]
-    fn reconnect_interval(&self) -> Duration {
-        if self.is_bluetooth {
-            Duration::from_secs(5) // Check every 5s for Bluetooth
-        } else {
-            Duration::from_secs(3) // Check every 3s for wired devices
-        }
-    }
 }
 
 //---------- Core Audio callback-driven device detection (macOS)----------
@@ -136,8 +126,7 @@ impl Drop for DeviceChangeListenerGuard {
         // callback already dispatched on Core Audio's internal queue can still
         // dereference this pointer after removal returns, so freeing here would be a
         // use-after-free. The leak is bounded — one allocation per recording session,
-        // reclaimed at app exit. Same tradeoff as the Core Audio listeners in
-        // system_detector.rs.
+        // reclaimed at app exit.
         // unsafe { let _ = Box::from_raw(self.data_ptr); }
         info!("Core Audio device change listener removed (1 listener, callback data intentionally leaked)");
     }
@@ -458,12 +447,6 @@ impl AudioDeviceMonitor {
 
             next_look = pace(is_told, monitored_devices.iter().any(|d| d.consecutive_missing > 0));
         }
-    }
-}
-
-impl Default for AudioDeviceMonitor {
-    fn default() -> Self {
-        Self::new().0
     }
 }
 

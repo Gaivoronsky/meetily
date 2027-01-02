@@ -40,7 +40,7 @@ mod types;
 
 // Re-export public API
 pub use loader::{
-    delete_template, get_template, id_now, list_template_ids, list_templates, save_template,
+    delete_template, get_template, id_now, list_templates, save_template,
     set_bundled_templates_dir, validate_and_parse_template, TemplateInfo,
 };
 pub use types::{Template, TemplateSection};
@@ -50,23 +50,6 @@ pub(crate) use loader::tests::brought;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_module_integration() {
-        // Test that we can load all built-in templates
-        let ids = list_template_ids();
-        assert!(!ids.is_empty());
-
-        for id in ids {
-            let result = get_template(&id);
-            assert!(
-                result.is_ok(),
-                "Failed to load template '{}': {:?}",
-                id,
-                result.err()
-            );
-        }
-    }
 
     #[test]
     fn test_template_metadata() {

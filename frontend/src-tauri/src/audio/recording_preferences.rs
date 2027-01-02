@@ -301,13 +301,6 @@ pub fn ensure_recordings_directory(path: &PathBuf) -> Result<()> {
     Ok(())
 }
 
-/// Generate a unique filename for a recording
-pub fn generate_recording_filename(format: &str) -> String {
-    let now = chrono::Utc::now();
-    let timestamp = now.format("%Y%m%d_%H%M%S");
-    format!("recording_{}.{}", timestamp, format)
-}
-
 /// Load recording preferences from store
 pub async fn load_recording_preferences<R: Runtime>(
     app: &AppHandle<R>,
@@ -458,12 +451,6 @@ pub async fn set_recording_preferences<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn get_default_recordings_folder_path() -> Result<String, String> {
-    let path = get_default_recordings_folder();
-    Ok(path.to_string_lossy().to_string())
-}
-
-#[tauri::command]
 pub async fn open_recordings_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     let preferences = load_recording_preferences(&app)
         .await
@@ -531,22 +518,6 @@ fn check_writable(folder: &Path) -> Result<(), String> {
 }
 
 // Backend selection commands
-
-/// Get available audio capture backends for the current platform
-#[tauri::command]
-pub async fn get_available_audio_backends() -> Result<Vec<String>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let backends = crate::audio::capture::get_available_backends();
-        Ok(backends.iter().map(|b| b.to_string()).collect())
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        // Only ScreenCaptureKit available on non-macOS
-        Ok(vec!["screencapturekit".to_string()])
-    }
-}
 
 /// Get current audio capture backend
 #[tauri::command]

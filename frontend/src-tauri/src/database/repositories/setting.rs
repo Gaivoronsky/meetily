@@ -3,26 +3,6 @@ use crate::database::models::{Setting, TranscriptSetting};
 use crate::summary::CustomOpenAIConfig;
 use sqlx::SqlitePool;
 
-#[derive(serde::Deserialize, Debug)]
-pub struct SaveModelConfigRequest {
-    pub provider: String,
-    pub model: String,
-    #[serde(rename = "whisperModel")]
-    pub whisper_model: String,
-    #[serde(rename = "apiKey")]
-    pub api_key: Option<String>,
-    #[serde(rename = "ollamaEndpoint")]
-    pub ollama_endpoint: Option<String>,
-}
-
-#[derive(serde::Deserialize, Debug)]
-pub struct SaveTranscriptConfigRequest {
-    pub provider: String,
-    pub model: String,
-    #[serde(rename = "apiKey")]
-    pub api_key: Option<String>,
-}
-
 pub struct SettingsRepository;
 
 // Transcript providers: localWhisper, deepgram, elevenLabs, groq, openai
@@ -245,51 +225,6 @@ impl SettingsRepository {
         );
         let api_key = sqlx::query_scalar(&query).fetch_optional(pool).await?;
         Ok(api_keys::or_from_vault(api_key, &format!("transcript_settings.{api_key_column}")).await?)
-    }
-
-    pub async fn delete_api_key(
-        pool: &SqlitePool,
-        provider: &str,
-    ) -> std::result::Result<(), sqlx::Error> {
-        // Custom OpenAI uses JSON config - clear the entire config
-        if provider == "custom-openai" {
-            if let (Some(vault), Ok(Some((config, _)))) = (api_keys::vault(), Self::stored_custom_openai_config(pool).await) {
-                vault.save_server(pool, &CustomOpenAIConfig { api_key: None, ..config }).await?;
-            }
-            sqlx::query("UPDATE settings SET customOpenAIConfig = NULL WHERE id = '1'")
-                .execute(pool)
-                .await?;
-            return Ok(());
-        }
-
-        let api_key_column = match provider {
-            "openai" => "openaiApiKey",
-            "ollama" => "ollamaApiKey",
-            "groq" => "groqApiKey",
-            "gemini" => "geminiApiKey",
-            "grok" => "grokApiKey",
-            "claude" => "anthropicApiKey",
-            "openrouter" => "openRouterApiKey",
-            "builtin-ai" | "claude-code" => return Ok(()), // No API key needed
-            _ => {
-                return Err(sqlx::Error::Protocol(
-                    format!("Invalid provider: {}", provider).into(),
-                ))
-            }
-        };
-
-        if let Some(vault) = api_keys::vault() {
-            vault.save(pool, &format!("settings.{api_key_column}"), "").await?;
-            return Ok(());
-        }
-
-        let query = format!(
-            "UPDATE settings SET {} = NULL WHERE id = '1'",
-            api_key_column
-        );
-        sqlx::query(&query).execute(pool).await?;
-
-        Ok(())
     }
 
     // ===== CUSTOM OPENAI CONFIG METHODS =====

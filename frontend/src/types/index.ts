@@ -1,9 +1,3 @@
-export interface Message {
-  id: string;
-  content: string;
-  timestamp: string;
-}
-
 export interface Transcript {
   id: string;
   text: string;
@@ -52,23 +46,6 @@ export interface Summary {
   [key: string]: Section;
 }
 
-export interface ApiResponse {
-  message: string;
-  num_chunks: number;
-  data: any[];
-}
-
-export interface SummaryResponse {
-  status: string;
-  summary: Summary;
-  raw_summary?: string;
-  usage?: {
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-  };
-}
-
 // BlockNote-specific types
 export type SummaryFormat = 'legacy' | 'markdown' | 'blocknote';
 
@@ -93,7 +70,7 @@ export interface SummaryDataResponse {
 
 export type MeetingSummary = Summary | SummaryDataResponse;
 
-export type SummaryProcessStatus =
+type SummaryProcessStatus =
   | 'pending'
   | 'processing'
   | 'completed'

@@ -6,7 +6,7 @@ import type { MeetingSpeaker } from './speakers';
 
 /** The same shapes as in src-tauri/src/dictation */
 export type Preset = 'voice_to_text' | 'message' | 'mail' | 'note' | 'super' | 'custom';
-export type OtherSound = 'keep' | 'pause' | 'muffle' | 'lower' | 'mute';
+type OtherSound = 'keep' | 'pause' | 'muffle' | 'lower' | 'mute';
 export type Tone = 'casual' | 'relaxed' | 'neutral' | 'polite' | 'formal';
 export type Polish = 'light' | 'standard' | 'heavy';
 
@@ -74,7 +74,7 @@ export const CATEGORIES = [
   { id: 'writing', name: 'All text editors' }, { id: 'code', name: 'All code editors' }, { id: 'terminal', name: 'All terminals' },
   { id: 'browser', name: 'All browsers' }, { id: 'social', name: 'All social networks' }, { id: 'design', name: 'All design programs' },
 ] as const;
-export type Category = typeof CATEGORIES[number]['id'];
+type Category = typeof CATEGORIES[number]['id'];
 
 /** Below the settings that press Return after a text */
 export const WITHOUT_RETURN = 'After a text of a language model, Return is not pressed in terminals, code editors and AI chats, or where Tandem cannot tell what the program or the page is. If a mode without one hears the Mac or several speakers, it is pressed only in mail, messengers, social networks and programs for writing.';
@@ -134,7 +134,7 @@ export interface DictationSettings {
   shows_in_dock: boolean;
 }
 
-export interface DictationKeys {
+interface DictationKeys {
   shortcut: string;
   /** Speak while it is held. Otherwise it is pressed at the start and at the end */
   isHeld: boolean;
@@ -242,7 +242,7 @@ export const importedInWords = (count: ImportedDictations): [string, { descripti
   [`${dictationsInWords(count.added)} imported`, { description: leftOutInWords(count) }]
 );
 
-export interface DictationSegment {
+interface DictationSegment {
   /** Seconds from the start of the sound */
   start: number;
   end: number;
@@ -533,7 +533,7 @@ const canJoin = (letter = '') => /[\u0600-\u08ff\u0900-\u0dff\u1000-\u109f\u1780
 const isPicture = (letter = '') => /[©®\u203c-\u3299\u{1f000}-\u{1faff}]/u.test(letter) && !/[\p{L}\p{N}\s]/u.test(letter);
 
 /** Of a text from somebody else, only what is seen. No look back in the expressions: WebKit does not find emoji with it. */
-export function withoutHidden(text: string): string {
+function withoutHidden(text: string): string {
   const letters = [...text.replace(HIDDEN, '')];
   const isWanted = (letter: string, at: number) => {
     if (!JOINER.test(letter)) return true;

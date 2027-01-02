@@ -4,7 +4,7 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-preferences';
 import { toast } from 'sonner';
 
-export interface AudioFileInfo {
+interface AudioFileInfo {
   path: string;
   filename: string;
   duration_seconds: number;
@@ -12,7 +12,7 @@ export interface AudioFileInfo {
   format: string;
 }
 
-export interface ImportProgress {
+interface ImportProgress {
   stage: string;
   progress_percentage: number;
   message: string;
@@ -25,15 +25,14 @@ export interface ImportResult {
   duration_seconds: number;
 }
 
-export interface ImportError {
+interface ImportError {
   error: string;
 }
 
-export type ImportStatus = 'idle' | 'validating' | 'processing' | 'complete' | 'error';
+type ImportStatus = 'idle' | 'validating' | 'processing' | 'complete' | 'error';
 
 export interface UseImportAudioOptions {
   onComplete?: (result: ImportResult) => void;
-  onError?: (error: string) => void;
 }
 
 export interface UseImportAudioReturn {
@@ -42,7 +41,6 @@ export interface UseImportAudioReturn {
   progress: ImportProgress | null;
   error: string | null;
   isProcessing: boolean;
-  isBusy: boolean;
   selectFile: () => Promise<AudioFileInfo | null>;
   validateFile: (path: string) => Promise<AudioFileInfo | null>;
   startImport: (
@@ -58,7 +56,6 @@ export interface UseImportAudioReturn {
 
 export function useImportAudio({
   onComplete,
-  onError,
 }: UseImportAudioOptions = {}): UseImportAudioReturn {
   const [status, setStatus] = useState<ImportStatus>('idle');
   const [fileInfo, setFileInfo] = useState<AudioFileInfo | null>(null);
@@ -67,9 +64,7 @@ export function useImportAudio({
 
   // Stable refs for callbacks to avoid listener re-registration on every render
   const onCompleteRef = useRef(onComplete);
-  const onErrorRef = useRef(onError);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
-  useEffect(() => { onErrorRef.current = onError; }, [onError]);
 
   // Cancellation guard: prevents late events from updating state after cancel
   const isCancelledRef = useRef(false);
@@ -130,7 +125,6 @@ export function useImportAudio({
 
           setStatus('error');
           setError(event.payload.error);
-          onErrorRef.current?.(event.payload.error);
         }
       );
       if (cleanedUpRef.current) {
@@ -169,7 +163,6 @@ export function useImportAudio({
       setStatus('error');
       const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to validate file');
       setError(errorMsg);
-      onErrorRef.current?.(errorMsg);
       return null;
     }
   }, []);
@@ -188,7 +181,6 @@ export function useImportAudio({
       setStatus('error');
       const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to validate file');
       setError(errorMsg);
-      onErrorRef.current?.(errorMsg);
       return null;
     }
   }, []);
@@ -219,7 +211,6 @@ export function useImportAudio({
         setStatus('error');
         const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to start import');
         setError(errorMsg);
-        onErrorRef.current?.(errorMsg);
       }
     },
     []
@@ -252,7 +243,6 @@ export function useImportAudio({
     progress,
     error,
     isProcessing: status === 'processing',
-    isBusy: status === 'processing' || status === 'validating',
     selectFile,
     validateFile,
     startImport,

@@ -1,5 +1,3 @@
-// Commit name to recover the serial whisper engine processing for smaller meetings [Slower processing but dooes not fail] - "before parallel processing implementation"
-
 use std::path::{Path, PathBuf};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -117,10 +115,6 @@ impl WhisperEngine {
                 false
             }
         }
-    }
-
-    pub fn new() -> Result<Self> {
-        Self::new_with_models_dir(None)
     }
 
     /// Create a new WhisperEngine with optional custom models directory
@@ -349,11 +343,7 @@ impl WhisperEngine {
                     acceleration.gpu_device,
                 );
 
-                // PERFORMANCE: Suppress verbose C library logs during model loading
-                // This hides the excessive Metal/GGML initialization logs in release builds
                 let ctx = {
-                    // let _suppressor = crate::whisper_engine::StderrSuppressor::new();
-
                     // Load whisper context with hardware-optimized parameters
                     WhisperContext::new_with_params(&model_info.path.to_string_lossy(), context_param)
                         .map_err(|e| {
@@ -625,17 +615,12 @@ impl WhisperEngine {
         let duration_seconds = audio_data.len() as f64 / 16000.0;
         let is_partial = duration_seconds < 15.0; // Consider chunks under 15s as partial
 
-        // PERFORMANCE: Suppress verbose C library logs during transcription
-        // This hides whisper_full_with_state debug logs and beam search details
         let (num_segments, state) = {
-            // let _suppressor = crate::whisper_engine::StderrSuppressor::new();
-
             let mut state = ctx.create_state()?;
             state.full(params, &audio_data)?;
             let num_segments = state.full_n_segments();
 
             (num_segments, state)
-            // Suppressor dropped here, stderr restored
         };
         let mut result = String::new();
         let mut total_confidence = 0.0;
@@ -677,14 +662,6 @@ impl WhisperEngine {
         };
 
         Ok((cleaned_result, avg_confidence, is_partial))
-    }
-
-    pub async fn transcribe_audio(
-        &self,
-        audio_data: Vec<f32>,
-        language: Option<String>,
-    ) -> Result<String> {
-        self.transcribe_audio_after(audio_data, language, None).await
     }
 
     /// `text_before` tells the model spellings that may occur.

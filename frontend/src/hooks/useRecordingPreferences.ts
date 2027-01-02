@@ -4,7 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 
-export interface RecordingPreferences {
+interface RecordingPreferences {
   device_selection_version: [number, number];
   save_folder: string;
   auto_save: boolean;

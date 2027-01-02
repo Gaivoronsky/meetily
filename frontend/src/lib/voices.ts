@@ -51,7 +51,7 @@ export interface VoiceSample {
 }
 
 /** A meeting that can give a sample of a person. Whether its sound is good enough is known only when it is tried */
-export interface MeetingForVoice {
+interface MeetingForVoice {
   id: string;
   title: string;
   /** Like `VoiceSample.date` */

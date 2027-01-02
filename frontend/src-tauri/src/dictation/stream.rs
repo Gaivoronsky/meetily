@@ -17,7 +17,6 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::future::Future;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tokio::net::TcpStream;
@@ -613,7 +612,7 @@ mod tests {
     use crate::audio::audio_processing::resample;
     use futures_util::future::join_all;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use tokio::net::TcpListener;
     use tokio::task::JoinHandle;
     use tokio_tungstenite::accept_hdr_async;

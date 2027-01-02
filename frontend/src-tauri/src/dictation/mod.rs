@@ -183,11 +183,6 @@ pub fn links<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> settings::Links {
     stored_settings(app).map_or(settings::Links::Refused, |settings| settings.links())
 }
 
-/// Microphones that are not offered anywhere
-pub fn hidden_microphones<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Vec<String> {
-    stored_settings(app).map(|settings| settings.hidden_microphones).unwrap_or_default()
-}
-
 /// The microphone for a meeting if the user has chosen none: by the same stars as for a dictation, and not the one of a
 /// closed Mac. `None`: the one of the system. `gone` is a device that was just disconnected and may still be listed.
 pub fn preferred_microphone<R: tauri::Runtime>(

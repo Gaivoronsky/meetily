@@ -13,20 +13,11 @@ use std::path::Path;
 
 pub type DecoderState = (Array3<f32>, Array3<f32>);
 
-const SUBSAMPLING_FACTOR: usize = 8;
-const WINDOW_SIZE: f32 = 0.01;
 const MAX_TOKENS_PER_STEP: usize = 3;
 const TDT_DURATIONS: [usize; 5] = [0, 1, 2, 3, 4];
 
 static DECODE_SPACE_RE: Lazy<Result<Regex, regex::Error>> =
     Lazy::new(|| Regex::new(r"\A\s|\s\B|(\s)\b"));
-
-#[derive(Debug, Clone)]
-pub struct TimestampedResult {
-    pub text: String,
-    pub timestamps: Vec<f32>,
-    pub tokens: Vec<String>,
-}
 
 #[derive(thiserror::Error, Debug)]
 pub enum ParakeetError {
@@ -324,7 +315,7 @@ impl ParakeetModel {
         &mut self,
         waveforms: &ArrayViewD<f32>,
         waveforms_len: &ArrayViewD<i64>,
-    ) -> Result<Vec<TimestampedResult>, ParakeetError> {
+    ) -> Result<Vec<String>, ParakeetError> {
         // Preprocess and encode
         let (features, features_lens) = self.preprocess(waveforms, waveforms_len)?;
         let (encoder_out, encoder_out_lens) =
@@ -333,9 +324,8 @@ impl ParakeetModel {
         // Decode for each batch item
         let mut results = Vec::new();
         for (encodings, &encodings_len) in encoder_out.outer_iter().zip(encoder_out_lens.iter()) {
-            let (tokens, timestamps) =
-                self.decode_sequence(&encodings.view(), encodings_len as usize)?;
-            let result = self.decode_tokens(tokens, timestamps);
+            let tokens = self.decode_sequence(&encodings.view(), encodings_len as usize)?;
+            let result = self.decode_tokens(tokens);
             results.push(result);
         }
 
@@ -346,10 +336,9 @@ impl ParakeetModel {
         &mut self,
         encodings: &ArrayViewD<f32>, // [time_steps, 1024]
         encodings_len: usize,
-    ) -> Result<(Vec<i32>, Vec<usize>), ParakeetError> {
+    ) -> Result<Vec<i32>, ParakeetError> {
         let mut prev_state = self.create_decoder_state()?;
         let mut tokens = Vec::new();
-        let mut timestamps = Vec::new();
 
         let mut t = 0;
         let mut emitted_tokens = 0;
@@ -389,7 +378,6 @@ impl ParakeetModel {
             if token != self.blank_idx {
                 prev_state = new_state;
                 tokens.push(token);
-                timestamps.push(t);
                 emitted_tokens += 1;
             }
 
@@ -422,10 +410,10 @@ impl ParakeetModel {
         }
 
 
-        Ok((tokens, timestamps))
+        Ok(tokens)
     }
 
-    fn decode_tokens(&self, ids: Vec<i32>, timestamps: Vec<usize>) -> TimestampedResult {
+    fn decode_tokens(&self, ids: Vec<i32>) -> String {
         let tokens: Vec<String> = ids
             .iter()
             .filter_map(|&id| {
@@ -438,7 +426,7 @@ impl ParakeetModel {
             })
             .collect();
 
-        let text = match &*DECODE_SPACE_RE {
+        match &*DECODE_SPACE_RE {
             Ok(regex) => regex
                 .replace_all(&tokens.join(""), |caps: &regex::Captures| {
                     if caps.get(1).is_some() {
@@ -449,24 +437,13 @@ impl ParakeetModel {
                 })
                 .to_string(),
             Err(_) => tokens.join(""), // Fallback if regex failed to compile
-        };
-
-        let float_timestamps: Vec<f32> = timestamps
-            .iter()
-            .map(|&t| WINDOW_SIZE * SUBSAMPLING_FACTOR as f32 * t as f32)
-            .collect();
-
-        TimestampedResult {
-            text,
-            timestamps: float_timestamps,
-            tokens,
         }
     }
 
     pub fn transcribe_samples(
         &mut self,
         samples: Vec<f32>,
-    ) -> Result<TimestampedResult, ParakeetError> {
+    ) -> Result<String, ParakeetError> {
         let batch_size = 1;
         let samples_len = samples.len();
 
@@ -476,17 +453,15 @@ impl ParakeetModel {
         // Create waveforms_lens array [batch_size] with the actual length
         let waveforms_lens = Array1::from_vec(vec![samples_len as i64]).into_dyn();
 
-        // Run recognition to get detailed results
+        // Run recognition
         let results = self.recognize_batch(&waveforms.view(), &waveforms_lens.view())?;
 
         // Extract the first (and only) result
-        let timestamped_result = results.into_iter().next().ok_or_else(|| {
+        results.into_iter().next().ok_or_else(|| {
             ParakeetError::Io(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "No transcription result returned",
             ))
-        })?;
-
-        Ok(timestamped_result)
+        })
     }
 }

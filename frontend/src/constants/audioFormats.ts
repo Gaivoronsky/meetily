@@ -10,7 +10,7 @@ export const AUDIO_EXTENSIONS = [
   'mp4', 'm4a', 'm4b', 'wav', 'mp3', 'flac', 'ogg', 'oga', 'opus', 'aac', 'mov', 'mkv', 'webm', 'aiff', 'aif', 'wma'
 ] as const;
 
-export type AudioExtension = typeof AUDIO_EXTENSIONS[number];
+type AudioExtension = typeof AUDIO_EXTENSIONS[number];
 
 export const isAudioExtension = (ext: string): ext is AudioExtension =>{
   return (AUDIO_EXTENSIONS as readonly string[]).includes(ext);
@@ -19,7 +19,7 @@ export const isAudioExtension = (ext: string): ext is AudioExtension =>{
 /**
  * Human-readable format names for display
  */
-export const AUDIO_FORMAT_DISPLAY_NAMES: Record<AudioExtension, string> = {
+const AUDIO_FORMAT_DISPLAY_NAMES: Record<AudioExtension, string> = {
   mp4: 'MP4',
   m4a: 'M4A',
   m4b: 'M4B',

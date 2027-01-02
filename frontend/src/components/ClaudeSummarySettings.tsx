@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
-import { CLAUDE_CODE_MODELS, ClaudeCodeStatus, claudeModelName } from '@/components/ClaudeCodeStatus';
+import { CLAUDE_CODE_MODELS, ClaudeCodeStatus } from '@/components/ClaudeCodeStatus';
 import { ClaudeModelSelect } from '@/components/ClaudeModelSelect';
 import type { ModelConfig } from '@/components/ModelSettingsModal';
 import { Button } from '@/components/ui/button';

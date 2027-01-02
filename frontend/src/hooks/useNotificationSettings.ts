@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 
-export interface NotificationSettings {
+interface NotificationSettings {
   enabled: boolean;
   /** macOS does not let Tandem show them */
   denied: boolean;

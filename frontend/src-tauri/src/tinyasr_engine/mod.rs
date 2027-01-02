@@ -15,4 +15,4 @@ pub mod download;
 pub mod engine;
 pub mod language;
 
-pub use engine::{ModelInfo, ModelStatus, TinyAsrEngine, TinyAsrSession};
+pub use engine::{ModelStatus, TinyAsrSession};

@@ -60,19 +60,6 @@ impl AudioCaptureBackend {
         }
     }
 
-    /// Get all available backends for current platform
-    pub fn available_backends() -> Vec<Self> {
-        #[cfg(target_os = "macos")]
-        {
-            vec![AudioCaptureBackend::ScreenCaptureKit, AudioCaptureBackend::CoreAudio]
-        }
-
-        #[cfg(not(target_os = "macos"))]
-        {
-            vec![AudioCaptureBackend::ScreenCaptureKit]
-        }
-    }
-
     /// Get default backend for current platform
     pub fn default() -> Self {
         #[cfg(target_os = "macos")]
@@ -80,18 +67,6 @@ impl AudioCaptureBackend {
 
         #[cfg(not(target_os = "macos"))]
         return AudioCaptureBackend::ScreenCaptureKit;
-    }
-}
-
-impl Default for AudioCaptureBackend {
-    fn default() -> Self {
-        Self::default()
-    }
-}
-
-impl std::fmt::Display for AudioCaptureBackend {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.name())
     }
 }
 
@@ -117,16 +92,6 @@ impl BackendConfig {
         info!("Switching audio capture backend to: {:?}", backend);
         *self.current_backend.write().unwrap() = backend;
     }
-
-    /// Get available backends
-    pub fn available(&self) -> Vec<AudioCaptureBackend> {
-        AudioCaptureBackend::available_backends()
-    }
-
-    /// Reset to default
-    pub fn reset(&self) {
-        self.set(AudioCaptureBackend::default());
-    }
 }
 
 /// Global backend configuration instance
@@ -142,11 +107,6 @@ pub fn get_current_backend() -> AudioCaptureBackend {
 /// Set current backend
 pub fn set_current_backend(backend: AudioCaptureBackend) {
     BACKEND_CONFIG.set(backend);
-}
-
-/// Get available backends
-pub fn get_available_backends() -> Vec<AudioCaptureBackend> {
-    BACKEND_CONFIG.available()
 }
 
 #[cfg(test)]
@@ -180,15 +140,6 @@ mod tests {
     }
 
     #[test]
-    fn test_available_backends() {
-        let backends = AudioCaptureBackend::available_backends();
-        assert!(backends.contains(&AudioCaptureBackend::ScreenCaptureKit));
-
-        #[cfg(target_os = "macos")]
-        assert!(backends.contains(&AudioCaptureBackend::CoreAudio));
-    }
-
-    #[test]
     fn test_default_backend() {
         #[cfg(target_os = "macos")]
         assert_eq!(AudioCaptureBackend::default(), AudioCaptureBackend::CoreAudio);
@@ -214,13 +165,5 @@ mod tests {
             config.set(AudioCaptureBackend::CoreAudio);
             assert_eq!(config.get(), AudioCaptureBackend::CoreAudio);
         }
-
-        // Test reset
-        config.reset();
-        #[cfg(target_os = "macos")]
-        assert_eq!(config.get(), AudioCaptureBackend::CoreAudio);
-
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(config.get(), AudioCaptureBackend::ScreenCaptureKit);
     }
 }

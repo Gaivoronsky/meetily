@@ -1,13 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
 
-export type OnboardingStep = 1 | 2 | 3 | 4 | 5;
+type OnboardingStep = 1 | 2 | 3 | 4 | 5;
 
 export type PermissionStatus = 'checking' | 'not_determined' | 'authorized' | 'denied';
 
 export interface OnboardingPermissions {
   microphone: PermissionStatus;
   systemAudio: PermissionStatus;
-  screenRecording: PermissionStatus;
 }
 
 export interface OnboardingContainerProps {

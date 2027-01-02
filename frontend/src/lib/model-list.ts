@@ -3,7 +3,7 @@ const SPEEDS = ['Slow', 'Medium', 'Fast', 'Very Fast', 'Ultra Fast'];
 const ACCURACIES = ['Decent', 'Good', 'High'];
 export const RATING_STEPS = 5;
 
-export interface ModelRating {
+interface ModelRating {
   name: string;
   word: string;
   value: number;

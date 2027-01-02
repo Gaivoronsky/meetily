@@ -28,7 +28,7 @@ Run these commands from `frontend/`:
 
 Use the Tauri app for development and validation; a standalone Next.js server does not exercise native commands, audio, or permissions.
 
-See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [logs and debugging](docs/BUILDING.md#logs-and-debugging), and [graphics cards](docs/GPU_ACCELERATION.md) for prerequisites and platform-specific options. Do not use the clean-run wrappers: they delete dependencies and generated output first.
+See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [logs and debugging](docs/BUILDING.md#logs-and-debugging), and [graphics cards](docs/GPU_ACCELERATION.md) for prerequisites and platform-specific options.
 
 ## Working in This Repository
 
@@ -41,8 +41,8 @@ See [building](docs/BUILDING.md), [its commands](docs/BUILDING.md#commands), [lo
 - Preserve both audio outputs: recordings receive mixed audio (and the two sounds apart for a second track), while transcription receives VAD-selected speech. A change to one path must not silently break the other.
 - Preserve sample-rate conversions and the channel-drain/flush behavior during recording shutdown. Read the current pipeline and VAD implementation rather than assuming timing constants.
 - Follow existing shared-state synchronization and async boundaries. Do not block async tasks or audio callbacks with expensive work.
-- Use `perf_debug!()` and `perf_trace!()` for hot-path logging that should disappear in release builds. Keep pipeline and worker diagnostics aggregated rather than adding per-chunk logs.
-- Reuse `AudioBufferPool` where applicable instead of adding avoidable audio-buffer allocations.
+- Use `perf_debug!()` for hot-path logging that should disappear in release builds. Keep pipeline and worker diagnostics aggregated rather than adding per-chunk logs.
+- Avoid adding audio-buffer allocations that are not needed, above all in audio callbacks.
 - Work that takes long and must not be interrupted holds an `Awake` with a reason that people understand, see [awake.rs](frontend/src-tauri/src/audio/awake.rs): an update waits for it and shows it. For what only the page knows there is [useUnfinished](frontend/src/hooks/useUnfinished.ts).
 - Use Tauri path APIs for application files; do not hardcode platform-specific paths. Preserve platform permission handling.
 - Texts say Tandem. In small letters `meetily` is a name that installed apps depend on (files, keys, the program): keep it, see [Names from Before](docs/architecture.md#names-from-before).

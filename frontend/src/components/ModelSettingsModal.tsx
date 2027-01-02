@@ -114,23 +114,18 @@ const RECOMMENDED_OLLAMA_MODEL = 'gemma3:1b';
 
 interface ModelSettingsModalProps {
   modelConfig: ModelConfig;
-  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSave: (config: ModelConfig) => void;
-  skipInitialFetch?: boolean; // Optional: skip fetching config from backend if parent manages it
   layout?: 'inline' | 'dialog';
 }
 
 export function ModelSettingsModal({
   modelConfig: propsModelConfig,
-  setModelConfig: propsSetModelConfig,
   onSave,
-  skipInitialFetch = false,
   layout = 'inline',
 }: ModelSettingsModalProps) {
   // Use ConfigContext if available, fallback to props for backward compatibility
   const configContext = useConfig();
   const savedConfig = configContext?.modelConfig || propsModelConfig;
-  const setSavedConfig = configContext?.setModelConfig || propsSetModelConfig;
   // The form edits a copy: the next summary uses the saved config, and a provider that was only
   // looked at must not get the transcript.
   const [modelConfig, setModelConfig] = useState<ModelConfig>(savedConfig);
@@ -255,60 +250,6 @@ export function ModelSettingsModal({
     : ollamaEndpointChanged ? 'Fetch the models of the new endpoint first'
       : isCustomOpenAIInvalid ? 'Enter the endpoint and the model name first'
         : null;
-
-  useEffect(() => {
-    const fetchModelConfig = async () => {
-      // The parent component manages the config
-      if (skipInitialFetch) return;
-
-      try {
-        const data = (await invoke('api_get_model_config')) as any;
-        if (data && data.provider !== null) {
-          setSavedConfig(data);
-
-          // Fetch API key if not included in response and provider requires it
-          if (data.provider !== 'ollama' && !data.apiKey) {
-            try {
-              const apiKeyData = await invoke('api_get_api_key', {
-                provider: data.provider
-              }) as string;
-              data.apiKey = apiKeyData;
-              setApiKey(apiKeyData);
-            } catch (err) {
-              console.error('Failed to fetch API key:', err);
-            }
-          }
-
-          // Sync ollamaEndpoint state with fetched config
-          if (data.ollamaEndpoint) {
-            setOllamaEndpoint(data.ollamaEndpoint);
-            // Don't set lastFetchedEndpoint here - it will be set after successful model fetch
-          }
-
-          // Fetch Custom OpenAI config if that's the active provider
-          if (data.provider === 'custom-openai') {
-            try {
-              const customConfig = (await invoke('api_get_custom_openai_config')) as any;
-              if (customConfig) {
-                setCustomOpenAIEndpoint(customConfig.endpoint || '');
-                setCustomOpenAIModel(customConfig.model || '');
-                setCustomOpenAIApiKey(customConfig.apiKey || '');
-                setCustomMaxTokens(customConfig.maxTokens?.toString() || '');
-                setCustomTemperature(customConfig.temperature?.toString() || '');
-                setCustomTopP(customConfig.topP?.toString() || '');
-              }
-            } catch (err) {
-              console.error('Failed to fetch custom OpenAI config:', err);
-            }
-          }
-        }
-      } catch (error) {
-        console.error('Failed to fetch model config:', error);
-      }
-    };
-
-    fetchModelConfig();
-  }, [skipInitialFetch]);
 
   // Sync ollamaEndpoint state when modelConfig.ollamaEndpoint changes from parent
   useEffect(() => {
@@ -441,11 +382,11 @@ export function ModelSettingsModal({
       // 1. Provider is ollama
       // 2. Haven't fetched yet
       // 3. Component is still mounted
-      // If skipInitialFetch is true, fetch silently (no error toasts)
+      // Silently (no error toasts)
       if (modelConfig.provider === 'ollama' &&
         !hasAutoFetched &&
         mounted) {
-        await fetchOllamaModels(skipInitialFetch); // Silent if skipInitialFetch=true
+        await fetchOllamaModels(true);
         setHasAutoFetched(true);
       }
     };

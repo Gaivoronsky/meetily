@@ -10,16 +10,6 @@ use super::model_manager::{DownloadProgress, ModelInfo, ModelManager};
 
 const QWEN35_4B_RECOMMENDED_RAM_GB: u64 = 14;
 
-pub(crate) fn summary_model_priority(model_name: &str) -> u8 {
-    match model_name {
-        "qwen3.5:4b" => 4,
-        "qwen3.5:2b" => 3,
-        "gemma3:4b" => 2,
-        "gemma3:1b" => 1,
-        _ => 0,
-    }
-}
-
 pub(crate) fn recommend_summary_model(_is_macos: bool, system_ram_gb: u64) -> &'static str {
     if system_ram_gb >= QWEN35_4B_RECOMMENDED_RAM_GB {
         "qwen3.5:4b"
@@ -52,7 +42,7 @@ pub struct ModelManagerState(pub Arc<Mutex<Option<Arc<ModelManager>>>>);
 pub async fn init_model_manager<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
     let models_dir = app.path().app_data_dir()?.join("models").join("summary");
 
-    let manager = ModelManager::new_with_models_dir(Some(models_dir))?;
+    let manager = ModelManager::new_with_models_dir(models_dir)?;
     manager.init().await?;
 
     let state: State<ModelManagerState> = app.state();
@@ -94,36 +84,6 @@ pub async fn builtin_ai_list_models<R: Runtime>(
 
     let models = manager.list_models().await;
     Ok(models)
-}
-
-/// Get information about a specific model
-#[tauri::command]
-pub async fn builtin_ai_get_model_info<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, ModelManagerState>,
-    model_name: String,
-) -> Result<Option<ModelInfo>, String> {
-    let manager = {
-        // Ensure manager is initialized
-        {
-            let manager_lock = state.0.lock().await;
-            if manager_lock.is_none() {
-                drop(manager_lock);
-                init_model_manager(&app)
-                    .await
-                    .map_err(|e| format!("Failed to initialize model manager: {}", e))?;
-            }
-        }
-
-        let manager_lock = state.0.lock().await;
-        manager_lock
-            .as_ref()
-            .ok_or_else(|| "Model manager not initialized".to_string())?
-            .clone()
-    };
-
-    let info = manager.get_model_info(&model_name).await;
-    Ok(info)
 }
 
 /// Download a built-in AI model with progress updates
@@ -306,52 +266,6 @@ pub async fn builtin_ai_is_model_ready<R: Runtime>(
     Ok(ready)
 }
 
-/// Check if any summary model is available (for onboarding)
-/// Returns the first available model name by priority, or None if no models exist
-#[tauri::command]
-pub async fn builtin_ai_get_available_summary_model<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, ModelManagerState>,
-) -> Result<Option<String>, String> {
-    let manager = {
-        // Ensure manager is initialized
-        {
-            let manager_lock = state.0.lock().await;
-            if manager_lock.is_none() {
-                drop(manager_lock);
-                init_model_manager(&app)
-                    .await
-                    .map_err(|e| format!("Failed to initialize model manager: {}", e))?;
-            }
-        }
-
-        let manager_lock = state.0.lock().await;
-        manager_lock
-            .as_ref()
-            .ok_or_else(|| "Model manager not initialized".to_string())?
-            .clone()
-    };
-
-    // Force fresh scan to ensure accurate state
-    manager
-        .scan_models()
-        .await
-        .map_err(|e| format!("Failed to scan models: {}", e))?;
-
-    // Get all available models
-    let all_models = manager.list_models().await;
-
-    // Find first available summary model
-    let available = all_models
-        .iter()
-        .filter(|m| matches!(m.status, crate::summary::summary_engine::model_manager::ModelStatus::Available))
-        .max_by_key(|m| summary_model_priority(&m.name))
-        .map(|m| m.name.clone());
-
-    log::info!("Available summary model check: {:?}", available);
-    Ok(available)
-}
-
 // ============================================================================
 // Startup Initialization & Utility Commands
 // ============================================================================
@@ -366,7 +280,7 @@ pub async fn init_model_manager_at_startup<R: Runtime>(
         .join("models")
         .join("summary");
 
-    let manager = ModelManager::new_with_models_dir(Some(models_dir))
+    let manager = ModelManager::new_with_models_dir(models_dir)
         .map_err(|e| format!("Failed to create ModelManager: {}", e))?;
 
     manager
@@ -422,12 +336,5 @@ mod tests {
     fn recommended_summary_model_uses_qwen4b_at_effective_16gb_floor() {
         assert_eq!(recommend_summary_model(true, 14), "qwen3.5:4b");
         assert_eq!(recommend_summary_model(false, 14), "qwen3.5:4b");
-    }
-
-    #[test]
-    fn available_summary_model_priority_prefers_qwen_over_gemma() {
-        assert!(summary_model_priority("qwen3.5:4b") > summary_model_priority("qwen3.5:2b"));
-        assert!(summary_model_priority("qwen3.5:2b") > summary_model_priority("gemma3:4b"));
-        assert!(summary_model_priority("gemma3:4b") > summary_model_priority("gemma3:1b"));
     }
 }

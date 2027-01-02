@@ -10,7 +10,7 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import type { LiveSpeakerUpdate } from '@/lib/speakers';
 import { TranscriptUpdate, Transcript } from '@/types';
 
-export interface TranscriptionStatus {
+interface TranscriptionStatus {
   chunks_in_queue: number;
   is_processing: boolean;
   last_activity_ms: number;
@@ -23,15 +23,11 @@ export interface TranscriptionErrorPayload {
   phase: 'startup' | 'active';
 }
 
-export interface ModelDownloadCompletePayload {
-  modelName: string;
-}
-
 /**
  * Transcript Service
  * Singleton service for managing transcription operations and transcript history
  */
-export class TranscriptService {
+class TranscriptService {
   /**
    * Get transcript history from backend (for reload sync)
    * @returns Promise<Transcript[]>
@@ -69,59 +65,6 @@ export class TranscriptService {
   async onLiveSpeaker(callback: (update: LiveSpeakerUpdate) => void): Promise<UnlistenFn> {
     return listen<LiveSpeakerUpdate>('live-speaker', (event) => {
       callback(event.payload);
-    });
-  }
-
-  /**
-   * Listen for transcription-complete event
-   * @param callback - Function to call when transcription processing is complete
-   * @returns Promise that resolves to unlisten function
-   */
-  async onTranscriptionComplete(callback: () => void): Promise<UnlistenFn> {
-    return listen('transcription-complete', callback);
-  }
-
-  /**
-   * Listen for transcription-error event (structured errors)
-   * @param callback - Function to call when transcription error occurs
-   * @returns Promise that resolves to unlisten function
-   */
-  async onTranscriptionError(callback: (error: TranscriptionErrorPayload) => void): Promise<UnlistenFn> {
-    return listen<TranscriptionErrorPayload>('transcription-error', (event) => {
-      callback(event.payload);
-    });
-  }
-
-  /**
-   * Listen for transcript-error event (legacy error format)
-   * @param callback - Function to call when transcript error occurs
-   * @returns Promise that resolves to unlisten function
-   */
-  async onTranscriptError(callback: (error: string) => void): Promise<UnlistenFn> {
-    return listen<string>('transcript-error', (event) => {
-      callback(event.payload);
-    });
-  }
-
-  /**
-   * Listen for Whisper model download complete event
-   * @param callback - Function to call when Whisper model download completes
-   * @returns Promise that resolves to unlisten function
-   */
-  async onModelDownloadComplete(callback: (modelName: string) => void): Promise<UnlistenFn> {
-    return listen<ModelDownloadCompletePayload>('model-download-complete', (event) => {
-      callback(event.payload.modelName);
-    });
-  }
-
-  /**
-   * Listen for Parakeet model download complete event
-   * @param callback - Function to call when Parakeet model download completes
-   * @returns Promise that resolves to unlisten function
-   */
-  async onParakeetModelDownloadComplete(callback: (modelName: string) => void): Promise<UnlistenFn> {
-    return listen<ModelDownloadCompletePayload>('parakeet-model-download-complete', (event) => {
-      callback(event.payload.modelName);
     });
   }
 }

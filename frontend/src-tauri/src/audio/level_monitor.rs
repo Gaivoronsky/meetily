@@ -78,10 +78,6 @@ pub fn stop_monitoring() {
     RUNNING.store(0, Ordering::SeqCst);
 }
 
-pub fn is_monitoring() -> bool {
-    RUNNING.load(Ordering::SeqCst) != 0
-}
-
 fn send<R: Runtime>(app: &AppHandle<R>, levels: Vec<AudioLevelData>) {
     let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     if let Err(e) = app.emit("audio-levels", AudioLevelUpdate { timestamp, levels }) {
@@ -119,8 +115,8 @@ mod tests {
     #[test]
     fn a_newer_test_is_not_ended_by_the_older_one() {
         RUNNING.store(7, Ordering::SeqCst);
-        assert!(!end(6) && is_monitoring());
-        assert!(end(7) && !is_monitoring());
+        assert!(!end(6) && RUNNING.load(Ordering::SeqCst) == 7);
+        assert!(end(7) && RUNNING.load(Ordering::SeqCst) == 0);
         stop_monitoring();
         assert!(!end(7));
     }

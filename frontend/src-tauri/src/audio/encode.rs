@@ -1,20 +1,11 @@
 use super::ffmpeg::find_ffmpeg_path; // Correct path to encode module
-use super::AudioDevice;
 use anyhow::Context;
 use std::io::Write;
-use std::sync::Arc;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use log::{debug, error};
-
-pub struct AudioInput {
-    pub data: Arc<Vec<f32>>,
-    pub sample_rate: u32,
-    pub channels: u16,
-    pub device: Arc<AudioDevice>,
-}
 
 pub fn encode_single_audio(
     data: &[u8],

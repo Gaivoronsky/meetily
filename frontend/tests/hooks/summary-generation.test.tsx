@@ -30,7 +30,6 @@ let notes: string;
 let lookAtModel: Promise<void> | undefined;
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
   if (command === 'api_get_meetings') return [];
-  if (command === 'doodle_sync') return null;
   if (command === 'api_get_summary') return getSummary(args!.meetingId as string);
   if (command === 'api_get_meeting_transcripts') {
     if (!transcripts) throw new Error('Database is locked');
@@ -72,7 +71,7 @@ function Status({ initialSummary, meetingId = 'meeting-a' }: {
   const [title, updateMeetingTitle] = useState('Original title');
   state = useSummaryGeneration({
     meeting: { id: meetingId },
-    transcripts: [], modelConfig, onOpenModelSettings,
+    modelConfig, onOpenModelSettings,
     isModelConfigLoading: false, selectedTemplate: 'daily_standup',
     setAiSummary, updateMeetingTitle, initialSummary, isSummaryShown, isVeiled, onShowSummary,
   });

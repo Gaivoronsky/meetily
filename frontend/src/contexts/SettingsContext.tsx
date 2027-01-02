@@ -31,13 +31,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [openSettings]);
 
   // Another page was opened behind them, for example by "View meeting" in a message.
-  // app/settings/page.tsx opens the settings and then goes to the home page.
   const pathname = usePathname();
   const lastPathname = useRef(pathname);
   useEffect(() => {
     const last = lastPathname.current;
     lastPathname.current = pathname;
-    if (last !== pathname && last !== '/settings' && pathname !== '/settings') closeSettings();
+    if (last !== pathname) closeSettings();
   }, [pathname, closeSettings]);
 
   const value = useMemo(() => ({ section, openSettings, closeSettings }), [section, openSettings, closeSettings]);

@@ -1,6 +1,6 @@
 # Building Tandem on Linux
 
-Tandem is developed on a Mac. Recording, transcription and summaries are made for Linux too, but **nobody has tested the current state there**. What works only on a Mac is in the [README](../README.md#what-works-where). The packages below come from the [workflow for Linux](../.github/workflows/build-linux.yml) and from the documentation of Tauri, and were not tried on a fresh system.
+Tandem is developed on a Mac. Recording, transcription and summaries are made for Linux too, but **nobody has tested the current state there**. What works only on a Mac is in the [README](../README.md#what-works-where). The packages below come from the [workflow](../.github/workflows/build-devtest.yml) and from the documentation of Tauri, and were not tried on a fresh system.
 
 ## Packages
 

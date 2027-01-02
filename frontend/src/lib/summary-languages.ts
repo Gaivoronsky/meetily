@@ -1,4 +1,4 @@
-export interface LanguageOption {
+interface LanguageOption {
   code: string;
   label: string;
 }
@@ -40,8 +40,6 @@ export const LANGUAGE_OPTIONS: LanguageOption[] = [
   { code: 'ro', label: 'Romanian' },
   { code: 'uk', label: 'Ukrainian' },
 ];
-
-export const AUTO_VALUE = '__auto__' as const;
 
 const SUPPORTED_CODES: ReadonlySet<string> = new Set(LANGUAGE_OPTIONS.map((o) => o.code));
 

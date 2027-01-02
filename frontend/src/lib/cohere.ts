@@ -4,7 +4,7 @@ import type { TinyAsrModelInfo } from './tinyasr';
 // Cohere Transcribe 2, matching src-tauri/src/cohere_engine
 
 /** Its lists and downloads are like those of TinyASR */
-export type CohereModelInfo = TinyAsrModelInfo;
+type CohereModelInfo = TinyAsrModelInfo;
 
 /** All that these models know. Speech in another language comes out as nonsense. */
 export const COHERE_LANGUAGES = ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh'];

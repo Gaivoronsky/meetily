@@ -132,7 +132,7 @@ export default function PageContent({
   }, []);
 
   // Get model config from ConfigContext
-  const { modelConfig, setModelConfig, isModelConfigLoading, isModelConfigSaved } = useConfig();
+  const { modelConfig, isModelConfigLoading, isModelConfigSaved } = useConfig();
 
   // Claude model for the summaries of this meeting until the page is left; the default stays.
   const [claudeModel, setClaudeModel] = useState<string | null>(null);
@@ -145,7 +145,7 @@ export default function PageContent({
   const hasModel = model !== null || isModelConfigLoading;
 
   // Custom hooks
-  const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
+  const meetingData = useMeetingData({ meeting, summaryData });
   // A summary that is written again for a continued meeting keeps its form
   const templates = useTemplates(initialSummary?.first_part_only?.template_id);
   // One whose text was deleted by hand is still there until that is saved
@@ -196,7 +196,6 @@ export default function PageContent({
   const summaryGeneration = useSummaryGeneration({
     initialSummary,
     meeting,
-    transcripts: meetingData.transcripts,
     modelConfig: summaryModelConfig,
     isModelConfigLoading,
     selectedTemplate: templates.selectedTemplate,
@@ -212,7 +211,6 @@ export default function PageContent({
 
   const copyOperations = useCopyOperations({
     meeting,
-    transcripts: meetingData.transcripts,
     meetingTitle: meetingData.meetingTitle,
     aiSummary: meetingData.aiSummary,
     blockNoteSummaryRef: meetingData.blockNoteSummaryRef,
@@ -235,7 +233,7 @@ export default function PageContent({
   }, [sound]);
 
   const { summaryStatus, summaryError, isStarting, isFirstPartOnly, handleGenerateSummary, tellEnd } = summaryGeneration;
-  const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
+  const isGenerating = summaryStatus === 'processing';
   /** An old summary can be changed until the new one is really written */
   const isWriting = isGenerating || (!hasSummary && (isDue || isStarting));
   const hasFailed = !!summaryError && !isWriting;
@@ -454,7 +452,6 @@ export default function PageContent({
             selectedTemplate={templates.selectedTemplate}
             onTemplateSelect={templates.handleTemplateSelection}
             modelConfig={modelConfig}
-            setModelConfig={setModelConfig}
             onSaveModelConfig={handleSaveModelConfig}
             isModelConfigLoading={isModelConfigLoading}
             claudeModel={claudeModel}

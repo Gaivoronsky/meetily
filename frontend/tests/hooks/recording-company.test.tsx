@@ -59,7 +59,7 @@ actual(3, { toast: quiet });
 actual(4, { useTranscripts: () => ({ transcriptsRef: { get current() { return lines; } }, flushBuffer() {}, clearTranscripts() {}, meetingTitle: 'Weekly', markMeetingAsSaved: async () => {} }) });
 actual(5, { useRecordingState: () => ({ status: 'idle', setStatus() {} }) });
 actual(6, { useConfig: () => ({ identifySpeakersAfterRecording: withSpeakers, transcriptModelConfig: { provider, model: 'v3' }, selectedLanguage: 'auto' }) });
-actual(7, { useSidebar: () => ({ refetchMeetings: async () => {}, setCurrentMeeting() {}, setMeetings() {}, meetings: [], setIsMeetingActive() {} }) });
+actual(7, { useSidebar: () => ({ refetchMeetings: async () => {}, setCurrentMeeting() {} }) });
 actual(8, { storageService: { saveMeeting: async () => ({ meeting_id: 'new' }), getMeeting: async () => ({ title: 'Weekly' }) } });
 actual(9, { transcriptService: { getTranscriptionStatus: async () => ({ is_processing: false, chunks_in_queue: 0, last_activity_ms: 0 }) } });
 actual(10, { applyPinnedSummaryLanguageToMeeting: async () => true });

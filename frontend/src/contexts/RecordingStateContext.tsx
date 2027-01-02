@@ -48,7 +48,6 @@ interface RecordingStateContextType extends RecordingState {
   // Computed helpers (derived from status)
   isStopping: boolean;
   isProcessing: boolean;
-  isSaving: boolean;
   isStartingRecording: boolean;
 }
 
@@ -431,7 +430,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     setStatus,
     isStopping: state.status === RecordingStatus.STOPPING,
     isProcessing: state.status === RecordingStatus.PROCESSING_TRANSCRIPTS,
-    isSaving: state.status === RecordingStatus.SAVING,
     isStartingRecording: state.status === RecordingStatus.STARTING,
   }), [state, setStatus]);
 

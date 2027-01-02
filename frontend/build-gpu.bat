@@ -1,7 +1,6 @@
 @echo off
 REM Tandem GPU-Accelerated Build Script for Windows
 REM Automatically detects and builds with optimal GPU features
-REM Based on the existing build.bat with GPU detection enhancements
 
 REM Exit on error
 setlocal enabledelayedexpansion

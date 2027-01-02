@@ -47,7 +47,6 @@ export const NotesEditor = memo(function NotesEditor({ text, placeholder, isRead
   useEffect(() => {
     if (caret) notes.focus(...caret);
     // Only at the beginning
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notes]);
 
   return (

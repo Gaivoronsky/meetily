@@ -8,17 +8,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Transcript } from '@/types';
 
-export interface SaveMeetingRequest {
-  meetingTitle: string;
-  transcripts: Transcript[];
-  folderPath: string | null;
-}
-
-export interface SaveMeetingResponse {
+interface SaveMeetingResponse {
   meeting_id: string;
 }
 
-export interface Meeting {
+interface Meeting {
   id: string;
   title: string;
   [key: string]: any; // Allow additional properties from backend
@@ -28,7 +22,7 @@ export interface Meeting {
  * Storage Service
  * Singleton service for managing meeting storage operations
  */
-export class StorageService {
+class StorageService {
   /**
    * Save meeting transcript to SQLite database
    * @param meetingTitle - Title of the meeting
@@ -55,14 +49,6 @@ export class StorageService {
    */
   async getMeeting(meetingId: string): Promise<Meeting> {
     return invoke<Meeting>('api_get_meeting', { meetingId });
-  }
-
-  /**
-   * Get list of all meetings
-   * @returns Promise with array of meetings
-   */
-  async getMeetings(): Promise<Meeting[]> {
-    return invoke<Meeting[]>('api_get_meetings');
   }
 }
 

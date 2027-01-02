@@ -1,13 +1,13 @@
 # Building Tandem from source
 
-For Macs with Apple silicon there is a [download](../README.md#install). For everything else, and to change Tandem, you build it. Development and tests happen on a Mac with Apple silicon. What is written here about Windows comes from the scripts and the workflows. Nobody has tried it with the current state.
+For Macs with Apple silicon there is a [download](../README.md#install). For everything else, and to change Tandem, you build it. Development and tests happen on a Mac with Apple silicon. What is written here about Windows comes from the scripts and the workflow for GitHub. Nobody has tried it with the current state.
 
 ## What you need
 
 | Tool | Version | Remarks |
 | --- | --- | --- |
 | [Rust](https://rustup.rs) | **1.99.1** | From 1.100 on the build fails: Cargo puts the output of build scripts into another folder, and the versions of `tauri-build` and `ort-sys` in `Cargo.lock` do not know that. It can be newer after an update to `tauri-build` 2.7 and `ort` 2.0.0-rc.14 |
-| [Node.js](https://nodejs.org) | 20 or later | The workflows of GitHub use 20. If the interface does not build with the newest one, take 22 |
+| [Node.js](https://nodejs.org) | 20 or later | The workflow of GitHub uses 20. If the interface does not build with the newest one, take 22 |
 | [pnpm](https://pnpm.io) | 9.15.9 | `npm install -g pnpm@9.15.9` |
 | [CMake](https://cmake.org/download/) | a current one | Builds whisper.cpp and llama.cpp |
 | A compiler for C++ | | macOS: Xcode. Windows and Linux: see below |
@@ -108,7 +108,7 @@ Make a release on GitHub with the tag `v<version>`, put all of them into it unde
 
 ### Signature and permissions
 
-The app gets a signature without a certificate (ad hoc). macOS binds the permissions and the API keys in the keychain to the signature. So after each new build you have to allow the microphone, the system audio and Accessibility again, and macOS asks once for the keychain. If you have a certificate, set `APPLE_SIGNING_IDENTITY` to its name for the build, as the workflows do. Then they stay.
+The app gets a signature without a certificate (ad hoc). macOS binds the permissions and the API keys in the keychain to the signature. So after each new build you have to allow the microphone, the system audio and Accessibility again, and macOS asks once for the keychain. If you have a certificate, set `APPLE_SIGNING_IDENTITY` to its name for the build. Then they stay.
 
 ### Another identifier
 
@@ -155,12 +155,9 @@ They end every program that uses the port 3118, look for a [graphics card](GPU_A
 
 The two files know Visual Studio 2022 and 2019. For the Build Tools of 2022 they have fixed versions in them, the compiler 14.44.35207 and the Windows SDK 10.0.22621.0. If yours are others, change the paths at their beginning.
 
-- `dev-gpu.ps1` and `build-gpu.ps1` always use Vulkan, and do not build the helper.
-- `build.bat`, `build.ps1` and `build_backup.bat` are older, and do not build it either. `build.ps1` wants a key for [updates](#updates), which Windows does not have.
-
 A Tandem that was built before version 0.6 had [another identifier](#another-identifier), so a new one does not see its meetings. They stay where they are. The `.msi` takes the place of that app, and also of the original [Meetily](https://github.com/Zackriya-Solutions/meetily) if that is installed.
 
-A build is made for the processor of the computer that has built it. For installers that work elsewhere, see [what the workflows do](../.github/workflows/WORKFLOWS_OVERVIEW.md#installers-for-other-processors).
+A build is made for the processor of the computer that has built it. For installers that work elsewhere, see [what the workflow does](../.github/workflows/WORKFLOWS_OVERVIEW.md#installers-for-other-processors).
 
 ## Linux
 
@@ -194,8 +191,6 @@ From `frontend/`, when the helper is in its place:
 | `pnpm run tauri:dev:vulkan`, `pnpm run tauri:build:vulkan` | With a fixed choice. There are also `cuda`, `metal`, `coreml`, `openblas` and `hipblas`, see [graphics cards](GPU_ACCELERATION.md) |
 | `pnpm tauri build --bundles app` | On a Mac: only the app, without a disk image |
 | `pnpm run dev` | Only the interface, at `http://localhost:3118`. Without the app it has no data and no sound |
-
-`clean_run.sh`, `clean_build.sh`, the two `.bat` files with such names and `package-app.sh` delete the installed packages or earlier results first, and do not build the helper. You do not need them.
 
 ## Tests
 

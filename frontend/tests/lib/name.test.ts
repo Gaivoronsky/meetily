@@ -23,7 +23,6 @@ const KEPT: Array<[RegExp, RegExp, string]> = [
   [/tauri\.conf\.json$/, /made from Meetily by Zackriya Solutions/g, 'the same in the description of the package'],
   [/\.(?:rs|md)$/, /Meetily pull request \d+/g, 'whose code it is'],
   [/pipeline\.rs$/, /Meetily Pro/g, 'a product of the original project'],
-  [/DatabaseImport/, /previous Meetily (?:installation|folder)|select the Meetily folder/gi, 'its first versions had their data in another place'],
   [/\.md$/, /called Meetily\b/g, 'tells people of the old name what has become of it'],
   [/api_keys\/|DICTATION\.md$/, /Meetily API keys/g, 'the item in the keychain: another name is another item'],
   [/_engine\/|templates\/|MEETINGS\.md$/, /(?:push|join)\("Meetily"\)|Meetily[/\\]templates|folder `Meetily` in `~\/Library/g, 'a folder that is there already'],

@@ -144,11 +144,6 @@ find "$BINARIES_DIR" -name "llama-helper*" -delete
 BASE_BINARY="llama-helper"
 SIDECAR_BINARY="llama-helper-$TARGET_TRIPLE"
 
-if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" ]]; then
-    BASE_BINARY="llama-helper.exe"
-    SIDECAR_BINARY="llama-helper-$TARGET_TRIPLE.exe"
-fi
-
 # The binary is in the workspace target directory, which is one level up from frontend
 # if we are in frontend dir.
 WORKSPACE_ROOT="$FRONTEND_DIR/.."

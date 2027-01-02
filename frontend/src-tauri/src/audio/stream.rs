@@ -594,11 +594,6 @@ impl AudioStream {
         }
     }
 
-    /// Get device info
-    pub fn device(&self) -> &AudioDevice {
-        &self.device
-    }
-
     /// Signal the capture thread to stop, without waiting for it to exit.
     ///
     /// Used by Drop and aborted startup, which must not preserve queued capture. Every
@@ -950,11 +945,6 @@ impl AudioStreamManager {
             count += 1;
         }
         count
-    }
-
-    /// Check if any streams are active
-    pub fn has_active_streams(&self) -> bool {
-        self.microphone_stream.is_some() || self.system_stream.is_some()
     }
 }
 

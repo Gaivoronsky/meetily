@@ -7,7 +7,7 @@ const RUNNING = 'continue_meeting';
 /** A start that did not come must not catch a later recording. The first start can wait for permissions. */
 const WAITS = 10 * 60_000;
 
-export interface ContinuedMeeting { id: string; title: string }
+interface ContinuedMeeting { id: string; title: string }
 
 export function wantToContinue({ id, title }: ContinuedMeeting, now = Date.now()) {
   sessionStorage.setItem(WANTED, JSON.stringify({ id, title, at: now }));

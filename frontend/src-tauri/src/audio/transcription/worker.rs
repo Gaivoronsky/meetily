@@ -11,21 +11,13 @@ use crate::diarization::live::LiveSpeakers;
 use crate::effort::{in_time, Backlog, Effort, PATIENCE};
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
 
 // Sequence counter for transcript updates
 static SEQUENCE_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-// Speech detection flag - reset per recording session
-static SPEECH_DETECTED_EMITTED: AtomicBool = AtomicBool::new(false);
-
-/// Reset the speech detected flag for a new recording session
-pub fn reset_speech_detected_flag() {
-    SPEECH_DETECTED_EMITTED.store(false, Ordering::SeqCst);
-}
 
 /// Returns true if the transcript text is non-trivial and should be emitted.
 /// Filters empty/whitespace-only text; no confidence gating is applied.
@@ -48,7 +40,6 @@ struct WorkerLogStats {
     model_not_loaded_failures: u64,
     engine_failures: u64,
     unsupported_language_failures: u64,
-    speech_detected_emit_failures: u64,
     transcript_update_emit_failures: u64,
     max_queue_depth: u64,
     total_processing_duration: Duration,
@@ -60,7 +51,6 @@ enum WorkerFailureCategory {
     ModelNotLoaded,
     EngineFailed,
     UnsupportedLanguage,
-    SpeechDetectedEmit,
     TranscriptUpdateEmit,
 }
 
@@ -71,7 +61,6 @@ impl WorkerLogStats {
             WorkerFailureCategory::ModelNotLoaded => self.model_not_loaded_failures += 1,
             WorkerFailureCategory::EngineFailed => self.engine_failures += 1,
             WorkerFailureCategory::UnsupportedLanguage => self.unsupported_language_failures += 1,
-            WorkerFailureCategory::SpeechDetectedEmit => self.speech_detected_emit_failures += 1,
             WorkerFailureCategory::TranscriptUpdateEmit => {
                 self.transcript_update_emit_failures += 1
             }
@@ -92,7 +81,7 @@ fn emit_worker_log_snapshot(stats: WorkerLogStats, final_summary: bool) {
 
     if final_summary {
         info!(
-            "transcription worker final summary queued={} completed={} emitted={} empty={} too_short={} failed={} model_not_loaded_failures={} engine_failures={} unsupported_language_failures={} speech_detected_emit_failures={} transcript_update_emit_failures={} max_queue_depth={} processing_ms={} confidence_average={:.2} confidence_count={}",
+            "transcription worker final summary queued={} completed={} emitted={} empty={} too_short={} failed={} model_not_loaded_failures={} engine_failures={} unsupported_language_failures={} transcript_update_emit_failures={} max_queue_depth={} processing_ms={} confidence_average={:.2} confidence_count={}",
             stats.queued,
             stats.completed,
             stats.emitted,
@@ -102,7 +91,6 @@ fn emit_worker_log_snapshot(stats: WorkerLogStats, final_summary: bool) {
             stats.model_not_loaded_failures,
             stats.engine_failures,
             stats.unsupported_language_failures,
-            stats.speech_detected_emit_failures,
             stats.transcript_update_emit_failures,
             stats.max_queue_depth,
             stats.total_processing_duration.as_millis(),
@@ -111,12 +99,11 @@ fn emit_worker_log_snapshot(stats: WorkerLogStats, final_summary: bool) {
         );
         if stats.failed > 0 {
             warn!(
-                "transcription worker final failures={} model_not_loaded_failures={} engine_failures={} unsupported_language_failures={} speech_detected_emit_failures={} transcript_update_emit_failures={} queued={} completed={}",
+                "transcription worker final failures={} model_not_loaded_failures={} engine_failures={} unsupported_language_failures={} transcript_update_emit_failures={} queued={} completed={}",
                 stats.failed,
                 stats.model_not_loaded_failures,
                 stats.engine_failures,
                 stats.unsupported_language_failures,
-                stats.speech_detected_emit_failures,
                 stats.transcript_update_emit_failures,
                 stats.queued,
                 stats.completed
@@ -124,7 +111,7 @@ fn emit_worker_log_snapshot(stats: WorkerLogStats, final_summary: bool) {
         }
     } else if stats.failed > 0 {
         warn!(
-            "transcription worker summary queued={} completed={} emitted={} empty={} too_short={} failed={} model_not_loaded_failures={} engine_failures={} unsupported_language_failures={} speech_detected_emit_failures={} transcript_update_emit_failures={} max_queue_depth={} processing_ms={} confidence_average={:.2} confidence_count={}",
+            "transcription worker summary queued={} completed={} emitted={} empty={} too_short={} failed={} model_not_loaded_failures={} engine_failures={} unsupported_language_failures={} transcript_update_emit_failures={} max_queue_depth={} processing_ms={} confidence_average={:.2} confidence_count={}",
             stats.queued,
             stats.completed,
             stats.emitted,
@@ -134,7 +121,6 @@ fn emit_worker_log_snapshot(stats: WorkerLogStats, final_summary: bool) {
             stats.model_not_loaded_failures,
             stats.engine_failures,
             stats.unsupported_language_failures,
-            stats.speech_detected_emit_failures,
             stats.transcript_update_emit_failures,
             stats.max_queue_depth,
             stats.total_processing_duration.as_millis(),
@@ -143,7 +129,7 @@ fn emit_worker_log_snapshot(stats: WorkerLogStats, final_summary: bool) {
         );
     } else {
         debug!(
-            "transcription worker summary queued={} completed={} emitted={} empty={} too_short={} failed={} model_not_loaded_failures={} engine_failures={} unsupported_language_failures={} speech_detected_emit_failures={} transcript_update_emit_failures={} max_queue_depth={} processing_ms={} confidence_average={:.2} confidence_count={}",
+            "transcription worker summary queued={} completed={} emitted={} empty={} too_short={} failed={} model_not_loaded_failures={} engine_failures={} unsupported_language_failures={} transcript_update_emit_failures={} max_queue_depth={} processing_ms={} confidence_average={:.2} confidence_count={}",
             stats.queued,
             stats.completed,
             stats.emitted,
@@ -153,7 +139,6 @@ fn emit_worker_log_snapshot(stats: WorkerLogStats, final_summary: bool) {
             stats.model_not_loaded_failures,
             stats.engine_failures,
             stats.unsupported_language_failures,
-            stats.speech_detected_emit_failures,
             stats.transcript_update_emit_failures,
             stats.max_queue_depth,
             stats.total_processing_duration.as_millis(),
@@ -232,7 +217,7 @@ pub fn start_transcription_task<R: Runtime>(
         let chunks_completed = Arc::new(AtomicU64::new(0));
         let mut worker_handles = Vec::new();
 
-        for worker_id in 0..NUM_WORKERS {
+        for _ in 0..NUM_WORKERS {
             let engine_clone = match &transcription_engine {
                 TranscriptionEngine::Whisper(e) => TranscriptionEngine::Whisper(e.clone()),
                 TranscriptionEngine::Parakeet(e) => TranscriptionEngine::Parakeet(e.clone()),
@@ -282,26 +267,6 @@ pub fn start_transcription_task<R: Runtime>(
 
                                 // The recording can be discarded while its phrase is transcribed
                                 if should_emit_transcript(&transcript) && !is_discarded(session) {
-                                    if SPEECH_DETECTED_EMITTED
-                                        .compare_exchange(
-                                            false,
-                                            true,
-                                            Ordering::SeqCst,
-                                            Ordering::SeqCst,
-                                        )
-                                        .is_ok()
-                                        && app_clone
-                                            .emit(
-                                                "speech-detected",
-                                                serde_json::json!({
-                                                    "message": "Speech activity detected"
-                                                }),
-                                            )
-                                            .is_err()
-                                    {
-                                        stats.record_failure(WorkerFailureCategory::SpeechDetectedEmit);
-                                    }
-
                                     let sequence_id =
                                         SEQUENCE_COUNTER.fetch_add(1, Ordering::SeqCst);
                                     let update = TranscriptUpdate {
@@ -340,38 +305,19 @@ pub fn start_transcription_task<R: Runtime>(
                             Err(TranscriptionError::AudioTooShort { .. }) => {
                                 stats.too_short += 1;
                             }
-                            Err(TranscriptionError::ModelNotLoaded) => {
-                                stats.record_failure(WorkerFailureCategory::ModelNotLoaded);
-                            }
                             Err(error @ TranscriptionError::EngineFailed(_)) => {
                                 stats.record_failure(WorkerFailureCategory::EngineFailed);
                                 warn!("Transcription engine failed: {}", error);
-                                let _ =
-                                    app_clone.emit("transcription-warning", error.to_string());
                             }
-                            Err(error @ TranscriptionError::UnsupportedLanguage(_)) => {
+                            Err(TranscriptionError::UnsupportedLanguage(_)) => {
                                 stats.record_failure(WorkerFailureCategory::UnsupportedLanguage);
-                                let _ =
-                                    app_clone.emit("transcription-warning", error.to_string());
                             }
                         }
                     }
 
                     stats.total_processing_duration += processing_started.elapsed();
                     stats.completed += 1;
-                    let completed = chunks_completed_clone.fetch_add(1, Ordering::SeqCst) + 1;
-                    let progress_percentage = if queued > 0 {
-                        (completed as f64 / queued as f64 * 100.0) as u32
-                    } else {
-                        100
-                    };
-                    let _ = app_clone.emit("transcription-progress", serde_json::json!({
-                        "worker_id": worker_id,
-                        "chunks_completed": completed,
-                        "chunks_queued": queued,
-                        "progress_percentage": progress_percentage,
-                        "message": format!("Worker {} processing... ({}/{})", worker_id, completed, queued)
-                    }));
+                    chunks_completed_clone.fetch_add(1, Ordering::SeqCst);
 
                     if last_summary.elapsed() >= Duration::from_secs(60) {
                         emit_worker_log_snapshot(stats.snapshot_and_reset(), false);
@@ -395,12 +341,6 @@ pub fn start_transcription_task<R: Runtime>(
             }
         }
         drop(work_sender);
-
-        let total_chunks_queued = chunks_queued.load(Ordering::SeqCst);
-        let _ = app.emit("transcription-queue-complete", serde_json::json!({
-            "total_chunks": total_chunks_queued,
-            "message": format!("{} chunks queued for processing - waiting for completion", total_chunks_queued)
-        }));
 
         for handle in worker_handles {
             if handle.await.is_err() {
@@ -549,16 +489,6 @@ fn format_current_timestamp() -> String {
     format!("{:02}:{:02}:{:02}", hours, minutes, seconds)
 }
 
-/// Format recording-relative time as [MM:SS]
-#[allow(dead_code)]
-fn format_recording_time(seconds: f64) -> String {
-    let total_seconds = seconds.floor() as u64;
-    let minutes = total_seconds / 60;
-    let secs = total_seconds % 60;
-
-    format!("[{:02}:{:02}]", minutes, secs)
-    }
-
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -582,7 +512,7 @@ fn format_recording_time(seconds: f64) -> String {
         #[test]
         fn the_user_reads_only_why_the_engine_has_failed() {
             assert_eq!(TranscriptionError::EngineFailed("Not enough memory".into()).reason(), "Not enough memory");
-            assert_eq!(TranscriptionError::ModelNotLoaded.reason(), "No transcription model is loaded");
+            assert_eq!(TranscriptionError::UnsupportedLanguage("xx".into()).reason(), "Language 'xx' is not supported by this provider");
         }
 
         #[test]
@@ -611,23 +541,20 @@ fn format_recording_time(seconds: f64) -> String {
                 WorkerFailureCategory::ModelNotLoaded,
                 WorkerFailureCategory::EngineFailed,
                 WorkerFailureCategory::UnsupportedLanguage,
-                WorkerFailureCategory::SpeechDetectedEmit,
                 WorkerFailureCategory::TranscriptUpdateEmit,
             ] {
                 stats.record_failure(category);
             }
             let snapshot = stats.snapshot_and_reset();
-            assert_eq!(snapshot.failed, 5);
+            assert_eq!(snapshot.failed, 4);
             assert_eq!(snapshot.model_not_loaded_failures, 1);
             assert_eq!(snapshot.engine_failures, 1);
             assert_eq!(snapshot.unsupported_language_failures, 1);
-            assert_eq!(snapshot.speech_detected_emit_failures, 1);
             assert_eq!(snapshot.transcript_update_emit_failures, 1);
             assert_eq!(stats.failed, 0);
             assert_eq!(stats.model_not_loaded_failures, 0);
             assert_eq!(stats.engine_failures, 0);
             assert_eq!(stats.unsupported_language_failures, 0);
-            assert_eq!(stats.speech_detected_emit_failures, 0);
             assert_eq!(stats.transcript_update_emit_failures, 0);
         }
     }

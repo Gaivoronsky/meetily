@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { CohereAPI } from '@/lib/cohere';
 import { TinyAsrAPI } from '@/lib/tinyasr';
 
-export interface RawModelInfo {
+interface RawModelInfo {
   name: string;
   size_mb: number;
   status: 'Available' | 'Missing' | { Downloading: { progress: number } } | { Error: string };

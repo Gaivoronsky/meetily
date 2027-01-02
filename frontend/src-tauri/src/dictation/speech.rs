@@ -646,7 +646,7 @@ mod tests {
     impl TranscriptionProvider for Shared {
         async fn transcribe(&self, audio: Vec<f32>, _: Option<String>, _: Effort) -> Result<TranscriptResult, TranscriptionError> {
             let mut loaded = self.0.lock().unwrap();
-            let text = loaded.ok_or(TranscriptionError::ModelNotLoaded)?.to_string();
+            let text = loaded.ok_or(TranscriptionError::EngineFailed("No model is loaded".into()))?.to_string();
             // What the next dictation does after this piece
             match audio[0] as usize {
                 1 => *loaded = Some("other"),

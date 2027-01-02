@@ -22,7 +22,6 @@ const builtinModels = ['gemma3:1b', 'qwen3.5:4b'].map((name, index) => ({
 const IN_KEYCHAIN: ApiKeysStatus = { place: 'keychain', error: null };
 let apiKeysStatus: ApiKeysStatus | null = IN_KEYCHAIN;
 const askForApiKeys = mock(async () => {});
-const setModelConfig = mock((_config: ModelConfig) => {});
 const invoke = mock(async (command: string): Promise<unknown> => {
   if (command === 'get_ollama_models' && modelsError) throw modelsError;
   if (command === 'builtin_ai_list_models') return builtinModels;
@@ -35,7 +34,7 @@ const Pass = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
 mock.module('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 mock.module('../../src/contexts/ConfigContext', () => ({
-  useConfig: () => ({ modelConfig: saved, setModelConfig, providerApiKeys, apiKeysStatus, askForApiKeys }),
+  useConfig: () => ({ modelConfig: saved, providerApiKeys, apiKeysStatus, askForApiKeys }),
 }));
 const noDownloads = new Set<string>();
 mock.module('../../src/contexts/OllamaDownloadContext', () => ({
@@ -51,7 +50,7 @@ const { ModelSettingsModal } = await import('../../src/components/ModelSettingsM
 
 const onSave = mock((_config: ModelConfig) => {});
 let view: ReactTestRenderer;
-const draw = () => <ModelSettingsModal modelConfig={saved} setModelConfig={() => {}} onSave={onSave} skipInitialFetch />;
+const draw = () => <ModelSettingsModal modelConfig={saved} onSave={onSave} />;
 async function show() {
   await act(async () => { view = create(draw()); });
 }
@@ -73,7 +72,6 @@ beforeEach(() => {
   customServer = null;
   isServerRefused = false;
   askForApiKeys.mockClear();
-  setModelConfig.mockClear();
   invoke.mockClear();
   onSave.mockClear();
 });
@@ -85,13 +83,11 @@ afterEach(async () => {
 test('a provider that was only looked at does not get the next transcript', async () => {
   await show();
   await choose('groq');
-  expect(setModelConfig).not.toHaveBeenCalled();
   expect(screen()).toContain('Claude Opus is used until you save');
 
   await act(async () => saveButton().props.onClick());
   expect(onSave.mock.calls[0][0]).toMatchObject({ provider: 'groq', apiKey: 'key' });
   // The parent applies it when the backend has saved it. Until then, or if that fails, nothing changes.
-  expect(setModelConfig).not.toHaveBeenCalled();
   expect(screen()).toContain('Claude Opus is used until you save');
 });
 

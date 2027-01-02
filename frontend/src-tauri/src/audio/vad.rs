@@ -319,46 +319,6 @@ impl ContinuousVadProcessor {
     }
 }
 
-/// Legacy function for backward compatibility - now uses the optimized approach
-pub fn extract_speech_16k(samples_mono_16k: &[f32]) -> Result<Vec<f32>> {
-    let mut processor = ContinuousVadProcessor::new(16000, 400)?;
-
-    // Process all audio
-    let mut all_segments = processor.process_audio(samples_mono_16k)?;
-    let final_segments = processor.flush()?;
-    all_segments.extend(final_segments);
-
-    // Concatenate all speech segments
-    let mut result = Vec::new();
-    let num_segments = all_segments.len();
-    for segment in &all_segments {
-        result.extend_from_slice(&segment.samples);
-    }
-
-    // Apply balanced energy filtering for very short segments
-    if result.len() < 1600 { // Less than 100ms at 16kHz
-        let input_energy: f32 = samples_mono_16k.iter().map(|&x| x * x).sum::<f32>() / samples_mono_16k.len() as f32;
-        let rms = input_energy.sqrt();
-        let peak = samples_mono_16k.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
-
-        // BALANCED FIX: Lowered thresholds to preserve quiet speech while still filtering silence
-        // Previous aggressive values (0.08/0.15) were discarding valid quiet speech
-        // New values (0.03/0.08) are more balanced - catch quiet speech, reject pure silence
-        if rms < 0.2 || peak < 0.20 {
-            info!("-----VAD detected silence/noise (RMS: {:.6}, Peak: {:.6}), skipping to prevent hallucinations-----", rms, peak);
-            return Ok(Vec::new());
-        } else {
-            info!("VAD detected speech with sufficient energy (RMS: {:.6}, Peak: {:.6})", rms, peak);
-            return Ok(samples_mono_16k.to_vec());
-        }
-    }
-
-    debug!("VAD: Processed {} samples, extracted {} speech samples from {} segments",
-           samples_mono_16k.len(), result.len(), num_segments);
-
-    Ok(result)
-}
-
 /// Simple convenience function to get speech chunks from audio
 /// Uses the optimized ContinuousVadProcessor with configurable redemption time
 pub fn get_speech_chunks(samples_mono_16k: &[f32], redemption_time_ms: u32) -> Result<Vec<SpeechSegment>> {

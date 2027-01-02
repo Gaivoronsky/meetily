@@ -15,7 +15,6 @@ import { dueOfUser } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
 import { RecordingIndicator } from './RecordingIndicator';
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast';
-import { useSidebar } from './SidebarProvider';
 
 const item = (isActive: boolean) => cn(
   'flex h-[35px] w-full shrink-0 items-center gap-2 rounded-xl px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -24,7 +23,6 @@ const item = (isActive: boolean) => cn(
 
 export default function Sidebar() {
   const pathname = usePathname();
-  const { doodlePath, doodleDate } = useSidebar();
   const { isSidebarHidden } = useMeetingStage();
   const { section, openSettings } = useSettings();
   const { isModelsInSidebar } = useConfig();
@@ -71,7 +69,7 @@ export default function Sidebar() {
       <button type="button" onClick={() => openSettings()} className={item(section !== null && !(isModelsInSidebar && section === 'models'))}>
         <IconTile icon={Settings} color="grey" /> Settings
       </button>
-      <Logo doodlePath={doodlePath} doodleDate={doodleDate} />
+      <Logo />
     </aside>
   );
 }

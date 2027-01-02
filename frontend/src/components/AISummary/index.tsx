@@ -97,23 +97,13 @@ export const AISummary = ({ summary, onSummaryChange }: Props) => {
   }, [currentHistoryIndex, history, onSummaryChange]);
 
   const getAllBlocks = () => {
-    const allBlocks: { id: string; sectionKey: string }[] = [];
-    Object.entries(currentSummary).forEach(([sectionKey, section]) => {
+    const allBlocks: { id: string }[] = [];
+    Object.values(currentSummary).forEach((section) => {
       section.blocks.forEach(block => {
-        allBlocks.push({ id: block.id, sectionKey });
+        allBlocks.push({ id: block.id });
       });
     });
     return allBlocks;
-  };
-
-  const findBlockAndSection = (blockId: string) => {
-    for (const [sectionKey, section] of Object.entries(currentSummary)) {
-      const block = section.blocks.find(b => b.id === blockId);
-      if (block) {
-        return { block, sectionKey };
-      }
-    }
-    return null;
   };
 
   const handleBlockNavigate = (blockId: string, direction: 'up' | 'down') => {
@@ -149,7 +139,7 @@ export const AISummary = ({ summary, onSummaryChange }: Props) => {
     return allBlocks.slice(start, end + 1).map(b => b.id);
   };
 
-  const handleBlockMouseDown = (blockId: string, sectionKey: keyof Summary, e: React.MouseEvent<HTMLDivElement>) => {
+  const handleBlockMouseDown = (blockId: string, e: React.MouseEvent<HTMLDivElement>) => {
     if (!e.shiftKey) {
       setDragStartBlock(blockId);
       setLastSelectedBlock(blockId);
@@ -158,14 +148,14 @@ export const AISummary = ({ summary, onSummaryChange }: Props) => {
     setIsDragging(true);
   };
 
-  const handleBlockMouseEnter = (blockId: string, sectionKey: keyof Summary) => {
+  const handleBlockMouseEnter = (blockId: string) => {
     if (isDragging && dragStartBlock) {
       const range = getBlockRange(dragStartBlock, blockId);
       setSelectedBlocks(range);
     }
   };
 
-  const handleBlockMouseUp = (blockId: string, sectionKey: keyof Summary, e: React.MouseEvent<HTMLDivElement>) => {
+  const handleBlockMouseUp = (blockId: string, e: React.MouseEvent<HTMLDivElement>) => {
     if (e.shiftKey && lastSelectedBlock) {
       const range = getBlockRange(lastSelectedBlock, blockId);
       setSelectedBlocks(range);
@@ -218,7 +208,7 @@ export const AISummary = ({ summary, onSummaryChange }: Props) => {
     });
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent, blockId: string) => {
+  const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedBlocks.length > 1) {
       // Handle multi-block deletion
       e.preventDefault();
@@ -369,7 +359,7 @@ export const AISummary = ({ summary, onSummaryChange }: Props) => {
   const getSelectedBlocksContent = useCallback(() => {
     return selectedBlocks
       .map(blockId => {
-        for (const [sectionKey, section] of Object.entries(currentSummary)) {
+        for (const section of Object.values(currentSummary)) {
           const block = section.blocks.find(b => b.id === blockId);
           if (block) {
             return block.content;
@@ -409,7 +399,7 @@ export const AISummary = ({ summary, onSummaryChange }: Props) => {
           }
         } else if (e.key === 'c' && selectedBlocks.length > 0) {
           const blockContents = selectedBlocks.map(blockId => {
-            for (const [sectionKey, section] of Object.entries(currentSummary)) {
+            for (const section of Object.values(currentSummary)) {
               const block = section.blocks.find(b => b.id === blockId);
               if (block) {
                 return block.content;
@@ -586,9 +576,9 @@ export const AISummary = ({ summary, onSummaryChange }: Props) => {
               selectedBlocks={selectedBlocks}
               onBlockTypeChange={handleBlockTypeChange}
               onBlockChange={(blockId, content) => handleBlockChange(key, blockId, content)}
-              onBlockMouseDown={(blockId, e) => handleBlockMouseDown(blockId, key, e)}
-              onBlockMouseEnter={(blockId) => handleBlockMouseEnter(blockId, key)}
-              onBlockMouseUp={(blockId, e) => handleBlockMouseUp(blockId, key, e)}
+              onBlockMouseDown={handleBlockMouseDown}
+              onBlockMouseEnter={handleBlockMouseEnter}
+              onBlockMouseUp={handleBlockMouseUp}
               onKeyDown={handleKeyDown}
               onTitleChange={handleTitleChange}
               onSectionDelete={handleSectionDelete}

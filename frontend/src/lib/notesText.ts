@@ -19,7 +19,7 @@ export interface NoteLine {
   start?: number;
 }
 
-export interface Notes {
+interface Notes {
   lines: NoteLine[];
   /** "\r\n" if the whole text comes from Windows */
   lineEnd: string;

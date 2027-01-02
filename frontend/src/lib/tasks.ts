@@ -5,13 +5,13 @@ import { groupByDay } from './time';
 // Tasks from meetings, matching src-tauri/src/database/repositories/task.rs and src-tauri/src/tasks/commands.rs
 
 /** A person of a task, as they are called now */
-export interface TaskPerson {
+interface TaskPerson {
   name: string;
   is_user: boolean;
   person_id: string | null;
 }
 
-export type TaskState = 'open' | 'done' | 'removed';
+type TaskState = 'open' | 'done' | 'removed';
 
 export interface Task {
   id: string;
@@ -48,7 +48,7 @@ export interface TaskSearch {
   ended_at: string | null;
 }
 
-export interface NewTask {
+interface NewTask {
   text: string;
   meetingId: string | null;
   owner: WhoseTask;
@@ -56,7 +56,7 @@ export interface NewTask {
 }
 
 /** Only what is given changes. null means nobody, or no day */
-export interface TaskChange {
+interface TaskChange {
   text?: string;
   owner?: WhoseTask;
   forWhom?: WhoseTask;
@@ -174,7 +174,7 @@ export function withOpenTasks(summary: string, tasks: Task[]): string {
   return [first, open, lines.slice(first.length)].map((part) => part.join('\n').trim()).filter(Boolean).join('\n\n');
 }
 
-export interface TaskGroup {
+interface TaskGroup {
   key: string;
   title: string;
   tasks: Task[];

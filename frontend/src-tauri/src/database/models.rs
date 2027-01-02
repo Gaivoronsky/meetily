@@ -1,8 +1,7 @@
-use chrono::{DateTime, NaiveDateTime, Utc};
-use serde::{Deserialize, Serialize};
+use chrono::{DateTime, Utc};
 use sqlx::FromRow;
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct MeetingModel {
     pub id: String,
     pub title: String,
@@ -11,26 +10,16 @@ pub struct MeetingModel {
     pub folder_path: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, sqlx::Type)]
 #[sqlx(transparent)]
 pub struct DateTimeUtc(pub DateTime<Utc>);
 
-impl From<NaiveDateTime> for DateTimeUtc {
-    fn from(naive: NaiveDateTime) -> Self {
-        DateTimeUtc(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
-    }
-}
-
 // Renamed from TranscriptSegment to Transcript to match the table name
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct Transcript {
     pub id: String,
-    pub meeting_id: String,
     pub transcript: String,
     pub timestamp: String,
-    pub summary: Option<String>,
-    pub action_items: Option<String>,
-    pub key_points: Option<String>,
     // Recording-relative timestamps for audio-transcript synchronization
     pub audio_start_time: Option<f64>,
     pub audio_end_time: Option<f64>,
@@ -39,53 +28,32 @@ pub struct Transcript {
     pub speaker: Option<String>,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct SummaryProcess {
-    pub meeting_id: String,
     pub status: String,
-    pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
     pub error: Option<String>,
     pub result: Option<String>, // JSON
     pub start_time: Option<chrono::DateTime<chrono::Utc>>,
     pub end_time: Option<chrono::DateTime<chrono::Utc>>,
-    pub chunk_count: i64,
-    pub processing_time: f64,
     pub metadata: Option<String>, // JSON
     pub result_backup: Option<String>, // Backup of result before regeneration
-    pub result_backup_timestamp: Option<chrono::DateTime<chrono::Utc>>, // When backup was created
-}
-
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
-pub struct TranscriptChunk {
-    pub meeting_id: String,
-    pub meeting_name: Option<String>,
-    pub transcript_text: String,
-    pub model: String,
-    pub model_name: String,
-    pub chunk_size: Option<i64>,
-    pub overlap: Option<i64>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 /// Without the API keys and the custom server: `SettingsRepository` knows where they are
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct Setting {
-    pub id: String,
     pub provider: String,
     pub model: String,
     #[sqlx(rename = "whisperModel")]
-    #[serde(rename = "whisperModel")]
     pub whisper_model: String,
     #[sqlx(rename = "ollamaEndpoint")]
-    #[serde(rename = "ollamaEndpoint")]
     pub ollama_endpoint: Option<String>,
 }
 
 /// Without the API keys, as `Setting`
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct TranscriptSetting {
-    pub id: String,
     pub provider: String,
     pub model: String,
 }

@@ -1,50 +1,5 @@
 use anyhow::{anyhow, Result};
-use lazy_static::lazy_static;
 use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::sync::atomic::AtomicU64;
-
-lazy_static! {
-    pub static ref LAST_AUDIO_CAPTURE: AtomicU64 = AtomicU64::new(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    );
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum AudioTranscriptionEngine {
-    Deepgram,
-    WhisperTiny,
-    WhisperDistilLargeV3,
-    WhisperLargeV3Turbo,
-    WhisperLargeV3,
-}
-
-impl fmt::Display for AudioTranscriptionEngine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            AudioTranscriptionEngine::Deepgram => write!(f, "Deepgram"),
-            AudioTranscriptionEngine::WhisperTiny => write!(f, "WhisperTiny"),
-            AudioTranscriptionEngine::WhisperDistilLargeV3 => write!(f, "WhisperLarge"),
-            AudioTranscriptionEngine::WhisperLargeV3Turbo => write!(f, "WhisperLargeV3Turbo"),
-            AudioTranscriptionEngine::WhisperLargeV3 => write!(f, "WhisperLargeV3"),
-        }
-    }
-}
-
-impl Default for AudioTranscriptionEngine {
-    fn default() -> Self {
-        AudioTranscriptionEngine::WhisperLargeV3Turbo
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct DeviceControl {
-    pub is_running: bool,
-    pub is_paused: bool,
-}
 
 #[derive(Clone, Eq, PartialEq, Hash, Serialize, Debug, Deserialize)]
 pub enum DeviceType {
@@ -53,8 +8,8 @@ pub enum DeviceType {
 }
 
 /// `name` is the exact device identity (on Linux the PulseAudio source or sink
-/// name); `label` is display-only. Equality and hashing ignore everything but
-/// `name` and `device_type`.
+/// name); `label` is display-only. Equality ignores everything but `name` and
+/// `device_type`.
 #[derive(Clone, Serialize, Debug)]
 pub struct AudioDevice {
     pub name: String,
@@ -71,13 +26,6 @@ impl PartialEq for AudioDevice {
 }
 
 impl Eq for AudioDevice {}
-
-impl std::hash::Hash for AudioDevice {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.name.hash(state);
-        self.device_type.hash(state);
-    }
-}
 
 impl AudioDevice {
     pub fn new(name: String, device_type: DeviceType) -> Self {
@@ -98,49 +46,6 @@ impl AudioDevice {
         self.is_default = is_default;
         self
     }
-
-    pub fn from_name(name: &str) -> Result<Self> {
-        if name.trim().is_empty() {
-            return Err(anyhow!("Device name cannot be empty"));
-        }
-
-        let (name, device_type) = if name.to_lowercase().ends_with("(input)") {
-            (
-                name.trim_end_matches("(input)").trim().to_string(),
-                DeviceType::Input,
-            )
-        } else if name.to_lowercase().ends_with("(output)") {
-            (
-                name.trim_end_matches("(output)").trim().to_string(),
-                DeviceType::Output,
-            )
-        } else {
-            return Err(anyhow!(
-                "Device type (input/output) not specified in the name"
-            ));
-        };
-
-        Ok(AudioDevice::new(name, device_type))
-    }
-}
-
-impl fmt::Display for AudioDevice {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(
-            f,
-            "{} ({})",
-            self.name,
-            match self.device_type {
-                DeviceType::Input => "input",
-                DeviceType::Output => "output",
-            }
-        )
-    }
-}
-
-/// Parse audio device from string name
-pub fn parse_audio_device(name: &str) -> Result<AudioDevice> {
-    AudioDevice::from_name(name)
 }
 
 /// Builds the device for an exact ID whose role is known from the caller
@@ -234,14 +139,13 @@ pub async fn get_device_and_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
 
     #[test]
     fn equality_ignores_label_and_default_flag() {
         let listed = AudioDevice::new("src_a".into(), DeviceType::Input)
             .with_label("Mic".into())
             .with_default(true);
-        let parsed = AudioDevice::from_name("src_a (input)").unwrap();
+        let parsed = device_from_id("src_a", DeviceType::Input).unwrap();
         assert_eq!(listed, parsed);
     }
 
@@ -250,14 +154,6 @@ mod tests {
         let input = AudioDevice::new("x".into(), DeviceType::Input);
         assert_ne!(input, AudioDevice::new("y".into(), DeviceType::Input));
         assert_ne!(input, AudioDevice::new("x".into(), DeviceType::Output));
-    }
-
-    #[test]
-    fn hash_is_consistent_with_equality() {
-        let mut set = HashSet::new();
-        set.insert(AudioDevice::new("x".into(), DeviceType::Input).with_label("A".into()));
-        assert!(set.contains(&AudioDevice::new("x".into(), DeviceType::Input)));
-        assert!(!set.contains(&AudioDevice::new("x".into(), DeviceType::Output)));
     }
 
     #[test]

@@ -7,7 +7,6 @@ const INITIAL_CHARS = 5; // Show first N characters immediately
 
 interface StreamingSegment {
   id: string;
-  fullText: string;
   visibleText: string;
 }
 
@@ -55,7 +54,6 @@ export function useTranscriptStreaming(
 
       setStreamingSegment({
         id: latestSegment.id,
-        fullText,
         visibleText: initialText,
       });
 
@@ -78,7 +76,6 @@ export function useTranscriptStreaming(
           // Streaming complete - show full text
           setStreamingSegment({
             id: latestSegment.id,
-            fullText,
             visibleText: fullText,
           });
 
@@ -117,7 +114,6 @@ export function useTranscriptStreaming(
   };
 
   return {
-    streamingSegmentId: streamingSegment?.id ?? null,
     getDisplayText,
   };
 }

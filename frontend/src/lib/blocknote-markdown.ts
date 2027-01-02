@@ -11,7 +11,6 @@ interface MarkdownConversionOptions {
 
 interface MarkdownConversionResult {
   markdown?: string;
-  ok: boolean;
 }
 
 export async function blocksToMarkdownSafely(
@@ -22,7 +21,6 @@ export async function blocksToMarkdownSafely(
   try {
     return {
       markdown: await editor.blocksToMarkdownLossy(blocks),
-      ok: true,
     };
   } catch (error) {
     console.error("Failed to convert BlockNote blocks to markdown", {
@@ -33,7 +31,6 @@ export async function blocksToMarkdownSafely(
 
     return {
       markdown: options.fallbackMarkdown,
-      ok: false,
     };
   }
 }

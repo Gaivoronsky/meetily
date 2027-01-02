@@ -6,8 +6,6 @@ const DEFAULT_PAGE_SIZE = 100;
 
 interface UsePaginatedTranscriptsProps {
     meetingId: string | null;
-    /** Optional initial timestamp (in seconds) from URL for loading the correct page */
-    initialTimestamp?: number;
     /** Pages are loaded until this line is there */
     lineId?: string | null;
     /** Another number looks for the same line once more */
@@ -30,7 +28,6 @@ interface UsePaginatedTranscriptsReturn {
 
     // Actions
     loadMore: () => Promise<void>;
-    reset: () => void;
     refetch: () => Promise<void>;
 }
 
@@ -51,7 +48,6 @@ function convertTranscriptsToSegments(transcripts: Transcript[]): TranscriptSegm
 
 export function usePaginatedTranscripts({
     meetingId,
-    initialTimestamp,
     lineId,
     lineTimes = 0,
 }: UsePaginatedTranscriptsProps): UsePaginatedTranscriptsReturn {
@@ -246,7 +242,6 @@ export function usePaginatedTranscripts({
         error,
         loadMoreFailed,
         loadMore,
-        reset,
         refetch,
     };
 }

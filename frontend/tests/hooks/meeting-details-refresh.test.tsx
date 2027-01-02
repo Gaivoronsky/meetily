@@ -58,11 +58,11 @@ let savedSummary: SummaryProcessResponse;
 let saveSummary: () => Promise<void>;
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
   if (command === 'api_get_meetings') return [];
-  if (command === 'doodle_sync') return null;
   if (command === 'api_get_summary') return { ...savedSummary, meeting_id: args!.meetingId };
   if (command === 'api_get_meeting_metadata') return readMetadata(args!.meetingId as string);
   if (command === 'api_get_meeting_transcripts') return readTranscripts(args!.meetingId as string, args!.offset as number);
   if (command === 'api_get_model_config') return { model: 'test' };
+  if (command === 'get_ollama_models') return [{ name: 'test' }];
   if (command === 'api_process_transcript') return { process_id: 'attempt-b' };
   if (command === 'api_cancel_summary') return { cancelled: true };
   if (command === 'api_save_meeting_summary') return saveSummary();
@@ -100,7 +100,7 @@ let transcriptError: string | null;
 function SummaryView(props: any) {
   data = useMeetingData(props);
   summaryState = useSummaryGeneration({
-    meeting: props.meeting, initialSummary: props.initialSummary, transcripts: data.transcripts,
+    meeting: props.meeting, initialSummary: props.initialSummary,
     modelConfig: { provider: 'ollama', model: 'test', whisperModel: 'base' }, isModelConfigLoading: false,
     selectedTemplate: 'daily_standup', setAiSummary: data.setAiSummary, updateMeetingTitle: data.updateMeetingTitle,
   });
@@ -219,7 +219,7 @@ describe('meeting route transcript refresh', () => {
   test('completed regeneration survives refresh without reviving the original pending attempt', async () => {
     await show();
     await complete('Summary A', 'attempt-a');
-    await act(async () => { await summaryState.handleRegenerateSummary(); });
+    await act(async () => { await summaryState.handleGenerateSummary(); });
     await complete('Summary B', 'attempt-b');
     expect(text()).toContain('Summary B');
     const finishRefresh = deferMetadata();
@@ -238,15 +238,15 @@ describe('meeting route transcript refresh', () => {
   test('refresh during regeneration keeps the current attempt and its Stop token', async () => {
     await show();
     await complete('Summary A', 'attempt-a');
-    await act(async () => { await summaryState.handleRegenerateSummary(); });
+    await act(async () => { await summaryState.handleGenerateSummary(); });
     const currentTimer = [...timers.keys()][0];
     const finishRefresh = deferMetadata();
     await act(async () => { void refresh(); });
     expect([...timers.keys()]).toEqual([currentTimer]);
-    expect(summaryState.summaryStatus).toBe('regenerating');
+    expect(summaryState.summaryStatus).toBe('processing');
     await finishRefresh();
     expect([...timers.keys()]).toEqual([currentTimer]);
-    expect(summaryState.summaryStatus).toBe('regenerating');
+    expect(summaryState.summaryStatus).toBe('processing');
     await act(async () => { await summaryState.handleStopGeneration(); });
     expect(invoke.mock.calls.find(([command]) => command === 'api_cancel_summary')?.[1]?.processId).toBe('attempt-b');
     expect(timers.size).toBe(0);

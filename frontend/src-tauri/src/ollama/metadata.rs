@@ -2,18 +2,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use reqwest::Client;
 use regex::Regex;
 use once_cell::sync::Lazy;
 
-/// Model metadata containing context size and other details
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Model metadata containing context size
+#[derive(Debug, Clone)]
 pub struct ModelMetadata {
-    pub name: String,
     pub context_size: usize,
-    pub parameter_count: String,
-    pub family: String,
 }
 
 /// Response structure from Ollama /api/show endpoint
@@ -30,8 +27,6 @@ struct OllamaShowResponse {
 struct ModelDetails {
     #[serde(default)]
     family: String,
-    #[serde(default)]
-    parameter_size: String,
 }
 
 /// Cache entry with timestamp for TTL management
@@ -101,14 +96,6 @@ impl ModelMetadataCache {
         }
 
         Ok(metadata)
-    }
-
-    /// Clear all cached entries (useful for testing or manual refresh)
-    #[allow(dead_code)]
-    pub async fn clear(&self) {
-        let mut cache = self.cache.write().await;
-        cache.clear();
-        log::info!("Model metadata cache cleared");
     }
 }
 
@@ -203,10 +190,7 @@ async fn fetch_model_info(
     }
 
     Ok(ModelMetadata {
-        name: model_name.to_string(),
         context_size,
-        parameter_count: show_response.details.parameter_size,
-        family: show_response.details.family,
     })
 }
 
@@ -283,23 +267,12 @@ fn get_fallback_metadata(model_name: &str) -> ModelMetadata {
         .map(|(_, size)| *size)
         .unwrap_or(ULTIMATE_FALLBACK);
 
-    // Extract family name from model name (first part before colon or hyphen)
-    let family = model_name
-        .split(':')
-        .next()
-        .or_else(|| model_name.split('-').next())
-        .unwrap_or("unknown")
-        .to_string();
-
     log::warn!("Using fallback metadata for {}: context_size={}",
     model_name,
     context_size);
 
     ModelMetadata {
-        name: model_name.to_string(),
         context_size,
-        parameter_count: "unknown".to_string(),
-        family,
     }
 }
 
@@ -335,7 +308,6 @@ mod tests {
     fn test_fallback_metadata_llama() {
         let metadata = get_fallback_metadata("llama3.2:1b");
         assert_eq!(metadata.context_size, 4096);
-        assert_eq!(metadata.name, "llama3.2:1b");
     }
 
     #[test]

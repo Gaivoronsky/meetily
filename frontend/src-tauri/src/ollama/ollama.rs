@@ -6,8 +6,6 @@ use tauri::{command, AppHandle, Emitter, Runtime};
 use reqwest::Client;
 use tokio::time::{timeout, Duration, sleep};
 use futures_util::StreamExt;
-use once_cell::sync::Lazy;
-use crate::ollama::metadata::ModelMetadataCache;
 use crate::utils::{answer_snippet, log_snippet, url_origin_for_log};
 
 /// The models that are downloaded now
@@ -32,11 +30,6 @@ impl Drop for Downloading<'_> {
         Self::models().remove(self.0);
     }
 }
-
-// Global cache for model metadata (5 minute TTL)
-static METADATA_CACHE: Lazy<ModelMetadataCache> = Lazy::new(|| {
-    ModelMetadataCache::new(Duration::from_secs(300))
-});
 
 // Error categorization for better error handling and user feedback
 #[derive(Debug)]
@@ -267,13 +260,6 @@ fn format_size(size: i64) -> String {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct DownloadProgress {
-    pub status: String,
-    pub completed: u64,
-    pub total: u64,
-}
-
 /// For a whole download
 const PULL_LIMIT: Duration = Duration::from_secs(600);
 
@@ -373,87 +359,6 @@ async fn pull<R: Runtime>(app: &AppHandle<R>, model: &str, endpoint: Option<&str
         }
     }
     Ok(())
-}
-
-#[command]
-pub async fn delete_ollama_model(
-    model_name: String,
-    endpoint: Option<String>,
-) -> Result<(), String> {
-    let client = Client::new();
-    let base_url = endpoint.as_deref().unwrap_or("http://localhost:11434");
-    let url = format!("{}/api/delete", base_url);
-
-    let payload = serde_json::json!({
-        "name": model_name
-    });
-
-    log::info!("Deleting Ollama model: {}", model_name);
-
-    let response = client
-        .delete(&url)
-        .json(&payload)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|e| {
-            if e.is_timeout() {
-                format!("Delete request timed out for model: {}", model_name)
-            } else if e.is_connect() {
-                format!("Cannot connect to {}. Please check if the Ollama server is running.", url_origin_for_log(base_url))
-            } else {
-                format!("Failed to delete model: {}", e.without_url())
-            }
-        })?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-        return Err(format!("Failed to delete model (HTTP {}): {}", status, error_text));
-    }
-
-    log::info!("Successfully deleted Ollama model: {}", model_name);
-
-    Ok(())
-}
-
-/// Get the context size for a specific Ollama model
-///
-/// This command fetches model metadata and returns the context size.
-/// Results are cached for 5 minutes to avoid repeated API calls.
-///
-/// # Arguments
-/// * `model_name` - Name of the model (e.g., "llama3.2:1b")
-/// * `endpoint` - Optional custom Ollama endpoint
-///
-/// # Returns
-/// Context size in tokens, or error message
-#[command]
-pub async fn get_ollama_model_context(
-    model_name: String,
-    endpoint: Option<String>,
-) -> Result<usize, String> {
-    log::info!("Fetching context size for model: {}", model_name);
-
-    match METADATA_CACHE.get_or_fetch(&model_name, endpoint.as_deref()).await {
-        Ok(metadata) => {
-            log::info!(
-                "Model {} context size: {} tokens",
-                model_name,
-                metadata.context_size
-            );
-            Ok(metadata.context_size)
-        }
-        Err(e) => {
-            log::warn!(
-                "Failed to fetch context for {}: {}. Returning default 4000",
-                model_name,
-                e
-            );
-            // Return default instead of error for better UX
-            Ok(4000)
-        }
-    }
 }
 
 // The app of the tests is a part of tauri only there, see Cargo.toml

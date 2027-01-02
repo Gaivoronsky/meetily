@@ -16,7 +16,6 @@ export type ExportCommand = 'share_meeting' | 'save_meeting_file' | 'drag_meetin
 
 interface UseCopyOperationsProps {
   meeting: any;
-  transcripts: Transcript[];
   meetingTitle: string;
   aiSummary: MeetingSummary | null;
   blockNoteSummaryRef: RefObject<BlockNoteSummaryViewRef>;
@@ -24,7 +23,6 @@ interface UseCopyOperationsProps {
 
 export function useCopyOperations({
   meeting,
-  transcripts,
   meetingTitle,
   aiSummary,
   blockNoteSummaryRef,

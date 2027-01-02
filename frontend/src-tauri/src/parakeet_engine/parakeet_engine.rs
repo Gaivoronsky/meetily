@@ -20,12 +20,6 @@ pub enum QuantizationType {
     Int8,   // 8-bit integer quantization (faster)
 }
 
-impl Default for QuantizationType {
-    fn default() -> Self {
-        QuantizationType::Int8 // Default to int8 for best performance
-    }
-}
-
 /// Model status for Parakeet models
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ModelStatus {
@@ -235,37 +229,6 @@ fn parse_content_range(value: &reqwest::header::HeaderValue) -> Result<ContentRa
     }
 
     Ok(ContentRange::Range { start, end, total })
-}
-
-#[derive(Debug)]
-pub enum ParakeetEngineError {
-    ModelNotLoaded,
-    ModelNotFound(String),
-    TranscriptionFailed(String),
-    DownloadFailed(String),
-    IoError(std::io::Error),
-    Other(String),
-}
-
-impl std::fmt::Display for ParakeetEngineError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ParakeetEngineError::ModelNotLoaded => write!(f, "No Parakeet model loaded"),
-            ParakeetEngineError::ModelNotFound(name) => write!(f, "Model '{}' not found", name),
-            ParakeetEngineError::TranscriptionFailed(err) => write!(f, "Transcription failed: {}", err),
-            ParakeetEngineError::DownloadFailed(err) => write!(f, "Download failed: {}", err),
-            ParakeetEngineError::IoError(err) => write!(f, "IO error: {}", err),
-            ParakeetEngineError::Other(err) => write!(f, "Error: {}", err),
-        }
-    }
-}
-
-impl std::error::Error for ParakeetEngineError {}
-
-impl From<std::io::Error> for ParakeetEngineError {
-    fn from(err: std::io::Error) -> Self {
-        ParakeetEngineError::IoError(err)
-    }
 }
 
 pub struct ParakeetEngine {
@@ -628,18 +591,12 @@ impl ParakeetEngine {
             let model = model_guard
                 .as_mut()
                 .ok_or_else(|| anyhow!("No Parakeet model loaded. Please load a model first."))?;
-            let result = effort
+            effort
                 .run(|| model.transcribe_samples(audio_data))
-                .map_err(|e| anyhow!("Parakeet transcription failed: {}", e))?;
-            Ok(result.text)
+                .map_err(|e| anyhow!("Parakeet transcription failed: {}", e))
         })
         .await
         .map_err(|_| anyhow!("Parakeet stopped unexpectedly"))?
-    }
-
-    /// Get the models directory path
-    pub async fn get_models_directory(&self) -> PathBuf {
-        self.models_dir.clone()
     }
 
     /// Delete a corrupted model
@@ -686,19 +643,6 @@ impl ParakeetEngine {
                 ))
             }
         }
-    }
-
-    /// Download a Parakeet model from HuggingFace (backward-compatible wrapper).
-    pub async fn download_model(
-        &self,
-        model_name: &str,
-        progress_callback: Option<Box<dyn Fn(u8) + Send>>,
-    ) -> Result<()> {
-        let detailed_callback = progress_callback.map(|callback| {
-            Box::new(move |progress: DownloadProgress| callback(progress.percent))
-                as Box<dyn Fn(DownloadProgress) + Send>
-        });
-        self.download_model_detailed(model_name, detailed_callback).await
     }
 
     /// Download a catalogued Parakeet model with detailed progress.

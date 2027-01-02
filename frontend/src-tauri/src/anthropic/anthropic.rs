@@ -15,8 +15,6 @@ pub struct AnthropicModel {
 struct AnthropicApiModel {
     id: String,
     display_name: Option<String>,
-    #[allow(dead_code)]
-    created_at: Option<String>,
 }
 
 /// API response wrapper from Anthropic
@@ -162,10 +160,3 @@ pub async fn get_anthropic_models(api_key: Option<String>) -> Result<Vec<Anthrop
     Ok(models)
 }
 
-/// Clear the models cache (useful when API key changes)
-pub fn clear_cache() {
-    if let Ok(mut cache) = MODELS_CACHE.write() {
-        *cache = None;
-        log::info!("Anthropic models cache cleared");
-    }
-}

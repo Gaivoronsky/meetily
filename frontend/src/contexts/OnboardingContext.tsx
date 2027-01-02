@@ -21,49 +21,28 @@ interface OnboardingStatus {
   last_updated: string;
 }
 
-interface SummaryModelProgressInfo {
-  percent: number;
-  downloadedMb: number;
-  totalMb: number;
-  speedMbps: number;
-}
-
 interface ParakeetProgressInfo {
   percent: number;
   downloadedMb: number;
   totalMb: number;
-  speedMbps: number;
 }
 
 interface OnboardingContextType {
   currentStep: number;
   parakeetDownloaded: boolean;
-  parakeetProgress: number;
   parakeetProgressInfo: ParakeetProgressInfo;
-  summaryModelDownloaded: boolean;
-  summaryModelProgress: number;
-  summaryModelProgressInfo: SummaryModelProgressInfo;
-  selectedSummaryModel: string;
-  recommendedSummaryModel: string;
   databaseExists: boolean;
-  isBackgroundDownloading: boolean;
   // Permissions
   permissions: OnboardingPermissions;
-  permissionsSkipped: boolean;
   // Navigation
   goToStep: (step: number) => void;
   goNext: () => void;
   goPrevious: () => void;
   // Setters
   setParakeetDownloaded: (value: boolean) => void;
-  setSummaryModelDownloaded: (value: boolean) => void;
-  setSelectedSummaryModel: (value: string) => void;
-  setDatabaseExists: (value: boolean) => void;
   setPermissionStatus: (permission: keyof OnboardingPermissions, status: PermissionStatus) => void;
-  setPermissionsSkipped: (skipped: boolean) => void;
   completeOnboarding: () => Promise<void>;
   startBackgroundDownloads: () => Promise<void>;
-  retryParakeetDownload: () => Promise<void>;
 }
 
 const OnboardingContext = createContext<OnboardingContextType | undefined>(undefined);
@@ -72,40 +51,26 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   const [currentStep, setCurrentStep] = useState(1);
   const [completed, setCompleted] = useState(false);
   const [parakeetDownloaded, setParakeetDownloaded] = useState(false);
-  const [parakeetProgress, setParakeetProgress] = useState(0);
   const [parakeetProgressInfo, setParakeetProgressInfo] = useState<ParakeetProgressInfo>({
     percent: 0,
     downloadedMb: 0,
     totalMb: 0,
-    speedMbps: 0,
   });
   const [summaryModelDownloaded, setSummaryModelDownloaded] = useState(false);
-  const [summaryModelProgress, setSummaryModelProgress] = useState(0);
-  const [summaryModelProgressInfo, setSummaryModelProgressInfo] = useState<SummaryModelProgressInfo>({
-    percent: 0,
-    downloadedMb: 0,
-    totalMb: 0,
-    speedMbps: 0,
-  });
   const [selectedSummaryModel, setSelectedSummaryModel] = useState<string>('');
-  const [recommendedSummaryModel, setRecommendedSummaryModel] = useState<string>('');
   const [databaseExists, setDatabaseExists] = useState(false);
-  const [isBackgroundDownloading, setIsBackgroundDownloading] = useState(false);
 
   // Permissions state
   const [permissions, setPermissions] = useState<OnboardingPermissions>({
     microphone: 'not_determined',
     systemAudio: 'not_determined',
-    screenRecording: 'not_determined',
   });
-  const [permissionsSkipped, setPermissionsSkipped] = useState(false);
 
   const saveTimeoutRef = useRef<NodeJS.Timeout>();
 
   const initializeSummaryModelSelection = async (preferredModel = selectedSummaryModel) => {
     try {
       const recommendedModel = await invoke<string>('builtin_ai_get_recommended_model');
-      setRecommendedSummaryModel(recommendedModel);
       const modelToCheck = preferredModel || recommendedModel;
       setSelectedSummaryModel(modelToCheck);
 
@@ -221,28 +186,23 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     const unlisten = listen<ParakeetDownloadProgressEvent>(
       'parakeet-model-download-progress',
       (event) => {
-        const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
+        const { modelName, progress, downloaded_mb, total_mb, status } = event.payload;
         if (modelName !== PARAKEET_MODEL) return;
 
         if (status === 'cancelled') {
-          setIsBackgroundDownloading(false);
           setParakeetDownloaded(false);
-          setParakeetProgress(0);
           setParakeetProgressInfo({
             percent: 0,
             downloadedMb: 0,
             totalMb: 0,
-            speedMbps: 0,
           });
           return;
         }
 
-        setParakeetProgress(progress);
         setParakeetProgressInfo({
           percent: progress,
           downloadedMb: downloaded_mb ?? 0,
           totalMb: total_mb ?? 0,
-          speedMbps: speed_mbps ?? 0,
         });
         if (status === 'completed') {
           setParakeetDownloaded(true);
@@ -256,7 +216,6 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         const { modelName } = event.payload;
         if (modelName === PARAKEET_MODEL) {
           setParakeetDownloaded(true);
-          setParakeetProgress(100);
         }
       }
     );
@@ -282,23 +241,12 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     const unlisten = listen<{
       model: string;
-      progress: number;
-      downloaded_mb?: number;
-      total_mb?: number;
-      speed_mbps?: number;
       status: string;
     }>(
       'builtin-ai-download-progress',
       (event) => {
-        const { model, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
+        const { model, status } = event.payload;
         if (selectedSummaryModel && model === selectedSummaryModel) {
-          setSummaryModelProgress(progress);
-          setSummaryModelProgressInfo({
-            percent: progress,
-            downloadedMb: downloaded_mb ?? 0,
-            totalMb: total_mb ?? 0,
-            speedMbps: speed_mbps ?? 0,
-          });
           // Not at 100%: the file is checked then, and can be refused
           if (status === 'completed') {
             setSummaryModelDownloaded(true);
@@ -353,9 +301,6 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
         }
 
         console.log('[OnboardingContext] Verified status:', verifiedStatus);
-
-        // Check if any downloads are active to restore isBackgroundDownloading state
-        await checkActiveDownloads();
       } else {
         await initializeSummaryModelSelection();
       }
@@ -383,7 +328,6 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     // Verify the selected/recommended Summary model exists on disk.
     try {
       const recommendedModel = await invoke<string>('builtin_ai_get_recommended_model');
-      setRecommendedSummaryModel(recommendedModel);
       const savedSelectedModel = savedStatus.model_status.selected_summary_model || '';
       const modelToCheck = savedSelectedModel || recommendedModel;
       const selectedModelReady = await invoke<boolean>('builtin_ai_is_model_ready', {
@@ -481,37 +425,8 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
   const startBackgroundDownloads = async () => {
     if (parakeetDownloaded) return;
     console.log('[OnboardingContext] Starting Parakeet download');
-    setIsBackgroundDownloading(true);
     invoke('parakeet_download_model', { modelName: PARAKEET_MODEL })
       .catch(err => console.error('[OnboardingContext] Parakeet download failed:', err));
-  };
-
-  // Check if any models are currently downloading (for re-entry)
-  const checkActiveDownloads = async () => {
-    try {
-      const models = await invoke<any[]>('parakeet_get_available_models');
-      const isDownloading = models.some(m => m.status && (typeof m.status === 'object' ? 'Downloading' in m.status : m.status === 'Downloading'));
-      
-      if (isDownloading) {
-        console.log('[OnboardingContext] Detected active background downloads on mount');
-        setIsBackgroundDownloading(true);
-      }
-      
-      // Also check for Built-in AI downloads if possible (though less critical as Parakeet is the main blocker)
-      
-    } catch (error) {
-      console.warn('[OnboardingContext] Failed to check active downloads:', error);
-    }
-  };
-
-  const retryParakeetDownload = async () => {
-    console.log('[OnboardingContext] Retrying Parakeet download');
-    try {
-      await invoke('parakeet_retry_download', { modelName: PARAKEET_MODEL });
-    } catch (error) {
-      console.error('[OnboardingContext] Retry failed:', error);
-      throw error;
-    }
   };
 
   const setPermissionStatus = useCallback((permission: keyof OnboardingPermissions, status: PermissionStatus) => {
@@ -547,29 +462,16 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       value={{
         currentStep,
         parakeetDownloaded,
-        parakeetProgress,
         parakeetProgressInfo,
-        summaryModelDownloaded,
-        summaryModelProgress,
-        summaryModelProgressInfo,
-        selectedSummaryModel,
-        recommendedSummaryModel,
         databaseExists,
-        isBackgroundDownloading,
         permissions,
-        permissionsSkipped,
         goToStep,
         goNext,
         goPrevious,
         setParakeetDownloaded,
-        setSummaryModelDownloaded,
-        setSelectedSummaryModel,
-        setDatabaseExists,
         setPermissionStatus,
-        setPermissionsSkipped,
         completeOnboarding,
         startBackgroundDownloads,
-        retryParakeetDownload,
       }}
     >
       {children}

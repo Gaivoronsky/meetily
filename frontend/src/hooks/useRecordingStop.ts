@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
@@ -23,14 +23,8 @@ import {
   detectAndCacheSummaryLanguage,
 } from '@/lib/summary-language-preferences';
 
-type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
-
 interface UseRecordingStopReturn {
   handleRecordingStop: (callApi: boolean) => Promise<void>;
-  isStopping: boolean;
-  isProcessingTranscript: boolean;
-  isSavingTranscript: boolean;
-  summaryStatus: SummaryStatus;
   setIsStopping: (value: boolean) => void;
 }
 
@@ -44,21 +38,12 @@ interface UseRecordingStopReturn {
  * - SQLite meeting save with folder_path from sessionStorage
  * - Auto-navigation to meeting details
  * - Toast notifications for success/error
- * - Window exposure for Rust callbacks
  */
 export function useRecordingStop(
-  setIsRecording: (value: boolean) => void,
   setIsRecordingDisabled: (value: boolean) => void
 ): UseRecordingStopReturn {
   // USE global state instead
-  const recordingState = useRecordingState();
-  const {
-    status,
-    setStatus,
-    isStopping,
-    isProcessing: isProcessingTranscript,
-    isSaving: isSavingTranscript
-  } = recordingState;
+  const { setStatus } = useRecordingState();
 
   const {
     transcriptsRef,
@@ -71,9 +56,6 @@ export function useRecordingStop(
   const {
     refetchMeetings,
     setCurrentMeeting,
-    setMeetings,
-    meetings,
-    setIsMeetingActive,
   } = useSidebar();
 
   const router = useRouter();
@@ -159,7 +141,6 @@ export function useRecordingStop(
 
     // Set status to STOPPING immediately
     setStatus(RecordingStatus.STOPPING);
-    setIsRecording(false);
     setIsRecordingDisabled(true);
     const stopStartTime = Date.now();
 
@@ -181,12 +162,6 @@ export function useRecordingStop(
       const POLL_INTERVAL = 500; // Check every 500ms
       let elapsedTime = 0;
       let transcriptionComplete = false;
-
-      // Listen for transcription-complete event
-      const unlistenComplete = await listen('transcription-complete', () => {
-        console.log('Received transcription-complete event');
-        transcriptionComplete = true;
-      });
 
       // Poll for transcription status
       while (elapsedTime < MAX_WAIT_TIME && !transcriptionComplete) {
@@ -222,10 +197,6 @@ export function useRecordingStop(
           break;
         }
       }
-
-      // Clean up listener
-      console.log('🧹 CLEANUP: Cleaning up transcription-complete listener');
-      unlistenComplete();
 
       if (!transcriptionComplete && elapsedTime >= MAX_WAIT_TIME) {
         console.warn('⏰ Transcription wait timeout reached after', elapsedTime, 'ms');
@@ -450,20 +421,16 @@ export function useRecordingStop(
         setStatus(RecordingStatus.IDLE);
       }
 
-      setIsMeetingActive(false);
-      // isRecording already set to false at function start
       setIsRecordingDisabled(false);
     } catch (error) {
       console.error('Error in handleRecordingStop:', error);
       setStatus(RecordingStatus.ERROR, errorText(error));
-      // isRecording already set to false at function start
       setIsRecordingDisabled(false);
     } finally {
       // Always reset the guard flag when done
       stopInProgressRef.current = false;
     }
   }, [
-    setIsRecording,
     setIsRecordingDisabled,
     setStatus,
     transcriptsRef,
@@ -473,38 +440,11 @@ export function useRecordingStop(
     markMeetingAsSaved,
     refetchMeetings,
     setCurrentMeeting,
-    setMeetings,
-    meetings,
-    setIsMeetingActive,
     router,
   ]);
 
-  // Expose handleRecordingStop function to window for Rust callbacks
-  const handleRecordingStopRef = useRef(handleRecordingStop);
-  useEffect(() => {
-    handleRecordingStopRef.current = handleRecordingStop;
-  });
-
-  useEffect(() => {
-    (window as any).handleRecordingStop = (callApi: boolean = true) => {
-      handleRecordingStopRef.current(callApi);
-    };
-
-    // Cleanup on unmount
-    return () => {
-      delete (window as any).handleRecordingStop;
-    };
-  }, []);
-
-  // Derive summaryStatus from RecordingStatus for backward compatibility
-  const summaryStatus: SummaryStatus = status === RecordingStatus.PROCESSING_TRANSCRIPTS ? 'processing' : 'idle';
-
   return {
     handleRecordingStop,
-    isStopping,
-    isProcessingTranscript,
-    isSavingTranscript,
-    summaryStatus,
     setIsStopping: (value: boolean) => {
       setStatus(value ? RecordingStatus.STOPPING : RecordingStatus.IDLE);
     },

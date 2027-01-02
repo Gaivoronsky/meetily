@@ -11,7 +11,7 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 
 export type StopOutcome = 'stopped' | 'already_stopping' | 'not_active';
 
-export interface RecordingState {
+interface RecordingState {
   is_recording: boolean;
   is_paused: boolean;
   is_active: boolean;
@@ -19,7 +19,7 @@ export interface RecordingState {
   active_duration: number | null;
 }
 
-export interface RecordingStoppedPayload {
+interface RecordingStoppedPayload {
   message: string;
   folder_path?: string;
   meeting_name?: string;
@@ -50,15 +50,7 @@ function withStartTimeout<T>(promise: Promise<T>): Promise<T> {
  * Recording Service
  * Singleton service for managing recording lifecycle operations
  */
-export class RecordingService {
-  /**
-   * Check if recording is currently active
-   * @returns Promise<boolean>
-   */
-  async isRecording(): Promise<boolean> {
-    return invoke<boolean>('is_recording');
-  }
-
+class RecordingService {
   /**
    * Get comprehensive recording state (includes durations)
    * @returns Promise with full recording state
@@ -73,14 +65,6 @@ export class RecordingService {
    */
   async getRecordingMeetingName(): Promise<string | null> {
     return invoke<string | null>('get_recording_meeting_name');
-  }
-
-  /**
-   * Start recording (no device configuration)
-   * @returns Promise<void>
-   */
-  async startRecording(): Promise<void> {
-    return withStartTimeout(invoke('start_recording'));
   }
 
   /**
@@ -100,33 +84,6 @@ export class RecordingService {
       systemDeviceName,
       meetingName
     }));
-  }
-
-  /**
-   * Stop recording and save to file
-   * @param savePath - Path to save audio file
-   * @returns The shutdown ownership outcome
-   */
-  async stopRecording(savePath: string): Promise<StopOutcome> {
-    return invoke('stop_recording', {
-      args: { save_path: savePath }
-    });
-  }
-
-  /**
-   * Pause active recording
-   * @returns Promise<void>
-   */
-  async pauseRecording(): Promise<void> {
-    return invoke('pause_recording');
-  }
-
-  /**
-   * Resume paused recording
-   * @returns Promise<void>
-   */
-  async resumeRecording(): Promise<void> {
-    return invoke('resume_recording');
   }
 
   /**
@@ -215,26 +172,6 @@ export class RecordingService {
    */
   async onRecordingResumed(callback: () => void): Promise<UnlistenFn> {
     return listen('recording-resumed', callback);
-  }
-
-  /**
-   * Listen for chunk-drop-warning event (audio buffer overflow)
-   * @param callback - Function to call when chunks are dropped
-   * @returns Promise that resolves to unlisten function
-   */
-  async onChunkDropWarning(callback: (warning: string) => void): Promise<UnlistenFn> {
-    return listen<string>('chunk-drop-warning', (event) => {
-      callback(event.payload);
-    });
-  }
-
-  /**
-   * Listen for speech-detected event (VAD)
-   * @param callback - Function to call when speech is detected
-   * @returns Promise that resolves to unlisten function
-   */
-  async onSpeechDetected(callback: () => void): Promise<UnlistenFn> {
-    return listen('speech-detected', callback);
   }
 
   /**

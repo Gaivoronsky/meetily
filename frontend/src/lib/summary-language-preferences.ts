@@ -8,7 +8,7 @@ const DETECTED_SUMMARY_LANGUAGE_FALLBACK_PREFIX = 'detectedSummaryLanguageFallba
 
 export type SummaryLanguageStorage = 'metadata' | 'local_fallback';
 
-export interface MeetingSummaryLanguagePreference {
+interface MeetingSummaryLanguagePreference {
   language: string | null;
   storage: SummaryLanguageStorage;
 }
@@ -18,14 +18,14 @@ type RawMeetingSummaryLanguagePreference =
   | string
   | null;
 
-export type SummaryLanguageDetectionReason =
+type SummaryLanguageDetectionReason =
   | 'detected'
   | 'tie'
   | 'low_confidence'
   | 'unsupported'
   | 'empty';
 
-export interface SummaryLanguageDetectionResult {
+interface SummaryLanguageDetectionResult {
   language: string | null;
   reason: SummaryLanguageDetectionReason;
 }

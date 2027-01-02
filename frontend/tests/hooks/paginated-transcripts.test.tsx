@@ -151,13 +151,12 @@ describe('paginated transcript request ownership', () => {
     expect(state.transcripts.map(t => t.text)).toEqual(['A', 'A extra']);
   });
 
-  test('reset invalidates pending reads and null to same meeting reloads', async () => {
+  test('null invalidates pending reads and null to same meeting reloads', async () => {
     await show('A');
     const stale = request('metadata', 'A');
-    await act(async () => { state.reset(); });
+    await show(null);
     await resolve(stale, metadata('A'));
     expect(state.metadata).toBeNull();
-    await show(null);
     await show('A');
     await resolve(request('metadata', 'A', 1), metadata('A'));
     await resolve(request('transcripts', 'A'), page('fresh'));

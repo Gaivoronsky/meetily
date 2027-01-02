@@ -14,5 +14,5 @@ pub mod features;
 pub mod language;
 pub mod model;
 
-pub use engine::{CohereEngine, CohereSession};
+pub use engine::CohereSession;
 pub use model::Transcript;

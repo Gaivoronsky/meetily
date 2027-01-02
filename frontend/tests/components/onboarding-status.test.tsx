@@ -22,7 +22,7 @@ mock.module('@tauri-apps/api/core', () => ({
       if (fail) throw new Error('no');
       stored = { completed: true, current_step: 4 };
     }
-    return command === 'parakeet_get_available_models' ? [] : command === 'builtin_ai_get_recommended_model' ? 'small' : false;
+    return command === 'builtin_ai_get_recommended_model' ? 'small' : false;
   },
 }));
 mock.module('@tauri-apps/api/event', () => ({

@@ -6,16 +6,9 @@ interface UseAutoScrollProps {
     segments: any[];
     isRecording: boolean;
     isPaused: boolean;
-    activeSegmentId?: string;
     virtualizer?: Virtualizer<HTMLDivElement, Element>;
     virtualizationThreshold?: number;
     disableAutoScroll?: boolean; // Completely disable auto-scroll behavior (for meeting details page)
-}
-
-interface UseAutoScrollReturn {
-    autoScroll: boolean;
-    setAutoScroll: (value: boolean) => void;
-    scrollToBottom: () => void;
 }
 
 // Threshold in pixels to consider "at the bottom"
@@ -32,27 +25,22 @@ const SCROLL_THRESHOLD = 100;
  * @param segments - Array of transcript segments
  * @param isRecording - Whether recording is in progress
  * @param isPaused - Whether recording is paused
- * @param activeSegmentId - ID of the currently active segment
- * @returns Scroll ref, auto-scroll state, and scroll control functions
  */
 export function useAutoScroll({
     scrollRef,
     segments,
     isRecording,
     isPaused,
-    activeSegmentId,
     virtualizer,
     virtualizationThreshold = 10,
     disableAutoScroll = false,
-}: UseAutoScrollProps): UseAutoScrollReturn {
+}: UseAutoScrollProps): void {
     const useVirtualization = virtualizer && segments.length >= virtualizationThreshold;
     const [autoScroll, setAutoScroll] = useState(true);
     // Ref to always have current autoScroll value in effects
     const autoScrollRef = useRef(autoScroll);
     autoScrollRef.current = autoScroll;
 
-    // Track if user has manually scrolled (to disable auto-scroll temporarily)
-    const userScrolledRef = useRef(false);
     // Track if we're doing a programmatic scroll
     const isProgrammaticScrollRef = useRef(false);
     // Track previous segment count to detect new segments
@@ -65,23 +53,6 @@ export function useAutoScroll({
         if (!scrollRef.current) return true;
         const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
         return scrollHeight - scrollTop - clientHeight <= SCROLL_THRESHOLD;
-    }, [scrollRef]);
-
-    /**
-     * Scroll to bottom programmatically
-     */
-    const scrollToBottom = useCallback(() => {
-        if (scrollRef.current) {
-            isProgrammaticScrollRef.current = true;
-            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-            userScrolledRef.current = false;
-            setAutoScroll(true);
-
-            // Reset the flag after a small delay to account for scroll event propagation
-            setTimeout(() => {
-                isProgrammaticScrollRef.current = false;
-            }, 50);
-        }
     }, [scrollRef]);
 
     // Handle scroll events to detect manual scrolling
@@ -108,11 +79,9 @@ export function useAutoScroll({
 
                 if (nearBottom) {
                     // User scrolled to bottom - re-enable auto-scroll
-                    userScrolledRef.current = false;
                     setAutoScroll(true);
                 } else {
                     // User scrolled away from bottom - disable auto-scroll
-                    userScrolledRef.current = true;
                     setAutoScroll(false);
                 }
             }, 100);
@@ -175,34 +144,4 @@ export function useAutoScroll({
             }, 150);
         }
     }, [segments.length, isRecording, isPaused, useVirtualization, virtualizer, scrollRef, isNearBottom, disableAutoScroll]);
-
-    // Auto-scroll to active segment (when clicking on search results, etc.)
-    useEffect(() => {
-        if (activeSegmentId) {
-            isProgrammaticScrollRef.current = true;
-
-            if (useVirtualization && virtualizer) {
-                const index = segments.findIndex((s: any) => s.id === activeSegmentId);
-                if (index >= 0) {
-                    virtualizer.scrollToIndex(index, { align: "center", behavior: "smooth" });
-                }
-            } else {
-                const element = document.getElementById(`segment-${activeSegmentId}`);
-                if (element) {
-                    element.scrollIntoView({ behavior: "smooth", block: "center" });
-                }
-            }
-
-            // Reset the flag after scroll animation completes
-            setTimeout(() => {
-                isProgrammaticScrollRef.current = false;
-            }, 500);
-        }
-    }, [activeSegmentId, useVirtualization, virtualizer, segments]);
-
-    return {
-        autoScroll,
-        setAutoScroll,
-        scrollToBottom,
-    };
 }

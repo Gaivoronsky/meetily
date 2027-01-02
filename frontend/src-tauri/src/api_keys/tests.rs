@@ -503,11 +503,11 @@ async fn an_empty_key_removes_it_and_the_last_one_the_item() {
     SettingsRepository::save_transcript_api_key(&pool, "deepgram", "").await.unwrap();
     assert_eq!(SettingsRepository::get_transcript_api_key(&pool, "deepgram").await.unwrap(), None);
     assert_eq!(store.keys(), map(&[(OPENAI, "made-up-1")]));
-    SettingsRepository::delete_api_key(&pool, "openai").await.unwrap();
+    SettingsRepository::save_api_key(&pool, "openai", "").await.unwrap();
     assert_eq!(store.item().secret, None);
     // Nothing to remove, so there is nothing to ask
     store.item().calls.clear();
-    SettingsRepository::delete_api_key(&pool, "openai").await.unwrap();
+    SettingsRepository::save_api_key(&pool, "openai", "").await.unwrap();
     assert_eq!(store.item().calls, ["read"]);
 }
 
@@ -611,9 +611,9 @@ async fn the_custom_server_and_its_key_change_together() {
     save("http://b/v1", Some("made-up-c")).await.unwrap();
     assert_eq!(saved_server(&pool).await, as_saved("http://b/v1", Some("made-up-c"), "m"));
     assert_eq!(store.keys(), map(&[(OPENAI, "made-up-1"), (SERVER_B, "made-up-c")]));
-    SettingsRepository::delete_api_key(&pool, "custom-openai").await.unwrap();
+    save("http://b/v1", None).await.unwrap();
+    assert_eq!(saved_server(&pool).await, as_saved("http://b/v1", None, "m"));
     assert_eq!(store.keys(), map(&[(OPENAI, "made-up-1")]));
-    assert!(SettingsRepository::get_custom_openai_config(&pool).await.unwrap().is_none());
 }
 
 #[tokio::test]

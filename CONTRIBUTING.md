@@ -156,7 +156,7 @@ Types:
 - [Graphics cards](docs/GPU_ACCELERATION.md)
 - [Architecture](docs/architecture.md)
 - [Design of the interface](docs/DESIGN.md)
-- [Workflows on GitHub](.github/workflows/WORKFLOWS_OVERVIEW.md)
+- [The workflow on GitHub](.github/workflows/WORKFLOWS_OVERVIEW.md)
 - [PR template](.github/pull_request_template.md)
 - [Issue forms](.github/ISSUE_TEMPLATE/)
 

@@ -1,12 +1,10 @@
 import { useState, useEffect } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { fetchAudioDevices } from '@/lib/audioDevices';
 
-export interface PermissionStatus {
+interface PermissionStatus {
   hasMicrophone: boolean;
   hasSystemAudio: boolean;
   isChecking: boolean;
-  error: string | null;
 }
 
 export function usePermissionCheck() {
@@ -14,11 +12,10 @@ export function usePermissionCheck() {
     hasMicrophone: false,
     hasSystemAudio: false,
     isChecking: true,
-    error: null,
   });
 
   const checkPermissions = async () => {
-    setStatus(prev => ({ ...prev, isChecking: true, error: null }));
+    setStatus(prev => ({ ...prev, isChecking: true }));
 
     try {
       // Get audio devices to check for microphone and system audio availability
@@ -44,33 +41,14 @@ export function usePermissionCheck() {
         hasMicrophone,
         hasSystemAudio,
         isChecking: false,
-        error: null,
       });
-
-      return { hasMicrophone, hasSystemAudio };
     } catch (error) {
       console.error('Failed to check audio permissions:', error);
       setStatus({
         hasMicrophone: false,
         hasSystemAudio: false,
         isChecking: false,
-        error: error instanceof Error ? error.message : 'Failed to check permissions',
       });
-      return { hasMicrophone: false, hasSystemAudio: false };
-    }
-  };
-
-  const requestPermissions = async () => {
-    try {
-      // Trigger audio permission by trying to access devices
-      await invoke('get_audio_devices');
-
-      // Recheck after triggering
-      setTimeout(() => {
-        checkPermissions();
-      }, 1000);
-    } catch (error) {
-      console.error('Failed to request permissions:', error);
     }
   };
 
@@ -82,6 +60,5 @@ export function usePermissionCheck() {
   return {
     ...status,
     checkPermissions,
-    requestPermissions,
   };
 }

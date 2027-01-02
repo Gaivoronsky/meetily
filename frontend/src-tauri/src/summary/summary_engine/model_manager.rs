@@ -22,12 +22,8 @@ use crate::model_files;
 // ============================================================================
 
 /// Detailed download progress info (MB-based with speed)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct DownloadProgress {
-    /// Bytes downloaded so far
-    pub downloaded_bytes: u64,
-    /// Total file size in bytes
-    pub total_bytes: u64,
     /// Downloaded in MB (for display)
     pub downloaded_mb: f64,
     /// Total size in MB (for display)
@@ -46,8 +42,6 @@ impl DownloadProgress {
             0
         };
         Self {
-            downloaded_bytes: downloaded,
-            total_bytes: total,
             downloaded_mb: downloaded as f64 / (1024.0 * 1024.0),
             total_mb: total as f64 / (1024.0 * 1024.0),
             speed_mbps,
@@ -124,35 +118,8 @@ pub struct ModelManager {
 }
 
 impl ModelManager {
-    /// Create a new model manager with default models directory
-    pub fn new() -> Result<Self> {
-        Self::new_with_models_dir(None)
-    }
-
     /// Create a new model manager with custom models directory
-    pub fn new_with_models_dir(models_dir: Option<PathBuf>) -> Result<Self> {
-        let models_dir = if let Some(dir) = models_dir {
-            dir
-        } else {
-            // Fallback: Use current directory in development
-            let current_dir = std::env::current_dir()
-                .map_err(|e| anyhow!("Failed to get current directory: {}", e))?;
-
-            if cfg!(debug_assertions) {
-                // Development mode
-                current_dir.join("models").join("summary")
-            } else {
-                // Production mode fallback (caller should provide path)
-                log::warn!("ModelManager: No models directory provided, using fallback path");
-                dirs::data_dir()
-                    .or_else(|| dirs::home_dir())
-                    .ok_or_else(|| anyhow!("Could not find system data directory"))?
-                    .join("Meetily")
-                    .join("models")
-                    .join("summary")
-            }
-        };
-
+    pub fn new_with_models_dir(models_dir: PathBuf) -> Result<Self> {
         log::info!(
             "Built-in AI ModelManager using directory: {}",
             models_dir.display()
@@ -340,20 +307,6 @@ impl ModelManager {
         } else {
             false
         }
-    }
-
-    /// Download a model with simple percentage callback (backward compatible)
-    pub async fn download_model(
-        &self,
-        model_name: &str,
-        progress_callback: Option<Box<dyn Fn(u8) + Send>>,
-    ) -> Result<()> {
-        // Wrap the simple callback to use detailed progress internally
-        let detailed_callback: Option<Box<dyn Fn(DownloadProgress) + Send>> =
-            progress_callback.map(|cb| {
-                Box::new(move |p: DownloadProgress| cb(p.percent)) as Box<dyn Fn(DownloadProgress) + Send>
-            });
-        self.download_model_detailed(model_name, detailed_callback).await
     }
 
     /// Download a model with detailed progress (MB, speed, etc.)
@@ -765,11 +718,6 @@ impl ModelManager {
 
         Ok(())
     }
-
-    /// Get models directory path
-    pub fn get_models_directory(&self) -> PathBuf {
-        self.models_dir.clone()
-    }
 }
 
 #[cfg(test)]
@@ -782,7 +730,7 @@ mod tests {
     const FILE: &[u8] = b"GGUF and the rest of the model";
 
     async fn manager(dir: &Path) -> ModelManager {
-        let manager = ModelManager::new_with_models_dir(Some(dir.to_path_buf())).unwrap();
+        let manager = ModelManager::new_with_models_dir(dir.to_path_buf()).unwrap();
         manager.init().await.unwrap();
         manager
     }

@@ -765,10 +765,10 @@ mod tests {
             });
         }
         sqlx::query("UPDATE meetings SET updated_at = created_at").execute(&pool).await.unwrap();
-        crate::api::api_delete_meeting(app.handle().clone(), app.state(), "deleted".into(), None).await.unwrap();
+        crate::api::api_delete_meeting(app.handle().clone(), app.state(), "deleted".into()).await.unwrap();
         assert_eq!(ids.map(is_running), [true, true, false]);
         // The other one is not there, so nothing is deleted
-        crate::api::api_delete_meeting(app.handle().clone(), app.state(), "gone".into(), None).await.unwrap_err();
+        crate::api::api_delete_meeting(app.handle().clone(), app.state(), "gone".into()).await.unwrap_err();
         crate::audio::join::join_meetings(app.handle().clone(), app.state(), "first part".into(), "second part".into()).await.unwrap();
         assert_eq!(ids.map(is_running), [true, false, false]);
         assert!(stop("first part"));

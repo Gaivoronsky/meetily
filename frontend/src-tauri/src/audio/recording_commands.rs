@@ -5,7 +5,7 @@
 
 use anyhow::Result;
 use log::{debug, error, info, warn};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -32,10 +32,7 @@ use super::stream::LinuxStreamKind;
 use super::devices::discovery::linux_device_query;
 
 // Import transcription modules
-use super::transcription::{
-    self,
-    reset_speech_detected_flag,
-};
+use super::transcription;
 
 // Re-export TranscriptUpdate for backward compatibility
 pub use super::transcription::TranscriptUpdate;
@@ -145,11 +142,10 @@ fn take_for_stop<'a, T>(
 /// start path can't silently ship with a per-session flag left unreset (e.g.
 /// the mic-recovery budget already exhausted).
 fn finalize_recording_start() {
-    info!("🔍 Setting IS_RECORDING to true and resetting SPEECH_DETECTED_EMITTED");
+    info!("🔍 Setting IS_RECORDING to true");
     RECORDINGS.fetch_add(1, Ordering::SeqCst);
     IS_RECORDING.store(true, Ordering::SeqCst);
     MIC_FALLBACK_FAILED_ATTEMPTS.store(0, Ordering::SeqCst); // fresh mic-recovery budget per session
-    reset_speech_detected_flag(); // reset speech-detected emit latch for the new session
     crate::quit::recording_started();
     crate::call_detection::look_now();
 }
@@ -168,18 +164,6 @@ const TRANSCRIPTION_RUNTIME_USER_MESSAGE: &str = "Speech recognition could not i
 // ============================================================================
 // PUBLIC TYPES
 // ============================================================================
-
-#[derive(Debug, Deserialize)]
-pub struct RecordingArgs {
-    pub save_path: String,
-}
-
-#[derive(Debug, Serialize, Clone)]
-pub struct TranscriptionStatus {
-    pub chunks_in_queue: usize,
-    pub is_processing: bool,
-    pub last_activity_ms: u64,
-}
 
 fn map_recording_start_error<R: Runtime>(
     app: &AppHandle<R>,
@@ -501,11 +485,6 @@ async fn prepare_audio_for_recording(
 // RECORDING COMMANDS
 // ============================================================================
 
-/// Start recording with default devices
-pub async fn start_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    start_recording_with_meeting_name(app, None).await
-}
-
 /// Start recording with default devices and optional meeting name
 pub async fn start_recording_with_meeting_name<R: Runtime>(
     app: AppHandle<R>,
@@ -663,8 +642,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         spawn_device_event_processor(app.clone(), receiver, session, (preferred_mic_name.is_none(), preferred_system_name.is_none()));
     }
 
-    // Flip recording live + reset per-session flags (speech-detected latch,
-    // mic-recovery budget). Shared with the other start path — see helper.
+    // Flip recording live + reset the mic-recovery budget of the session. Shared with the other start path — see helper.
     finalize_recording_start();
     drop(engine_lifecycle_guard);
 
@@ -723,15 +701,6 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     info!("✅ Recording started successfully with async-first approach");
 
     Ok(())
-}
-
-/// Start recording with specific devices
-pub async fn start_recording_with_devices<R: Runtime>(
-    app: AppHandle<R>,
-    mic_device_name: Option<String>,
-    system_device_name: Option<String>,
-) -> Result<(), String> {
-    start_recording_with_devices_and_meeting(app, mic_device_name, system_device_name, None).await
 }
 
 /// Start recording with specific devices and optional meeting name
@@ -883,8 +852,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         spawn_device_event_processor(app.clone(), receiver, session, (mic_device_name.is_none(), system_device_name.is_none()));
     }
 
-    // Flip recording live + reset per-session flags (speech-detected latch,
-    // mic-recovery budget). Shared with the other start path — see helper.
+    // Flip recording live + reset the mic-recovery budget of the session. Shared with the other start path — see helper.
     finalize_recording_start();
     drop(engine_lifecycle_guard);
 
@@ -949,11 +917,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 }
 
 /// Stop recording with optimized graceful shutdown ensuring NO transcript chunks are lost
-pub async fn stop_recording<R: Runtime>(
-    app: AppHandle<R>,
-    args: RecordingArgs,
-) -> Result<StopOutcome, String> {
-    stop_recording_for_session(app, args, None).await
+pub async fn stop_recording<R: Runtime>(app: AppHandle<R>) -> Result<StopOutcome, String> {
+    stop_recording_for_session(app, None).await
 }
 
 /// Take the running recording for a stop or a cancel. Only one of them gets it.
@@ -984,7 +949,6 @@ fn admit_stop(
 
 async fn stop_recording_for_session<R: Runtime>(
     app: AppHandle<R>,
-    _args: RecordingArgs,
     expected_session: Option<&Arc<super::RecordingState>>,
 ) -> Result<StopOutcome, String> {
     let (manager_for_cleanup, _stopping_guard) = match admit_stop(expected_session)? {
@@ -1262,7 +1226,6 @@ async fn unload_transcription_model<R: Runtime>(app: &AppHandle<R>) {
         crate::api::api::api_get_transcript_config(
             app.clone(),
             app.clone().state(),
-            None,
         )
     )
     .await
@@ -1403,15 +1366,6 @@ pub(crate) fn has_microphone() -> bool {
 #[cfg(target_os = "macos")]
 pub(crate) fn waits_for_sound() -> bool {
     RECORDING_MANAGER.lock().unwrap().as_ref().is_some_and(|m| m.get_state().waits_for_sound())
-}
-
-/// Get recording statistics
-pub async fn get_transcription_status() -> TranscriptionStatus {
-    TranscriptionStatus {
-        chunks_in_queue: 0,
-        is_processing: IS_RECORDING.load(Ordering::SeqCst),
-        last_activity_ms: 0,
-    }
 }
 
 /// Pause the current recording
@@ -1603,19 +1557,6 @@ pub async fn get_recording_meeting_name() -> Result<Option<String>, String> {
     } else {
         Ok(None)
     }
-}
-
-// ============================================================================
-// DEVICE MONITORING COMMANDS (AirPods/Bluetooth disconnect/reconnect support)
-// ============================================================================
-
-/// Get information about the active audio output device
-/// Used to warn users about Bluetooth playback issues
-#[tauri::command]
-pub async fn get_active_audio_output() -> Result<super::playback_monitor::AudioOutputInfo, String> {
-    super::playback_monitor::get_active_audio_output()
-        .await
-        .map_err(|e| format!("Failed to get audio output info: {}", e))
 }
 
 
@@ -1905,7 +1846,7 @@ fn spawn_device_event_processor<R: Runtime>(
                             && !MIC_SWAP_IN_PROGRESS.load(Ordering::SeqCst)
                         {
                             tell_page(&app, true, "There is no sound any more", "Tandem stops the recording and saves it.");
-                            let result = stop_recording_for_session(app.clone(), RecordingArgs { save_path: String::new() }, Some(&session)).await;
+                            let result = stop_recording_for_session(app.clone(), Some(&session)).await;
                             let result = result.and_then(|outcome| {
                                 if outcome == StopOutcome::Stopped { app.emit("recording-stop-complete", true).map_err(|e| e.to_string()) } else { Ok(()) }
                             });

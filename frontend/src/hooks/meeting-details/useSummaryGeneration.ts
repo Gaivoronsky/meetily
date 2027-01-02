@@ -60,7 +60,7 @@ async function resolveSummaryLanguage(
 
 const NO_REASON = 'The model has not said why.';
 
-type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
+type SummaryStatus = 'idle' | 'processing' | 'completed' | 'error';
 
 function restoredSummaryStatus(response?: SummaryProcessResponse | null): SummaryStatus {
   if (!response) return 'idle';
@@ -76,7 +76,6 @@ interface UseSummaryGenerationProps {
   meeting: {
     id: string;
   };
-  transcripts: Transcript[];
   modelConfig: ModelConfig;
   isModelConfigLoading: boolean;
   selectedTemplate: string;
@@ -95,7 +94,6 @@ interface UseSummaryGenerationProps {
 export function useSummaryGeneration({
   initialSummary,
   meeting,
-  transcripts,
   modelConfig,
   isModelConfigLoading,
   selectedTemplate,
@@ -295,7 +293,6 @@ export function useSummaryGeneration({
     transcriptText,
     transcriptTexts,
     customPrompt = '',
-    isRegeneration = false,
     keepsTitle = false,
   }: {
     /** Empty if there are only notes, which the backend knows */
@@ -303,17 +300,16 @@ export function useSummaryGeneration({
     /** For the language */
     transcriptTexts?: string[];
     customPrompt?: string;
-    isRegeneration?: boolean;
     keepsTitle?: boolean;
   }) => {
     const generationId = ++generationIdRef.current;
     activeProcessIdRef.current = null;
-    setSummaryStatus(isRegeneration ? 'regenerating' : 'processing');
+    setSummaryStatus('processing');
     setSummaryError(null);
 
     try {
       if (![transcriptText, ...transcriptTexts ?? []].some((text) => text.trim())) {
-        failGeneration(generationId, isRegeneration, 'There is no text to summarize.');
+        failGeneration(generationId, false, 'There is no text to summarize.');
         return;
       }
 
@@ -346,9 +342,9 @@ export function useSummaryGeneration({
       activeProcessIdRef.current = processId;
 
       startSummaryPolling(meeting.id, processId, result =>
-        pollingResultRef.current(result, generationId, isRegeneration));
+        pollingResultRef.current(result, generationId, false));
     } catch (error) {
-      failGeneration(generationId, isRegeneration, errorText(error));
+      failGeneration(generationId, false, errorText(error));
     }
   }, [
     failGeneration,
@@ -484,22 +480,6 @@ export function useSummaryGeneration({
     if (source && isWanted()) await processSummary({ ...source, customPrompt, keepsTitle });
   }, [isModelConfigLoading, prepareSummary, processSummary, showPreflightError]);
 
-  // Public API: Regenerate summary from the current saved transcript
-  const handleRegenerateSummary = useCallback(async () => {
-    const allTranscripts = await fetchAllTranscripts(meeting.id);
-
-    if (!allTranscripts?.length) {
-      console.error('No transcripts available for regeneration');
-      toast.error('There is no transcript to summarize');
-      return;
-    }
-
-    await processSummary({
-      ...await buildSummaryTranscriptPayload(allTranscripts),
-      isRegeneration: true
-    });
-  }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);
-
   // Public API: Stop ongoing summary generation
   const handleStopGeneration = useCallback(async () => {
     const generationId = generationIdRef.current;
@@ -547,7 +527,6 @@ export function useSummaryGeneration({
     isStarting,
     isFirstPartOnly,
     handleGenerateSummary,
-    handleRegenerateSummary,
     handleStopGeneration,
     tellEnd,
   };

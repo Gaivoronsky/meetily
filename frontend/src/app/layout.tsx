@@ -74,8 +74,6 @@ function ConditionalImportDialog({
   );
 }
 
-// export { metadata } from './metadata'
-
 export default function RootLayout({
   children,
 }: {
@@ -83,7 +81,6 @@ export default function RootLayout({
 }) {
   const pathname = usePathname()
   const [showOnboarding, setShowOnboarding] = useState<boolean | null>(null)
-  const [onboardingCompleted, setOnboardingCompleted] = useState(false)
 
   // Import audio state
   const [showDropOverlay, setShowDropOverlay] = useState(false)
@@ -95,15 +92,12 @@ export default function RootLayout({
     invoke<{ completed: boolean } | null>('get_onboarding_status')
       .then((status) => {
         const isComplete = status?.completed ?? false
-        setOnboardingCompleted(isComplete)
-
         setShowOnboarding(!isComplete)
       })
       .catch((error) => {
         console.error('[Layout] Failed to check onboarding status:', error)
         // Default to showing onboarding if we can't check
         setShowOnboarding(true)
-        setOnboardingCompleted(false)
       })
   }, [])
 
@@ -115,25 +109,6 @@ export default function RootLayout({
       return () => document.removeEventListener('contextmenu', handleContextMenu);
     }
   }, []);
-  useEffect(() => {
-    // Listen for tray recording toggle request
-    const unlisten = listen('request-recording-toggle', () => {
-      console.log('[Layout] Received request-recording-toggle from tray');
-
-      if (showOnboarding) {
-        toast.error('Finish the setup first', { description: 'Then you can record.' });
-      } else {
-        // If in main app, forward to useRecordingStart via window event
-        console.log('[Layout] Forwarding to start-recording-from-sidebar');
-        window.dispatchEvent(new CustomEvent('start-recording-from-sidebar'));
-      }
-    });
-
-    return () => {
-      unlisten.then(fn => fn());
-    };
-  }, [showOnboarding]);
-
   // Handle file drop for audio import
   const handleFileDrop = useCallback((paths: string[]) => {
     // Check if beta features are enabled (read from localStorage directly since we're outside ConfigProvider)
@@ -228,14 +203,6 @@ export default function RootLayout({
 
   useEffect(followTheme, []);
 
-  const handleOnboardingComplete = () => {
-    console.log('[Layout] Onboarding completed, reloading app')
-    setShowOnboarding(false)
-    setOnboardingCompleted(true)
-    // Optionally reload the window to ensure all state is fresh
-    window.location.reload()
-  }
-
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <head>
@@ -258,7 +225,7 @@ export default function RootLayout({
                             <RecordingWindowProvider>
                             <DictationProvider>
                               {/* Nothing until the backend answers, so that the main app does not flash before the setup */}
-                              {showOnboarding && <OnboardingFlow onComplete={handleOnboardingComplete} />}
+                              {showOnboarding && <OnboardingFlow />}
                               {showOnboarding === false && (
                                 <div className="flex h-screen">
                                   <RecordingRequestListener />

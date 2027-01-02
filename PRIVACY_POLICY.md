@@ -83,8 +83,6 @@ Earlier versions could send usage analytics to the makers of Meetily. Since vers
 ### Downloads
 Tandem downloads models from Hugging Face: the one for the transcription in the first setup, and others when you choose them or use something that needs them, such as the identification of speakers or a voice that Tandem should remember. If FFmpeg is missing, which is normally a part of the app, Tandem downloads it from osxexperts.net or evermeet.cx (macOS), gyan.dev (Windows) or johnvansickle.com (Linux). These sites see your IP address and, for some models, the name and version of Tandem. They get nothing of your meetings.
 
-Only a build that was made with the address of a seasonal picture for the sidebar asks for this picture once a day.
-
 ### Updates
 On macOS, a Tandem that you have downloaded asks you once whether it may look for a new version. Before you answer, and if you say no, it asks nobody. If you allow it, it asks GitHub at most once a day for a small file that belongs to the latest release. **Check now** in the settings does the same when you click it, and so does the beginning of an update, which then downloads the new version from GitHub too. You can change your answer with **Settings > Application > Look for a new version once a day**.
 
